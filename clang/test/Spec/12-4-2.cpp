@@ -11,7 +11,7 @@
 #include <type_traits>
 using namespace std::meta;
 
-consteval decorator_result rv(info v) { return replace(^^{ long \(id(identifier_of(template_of(v)))) = 7; }); }
+consteval decorator_result rv(info v) { return replace(^^{ long \(v) = 7; }); }
 template <class T> @rv T var = T();
 
 decltype(var<int>) a = 0;            // long: rv ran when var<int> was formed

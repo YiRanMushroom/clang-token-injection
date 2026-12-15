@@ -214,6 +214,8 @@ def note_ti_interp_reflect_constant : Note<
 
 // Token sequence builtins (notes of a failed constant evaluation).
 def note_ti_cannot_become_token : Note<"%0 cannot become a token">;
+def note_ti_decl_of_kind : Note<
+  "'std::meta::decl_of' takes a class, an alias, a variable or a function">;
 def note_ti_invalid_identifier : Note<"'%0' is not a valid identifier">;
 def note_ti_first_piece_not_string : Note<
   "the first argument must be a string">;
@@ -576,6 +578,10 @@ def err_ti_discard_not_allowed : Error<
   "function|an anonymous union|a namespace|a specialization}0">;
 def err_ti_discard_redeclaration : Error<
   "'discard' applies only at the first declaration of %0">;
+def err_ti_replace_spec_decl_of : Error<
+  "the declaration that replaces the specialization %0 begins with "
+  "'std::meta::decl_of' of it (not %select{'template <>'|the name of its "
+  "template}1)">;
 def err_ti_replace_kind : Error<
   "the tokens of 'replace' must begin with a declaration of %0 of the same "
   "kind">;

@@ -50,7 +50,7 @@ void use_reg() { reg(&r); }
 static_assert(annotations_of(^^Box3<char>).size() == 1);
 
 consteval decorator_result rep(info c) {
-  return replace(^^{ struct \(id(identifier_of(template_of(c)))) { int replaced = 1; }; });
+  return replace(^^{ \(decl_of(c)) { int replaced = 1; }; });
 }
 template <class T> @rep struct V { T v; };          // #vpat
 V<int> ok;
@@ -60,7 +60,7 @@ V<void> bad;
 // expected-error@#vpat {{incomplete type 'void'}}
 struct VBase { int b; };
 consteval decorator_result rep2(info c) {
-  return replace(^^{ class \(id(identifier_of(template_of(c)))) final { int p = 2; public: constexpr int get() { return p; } }; int v2_rest; });
+  return replace(^^{ \(decl_of(c)) final { int p = 2; public: constexpr int get() { return p; } }; int v2_rest; });
 }
 template <class T> @rep2 struct V2 : VBase { T v; };
 static_assert(V2<int>{}.get() == 2 && __is_final(V2<int>) && !__is_base_of(VBase, V2<int>));
@@ -189,28 +189,31 @@ consteval decorator_result countm(info c) {
   return add_members(^^{ static constexpr int n = \(reflect_constant(n)); });
 }
 consteval decorator_result rep3(info c) {
-  return replace(^^{ @countm struct alignas(16) V3 : VB { int p = 2; }; });
+  // The class-key, then an attribute, then the name (spec 12.2: decl_of).
+  return replace(^^{ @countm \(decl_of(c).subseq(0, 1)) alignas(16)
+                     \(decl_of(c).subseq(1)) : VB { int p = 2; }; });
 }
 template <class T> @rep3 struct V3 { T v; };
 static_assert(V3<int>{}.b == 5 && V3<int>{}.p == 2 && V3<int>::n == 1 && alignof(V3<int>) == 16);
 consteval decorator_result widen(seq decl) {
-  if (decl != ^^{ struct V4 { }; }) throw 1;
-  return replace(^^{ struct V4 : VB { int p = 2; int q = 3; }; });
+  // The tokens of the replacing declaration: decl_of's, then { };
+  if (decl.size() != 5) throw 1;
+  return replace(^^{ \(decl.subseq(0, 2)) : VB { int p = 2; int q = 3; }; });
 }
-consteval decorator_result rep4(info c) { return replace(^^{ @widen @countm struct V4 { }; }); }
+consteval decorator_result rep4(info c) { return replace(^^{ @widen @countm \(decl_of(c)) { }; }); }
 template <class T> @rep4 struct V4 { T v; };
 static_assert(V4<int>::n == 2 && V4<int>{}.b == 5);
 
 // 12.4: a specialization of a variable template is replaced like one of a
 // class template, when it is formed, before anything sees its type.
 consteval decorator_result to_long_var(info v) {
-  return replace(^^{ long \(id(identifier_of(template_of(v)))) = 7; int var_rest; });
+  return replace(^^{ long \(v) = 7; int var_rest; });
 }
 template <class T> @to_long_var T vt = T();
 static_assert(__is_same(decltype(vt<int>), long));
 int vti = vt<int> + var_rest;
 consteval decorator_result arr_var(info v) {
-  return replace(^^{ constexpr int \(id(identifier_of(template_of(v))))[3] = {1, 2, 3}; });
+  return replace(^^{ constexpr int \(v)[3] = {1, 2, 3}; });
 }
 template <class T> @arr_var T va = T();
 static_assert(va<char>[2] == 3 && sizeof(va<char>) == 3 * sizeof(int));

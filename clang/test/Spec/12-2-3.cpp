@@ -9,7 +9,7 @@
 using namespace std::meta;
 
 consteval decorator_result rep(info c) {
-  return replace(^^{ struct \(id(identifier_of(template_of(c)))) { long replaced; }; });
+  return replace(^^{ \(decl_of(c)) { long replaced; }; });
 }
 
 template <class T> @rep struct V { T v; };   // expected-error {{field has incomplete type 'void'}}

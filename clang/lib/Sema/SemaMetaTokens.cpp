@@ -91,6 +91,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     case 16:
     case 17:
     case 18:
+    case 20: // decl_of (r)
       Shapes.assign({S::Info});
       return true;
     case 19:

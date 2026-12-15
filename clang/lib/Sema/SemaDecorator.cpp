@@ -19,6 +19,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/ExprCXX.h"
+#include "clang/AST/DeclOfTokens.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/AST/TokenRecorder.h"
@@ -678,6 +679,30 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
   return true;
 }
 
+/// Whether \p Tok is an entity token (spec 12.2, std::meta::decl_of) for
+/// \p D: the class, the variable, or a specialization of the alias template.
+static bool entityTokenNames(const Token &Tok, const Decl *D) {
+  const ConstantExpr *CE = TokenSequence::getBoundValue(Tok);
+  if (!CE || !CE->getType()->isMetaInfoType() ||
+      !CE->getAPValueResult().isReflection())
+    return false;
+  ReflectionValue RV = CE->getAPValueResult().getReflection();
+  if (RV.isDeclaration())
+    return RV.castAsDeclaration()->getCanonicalDecl() == D->getCanonicalDecl();
+  if (!RV.isType())
+    return false;
+  QualType T = RV.castAsType();
+  if (const auto *TD = dyn_cast<TypeAliasTemplateDecl>(D)) {
+    const auto *TST = T->getAs<TemplateSpecializationType>();
+    const TemplateDecl *Named =
+        TST ? TST->getTemplateName().getAsTemplateDecl() : nullptr;
+    return TST && TST->isTypeAlias() && Named &&
+           Named->getCanonicalDecl() == TD->getCanonicalDecl();
+  }
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  return RD && RD->getCanonicalDecl() == D->getCanonicalDecl();
+}
+
 bool SemaDecorator::isExplicitClassSpecialization(const Decl *Entity) {
   const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Entity);
   return CTS && !isa<ClassTemplatePartialSpecializationDecl>(CTS) &&
@@ -712,14 +737,25 @@ bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
   // [specifiers] type-specifiers declarator-with-the-name [initializer]: the
   // type-id is the tokens without the name, the specifiers and the
   // initializer.
+  // Spec 12.2: the name is an entity token for the specialization
+  // (std::meta::decl_of, or \(v)), not 'template <>' or the template's name.
   const IdentifierInfo *Name = VS->getIdentifier();
+  if (!Decl.empty() && Decl.front().is(tok::kw_template)) {
+    S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << VS << 0;
+    return false;
+  }
   size_t NameAt = Decl.size();
-  for (size_t I = 0; I != Decl.size(); ++I)
-    if (Decl[I].is(tok::identifier) && Decl[I].getIdentifierInfo() == Name &&
-        !(I && Decl[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow))) {
+  for (size_t I = 0; I != Decl.size(); ++I) {
+    if (entityTokenNames(Decl[I], VS)) {
       NameAt = I;
       break;
     }
+    if (Decl[I].is(tok::identifier) && Decl[I].getIdentifierInfo() == Name &&
+        !(I && Decl[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow))) {
+      S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << VS << 1;
+      return false;
+    }
+  }
   if (NameAt == Decl.size())
     return BadKind();
   size_t InitAt = Decl.size();
@@ -1213,9 +1249,18 @@ bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
            T[I].isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) &&
            T[I + 1].is(tok::colon))
       I += 2;
+    // Spec 12.2: an instantiated specialization is declared with
+    // std::meta::decl_of of it (its name an entity token), not with
+    // 'template <>' or the name of its template.
+    bool Instantiated = !isExplicitClassSpecialization(RD);
     if (At(I + 2) && T[I].is(tok::kw_template) && T[I + 1].is(tok::less) &&
-        T[I + 2].is(tok::greater))
+        T[I + 2].is(tok::greater)) {
+      if (Instantiated) {
+        S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << RD << 0;
+        return false;
+      }
       I += 3;
+    }
     size_t PrefixBegin = I;
     while (At(I) &&
            !At(I)->isOneOf(tok::kw_struct, tok::kw_class, tok::kw_union))
@@ -1227,8 +1272,13 @@ bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
     while (At(I) && (At(I)->is(tok::l_square) || At(I)->is(tok::kw_alignas)))
       I = Skip(At(I)->is(tok::kw_alignas) ? I + 1 : I);
     size_t AttrEnd = I;
-    if (!At(I) || !At(I)->is(tok::identifier) ||
-        At(I)->getIdentifierInfo() != RD->getIdentifier())
+    bool Named = At(I) && At(I)->is(tok::identifier) &&
+                 At(I)->getIdentifierInfo() == RD->getIdentifier();
+    if (Named && Instantiated) {
+      S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << RD << 1;
+      return false;
+    }
+    if (!Named && !(At(I) && entityTokenNames(*At(I), RD)))
       return BadKind();
     size_t NameIdx = I++;
     if (At(I) && At(I)->is(tok::less)) {
@@ -2733,10 +2783,70 @@ void SemaDecorator::lexDeclaration(const Decl *D,
   Out.push_back(T);
 }
 
+/// Spec 12.2: the declaration of an instantiated specialization, for a token
+/// decorator brought in by then(): \p Toks, the template's, beginning as
+/// std::meta::decl_of writes it (the name an entity token, no template-head),
+/// then the rest as the template has it.
+static void asSpecializationTokens(ASTContext &C, const Decl *D,
+                                   SmallVectorImpl<Token> &Toks) {
+  APValue R;
+  if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(D);
+      CTS && !isa<ClassTemplatePartialSpecializationDecl>(CTS) &&
+      CTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+    R = APValue(ReflectionValue::makeType(
+        C.getTypeDeclType(static_cast<const TypeDecl *>(CTS))));
+  else if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
+           VTS && !isa<VarTemplatePartialSpecializationDecl>(VTS) &&
+           VTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+    R = APValue(ReflectionValue::makeDeclaration(VTS));
+  else
+    return;
+  const IdentifierInfo *Name = cast<NamedDecl>(D)->getIdentifier();
+  // The name: at no bracket depth, past the template-heads.
+  size_t NameAt = Toks.size();
+  unsigned Depth = 0;
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (!Depth && T.is(tok::kw_template) && I + 1 != N &&
+        Toks[I + 1].is(tok::less)) {
+      unsigned Angles = 0;
+      for (++I; I != N; ++I) {
+        if (Toks[I].is(tok::less))
+          ++Angles;
+        else if (Toks[I].is(tok::greater) && --Angles == 0)
+          break;
+      }
+      continue;
+    }
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) && Depth)
+      --Depth;
+    else if (!Depth && T.is(tok::identifier) && T.getIdentifierInfo() == Name &&
+             !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period,
+                                         tok::arrow))) {
+      NameAt = I;
+      break;
+    }
+  }
+  if (NameAt == Toks.size())
+    return;
+  SmallVector<Token, 32> Out;
+  if (declOfTokens(C, R, Out, [](StringRef, SmallVectorImpl<Token> &) {
+        return false;
+      }) != DeclOfResult::Ok)
+    return;
+  for (Token &T : Out)
+    T.setLocation(Toks[NameAt].getLocation());
+  Out.append(Toks.begin() + NameAt + 1, Toks.end());
+  Toks.assign(Out.begin(), Out.end());
+}
+
 bool SemaDecorator::callLate(const Decl *D, Expr *Callable,
                              SmallVectorImpl<Operation> &Ops) {
   SmallVector<Token, 32> Toks;
   declarationTokens(D, Toks);
+  asSpecializationTokens(S.Context, D, Toks);
   return callOnTokens(Callable, Toks, Callable->getBeginLoc(), Ops);
 }
 
@@ -3237,9 +3347,20 @@ QualType SemaDecorator::replaceAliasSpecialization(
     S.Diag(Op.Site, diag::err_ti_replace_kind) << TD;
     return QualType();
   };
+  // Spec 12.2: `using \(a) = ...;` (std::meta::decl_of), not 'template <>'
+  // or the template's name.
+  if (!T.empty() && T[0].is(tok::kw_template)) {
+    S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << TD << 0;
+    return QualType();
+  }
+  if (T.size() >= 2 && IsKeyword(T[0], tok::kw_using) &&
+      T[1].is(tok::identifier) &&
+      T[1].getIdentifierInfo() == TD->getIdentifier()) {
+    S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << TD << 1;
+    return QualType();
+  }
   if (T.size() < 4 || !IsKeyword(T[0], tok::kw_using) ||
-      !T[1].is(tok::identifier) ||
-      T[1].getIdentifierInfo() != TD->getIdentifier() || !T[2].is(tok::equal))
+      !entityTokenNames(T[1], TD) || !T[2].is(tok::equal))
     return BadKind();
   size_t End = 3;
   unsigned Depth = 0;

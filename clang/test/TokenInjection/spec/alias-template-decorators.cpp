@@ -7,7 +7,7 @@
 using namespace std::meta;
 
 // The example of 12.4.
-consteval decorator_result rep(info a) { return replace(^^{ using \(id(identifier_of(template_of(a)))) = long; }); }
+consteval decorator_result rep(info a) { return replace(^^{ using \(a) = long; }); }
 template <class T> @rep using A = T;
 
 A<int> x = 0;                        // long: rep ran when A<int> was formed
@@ -21,7 +21,7 @@ static_assert(std::is_same_v<K<int>, int *>);
 
 // The decorator's arguments may use the template parameters.
 template <int N> consteval decorator_result arr(info a) {
-  return replace(^^{ using \(id(identifier_of(template_of(a)))) = int[\(reflect_constant(N))]; });
+  return replace(^^{ using \(a) = int[\(reflect_constant(N))]; });
 }
 template <class T> @arr<sizeof(T)> using Arr = T;
 static_assert(std::is_same_v<Arr<long>, int[sizeof(long)]>);

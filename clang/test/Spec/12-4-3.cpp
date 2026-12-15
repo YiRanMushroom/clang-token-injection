@@ -9,7 +9,7 @@
 #include <type_traits>
 using namespace std::meta;
 
-consteval decorator_result rep(info a) { return replace(^^{ using \(id(identifier_of(template_of(a)))) = long; }); }
+consteval decorator_result rep(info a) { return replace(^^{ using \(a) = long; }); }
 template <class T> @rep using A = T;
 
 A<int> x = 0;                        // long: rep ran when A<int> was formed

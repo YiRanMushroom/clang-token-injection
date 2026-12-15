@@ -26,7 +26,7 @@ consteval decorator_result dv(info) { return define_outside(^^{ int ran_var = 1;
 template <class T> @dv T var = T();
 inline int use_var() { return var<int>; }
 // An alias template, replaced.
-consteval decorator_result rep(info) { return replace(^^{ using A = long; int ran_alias = 1; }); }
+consteval decorator_result rep(info a) { return replace(^^{ using \(a) = long; int ran_alias = 1; }); }
 template <class T> @rep using A = T;
 inline A<int> in_header = 0;
 // set_body on a specialization whose body the importer instantiates.
@@ -34,7 +34,7 @@ consteval decorator_result sb(info f) { set_body(f, ^^{ { return 42; } }); retur
 template <class T> @sb constexpr int body(T) { return 1; }
 inline int use_body() { return body(1); }
 // A variable template specialization replaced with another type.
-consteval decorator_result rv(info v) { return replace(^^{ constexpr long \(id(identifier_of(template_of(v)))) = 7; }); }
+consteval decorator_result rv(info v) { return replace(^^{ constexpr long \(v) = 7; }); }
 template <class T> @rv constexpr T rvar = T();
 inline auto use_rvar() { return rvar<int>; }
 // A friend that is one entity: its annotation once.
