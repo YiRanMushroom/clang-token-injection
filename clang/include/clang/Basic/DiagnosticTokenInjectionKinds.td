@@ -352,6 +352,8 @@ def err_native_helper : Error<
   "%select{the native call of '%1' ended the helper process (the native code "
   "crashed or exited)|the helper process for native calls failed: %1|"
   "the native call of '%1' was stopped: the parse was abandoned}0">;
+def err_native_crashed : Error<
+  "the native call of '%0' ended with an exception it did not handle (%1)">;
 def err_native_helper_missing : Error<
   "-fnative-calls=isolated runs native calls in the helper process '%0', "
   "which is not there">;

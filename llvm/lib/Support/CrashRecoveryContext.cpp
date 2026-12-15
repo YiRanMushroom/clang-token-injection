@@ -25,6 +25,8 @@ namespace {
 
 struct CrashRecoveryContextImpl;
 static LLVM_THREAD_LOCAL const CrashRecoveryContextImpl *CurrentContext;
+/// Whether a CrashRecoveryContext::ForeignCodeScope is active on the thread.
+static LLVM_THREAD_LOCAL bool InForeignCode = false;
 
 struct CrashRecoveryContextImpl {
   // When threads are disabled, this links up all active
@@ -139,6 +141,15 @@ CrashRecoveryContext *CrashRecoveryContext::GetCurrent() {
     return nullptr;
 
   return CRCI->CRC;
+}
+
+CrashRecoveryContext::ForeignCodeScope::ForeignCodeScope()
+    : Prev(InForeignCode) {
+  InForeignCode = true;
+}
+
+CrashRecoveryContext::ForeignCodeScope::~ForeignCodeScope() {
+  InForeignCode = Prev;
 }
 
 void CrashRecoveryContext::Enable(bool NeedsPOSIXUtilitySignalHandling) {
@@ -297,6 +308,10 @@ static LONG CALLBACK ExceptionHandler(PEXCEPTION_POINTERS ExceptionInfo)
   // unhandled exception filter.
   if ((ExceptionInfo->ExceptionRecord->ExceptionCode & 0xC0000000) !=
       0xC0000000)
+    return EXCEPTION_CONTINUE_SEARCH;
+  // Code that handles its own exceptions is running (ForeignCodeScope): its
+  // frames see the exception first; its caller handles what they leave.
+  if (InForeignCode)
     return EXCEPTION_CONTINUE_SEARCH;
 
   // Lookup the current thread local recovery object.
