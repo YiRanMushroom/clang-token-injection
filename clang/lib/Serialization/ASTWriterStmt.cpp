@@ -636,6 +636,7 @@ void ASTStmtWriter::VisitInjectedTokensStmt(InjectedTokensStmt *S) {
   Record.push_back(S->getBindings().size());
   Record.push_back(S->getFrames().size());
   Record.push_back(static_cast<uint64_t>(S->getForm()));
+  Record.push_back(S->hasRelaxedNames());
   Record.AddSourceRange(SourceRange(S->getBeginLoc(), S->getEndLoc()));
   Record.AddDeclRef(cast_or_null<Decl>(S->getContext()));
   Record.AddStmt(S->getGenerator());

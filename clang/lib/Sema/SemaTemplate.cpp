@@ -5309,6 +5309,7 @@ bool Sema::CheckTemplateTypeArgument(
       Pattern = Pattern.getPackExpansionPattern();
     Expr *E = Pattern.getAsExpr();
 
+
     if (DependentScopeDeclRefExpr *ArgExpr =
             dyn_cast<DependentScopeDeclRefExpr>(E)) {
       SS.Adopt(ArgExpr->getQualifierLoc());

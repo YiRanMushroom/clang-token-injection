@@ -426,7 +426,8 @@ public:
   /// \p Form (TIMacroAttr::MacroForm) whose implementation is \p Impl (null
   /// after an error): checks the implementation unless it is dependent and
   /// attaches the attribute (Sema::ActOnFunctionDeclarator).
-  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl);
+  void ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form, Expr *Impl,
+                             bool AnyReceiver);
 
   /// The macro declaration \p FD has been checked as a redeclaration
   /// (Sema::ActOnFunctionDeclarator): one with the same name and parameters
@@ -769,11 +770,52 @@ public:
   /// names of \p Site, and read at each instantiation: a compound statement
   /// whose only statement is an InjectedTokensStmt of the form FunctionBody.
   Stmt *BuildKeptTemplateBody(const InjectionSite &Site, ArrayRef<Token> Toks);
+  /// Spec 3a.2: an expression part of a template (a default argument, a
+  /// noexcept operand, a variable template's initializer) that uses macros
+  /// or blocks, kept as the waiting expression of its tokens \p Toks with the
+  /// names of \p Site.
+  ExprResult BuildKeptTemplateExpression(const InjectionSite &Site,
+                                         ArrayRef<Token> Toks);
   /// The kept body of \p FD (BuildKeptTemplateBody), null if its body is
   /// not kept; also while it is being read.
   InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;
   /// Whether the kept body of \p FD is being read.
   bool isReadingTemplateBody(const FunctionDecl *FD) const;
+  /// Spec 3a.2: reads the kept member list of the class template pattern
+  /// \p Pattern (TIKeptMembersAttr) for its specialization \p Instantiation,
+  /// as template code with the arguments \p Args known, into a dependent
+  /// copy of the pattern, which it returns: the specialization's members are
+  /// instantiated from it.
+  CXXRecordDecl *readClassMembersAt(CXXRecordDecl *Instantiation,
+                                    CXXRecordDecl *Pattern,
+                                    const MultiLevelTemplateArgumentList &Args,
+                                    SourceLocation Loc);
+  /// Spec 3a.2 (CTAD): the macro calls of a constructor declaration read at
+  /// the definition run once; each read of the member list uses their
+  /// expansions (by the location of the macro's name). While \p Into is
+  /// set, the expansions are collected there; those of a declaration that
+  /// was read are kept with the member list (TIKeptMembersAttr Once, made by
+  /// BuildOnceExpansion).
+  using OnceExpansion = std::pair<SourceLocation, const TokenSequence *>;
+  void collectOnceExpansions(SmallVectorImpl<OnceExpansion> *Into) {
+    CollectingOnce = Into;
+  }
+  Expr *BuildOnceExpansion(const InjectionSite &Site,
+                           const OnceExpansion &Once);
+  /// While a member list of \p RD is read (or what goes with it), the copy
+  /// it is read into: a qualifier that names the class (the current
+  /// instantiation, C<T>::) names the copy. Otherwise \p RD.
+  CXXRecordDecl *readCopyOf(CXXRecordDecl *RD) const;
+  /// Spec 3a.2: an out-of-class definition of a member of \p Pattern was
+  /// kept as \p Kept after specializations of it were read: it is read
+  /// into their copies now.
+  void readOutOfClassDefinitionForExisting(CXXRecordDecl *Pattern,
+                                           Expr *Kept);
+  /// The pattern whose kept member list is being read into \p Copy, or null.
+  CXXRecordDecl *classMembersReadPattern(const CXXRecordDecl *Copy) const;
+  /// The copy the members of the specialization \p Instantiation were
+  /// instantiated from (readClassMembersAt), or null.
+  CXXRecordDecl *classMembersRead(const CXXRecordDecl *Instantiation) const;
   /// Reads the kept body of \p FD for the instantiation with \p Args, in
   /// its context (the parameters of the specialization are in the current
   /// instantiation scope). \p FD has it, and the declarations it made, until
@@ -797,6 +839,16 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// Spec 3a.2, packs: in template code parsed at an instantiation, the
+  /// number of elements of the pack \p Pack (a template parameter pack or a
+  /// function parameter pack), if it is known.
+  UnsignedOrNone packSizeAtInstantiation(const NamedDecl *Pack) const;
+  /// The element of a pack expansion the template code being parsed is a
+  /// copy for (spec 3a.2, packs), if any.
+  UnsignedOrNone templateCodePackIndex() const {
+    return InnermostTemplateCode ? InnermostTemplateCode->PackIndex
+                                 : std::nullopt;
+  }
 
   /// Spec 16d: a static block, whose 'static' is at \p StaticLoc, is parsed
   /// as the body of a function or a lambda declared there.
@@ -996,6 +1048,22 @@ public:
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (GCC
   /// cp_parser_lookup_name in a region; Sema::getTypeName).
+  /// Spec 3a.6: in template code read with the arguments known, whether the
+  /// member \p Name of the dependent object type \p ObjectType is a template
+  /// (a function, class, variable or alias template); std::nullopt if the
+  /// type is not known.
+  std::optional<bool> isKnownMemberTemplate(QualType ObjectType,
+                                            DeclarationName Name,
+                                            SourceLocation Loc);
+  /// As isKnownMemberTemplate, for the name \p Name in the dependent scope
+  /// \p SS.
+  std::optional<bool> isKnownTemplateName(const CXXScopeSpec &SS,
+                                          DeclarationName Name,
+                                          SourceLocation Loc);
+  /// TokenInjectionHandler::DropAsIfBody, if there is a parser.
+  bool dropAsIfBody(SourceLocation Loc) {
+    return Handler && Handler->DropAsIfBody();
+  }
   bool isKnownTypeName(const CXXScopeSpec &SS, const IdentifierInfo &II,
                        SourceLocation NameLoc);
 
@@ -1120,6 +1188,13 @@ private:
                                  ArrayRef<Token> Args, SourceRange Site,
                                  StringRef DumpKind,
                                  const ConstevalBlockDecl **Block = nullptr);
+  const TokenSequence *
+  callMacroNow(Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS,
+               DeclarationName Name, SourceLocation NameLoc,
+               const TemplateArgumentListInfo *TemplateArgs,
+               ArrayRef<Token> ReceiverTokens, bool IsArrow,
+               ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
+               const ConstevalBlockDecl **Block);
   std::unique_ptr<TokenInjectionDump> InjectionDump;
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
   /// The innermost instantiation scope (T3-INST).
@@ -1145,6 +1220,9 @@ private:
     /// context (a default member initializer).
     QualType ThisType;
     TemplateCodeParse *Prev;
+    /// Spec 3a.6: whether a dependent name may leave out 'typename' and
+    /// 'template' (a kept body: as recorded with it; T3-DEPMAC code: yes).
+    bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
   /// The reads of kept bodies going on (innermost last): the function, its
@@ -1156,6 +1234,23 @@ private:
     SmallVector<Decl *, 8> Decls;
   };
   SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
+  /// The reads of kept member lists going on: the copy, its pattern, and the
+  /// expansions of the calls that ran once (by the location of the name).
+  struct ClassMemberRead {
+    const CXXRecordDecl *Copy;
+    CXXRecordDecl *Pattern;
+    llvm::DenseMap<SourceLocation, const TokenSequence *> Once;
+  };
+  SmallVector<ClassMemberRead, 2> ClassMemberReads;
+  SmallVectorImpl<OnceExpansion> *CollectingOnce = nullptr;
+  /// Reads the kept out-of-class definition \p Kept of a member of \p Pattern
+  /// into \p Copy.
+  void readOutOfClassInto(CXXRecordDecl *Copy, CXXRecordDecl *Pattern,
+                          Expr *Kept);
+  /// Each copy and its pattern.
+  SmallVector<std::pair<CXXRecordDecl *, CXXRecordDecl *>, 4> AllCopies;
+  /// Each specialization whose member list was read, and its copy.
+  llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> ClassMemberCopies;
   /// Runs \p Subst with Sema's state at the instantiation (unevaluated
   /// unless \p Evaluated, errors trapped); false if it failed or reported an
   /// error.

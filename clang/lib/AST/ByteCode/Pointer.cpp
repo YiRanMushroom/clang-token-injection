@@ -1213,8 +1213,10 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     OptPrimType ElemT = Ctx.classify(ElemTy);
 
     // Trailing zeros of a primitive array become the array filler, as the
-    // other evaluator gives them (int a[10] = {1} is {1} with a filler).
-    // Character arrays keep every element: their value prints as a string.
+    // other evaluator gives them (int a[10] = {1} is {1} with a filler): the
+    // value is printed (clangd's hover, Hover.Structured; test
+    // AST/ByteCode/array-filler-value.cpp). Character arrays keep every
+    // element: their value prints as a string.
     bool UseFiller = !ElemTy->isAnyCharacterType();
     auto IsZero = [](const APValue &V) {
       return (V.isInt() && V.getInt().isZero()) ||

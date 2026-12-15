@@ -37,6 +37,7 @@
 #include "clang/Basic/BuiltinTraits.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/Specifiers.h"
@@ -6079,12 +6080,17 @@ ExprResult Sema::BuildCXXDefaultArgExpr(SourceLocation CallLoc,
                                    Init, InitializationContext->Context);
 }
 
-static FieldDecl *FindFieldDeclInstantiationPattern(const ASTContext &Ctx,
+static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
                                                     FieldDecl *Field) {
-  if (FieldDecl *Pattern = Ctx.getInstantiatedFromUnnamedFieldDecl(Field))
+  if (FieldDecl *Pattern =
+          S.getASTContext().getInstantiatedFromUnnamedFieldDecl(Field))
     return Pattern;
   auto *ParentRD = cast<CXXRecordDecl>(Field->getParent());
   CXXRecordDecl *ClassPattern = ParentRD->getTemplateInstantiationPattern();
+  // Token injection (spec 3a.2): a member list read for the specialization.
+  if (S.getLangOpts().ExperimentalMacroSupport)
+    if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
+      ClassPattern = Read;
   DeclContext::lookup_result Lookup =
       ClassPattern->lookup(Field->getDeclName());
   auto Rng = llvm::make_filter_range(
@@ -6109,7 +6115,7 @@ ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
     // Maybe we haven't instantiated the in-class initializer. Go check the
     // pattern FieldDecl to see if it has one.
     FieldDecl *Pattern =
-        FindFieldDeclInstantiationPattern(getASTContext(), Field);
+        FindFieldDeclInstantiationPattern(*this, Field);
     // A field that token injection added to the instantiation has no
     // pattern: its initializer is parsed, not instantiated, and is diagnosed
     // below if it is not parsed yet.
@@ -20928,6 +20934,37 @@ bool Sema::tryCaptureVariable(
     if (isGenericLambdaCallOperatorSpecialization(DC)) {
       if (BuildAndDiagnose) {
         LambdaScopeInfo *LSI = cast<LambdaScopeInfo>(CSI);
+        // Token injection (spec 3a.2): the body of a generic lambda with a
+        // capture-default read at the instantiation of its call operator
+        // captured what its tokens name; only an expansion adds a name.
+        if (getLangOpts().ExperimentalMacroSupport &&
+            LSI->ImpCaptureStyle != CapturingScopeInfo::ImpCap_None &&
+            ExprLoc.isMacroID()) {
+          // The innermost macro call it comes from, named as the expansion
+          // notes name it (the identifier at the start of the call).
+          SourceManager &SM = getSourceManager();
+          StringRef Macro;
+          for (SourceLocation L = ExprLoc; L.isMacroID() && Macro.empty();
+               L = SM.getImmediateMacroCallerLoc(L)) {
+            if (SM.isMacroArgExpansion(L))
+              continue;
+            const SrcMgr::ExpansionInfo &Expansion =
+                SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+            if (Expansion.getKind() != SrcMgr::ExpansionKind::MacroCall)
+              continue;
+            const char *Begin = SM.getCharacterData(
+                SM.getSpellingLoc(Expansion.getExpansionLocStart()));
+            const char *End = Begin;
+            while (isAsciiIdentifierContinue(*End) || !isASCII(*End))
+              ++End;
+            Macro = StringRef(Begin, End - Begin);
+          }
+          Diag(ExprLoc, diag::err_ti_lambda_uncaptured_in_expansion)
+              << (Macro + "!").str() << Var;
+          Diag(LSI->Lambda->getBeginLoc(),
+               diag::note_ti_lambda_uncaptured_in_expansion);
+          return true;
+        }
         if (LSI->ImpCaptureStyle == CapturingScopeInfo::ImpCap_None) {
           Diag(ExprLoc, diag::err_lambda_impcap) << Var;
           Diag(Var->getLocation(), diag::note_previous_decl) << Var;

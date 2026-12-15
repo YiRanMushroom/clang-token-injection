@@ -104,6 +104,14 @@
 // SAME-SAME: "-O2"
 // SAME-SAME: "-mrelocation-model" "pic"
 
+// darwin and macos are one system (B25): the same machine, so the program's
+// -mcpu stays.
+// RUN: %clang -### -c --target=arm64-apple-macos14 -mcpu=apple-a14 \
+// RUN:   -fnative-target=arm64-apple-darwin -fnative-machine %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=DARWIN
+// DARWIN: "-cc1" "-triple" "arm64-apple-macosx14.0.0"
+// DARWIN-SAME: "-target-cpu" "apple-a14"
+
 // Module files under logical names: of this compile's version, of the other
 // version; names without a suffix (std, modules of other projects) stay.
 // RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \

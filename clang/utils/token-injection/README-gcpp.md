@@ -138,7 +138,7 @@ crashes ends that process, not the compiler. `-fnative-calls=in-process` runs th
 compiler itself; `-fnative-calls=none` runs none.
 
 The compiler and clangd load a copy of each native library, made in the native cache
-(`%LOCALAPPDATA%\gtl-native\load` on Windows, `~/.cache/gtl-native/load` elsewhere) and named
+(`%LOCALAPPDATA%\gcpp-native\load` on Windows, `~/.cache/gcpp-native/load` elsewhere) and named
 by the hash of its content: the build can rewrite the libraries while clangd runs, and a
 rebuilt library is loaded as a new copy. The shared libraries a native library needs are found
 by its run paths, on Windows in the directories the package passes (`-fnative-library-dir=`);

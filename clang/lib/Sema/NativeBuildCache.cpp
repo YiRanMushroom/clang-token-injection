@@ -7,23 +7,24 @@
 //===----------------------------------------------------------------------===//
 //
 // This file implements the cache of native objects and libraries built from
-// source. The on-disk format (layout, keys, manifest
-// lines, locks) is that of the GCC implementation, so that one cache
-// directory serves both compilers; the code is written from its description,
-// not taken from GCC.
+// source (layout, keys, manifest lines and locks: NativeBuildCache.h).
 //
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeBuildCache.h"
-#include "clang/Sema/NativeUnitBuilder.h"
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/Version.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Options/OptionUtils.h"
+#include "clang/Options/Options.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Object/COFF.h"
 #include "llvm/Object/COFFImportFile.h"
+#include "llvm/Option/Arg.h"
+#include "llvm/Option/OptTable.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/LockFileManager.h"
@@ -70,6 +71,19 @@ public:
 /// A file of another compiler older than this is left behind by a compiler
 /// that died; no lock is waited for longer.
 constexpr std::chrono::seconds StaleAfter(600);
+
+/// Removes the files of <cache>/tmp that a compiler that died left behind.
+void sweepTmp(StringRef Tmp) {
+  std::error_code EC;
+  auto Now = std::chrono::system_clock::now();
+  for (llvm::sys::fs::directory_iterator It(Tmp, EC), End; !EC && It != End;
+       It.increment(EC)) {
+    llvm::sys::fs::file_status St;
+    if (!llvm::sys::fs::status(It->path(), St) &&
+        Now - St.getLastModificationTime() >= StaleAfter)
+      llvm::sys::fs::remove(It->path());
+  }
+}
 
 bool isWindowsHost() {
   return llvm::Triple(llvm::sys::getProcessTriple()).isOSWindows();
@@ -245,7 +259,7 @@ NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
           Base = *Home + "/.cache";
     }
     R = Base && !Base->empty() ? *Base : std::string(".");
-    llvm::sys::path::append(R, "gtl-native");
+    llvm::sys::path::append(R, "gcpp-native");
   }
   makeAbsolute(R);
   llvm::sys::path::native(R);
@@ -380,10 +394,12 @@ std::string NativeBuildCache::recordObject(StringRef SourceKey,
 /// of a compile that its depfile does not list.
 static std::vector<std::string> moduleFilesOf(ArrayRef<std::string> Options) {
   std::vector<std::string> Out;
-  for (StringRef O : Options)
-    if (O.consume_front("-fmodule-file="))
-      Out.push_back(O.rsplit('=').second.empty() ? O.str()
-                                                 : O.rsplit('=').second.str());
+  forEachOption(Options, llvm::opt::Visibility(options::ClangOption),
+                [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                  if (A.getOption().matches(options::OPT_fmodule_file))
+                    Out.push_back(
+                        splitModuleFileValue(A.getValue()).second.str());
+                });
   return Out;
 }
 
@@ -492,6 +508,7 @@ bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
   if (Which.empty())
     return true;
   llvm::TimeTraceScope Trace("NativeCompile");
+  sweepTmp(join(Root, "tmp"));
   std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
   std::vector<std::string> Tmp, Input;
   std::vector<std::vector<std::string>> Commands;
@@ -649,9 +666,11 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
   // key of its own (the header's object key is part of it).
   // The header is the same for every module: built without module files.
   std::vector<std::string> Pch(N), Keys = SourceKeys, PreludeOpts;
-  for (const std::string &O : Opts)
-    if (!StringRef(O).starts_with("-fmodule-file="))
-      PreludeOpts.push_back(O);
+  forEachOption(Opts, llvm::opt::Visibility(options::ClangOption),
+                [&](const llvm::opt::Arg &A, ArrayRef<std::string> Words) {
+                  if (!A.getOption().matches(options::OPT_fmodule_file))
+                    llvm::append_range(PreludeOpts, Words);
+                });
   for (size_t I = 0; I != N; ++I) {
     if (Sources[I].Prelude.empty())
       continue;

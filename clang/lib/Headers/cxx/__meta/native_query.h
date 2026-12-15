@@ -10,9 +10,10 @@
  *
  * Native side: namespace std::meta::native. A query is a wire_data list
  *   { name, argument... }
- * sent to the compiler through the host the compiler installed in this
- * process (GCPP_NATIVE_HOST, set by the compiler and clang-native-helper;
- * SemaNative.cpp, ClangNativeHelper.cpp). An argument is a list
+ * sent to the compiler through the host table of the executable this code
+ * runs in (__gcpp_native_host, which every clang executable exports and the
+ * compiler and clang-native-helper fill in; clang/Sema/NativeHost.h).
+ * An argument is a list
  * whose first element is its kind:
  *   { "h", handle }            a reflection (native::info)
  *   { "a", handle, handle }    an access_context (scope, designating class)
@@ -47,18 +48,21 @@
 #include <type_traits>
 #include <cstdlib>
 
-// The process id, for __find_host: declared here rather than by including
-// <unistd.h> / <process.h>, which would put the POSIX (or CRT) names into
-// every translation unit that includes <meta>. The declarations match the C
-// libraries' own (pid_t is int on these platforms).
+// The lookup of a symbol of the executable, for __find_host: declared here
+// rather than by including <windows.h> / <dlfcn.h>, which would put their
+// names into every translation unit that includes <meta>. The declarations
+// match the system's own (HMODULE, FARPROC; dlsym).
 #if defined(_WIN32)
-extern "C" int __cdecl _getpid(void);
-extern "C" __declspec(dllimport) unsigned long __stdcall
-GetEnvironmentVariableA(const char *, char *, unsigned long);
+struct HINSTANCE__;
+extern "C" __declspec(dllimport) HINSTANCE__ *__stdcall
+GetModuleHandleW(const wchar_t *);
+using __gcpp_farproc = __INTPTR_TYPE__(__stdcall *)();
+extern "C" __declspec(dllimport) __gcpp_farproc __stdcall
+GetProcAddress(HINSTANCE__ *, const char *);
 #elif defined(__GLIBC__)
-extern "C" int getpid(void) noexcept;
+extern "C" void *dlsym(void *__restrict, const char *__restrict) noexcept;
 #else
-extern "C" int getpid(void);
+extern "C" void *dlsym(void *__restrict, const char *__restrict);
 #endif
 
 namespace std {
@@ -197,42 +201,25 @@ using __host_fn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
 using __host_free_fn = void (*)(char *);
 
-/// The host the compiler installed in this process: the environment
-/// variable GCPP_NATIVE_HOST holds "<process id>:<address of a function that
-/// gives the host's functions>" (an inherited value names another process).
-template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free) {
-  using __get_fn = void (*)(__host_fn *, __host_free_fn *);
+/// The host table of the executable (clang/Sema/NativeHost.h), or null in
+/// a program that is no clang executable.
+struct __host_table {
+  __host_fn __query;
+  __host_free_fn __free;
+};
+template <class = void> __host_table *__find_host() {
+  using __get_fn = __host_table *(*)();
 #if defined(_WIN32)
-  // The process environment itself, not the C runtime's copy: a native
-  // library built with another runtime than the compiler's (a debug /MDd
-  // build) took its copy when it was loaded, before the compiler set this.
-  char __buf[64];
-  unsigned long __len =
-      ::GetEnvironmentVariableA("GCPP_NATIVE_HOST", __buf, sizeof __buf);
-  if (__len == 0 || __len >= sizeof __buf)
-    return false;
-  const char *__e = __buf;
+  __get_fn __get = reinterpret_cast<__get_fn>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), "__gcpp_native_host"));
+#elif defined(__APPLE__)
+  __get_fn __get = reinterpret_cast<__get_fn>(
+      ::dlsym(reinterpret_cast<void *>(-2), "__gcpp_native_host"));
 #else
-  const char *__e = ::std::getenv("GCPP_NATIVE_HOST");
-  if (!__e)
-    return false;
+  __get_fn __get =
+      reinterpret_cast<__get_fn>(::dlsym(nullptr, "__gcpp_native_host"));
 #endif
-  char *__end = nullptr;
-  unsigned long long __pid = ::std::strtoull(__e, &__end, 10);
-#if defined(_WIN32)
-  if (__pid != static_cast<unsigned long long>(::_getpid()))
-#else
-  if (__pid != static_cast<unsigned long long>(::getpid()))
-#endif
-    return false;
-  if (!__end || *__end != ':')
-    return false;
-  unsigned long long __addr = ::std::strtoull(__end + 1, nullptr, 16);
-  __get_fn __get = reinterpret_cast<__get_fn>(static_cast<__UINTPTR_TYPE__>(__addr));
-  if (!__get)
-    return false;
-  __get(&__f, &__free);
-  return __f && __free;
+  return __get ? __get() : nullptr;
 }
 
 /// Sends a query; returns the answer's value (its first element is the
@@ -240,9 +227,14 @@ template <class = void> bool __find_host(__host_fn &__f, __host_free_fn &__free)
 template <class _Dp = void>
 wire_data __ask(const __lazy_t<_Dp, wire_data> &__query) {
   using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
-  static __host_fn __host = nullptr;
-  static __host_free_fn __host_free = nullptr;
-  if (!__host && !__find_host(__host, __host_free))
+  // Looked up once: the executable does not change.
+  static __host_table *const __table = __find_host();
+  if (!__table)
+    throw exception("std::meta::native: this library is not running inside "
+                    "the compiler (the program exports no __gcpp_native_host)");
+  __host_fn __host = __table->__query;
+  __host_free_fn __host_free = __table->__free;
+  if (!__host || !__host_free)
     throw exception("std::meta::native: not called from the compiler (no "
                     "native call is running)");
   __lazy_t<_Dp, ::std::string> __qin;
@@ -412,30 +404,30 @@ concept __has_interface = requires(const _Tp &__v, const __structural_r<_Tp> &__
 
 template <class _Tp> consteval bool __structural_check();
 
-/// A class structural by the standard rule (its own interface unused).
+/// A class structural by the standard rule (its own interface unused): the
+/// compiler's conditions on the class itself (the same as the program
+/// side's, Sema::isStructuralClassShape), then its bases and members cross.
+/// A union does not: which member is active is not known.
 template <class _Tp> consteval bool __by_rule() {
-  if constexpr (!is_class_v<_Tp> || is_union_v<_Tp>) {
+  if constexpr (!is_class_v<_Tp> || is_union_v<_Tp> ||
+                !__builtin_ti_native_ref(6, (_Tp *)nullptr)) {
     return false;
   } else {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     bool __ok = true;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
                       ::std::meta::bases_of(^^_Tp, __ctx)))
-      __ok = __ok && ::std::meta::is_public(__b) &&
-             !::std::meta::is_virtual(__b) &&
-             __structural_check<typename[:::std::meta::type_of(__b):]>();
+      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__b):]>();
     template for (constexpr ::std::meta::info __d : ::std::define_static_array(
                       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
-      __ok = __ok && ::std::meta::is_public(__d) &&
-             !::std::meta::is_mutable_member(__d) &&
-             __structural_check<typename[:::std::meta::type_of(__d):]>();
+      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__d):]>();
     return __ok;
   }
 }
 
 template <class _Tp> consteval bool __structural_check() {
   using _Up = remove_cv_t<_Tp>;
-  if constexpr (is_arithmetic_v<_Up> || is_enum_v<_Up> ||
+  if constexpr (__is_arithmetic(_Up) || is_enum_v<_Up> ||
                 is_same_v<_Up, info> || is_same_v<_Up, token_sequence>)
     return true;
   else if constexpr (is_array_v<_Up>)
@@ -452,7 +444,7 @@ concept __structural = __structural_check<_Tp>();
 
 template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-  if constexpr (is_arithmetic_v<_Tp>) {
+  if constexpr (__is_arithmetic(_Tp)) {
     return wire_data(__v);
   } else if constexpr (is_enum_v<_Tp>) {
     return wire_data(static_cast<underlying_type_t<_Tp>>(__v));
@@ -462,7 +454,7 @@ template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
     return wire_data(__v.__info().__handle());
   } else if constexpr (is_array_v<_Tp>) {
     if constexpr (__wire_packable<remove_extent_t<_Tp>> &&
-                  !is_floating_point_v<remove_extent_t<_Tp>>) {
+                  !__is_floating_point(remove_extent_t<_Tp>)) {
       return wire_data::__packed(__v + 0, extent_v<_Tp>);
     } else {
       ::std::vector<wire_data> __l;
@@ -492,7 +484,7 @@ _Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d);
 
 template <__structural _Tp>
 void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
-  if constexpr (is_arithmetic_v<_Tp>) {
+  if constexpr (__is_arithmetic(_Tp)) {
     __x = __d.template as<_Tp>();
   } else if constexpr (is_enum_v<_Tp>) {
     __x = static_cast<_Tp>(__d.template as<underlying_type_t<_Tp>>());
@@ -942,6 +934,191 @@ access_context access_context::unprivileged() {
 template <class _Dp>
 access_context access_context::via(info __cls) const {
   return __result_access(__lquery<_Dp>(".via", *this, __cls));
+}
+
+// The functions <meta> defines through others (types.h, scope.h), defined
+// the same way from the queries above: the compiler answers only those that
+// are one std::meta builtin each.
+
+/// ::std::<name>, as the program's standard library declares it (^^::std::x
+/// in <meta>).
+template <class _Dp> info __std_template(const char *__name) {
+  __lazy_t<_Dp, ::std::string> __q = ::std::string("::std::") + __name;
+  info __r = lookup(access_context::unprivileged<_Dp>().scope(), __q);
+  if (__r == info())
+    throw exception(::std::string("std::") + __name +
+                    " is not declared (include its header)");
+  return __r;
+}
+/// \p __lead, then the elements of \p __r.
+template <class _Dp, class _Rg>
+__lazy_t<_Dp, ::std::vector<info>> __infos(::std::initializer_list<info> __lead,
+                                           _Rg &&__r) {
+  __lazy_t<_Dp, ::std::vector<info>> __v(__lead);
+  for (info __x : __r)
+    __v.push_back(__x);
+  return __v;
+}
+template <class _Dp>
+bool __substitute_bool(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+  return extract<__lazy_t<_Dp, bool>>(substitute(__std_template<_Dp>(__t), __a));
+}
+template <class _Dp>
+info __substitute_type(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+  return dealias(substitute(__std_template<_Dp>(__t), __a));
+}
+
+template <class _Dp = void> bool is_default_constructible_type(info __t) {
+  return is_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_constructible_type(__u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+template <class _Dp = void> bool is_trivially_default_constructible_type(info __t) {
+  return is_trivially_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_trivially_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_constructible_type(
+      __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_trivially_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+template <class _Dp = void> bool is_nothrow_default_constructible_type(info __t) {
+  return is_nothrow_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+}
+template <class _Dp = void> bool is_nothrow_copy_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_constructible_type(
+      __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+}
+template <class _Dp = void> bool is_nothrow_move_constructible_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+}
+
+template <class _Dp = void> bool is_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_assignable_type(add_lvalue_reference(__u), add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+template <class _Dp = void> bool is_trivially_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_assignable_type(add_lvalue_reference(__u),
+                                      add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_trivially_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_trivially_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+template <class _Dp = void> bool is_nothrow_copy_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_assignable_type(add_lvalue_reference(__u),
+                                    add_lvalue_reference(add_const(__u)));
+}
+template <class _Dp = void> bool is_nothrow_move_assignable_type(info __t) {
+  __lazy_t<_Dp, info> __u = __t;
+  return is_nothrow_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+}
+
+template <class _Dp = void> bool is_swappable_with_type(info __dst, info __src) {
+  return __substitute_bool<_Dp>("is_swappable_with_v", {__dst, __src});
+}
+template <class _Dp = void> bool is_swappable_type(info __t) {
+  return __substitute_bool<_Dp>("is_swappable_v", {__t});
+}
+template <class _Dp = void> bool is_nothrow_swappable_with_type(info __dst, info __src) {
+  return __substitute_bool<_Dp>("is_nothrow_swappable_with_v", {__dst, __src});
+}
+template <class _Dp = void> bool is_nothrow_swappable_type(info __t) {
+  return __substitute_bool<_Dp>("is_nothrow_swappable_v", {__t});
+}
+template <class _Dp = void> info unwrap_reference(info __t) {
+  return __substitute_type<_Dp>("unwrap_reference_t", {__t});
+}
+template <class _Dp = void> info unwrap_ref_decay(info __t) {
+  return __substitute_type<_Dp>("unwrap_ref_decay_t", {__t});
+}
+
+template <class _Rg = ::std::initializer_list<info>>
+bool is_invocable_type(info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_invocable_v", __infos<_Rg>({__t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_invocable_r_v", __infos<_Rg>({__r, __t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_nothrow_invocable_type(info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_nothrow_invocable_v", __infos<_Rg>({__t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+bool is_nothrow_invocable_r_type(info __r, info __t, _Rg &&__args) {
+  return __substitute_bool<_Rg>("is_nothrow_invocable_r_v",
+                                __infos<_Rg>({__r, __t}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info common_type(_Rg &&__args) {
+  return __substitute_type<_Rg>("common_type_t", __infos<_Rg>({}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info common_reference(_Rg &&__args) {
+  return __substitute_type<_Rg>("common_reference_t", __infos<_Rg>({}, __args));
+}
+template <class _Rg = ::std::initializer_list<info>>
+info invoke_result(info __t, _Rg &&__args) {
+  return __substitute_type<_Rg>("invoke_result_t", __infos<_Rg>({__t}, __args));
+}
+
+template <class _Dp = void> ::std::size_t tuple_size(info __t) {
+  return extract<__lazy_t<_Dp, ::std::size_t>>(
+      substitute(__std_template<_Dp>("tuple_size_v"), ::std::vector<info>{__t}));
+}
+template <class _Dp = void> info tuple_element(::std::size_t __i, info __t) {
+  return __substitute_type<_Dp>(
+      "tuple_element_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+}
+template <class _Dp = void> ::std::size_t variant_size(info __t) {
+  return extract<__lazy_t<_Dp, ::std::size_t>>(
+      substitute(__std_template<_Dp>("variant_size_v"), ::std::vector<info>{__t}));
+}
+template <class _Dp = void> info variant_alternative(::std::size_t __i, info __t) {
+  return __substitute_type<_Dp>(
+      "variant_alternative_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+}
+
+/// The function, class or namespace of the place of the native call
+/// (scope.h), with <meta>'s messages.
+template <class _Dp = void> info current_function() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  if (!is_function(__s))
+    throw exception("current scope does not represent a function");
+  return __s;
+}
+template <class _Dp = void> info current_class() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  if (is_function(__s) && is_class_member(__s))
+    __s = parent_of(__s);
+  if (!is_type(__s) || !is_class_type(__s))
+    throw exception(
+        "current scope does not represent a class nor a member function");
+  return __s;
+}
+template <class _Dp = void> info current_namespace() {
+  __lazy_t<_Dp, info> __s = access_context::current<_Dp>().scope();
+  while (!is_namespace(__s))
+    __s = parent_of(__s);
+  return __s;
 }
 
 } // namespace native

@@ -15,11 +15,16 @@
 
 #include "clang/Basic/Diagnostic.h"
 #include "clang/Basic/LLVM.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/Option/OptSpecifier.h"
+#include <string>
+#include <utility>
 
 namespace llvm {
 
 namespace opt {
+class Arg;
+class Visibility;
 
 class ArgList;
 
@@ -80,6 +85,20 @@ std::string GetResourcesPath(const char *Argv0, void *MainAddr);
 /// Parse a space-separated command line with escaped spaces and backslashes.
 llvm::Expected<llvm::SmallVector<llvm::SmallString<8>>>
 parseEscapedCommandLine(const char *CommandLine);
+
+/// Parses \p Words (options and inputs, without the program name) with the
+/// driver's option table for \p Vis and calls \p F for each, in order, with
+/// the words it took: the options as the compiler reads them (spellings,
+/// aliases, joined and separate values). Unknown options and inputs come too
+/// (the kinds UnknownClass and InputClass).
+void forEachOption(
+    ArrayRef<std::string> Words, llvm::opt::Visibility Vis,
+    llvm::function_ref<void(const llvm::opt::Arg &, ArrayRef<std::string>)> F);
+
+/// The module name and the file of a -fmodule-file= value
+/// ([<name>=]<file>), split as the compiler splits it: at the first =; the
+/// name is empty without one.
+std::pair<StringRef, StringRef> splitModuleFileValue(StringRef Value);
 
 } // namespace clang
 

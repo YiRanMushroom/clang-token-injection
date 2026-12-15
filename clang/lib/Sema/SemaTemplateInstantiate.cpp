@@ -2376,8 +2376,10 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
       return StmtError();
     Generator = G.get();
   }
-  return SemaRef.TokenInjection().BuildInjectedTokensStmt(
+  InjectedTokensStmt *Kept = SemaRef.TokenInjection().BuildInjectedTokensStmt(
       mapInjectionSite(S), Generator, S->getTokens(), Range, S->getForm());
+  Kept->setRelaxedNames(S->hasRelaxedNames());
+  return Kept;
 }
 
 InjectionSite
@@ -2412,6 +2414,7 @@ TemplateInstantiator::TransformInjectedTokensExpr(InjectedTokensExpr *E) {
     auto *Placeholder = dyn_cast_or_null<InjectedTokensStmt>(Kept.get());
     if (!Placeholder)
       return ExprError();
+    Placeholder->setRelaxedNames(Old->hasRelaxedNames());
     SmallVector<Expr *, 4> Operands;
     for (Expr *Operand : E->getOperands()) {
       ExprResult O = TransformExpr(Operand);
@@ -4213,6 +4216,19 @@ bool Sema::InstantiateClassImpl(
   Instantiation->setTagKind(Pattern->getTagKind());
 
   // Do substitution on the base class specifiers.
+  // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
+  // (with a base clause that uses macros) is read for this specialization,
+  // as template code with its arguments known, into a copy of the pattern;
+  // the bases and members are instantiated from it.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      Pattern->hasAttr<TIKeptMembersAttr>()) {
+    Pattern = TokenInjection().readClassMembersAt(Instantiation, Pattern,
+                                                  TemplateArgs,
+                                                  PointOfInstantiation);
+    if (!Pattern)
+      return true;
+  }
+
   if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
     Instantiation->setInvalidDecl();
 
@@ -5081,6 +5097,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
             Instantiation->isLocalClass()
                 ? Instantiation->getInstantiatedFromMemberClass()
                 : Instantiation->getTemplateInstantiationPattern();
+        // Token injection (spec 3a.2): a member list read for the
+        // specialization.
+        if (getLangOpts().ExperimentalMacroSupport)
+          if (CXXRecordDecl *Read =
+                  TokenInjection().classMembersRead(Instantiation))
+            ClassPattern = Read;
 
         DeclContext::lookup_result Lookup =
             ClassPattern->lookup(Field->getDeclName());

@@ -12,7 +12,9 @@
 #include "clang/Basic/Version.h"
 #include "clang/Config/config.h"
 #include "clang/Options/Options.h"
+#include "llvm/Option/Arg.h"
 #include "llvm/Option/ArgList.h"
+#include "llvm/Option/OptTable.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/Path.h"
 
@@ -277,4 +279,27 @@ clang::parseEscapedCommandLine(const char *CommandLine) {
       ++CommandLine;
   }
   return Res;
+}
+
+void clang::forEachOption(
+    ArrayRef<std::string> Words, llvm::opt::Visibility Vis,
+    llvm::function_ref<void(const llvm::opt::Arg &, ArrayRef<std::string>)> F) {
+  std::vector<const char *> Argv;
+  for (const std::string &W : Words)
+    Argv.push_back(W.c_str());
+  unsigned MissingIndex, MissingCount;
+  llvm::opt::InputArgList Args = clang::getDriverOptTable().ParseArgs(
+      Argv, MissingIndex, MissingCount, Vis);
+  std::vector<const llvm::opt::Arg *> L(Args.begin(), Args.end());
+  for (size_t K = 0; K != L.size(); ++K) {
+    unsigned Begin = L[K]->getIndex();
+    unsigned End = K + 1 < L.size() ? L[K + 1]->getIndex() : Argv.size();
+    F(*L[K], Words.slice(Begin, End - Begin));
+  }
+}
+
+std::pair<StringRef, StringRef> clang::splitModuleFileValue(StringRef Value) {
+  if (!Value.contains('='))
+    return {StringRef(), Value};
+  return Value.split('=');
 }

@@ -1,4 +1,4 @@
-//===--- gtl/hash_map - Constexpr hash map ----------------------*- C++ -*-===//
+//===--- gtl/hash_map - Hash map for constant evaluation --------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,20 +6,24 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/hash_map: gtl::hash_map, a simple container for consteval code (and run time); also gtl::hash,
-// gtl::hash_code, gtl::hash_combine (from <gtl/detail/hash>).
-//
-// The standard libraries lag: libstdc++ has no constexpr std::unordered_map (nor libc++). Built only on
-// std::vector (constexpr), with no node allocation. Simple over fast: erase is O(n).
+// gtl/hash_map (recon/spec/behavior.md 17.6): gtl::hash_map, a hash map for consteval code, on the same
+// primitives as gtl::vector; also gtl::hash, gtl::hash_code, gtl::hash_combine (from <gtl/detail/hash>).
 //
 //   gtl::hash_map<K, V, Hash = gtl::hash<K>>   open addressing (linear probing) over an index table; the entries
-//                                            live in one std::vector in INSERTION ORDER, and iteration follows it
+//                                            live in one array in INSERTION ORDER, and iteration follows it
 //                                            (erase keeps the order of the others)
 //
+// As Python's dict: the entries are a gtl::vector of objects (gtl::vector<value_type, false>, on the evaluator's
+// memory, with references) and the index table a gtl::vector<std::size_t> (raw memory). Erase removes the key's
+// slot (backward shift) and marks its entry dead; iteration skips dead entries; when the dead ones outnumber the
+// live ones the entries are compacted (one pass, then the table rebuilt). A key is hashed once per lookup or
+// insertion, and erase is O(1) amortized. Like gtl::vector it exists only during constant evaluation.
+//
 // value_type is std::pair<K, V> (the key is not const): do not change a key through an iterator.
-// Iterators and references are invalidated by every insertion and erase (they are std::vector iterators).
-// at() on a missing key throws std::out_of_range; in constant evaluation without constexpr exceptions that throw
-// makes the evaluation ill-formed (not a constant expression), which is the intended error.
+// Iterators are forward iterators, as std::unordered_map's. Iterators and references are invalidated by every
+// insertion and erase, except the iterator erase returns. at() on a missing key throws std::out_of_range; in
+// constant evaluation without constexpr exceptions that throw makes the evaluation ill-formed (not a constant
+// expression), which is the intended error.
 // Hash: gtl::hash<K> (see <gtl/detail/hash>), or a type with constexpr std::size_t operator()(K const&) const.
 //
 // API, the std::unordered_map operations without buckets, node handles, allocators and heterogeneous lookup:
@@ -31,10 +35,13 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <iterator>
 #include <stdexcept>
 #include <tuple>
+#include <type_traits>
 #include <utility>
-#include <vector>
+
+#include <gtl/vector>
 
 #include "detail/hash"
 
@@ -43,114 +50,126 @@ namespace gtl {
     // ---------------------------------------------------------------------------------------------------------
     template<class _Key, class _Tp, class _Hash = hash<_Key>>
     class hash_map {
+        template<bool _Const>
+        class __iter;
+
     public:
         using key_type = _Key;
         using mapped_type = _Tp;
         using value_type = std::pair<_Key, _Tp>;
         using size_type = std::size_t;
         using hasher = _Hash;
-        using iterator = typename std::vector<value_type>::iterator;
-        using const_iterator = typename std::vector<value_type>::const_iterator;
+        using iterator = __iter<false>;
+        using const_iterator = __iter<true>;
 
-        constexpr hash_map() = default;
-        constexpr hash_map(std::initializer_list<value_type> __init) {
-            for (auto const &__v: __init) insert(__v);
-        }
+        consteval hash_map() = default;
+        consteval hash_map(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
 
-        constexpr size_type size() const { return __entries_.size(); }
-        constexpr bool empty() const { return __entries_.empty(); }
-        constexpr void clear() {
+        consteval size_type size() const { return __entries_.size() - __dead_; }
+        consteval bool empty() const { return size() == 0; }
+        consteval void clear() {
             __entries_.clear();
+            __is_dead_.clear();
             __slots_.clear();
+            __dead_ = 0;
         }
 
-        constexpr iterator begin() { return __entries_.begin(); }
-        constexpr iterator end() { return __entries_.end(); }
-        constexpr const_iterator begin() const { return __entries_.begin(); }
-        constexpr const_iterator end() const { return __entries_.end(); }
+        consteval iterator begin() { return {this, 0}; }
+        consteval iterator end() { return {this, __entries_.size()}; }
+        consteval const_iterator begin() const { return {this, 0}; }
+        consteval const_iterator end() const { return {this, __entries_.size()}; }
+        consteval const_iterator cbegin() const { return begin(); }
+        consteval const_iterator cend() const { return end(); }
 
-        constexpr iterator find(_Key const &__k) {
-            size_type __i = __slot_of(__k);
-            return __slots_.empty() || __slots_[__i] == 0 ? end() : begin() + (__slots_[__i] - 1);
-        }
-        constexpr const_iterator find(_Key const &__k) const {
-            size_type __i = __slot_of(__k);
-            return __slots_.empty() || __slots_[__i] == 0 ? end() : begin() + (__slots_[__i] - 1);
-        }
-        constexpr bool contains(_Key const &__k) const { return find(__k) != end(); }
-        constexpr size_type count(_Key const &__k) const { return contains(__k) ? 1 : 0; }
+        consteval iterator find(_Key const &__k) { return {this, __index_of(__k)}; }
+        consteval const_iterator find(_Key const &__k) const { return {this, __index_of(__k)}; }
+        consteval bool contains(_Key const &__k) const { return __index_of(__k) != __entries_.size(); }
+        consteval size_type count(_Key const &__k) const { return contains(__k) ? 1 : 0; }
 
-        constexpr _Tp &at(_Key const &__k) {
-            auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("gtl::hash_map::at: no such key");
-            return __it->second;
+        consteval _Tp &at(_Key const &__k) {
+            size_type __i = __index_of(__k);
+            if (__i == __entries_.size()) throw std::out_of_range("gtl::hash_map::at: no such key");
+            return __entries_[__i].second;
         }
-        constexpr _Tp const &at(_Key const &__k) const {
-            auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("gtl::hash_map::at: no such key");
-            return __it->second;
+        consteval _Tp const &at(_Key const &__k) const {
+            size_type __i = __index_of(__k);
+            if (__i == __entries_.size()) throw std::out_of_range("gtl::hash_map::at: no such key");
+            return __entries_[__i].second;
         }
 
-        constexpr _Tp &operator[](_Key const &__k) { return try_emplace(__k).first->second; }
+        consteval _Tp &operator[](_Key const &__k) { return try_emplace(__k).first->second; }
 
+        // The key is hashed once: the probe after a growth starts from the same hash.
         template<class... _Args>
-        constexpr std::pair<iterator, bool> try_emplace(_Key __k, _Args &&...__args) {
-            if (auto __it = find(__k); __it != end()) return {__it, false};
-            if (2 * (__entries_.size() + 1) > __slots_.size()) // load factor at most 1/2
+        consteval std::pair<iterator, bool> try_emplace(_Key __k, _Args &&...__args) {
+            size_type __h = _Hash{}(__k);
+            if (!__slots_.empty()) {
+                size_type __s = __slots_[__probe(__h, __k)];
+                if (__s != 0) return {{this, __s - 1}, false};
+            }
+            if (2 * (size() + 1) > __slots_.size()) // load factor at most 1/2
                 __rehash(__slots_.empty() ? 16 : 2 * __slots_.size());
-            __slots_[__slot_of(__k)] = __entries_.size() + 1;
+            __slots_[__probe(__h, __k)] = __entries_.size() + 1;
             __entries_.emplace_back(std::piecewise_construct, std::forward_as_tuple(std::move(__k)),
-                                  std::forward_as_tuple(std::forward<_Args>(__args)...));
-            return {end() - 1, true};
+                                    std::forward_as_tuple(std::forward<_Args>(__args)...));
+            __is_dead_.push_back(false);
+            return {{this, __entries_.size() - 1}, true};
         }
-        constexpr std::pair<iterator, bool> insert(value_type const &__v) { return try_emplace(__v.first, __v.second); }
+        consteval std::pair<iterator, bool> insert(value_type const &__v) { return try_emplace(__v.first, __v.second); }
         template<class _Mp>
-        constexpr std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
+        consteval std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
             auto __it = find(__k);
             if (__it == end()) return try_emplace(std::move(__k), std::forward<_Mp>(__m));
             __it->second = std::forward<_Mp>(__m);
             return {__it, false};
         }
 
-        constexpr size_type erase(_Key const &__k) {
-            auto __it = find(__k);
-            if (__it == end()) return 0;
-            erase(__it);
+        consteval size_type erase(_Key const &__k) {
+            size_type __i = __index_of(__k);
+            if (__i == __entries_.size()) return 0;
+            __kill(__i);
+            __compact_if_half(__i);
             return 1;
         }
 
-        constexpr const_iterator cbegin() const { return __entries_.cbegin(); }
-        constexpr const_iterator cend() const { return __entries_.cend(); }
-
         template<class _It>
-        constexpr void insert(_It __first, _It __last) {
+        consteval void insert(_It __first, _It __last) {
             for (; __first != __last; ++__first) insert(*__first);
         }
-        constexpr void insert(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
+        consteval void insert(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
         template<class... _Args>
-        constexpr std::pair<iterator, bool> emplace(_Args &&...__args) {
+        consteval std::pair<iterator, bool> emplace(_Args &&...__args) {
             value_type __v(std::forward<_Args>(__args)...);
             return try_emplace(std::move(__v.first), std::move(__v.second));
         }
-        constexpr iterator erase(iterator __pos) { return erase(const_iterator(__pos)); }
-        constexpr iterator erase(const_iterator __first, const_iterator __last) {
-            size_type __n = __first - cbegin();
-            while (__last != __first) __last = erase(--__last); // from the back: earlier positions stay valid
-            return begin() + __n;
+        consteval iterator erase(iterator __pos) { return erase(const_iterator(__pos)); }
+        consteval iterator erase(const_iterator __pos) {
+            __kill(__pos.__i_);
+            return {this, __compact_if_half(__pos.__i_ + 1)};
         }
-        constexpr void swap(hash_map &__o) noexcept { std::swap(*this, __o); }
-        friend constexpr void swap(hash_map &__a, hash_map &__b) noexcept { __a.swap(__b); }
+        consteval iterator erase(const_iterator __first, const_iterator __last) {
+            for (size_type __i = __first.__i_; __i < __last.__i_; ++__i)
+                if (!__is_dead_[__i]) __kill(__i);
+            return {this, __compact_if_half(__last.__i_)};
+        }
+        consteval void swap(hash_map &__o) {
+            __entries_.swap(__o.__entries_);
+            __is_dead_.swap(__o.__is_dead_);
+            __slots_.swap(__o.__slots_);
+            std::swap(__dead_, __o.__dead_);
+        }
+        friend consteval void swap(hash_map &__a, hash_map &__b) { __a.swap(__b); }
 
-        constexpr std::pair<iterator, iterator> equal_range(_Key const &__k) {
+        consteval std::pair<iterator, iterator> equal_range(_Key const &__k) {
             auto __it = find(__k);
-            return {__it, __it == end() ? __it : __it + 1};
+            return {__it, __it == end() ? __it : std::next(__it)};
         }
-        constexpr std::pair<const_iterator, const_iterator> equal_range(_Key const &__k) const {
+        consteval std::pair<const_iterator, const_iterator> equal_range(_Key const &__k) const {
             auto __it = find(__k);
-            return {__it, __it == end() ? __it : __it + 1};
+            return {__it, __it == end() ? __it : std::next(__it)};
         }
         // equal contents, whatever the insertion order
-        friend constexpr bool operator==(hash_map const &__a, hash_map const &__b) {
+        friend consteval bool operator==(hash_map const &__a, hash_map const &__b) {
             if (__a.size() != __b.size()) return false;
             for (auto const &[__k, __v]: __a) {
                 auto __it = __b.find(__k);
@@ -159,28 +178,107 @@ namespace gtl {
             return true;
         }
 
-        constexpr iterator erase(const_iterator __pos) {
-            size_type __n = __pos - __entries_.cbegin();
-            __entries_.erase(__pos);
-            __rehash(__slots_.size()); // the entries after pos moved down by one
-            return begin() + __n;
-        }
-
     private:
-        // the slot holding k, or the empty slot where k would go; slots_ must not be empty unless entries_ is
-        constexpr size_type __slot_of(_Key const &__k) const {
-            if (__slots_.empty()) return 0;
-            size_type __mask = __slots_.size() - 1, __i = _Hash{}(__k) & __mask;
-            while (__slots_[__i] != 0 && !(__entries_[__slots_[__i] - 1].first == __k)) __i = (__i + 1) & __mask;
+        // A forward iterator over the live entries: an index into entries_, past the dead ones.
+        template<bool _Const>
+        class __iter {
+            friend class hash_map;
+            using __map = std::conditional_t<_Const, hash_map const, hash_map>;
+            __map *__m_ = nullptr;
+            size_type __i_ = 0;
+
+            consteval void __skip() {
+                while (__i_ < __m_->__entries_.size() && __m_->__is_dead_[__i_]) ++__i_;
+            }
+
+        public:
+            using iterator_category = std::forward_iterator_tag;
+            using value_type = hash_map::value_type;
+            using difference_type = std::ptrdiff_t;
+            using reference = std::conditional_t<_Const, value_type const &, value_type &>;
+            using pointer = std::conditional_t<_Const, value_type const *, value_type *>;
+
+            constexpr __iter() = default;
+            consteval __iter(__map *__m, size_type __i) : __m_(__m), __i_(__i) { __skip(); }
+            consteval operator __iter<true>() const
+                requires(!_Const)
+            {
+                return {__m_, __i_};
+            }
+
+            consteval reference operator*() const { return __m_->__entries_[__i_]; }
+            consteval pointer operator->() const { return &__m_->__entries_[__i_]; }
+            consteval __iter &operator++() {
+                ++__i_;
+                __skip();
+                return *this;
+            }
+            consteval __iter operator++(int) {
+                __iter __r = *this;
+                ++*this;
+                return __r;
+            }
+            friend consteval bool operator==(__iter const &__a, __iter const &__b) { return __a.__i_ == __b.__i_; }
+        };
+
+        // the index of k's entry, or entries_.size() if there is none
+        consteval size_type __index_of(_Key const &__k) const {
+            if (__slots_.empty()) return __entries_.size();
+            size_type __s = __slots_[__probe(_Hash{}(__k), __k)];
+            return __s == 0 ? __entries_.size() : __s - 1;
+        }
+        // the slot holding k (whose hash is h), or the empty slot where k would go; slots_ is not empty
+        consteval size_type __probe(size_type __h, _Key const &__k) const {
+            size_type __mask = __slots_.size() - 1, __i = __h & __mask;
+            for (size_type __s; (__s = __slots_[__i]) != 0 && !(__entries_[__s - 1].first == __k);) __i = (__i + 1) & __mask;
             return __i;
         }
-        constexpr void __rehash(size_type __n) { // n: a power of two
+        // erases the live entry i: its slot removed, the entry marked dead (its object stays until compaction)
+        consteval void __kill(size_type __i) {
+            __unslot(__probe(_Hash{}(__entries_[__i].first), __entries_[__i].first));
+            __is_dead_[__i] = true;
+            ++__dead_;
+        }
+        // empties slot i and moves back the later slots of its cluster that would not be found past the hole
+        consteval void __unslot(size_type __i) {
+            size_type __mask = __slots_.size() - 1;
+            for (size_type __j = (__i + 1) & __mask, __s; (__s = __slots_[__j]) != 0; __j = (__j + 1) & __mask) {
+                size_type __home = _Hash{}(__entries_[__s - 1].first) & __mask;
+                // s stays when its home is cyclically in (i, j]
+                if (__i <= __j ? (__i < __home && __home <= __j) : (__i < __home || __home <= __j)) continue;
+                __slots_[__i] = __s;
+                __i = __j;
+            }
+            __slots_[__i] = 0;
+        }
+        // When the dead entries outnumber the live ones: the live ones moved down in one pass, the dead ones
+        // destroyed, the table rebuilt. Returns where entry index i is then (the first live entry at or after
+        // it), i itself if nothing moved.
+        consteval size_type __compact_if_half(size_type __i) {
+            if (__dead_ <= size()) return __i;
+            size_type __w = 0, __at = size();
+            for (size_type __r = 0; __r < __entries_.size(); ++__r) {
+                if (__r == __i) __at = __w;
+                if (__is_dead_[__r]) continue;
+                if (__r != __w) __entries_[__w] = std::move(__entries_[__r]);
+                ++__w;
+            }
+            __entries_.erase(__entries_.begin() + __w, __entries_.end());
+            __is_dead_.assign(__w, false);
+            __dead_ = 0;
+            __rehash(__slots_.size());
+            return __at;
+        }
+        consteval void __rehash(size_type __n) { // n: a power of two; the live entries
             __slots_.assign(__n, 0);
-            for (size_type __e = 0; __e < __entries_.size(); ++__e) __slots_[__slot_of(__entries_[__e].first)] = __e + 1;
+            for (size_type __e = 0; __e < __entries_.size(); ++__e)
+                if (!__is_dead_[__e]) __slots_[__probe(_Hash{}(__entries_[__e].first), __entries_[__e].first)] = __e + 1;
         }
 
-        std::vector<value_type> __entries_; // insertion order
-        std::vector<size_type> __slots_;    // 0: empty, else index into entries_ + 1
+        vector<value_type, false> __entries_; // insertion order, dead ones included
+        vector<bool> __is_dead_;              // one flag per entry
+        vector<size_type> __slots_;           // 0: empty, else index into entries_ + 1
+        size_type __dead_ = 0;
     };
 
 } // namespace gtl

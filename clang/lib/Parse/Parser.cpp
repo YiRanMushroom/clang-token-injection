@@ -1348,10 +1348,19 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   // parameter run then, once per specialization); it is kept as tokens.
   // The body is stored (macros declared without '!' not expanded) and
   // looked at; one that is not kept is put back and parsed now.
+  // An out-of-class definition of a member of a class template whose member
+  // list is kept: kept too, and read with each read of the member list.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      TokenInjection->keepOutOfClassDefinition(D, TemplateInfo))
+    return nullptr;
   CachedTokens KeptBody;
+  TokenInjectionParser::StoredBody Stored =
+      TokenInjectionParser::StoredBody::Parsed;
   if (getLangOpts().ExperimentalMacroSupport && Tok.isNot(tok::equal) &&
       TemplateInfo.Kind == ParsedTemplateKind::Template &&
-      LateParsedAttrs->empty() && TokenInjection->storeTemplateBody(KeptBody)) {
+      LateParsedAttrs->empty())
+    Stored = TokenInjection->storeTemplateBody(KeptBody, getCurScope());
+  if (Stored == TokenInjectionParser::StoredBody::Kept) {
     MultiTemplateParamsArg TemplateParameterLists(*TemplateInfo.TemplateParams);
     ParseScope BodyScope(this, Scope::FnScope | Scope::DeclScope |
                                    Scope::CompoundStmtScope);
@@ -1472,6 +1481,11 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
                                                   ? *TemplateInfo.TemplateParams
                                                   : MultiTemplateParamsArg(),
                                               &SkipBody, BodyKind);
+  // Spec 3a.6: the body read as if at the instantiation ends here.
+  llvm::scope_exit FinishAsIf([&] {
+    if (Stored == TokenInjectionParser::StoredBody::AsIf)
+      TokenInjection->finishAsIfBody(Res);
+  });
 
   if (SkipBody.ShouldSkip) {
     // Do NOT enter SkipFunctionBody if we already consumed the tokens.

@@ -21,10 +21,13 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/QualTypeNames.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/GcppPlan.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/Version.h"
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/PreprocessorOptions.h"
+#include "clang/Options/OptionUtils.h"
+#include "clang/Options/Options.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
@@ -35,6 +38,8 @@
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Option/Arg.h"
+#include "llvm/Option/OptTable.h"
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/FileSystem.h"
@@ -690,6 +695,25 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
     CrossingSnapshot.clear();
     return crossingTypes(Call, 3);
   }
+  // 6: whether the class T has the shape the standard structural rule asks
+  // of the class itself (Sema::isStructuralClassShape), a bool.
+  if (Op == 6) {
+    QualType T = pointeeOfArg(Call);
+    if (T.isNull()) {
+      S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
+          << "expected (T *)nullptr";
+      return ExprError();
+    }
+    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    if (RD && !S.RequireCompleteType(Call->getBeginLoc(), T,
+                                     diag::err_incomplete_type))
+      RD = RD->getDefinition();
+    else
+      RD = nullptr;
+    return CXXBoolLiteralExpr::Create(S.Context,
+                                      RD && S.isStructuralClassShape(RD),
+                                      S.Context.BoolTy, Call->getBeginLoc());
+  }
   S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
       << "operation " + std::to_string(Op.getSExtValue()) + " does not exist";
   return ExprError();
@@ -749,8 +773,9 @@ static std::vector<std::string> peImports(StringRef Image) {
 
 /// The library \p Lib needs that could not be loaded, to name it when \p Lib
 /// fails to load (recon/spec/behavior.md 4.1): from the loader's message on
-/// ELF systems, from the DLLs a PE image imports that are found neither in
-/// \p Dirs, next to \p Lib, in the system directory nor on the PATH, else "".
+/// ELF systems, from the DLLs a PE image imports that are found where the
+/// loader looks (4.6): neither in \p Dirs, the compiler's directory nor the
+/// system directory (not on PATH, not next to \p Lib), else "".
 static std::string missingDependency(StringRef Lib, StringRef LoadError,
                                      const std::vector<std::string> &Dirs) {
   auto Buf = llvm::MemoryBuffer::getFile(Lib, /*IsText=*/false,
@@ -767,15 +792,11 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
     return "";
   }
   std::vector<std::string> Search(Dirs.begin(), Dirs.end());
-  Search.push_back(std::string(llvm::sys::path::parent_path(Lib)));
+  static int Anchor;
+  Search.push_back(std::string(llvm::sys::path::parent_path(
+      llvm::sys::fs::getMainExecutable("clang", &Anchor))));
   if (std::optional<std::string> Root = llvm::sys::Process::GetEnv("SystemRoot"))
     Search.push_back(*Root + "\\System32");
-  if (std::optional<std::string> Path = llvm::sys::Process::GetEnv("PATH")) {
-    SmallVector<StringRef, 16> Parts;
-    StringRef(*Path).split(Parts, ';', -1, false);
-    for (StringRef P : Parts)
-      Search.push_back(P.str());
-  }
   for (const std::string &Dll : peImports(Image)) {
     StringRef D(Dll);
     // API sets are resolved by the loader itself.
@@ -909,13 +930,13 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
   const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
   std::string Given = PPOpts.NativeTarget;
-  for (size_t I = 0; Given.empty() && I != Args.size(); ++I) {
-    StringRef A = Args[I];
-    if (A.consume_front("--target=") || A.consume_front("-target="))
-      Given = A.str();
-    else if ((A == "-target" || A == "--target") && I + 1 != Args.size())
-      Given = Args[++I];
-  }
+  // The last --target of the native compile options, as the driver takes it.
+  if (Given.empty())
+    forEachOption(Args, llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_target))
+                      Given = A.getValue();
+                  });
   std::string FromModules;
   const auto &Builds = PPOpts.NativeModuleBuilds;
   for (size_t I = 0; I != Builds.size(); ++I) {
@@ -941,7 +962,7 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   if (Given.empty() && Target.empty()) {
     const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
     llvm::Triple Host(llvm::sys::getProcessTriple());
-    if (Program.getArch() == Host.getArch() && Program.getOS() == Host.getOS())
+    if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
       Target = Program.str();
   }
   llvm::Triple T(Given.empty() ? Target : Given);
@@ -995,9 +1016,7 @@ bool SemaNative::nativeSettings(SourceLocation Loc,
   // The program's other options (target, code generation, libraries,
   // toolchain) when the native code is built for the program's target (4.5).
   const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
-  if (Native.getArch() == Program.getArch() &&
-      Native.getOS() == Program.getOS() &&
-      Native.getEnvironment() == Program.getEnvironment())
+  if (gcpp::sameMachine(Native, Program))
     llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
   Set.WorkingDir = workingDir();
   return true;
@@ -1354,6 +1373,21 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       else
         S.Diag(Loc, diag::err_native_module_name) << F;
       return false;
+    }
+    // Native code is compiled in the program's language mode (4.5): a file
+    // of another is refused, as the compiler refuses any module file of
+    // another mode, here with both modes named.
+    if (I < PPOpts.NativeModuleBuilds.size() &&
+        !PPOpts.NativeModuleBuilds[I].LangStandard.empty() &&
+        S.getLangOpts().LangStd != LangStandard::lang_unspecified) {
+      StringRef Own =
+          LangStandard::getLangStandardForKind(S.getLangOpts().LangStd)
+              .getName();
+      if (PPOpts.NativeModuleBuilds[I].LangStandard != Own) {
+        S.Diag(Loc, diag::err_native_module_standard)
+            << F << PPOpts.NativeModuleBuilds[I].LangStandard << Own;
+        return false;
+      }
     }
     // The content of the module file is part of the cache key: read once
     // in a translation unit.

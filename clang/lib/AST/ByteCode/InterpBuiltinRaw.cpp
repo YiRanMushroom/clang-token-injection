@@ -168,8 +168,14 @@ static void collectOwned(const Descriptor *D, unsigned Off,
 
 /// An element of an array of the evaluator: the array's base and the element's
 /// index, from a pointer to it (narrowed or not).
+/// An element of storage from std::allocator (17.6): an object from new or a
+/// local ends its life only by delete or its scope, which would destroy it a
+/// second time.
 static std::optional<PtrView> arrayElement(const Pointer &P) {
-  if (!P.isBlockPointer() || !P.isLive())
+  if (!P.isBlockPointer() || !P.isLive() || !P.block()->isDynamic())
+    return std::nullopt;
+  DynAllocKind K = P.block()->getDescriptor()->getDynAllocKind();
+  if (K != DynAllocKind::StdAllocator && K != DynAllocKind::BuiltinOperatorNew)
     return std::nullopt;
   PtrView V = P.view();
   if (V.Base != 0 && V.Base == V.Offset)
@@ -459,6 +465,16 @@ bool clang::interp::InterpretRawBuiltin(InterpState &S, CodePtr OpPC,
     uint64_t A = popInt(S, Arg(0));
     const void *F = N ? std::memchr(addr(A), int(uint8_t(V)), N) : nullptr;
     pushInt(S, F ? uint64_t(uintptr_t(F)) - A : N, RT);
+    return true;
+  }
+  case Builtin::BI__builtin_meta_raw_rfind: {
+    uint64_t V = popInt(S, Arg(2));
+    uint64_t N = popInt(S, Arg(1));
+    const auto *A = static_cast<const unsigned char *>(addr(popInt(S, Arg(0))));
+    uint64_t I = N;
+    while (I != 0 && A[I - 1] != uint8_t(V))
+      --I;
+    pushInt(S, I ? I - 1 : N, RT);
     return true;
   }
   case Builtin::BI__builtin_meta_raw_search: {

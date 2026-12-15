@@ -485,7 +485,9 @@ static bool sameCallToken(const Token &A, const Token &B) {
 
 bool TokenInjectionParser::MacroCallParser::sameCall(
     const MacroCallResult &R) const {
-  return R.Instantiation == instantiation() && R.Args.size() == Args.size() &&
+  return R.Instantiation == instantiation() &&
+         R.PackIndex == P.Actions.TokenInjection().templateCodePackIndex() &&
+         R.Args.size() == Args.size() &&
          llvm::equal(R.Args, Args, sameCallToken) &&
          R.Receiver.size() == ReceiverTokens.size() &&
          llvm::equal(R.Receiver, ReceiverTokens, sameCallToken);
@@ -856,10 +858,23 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // body, a call that cannot be expanded at the definition waits only at an
   // expression position; one that forms part of the declaration itself is
   // an error.
+  // Spec 3a.5 (-fexperimental-macro-support): in a part of a template read
+  // at the definition (a function template's signature, requires-clause or
+  // decltype return type; a concept; an alias template; a variable
+  // template's type), nothing waits: a call that needs a template parameter
+  // is an error at any site. (Parts read at the instantiation are kept and
+  // read as template code with the arguments known; the members of a class
+  // template are not kept yet and wait as in the default mode.)
+  // The constructor declarations of a kept member list are read at the
+  // definition too (CTAD, 3a.2).
+  bool DefinitionPart = P.getLangOpts().ExperimentalMacroSupport &&
+                        P.TemplateParameterDepth > 0 &&
+                        (!P.Actions.CurContext->isDependentContext() ||
+                         TIP.ReadingKeptConstructors);
   if ((P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
       !P.Actions.TokenInjection().isParsingTemplateCode() &&
-      (Site == MacroCallSite::Declaration ||
+      (DefinitionPart || Site == MacroCallSite::Declaration ||
        Site == MacroCallSite::MemberDeclaration ||
        Site == MacroCallSite::DeclSpecifier ||
        Site == MacroCallSite::DeclSpecifierScan)) {
@@ -935,7 +950,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
     if (Reused) {
       // What the run skipped, of the tokens after the call here.
       if (unsigned Skip = Reused->Skip) {
-        TIP.beginInput(InputMode::AfterCurrent);
+        TIP.beginInput(InputMode::AfterCurrent, NameLoc);
         TokenInjectionParser::InputSession &S = TIP.InputSessions.back();
         TIP.fillInput(S, Skip - 1);
         Skip = std::min<unsigned>(Skip, S.End ? *S.End : S.Read.size());
@@ -1057,7 +1072,8 @@ TokenInjectionParser::MacroCallParser::evaluate(
   };
   // 2.9: the tokens after the call are its input; what queue_resume_at
   // removes is not read again.
-  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
+                 NameLoc);
   // In a read for types the call runs for good (spec 0.1): its diagnostics
   // are reported.
   std::optional<Sema::NonSFINAEContext> Reported;
@@ -1229,7 +1245,8 @@ void TokenInjectionParser::MacroCallParser::splice(
     Expansion.push_back(P.Tok);
   if (KeepResult)
     TIP.MacroCallResults[placeKey()].push_back(
-        {instantiation(), SmallVector<Token, 8>(Args.begin(), Args.end()),
+        {instantiation(), P.Actions.TokenInjection().templateCodePackIndex(),
+         SmallVector<Token, 8>(Args.begin(), Args.end()),
          SmallVector<Token, 4>(ReceiverTokens.begin(), ReceiverTokens.end()),
          ResultSkip, std::move(QueuedSeqs), Exp.Tokens, Exp.IsExpression,
          std::move(CopyLocs)});
@@ -2065,7 +2082,7 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
   // 2.9: the tokens after the call are read from the preprocessor into the
   // session and put back after the evaluation, but for those
   // queue_resume_at removes.
-  beginInput(InputMode::Lexer);
+  beginInput(InputMode::Lexer, Name.getLocation());
   const ConstevalBlockDecl *Block = nullptr;
   if (!After)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
@@ -2171,11 +2188,21 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
 // expanded when the session ends. queue_resume_at removes the first tokens
 // of the session where the queued tokens are put in.
 
-void TokenInjectionParser::beginInput(InputMode Mode) {
+void TokenInjectionParser::beginInput(InputMode Mode, SourceLocation Call) {
   InputSession S;
   S.Id = NextInputSession++;
   S.Mode = Mode;
   S.Current = P.Tok.getLocation();
+  if (!PackCopyPatterns.empty()) {
+    SourceManager &SM = P.PP.getSourceManager();
+    SourceLocation L = SM.getFileLoc(Call.isValid() ? Call : S.Current);
+    for (SourceRange R : PackCopyPatterns)
+      if (!SM.isBeforeInTranslationUnit(L, SM.getFileLoc(R.getBegin())) &&
+          !SM.isBeforeInTranslationUnit(SM.getFileLoc(R.getEnd()), L)) {
+        S.InCopy = true;
+        break;
+      }
+  }
   InputSessions.push_back(std::move(S));
 }
 
@@ -2226,6 +2253,11 @@ bool TokenInjectionParser::fillInput(InputSession &S, unsigned Offset) {
     }
     S.Read.push_back(T);
     if (T.is(tok::eof))
+      S.End = I;
+    // The end of a copy of a pack expansion's pattern, as a closing bracket.
+    else if (S.InCopy && S.Depth == 0 &&
+             !T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace) &&
+             PackCopyEnds.contains(T.getLocation()))
       S.End = I;
     else if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
       ++S.Depth;
@@ -2382,7 +2414,8 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   SmallVector<Token, 32> Expansion;
   // 2.9: the tokens after the call; what queue_resume_at removes is
   // replaced with the call.
-  beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent);
+  beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
+             Name.getLocation());
   const ConstevalBlockDecl *Block = nullptr;
   if (!Unterminated)
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
@@ -2749,9 +2782,26 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   bool MemberOperator = IsOperator && DSC == Ctx::DSC_class && !WroteFriend;
   bool HasThis = Written[FirstParam].is(tok::kw_this);
   bool Receiver = !IsOperator && HasThis;
+  unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
+  // Spec 3.2: a receiver 'this ...' accepts any receiver, as plain tokens,
+  // and does not rank it. Followed by '...' only (or by nothing), the
+  // receiver and the arguments meet the parameter list '(...)'. Followed by
+  // a position with a written type, the receiver is a parameter 'auto &&'
+  // that selectMacro leaves out of the ranking (AnyReceiver).
+  bool AnyReceiver = false;
+  if (Receiver && FirstParam + 2 < CloseIdx &&
+      Written[FirstParam + 1].is(tok::ellipsis) &&
+      Written[FirstParam + 2].is(tok::comma)) {
+    Skip = 3;
+    AnyReceiver = !(Written[FirstParam + 3].is(tok::ellipsis) &&
+                    FirstParam + 4 == CloseIdx);
+  }
   Rewrite.push_back(Written[OpenIdx]);
-  Rewrite.append(Written.begin() + FirstParam +
-                     (HasThis && !MemberOperator ? 1 : 0),
+  if (AnyReceiver)
+    for (tok::TokenKind K : {tok::kw_auto, tok::ampamp, tok::comma})
+      Rewrite.push_back(
+          makeRewriteToken(P.PP, K, Written[FirstParam].getLocation()));
+  Rewrite.append(Written.begin() + FirstParam + Skip,
                  Written.begin() + CloseIdx + 1);
   if (AddSemi)
     Rewrite.push_back(
@@ -2798,7 +2848,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
                   : NoBang   ? TIMacroAttr::NoBangForm
                   : Receiver ? TIMacroAttr::ReceiverForm
                              : TIMacroAttr::PlainForm;
-  DS.setTIMacro(Form, Impl);
+  DS.setTIMacro(Form, Impl, AnyReceiver);
 }
 
 void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,

@@ -42,11 +42,19 @@ static CXXRecordDecl *getCurrentInstantiationOf(QualType T,
   return nullptr;
 }
 
+/// Token injection (spec 3a.2): while a kept member list of \p RD is read,
+/// the class is its copy.
+static CXXRecordDecl *readCopyOf(Sema &S, CXXRecordDecl *RD) {
+  if (!RD || !S.getLangOpts().ExperimentalMacroSupport)
+    return RD;
+  return S.TokenInjection().readCopyOf(RD);
+}
+
 DeclContext *Sema::computeDeclContext(QualType T) {
   if (!T->isDependentType())
     if (auto *D = T->getAsRecordDecl())
       return D;
-  return ::getCurrentInstantiationOf(T, CurContext);
+  return readCopyOf(*this, ::getCurrentInstantiationOf(T, CurContext));
 }
 
 DeclContext *Sema::computeDeclContext(const CXXScopeSpec &SS,
@@ -126,7 +134,7 @@ DeclContext *Sema::computeDeclContext(const CXXScopeSpec &SS,
       if (PartialSpec->hasDefinition() && !hasReachableDefinition(PartialSpec))
         diagnoseMissingImport(SS.getLastQualifierNameLoc(), PartialSpec,
                               MissingImportKind::PartialSpecialization, true);
-      return PartialSpec;
+      return readCopyOf(*this, PartialSpec);
     }
 
     // If the type of the nested name specifier is the same as the
@@ -135,7 +143,7 @@ DeclContext *Sema::computeDeclContext(const CXXScopeSpec &SS,
     CanQualType Injected =
         ClassTemplate->getCanonicalInjectedSpecializationType(Context);
     if (Context.hasSameType(Injected, QualType(SpecType, 0)))
-      return ClassTemplate->getTemplatedDecl();
+      return readCopyOf(*this, ClassTemplate->getTemplatedDecl());
     return nullptr;
   }
   if (const auto *RecordT = dyn_cast<RecordType>(NNSType)) {
@@ -161,7 +169,7 @@ CXXRecordDecl *Sema::getCurrentInstantiationOf(NestedNameSpecifier NNS) {
     return nullptr;
 
   QualType T = QualType(NNS.getAsType(), 0);
-  return ::getCurrentInstantiationOf(T, CurContext);
+  return readCopyOf(*this, ::getCurrentInstantiationOf(T, CurContext));
 }
 
 /// Require that the context specified by SS be complete.

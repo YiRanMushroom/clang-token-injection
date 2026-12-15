@@ -60,6 +60,22 @@ public:
   ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
                                              SourceRange Site,
                                              const InjectionSite &At) override;
+  /// The class template whose kept member list an out-of-class definition
+  /// at \p SS (with \p TemplateInfo) belongs to, or null.
+  CXXRecordDecl *keptOutOfClassTarget(
+      const CXXScopeSpec &SS, const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// Keeps the out-of-class definition from its 'template' to the last
+  /// token consumed, then \p Tail, with \p RD.
+  void keepOutOfClass(CXXRecordDecl *RD,
+                      const Parser::ParsedTemplateInfo &TemplateInfo,
+                      ArrayRef<Token> Tail);
+  void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
+                                const InjectionSite &At) override;
+  void ReadClassMembersAtInstantiation(CXXRecordDecl *Copy,
+                                       ArrayRef<Token> Bases,
+                                       ArrayRef<Token> Toks,
+                                       const InjectionSite &At,
+                                       SourceRange Braces) override;
   void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                        ArrayRef<Token> Toks,
                                        const InjectionSite &At) override;
@@ -69,19 +85,120 @@ public:
   /// name!(...), an identifier that names a macro declared without '!',
   /// 'consteval {', 'static {' or '@', outside token sequence literals.
   bool templateBodyUsesMacros(ArrayRef<Token> Toks);
+  /// What storeTemplateBody did with a body.
+  enum class StoredBody {
+    /// It uses macros or blocks: \p Toks hold it, to be kept.
+    Kept,
+    /// It is put back to be read now, as if at the instantiation, followed by
+    /// a marker; finishAsIfBody ends it (spec 3a.6: a name that leaves out
+    /// 'typename' or 'template' drops that read, and the body is kept).
+    AsIf,
+    /// It is put back to be read now (delayed template parsing).
+    Parsed,
+  };
   /// Stores the function body that starts at the current token in \p Toks
-  /// (macros declared without '!' not expanded) and returns true if it is
-  /// to be kept (templateBodyUsesMacros); otherwise puts it back, to be
-  /// parsed now.
-  bool storeTemplateBody(CachedTokens &Toks);
+  /// (macros declared without '!' not expanded) and says what is done with
+  /// it. \p SiteScope: the scope whose names the body sees, for keeping it.
+  StoredBody storeTemplateBody(CachedTokens &Toks, Scope *SiteScope);
   /// The body \p Toks of the function template pattern \p FD, in the scope
   /// \p S (its template parameters'), is kept and read at each
   /// instantiation (SemaTokenInjection::BuildKeptTemplateBody).
   void keepTemplateBody(FunctionDecl *FD, CachedTokens &Toks, Scope *S);
-  /// The body of the generic lambda being parsed, at its '{', if it is
-  /// kept (3a.2: no capture-default, and it uses macros or blocks); null if
-  /// it is to be parsed now.
-  Stmt *keepGenericLambdaBody();
+  /// After the body of \p FD that storeTemplateBody put back (AsIf): goes
+  /// past its marker; if the read was dropped, \p FD's body is kept.
+  void finishAsIfBody(Decl *FD);
+  /// The body of the lambda being parsed, at its '{': a generic lambda
+  /// without a capture-default keeps it if it uses macros or blocks, or if
+  /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
+  /// is parsed now.
+  StmtResult parseLambdaBody();
+  /// Spec 3a.2, packs: in template code about to be read at an
+  /// instantiation, each pack expansion whose pattern holds a macro call or
+  /// a block is expanded first: one copy of the pattern per element, the
+  /// element's pack named P...[i] in it, then read in place. \p Params: the
+  /// parameters of the function whose body \p Toks is, if any (not in scope
+  /// yet). Packs are otherwise found by lookup in the current scope.
+  void expandPackPatterns(SmallVectorImpl<Token> &Toks,
+                          ArrayRef<ParmVarDecl *> Params = {});
+  /// Spec 3a.2: what the capture-default of the generic lambda being parsed
+  /// captures when its body \p Toks (from its '{') is kept.
+  void captureNamedInKeptBody(ArrayRef<Token> Toks);
+  /// Walks \p Toks, the tokens of a body, through the parser tentatively
+  /// (they are left as they are): \p Name is called for each name it uses
+  /// (not after '.', '->' or '::'), with whether the body declares it
+  /// where it is used and, if so, the decl-specifiers it is declared with
+  /// (their first and last token; invalid if not known), and \p This for
+  /// each 'this'.
+  void scanKeptBody(
+      ArrayRef<Token> Toks,
+      llvm::function_ref<void(const Token &, bool Local, SourceRange Specs)>
+          Name,
+      llvm::function_ref<void(SourceLocation)> This);
+  /// At a statement of a compound statement: if the as-if body being read
+  /// was dropped, the rest of it is skipped (the statement loops end).
+  void skipDroppedAsIfBody();
+  /// At the start of a statement of an as-if body: a dependent qualified
+  /// name without 'typename' followed by a declarator ('T::type * p;',
+  /// 'T::type & r = x;'), which Clang reads as an expression, drops it.
+  void checkOmittedTypename();
+  bool DropAsIfBody() override;
+
+  /// A part of a template read at the instantiation that is one expression.
+  enum class KeptExpression {
+    /// A default argument, after its '='.
+    DefaultArgument,
+    /// A variable template's initializer, after its '='.
+    Initializer,
+    /// The operand of 'noexcept', after its '('.
+    Noexcept,
+  };
+  /// Spec 3a.2 (-fexperimental-macro-support): the expression part \p Part
+  /// that starts at the current token, if it uses macros or blocks, is kept
+  /// as one waiting expression of its tokens (InjectedTokensExpr), read at
+  /// the instantiation with the arguments known. Unset (the tokens put back)
+  /// if it does not, or if it is a braced list.
+  ExprResult keepTemplateExpression(KeptExpression Part);
+  /// Spec 3a.2 (-fexperimental-macro-support), after the '{' of the member
+  /// specification of \p TagDecl: the member list of a class template that
+  /// uses macros is kept as tokens, up to its '}' (true). In the read of a
+  /// kept member list, the copy gets the bases of the pattern.
+  bool keepClassMembers(Decl *TagDecl);
+  /// At the ':' of the base clause of \p TagDecl: a base clause of a class
+  /// template that uses macros is kept, up to the '{' (true); the member list
+  /// is then kept too.
+  bool keepClassBases(Decl *TagDecl);
+  /// Before the body of the function definition \p D: an out-of-class
+  /// definition of a member of a class template whose member list is kept
+  /// is kept, from its 'template' to the end of its body (true), and read
+  /// into each copy (SemaTokenInjection::readOutOfClassDefinitions).
+  bool keepOutOfClassDefinition(Declarator &D,
+                                const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// After the declarator \p D of a variable: the same for an out-of-class
+  /// definition of a static data member (to its ';').
+  bool keepOutOfClassVariable(Declarator &D,
+                              const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// At the '{' (or base clause) of the class \p SS::name: the same for an
+  /// out-of-class definition of a member class (to its '}'); the declaration
+  /// specifiers are then an error, without a diagnostic.
+  bool keepOutOfClassClass(const CXXScopeSpec &SS,
+                           const Parser::ParsedTemplateInfo &TemplateInfo);
+  /// The class whose base clause was kept, and its tokens.
+  const CXXRecordDecl *KeptBasesOf = nullptr;
+  CachedTokens KeptBases;
+  /// Spec 3a.2: the cached body \p Toks of the templated member function
+  /// \p FD, if it uses macros, is kept and read when the member is
+  /// instantiated (true).
+  bool keepMemberBody(FunctionDecl *FD, CachedTokens &Toks);
+  /// Spec 3a.2 (CTAD): reads the declarations, without bodies, of the
+  /// constructors written at the top level of the kept member list \p Toks
+  /// of \p TagDecl into the pattern, so that implicit deduction guides come
+  /// from them. One that fails (a member's name, ...) is dropped.
+  /// \p Once: the expansions of their macro calls, which ran once.
+  void readKeptConstructors(
+      Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
+      SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
+  /// The constructor declarations of a kept member list are being read.
+  bool ReadingKeptConstructors = false;
 
   ExprResult ParseAsExpression(StringRef Code,
                                const llvm::StringMap<Token> &Replacements,
@@ -761,7 +878,7 @@ public:
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
   bool trySpliceMacroCall(MacroCallSite Site) {
-    return SpliceSitesActive &&
+    return SpliceSitesActive && !NoSplice &&
            P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
                          tok::coloncolon, tok::annot_template_id,
                          tok::l_splice, tok::annot_splice, tok::l_paren) &&
@@ -1069,6 +1186,20 @@ private:
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
+  /// Spec 3a.6: the bodies read at their definition as if at the
+  /// instantiation (storeTemplateBody), innermost last.
+  struct AsIfBody {
+    CachedTokens Toks;
+    InjectionSite Site;
+    /// The parse it is read in: a name in a nested parse is not its own.
+    InjectedParseScope *Parse;
+    bool Dropped = false;
+    bool WasSuppressed = false;
+  };
+  SmallVector<std::unique_ptr<AsIfBody>, 2> AsIfBodies;
+  /// Goes past the marker of the innermost as-if body; returns it if its
+  /// read was dropped.
+  std::unique_ptr<AsIfBody> endAsIfBody();
   /// IsWellFormed: the next nested parse ends its tokens with a cut-off
   /// token (InjectedParseScope::enterTokens), and sets CutOffParse.
   bool PendingCutOff = false;
@@ -1128,6 +1259,9 @@ public:
     /// the index of the token after them, which the class's parse has read
     /// (Read holds it if it is known); nothing past it can be read.
     std::optional<unsigned> Tail;
+    /// The call is in a copy of a pack expansion's pattern (spec 3a.2): its
+    /// input ends where the copy ends (PackCopyEnds).
+    bool InCopy = false;
   };
   /// While a default member initializer is parsed after its class: the
   /// artificial end of its tokens (\p EofData) and the token after them
@@ -1137,7 +1271,8 @@ public:
   }
   void popLateInputEnd() { LateInputEnds.pop_back(); }
   /// Opens a session for the evaluation that follows.
-  void beginInput(InputMode Mode);
+  /// \p Call: where the call (or block) is, if not at the current token.
+  void beginInput(InputMode Mode, SourceLocation Call = SourceLocation());
   /// Closes the innermost session: the number of its tokens that
   /// queue_resume_at of \p Block (the block evaluated, null if none) asks
   /// to remove, and the session.
@@ -1153,12 +1288,19 @@ private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
   SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
+  /// Spec 3a.2: the patterns of the pack expansions expandPackPatterns has
+  /// copied, and the tokens that end a copy (a comma or an operator between
+  /// copies, the token after the last).
+  SmallVector<SourceRange, 4> PackCopyPatterns;
+  llvm::DenseSet<SourceLocation> PackCopyEnds;
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);
 
   /// Whether trySpliceMacroCall() can splice.
   const bool SpliceSitesActive = spliceSitesActive(P.getLangOpts());
+  /// While expandPackPatterns walks a body: its macro calls are tokens.
+  bool NoSplice = false;
   /// The calls of __ti_test_splice evaluated so far.
   llvm::DenseSet<SourceLocation> EvaluatedTestCalls;
   /// The starts of the runs replaced by -fti-splice-stress so far.
@@ -1186,11 +1328,15 @@ private:
   /// is identified by where it is written: the locations of its name and its
   /// end (the tokens of a call inserted into an expansion keep their
   /// locations, except for its copies: separateCopies()), its argument and
-  /// receiver tokens, and, in a template, the instantiation. The result is
+  /// receiver tokens, and, in a template, the instantiation and the element
+  /// of a pack expansion a copy is read for (each copy of the pattern is
+  /// read on its own, spec 3a.2; its tokens may keep their locations). The
+  /// result is
   /// the tokens it returned (none after a diagnostic), what it queued at the
   /// call, what it skipped (2.9) and the locations its copies were given.
   struct MacroCallResult {
     const Decl *Instantiation;
+    UnsignedOrNone PackIndex;
     SmallVector<Token, 8> Args;
     SmallVector<Token, 4> Receiver;
     unsigned Skip;
@@ -1274,6 +1420,9 @@ private:
     /// (TokenInjectionDump::originOf).
     std::string DumpWho;
     SourceLocation DumpWhere;
+    /// Written tokens read again: a kept member list of a class template
+    /// (spec 3a.2), whose members are written members, not added ones.
+    bool Written = false;
   };
   /// The injected token sequences, in the order they were read; the source
   /// tokens are those of Sema's TokenRecorder.

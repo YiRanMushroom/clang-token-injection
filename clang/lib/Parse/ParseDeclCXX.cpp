@@ -2132,6 +2132,13 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
     } else {
       // Okay, this is a class definition.
       TUK = TagUseKind::Definition;
+      // Spec 3a.2: an out-of-class definition of a member class of a class
+      // template whose member list is read late is read with it.
+      if (getLangOpts().ExperimentalMacroSupport &&
+          TokenInjection->keepOutOfClassClass(SS, TemplateInfo)) {
+        DS.SetTypeSpecError();
+        return;
+      }
     }
   } else if (isClassCompatibleKeyword() &&
              (NextToken().is(tok::l_square) ||
@@ -4007,7 +4014,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
     }
   }
 
-  if (Tok.is(tok::colon)) {
+  // Spec 3a.2 (-fexperimental-macro-support): a class template's base clause
+  // that uses macros is kept with its member list.
+  if (Tok.is(tok::colon) && TagDecl &&
+      getLangOpts().ExperimentalMacroSupport &&
+      TokenInjection->keepClassBases(TagDecl)) {
+    // The tokens up to the '{' are kept.
+  } else if (Tok.is(tok::colon)) {
     ParseScope InheritanceScope(this, getCurScope()->getFlags() |
                                           Scope::ClassInheritanceScope);
 
@@ -4079,9 +4092,13 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   ParsedAttributes AccessAttrs(AttrFactory);
 
   if (TagDecl) {
+    // Spec 3a.2 (-fexperimental-macro-support): a class template's member
+    // list that uses macros is kept and read for each specialization.
+    bool Kept = getLangOpts().ExperimentalMacroSupport &&
+                TokenInjection->keepClassMembers(TagDecl);
     // While we still have something to read, read the member-declarations.
-    while (!tryParseMisplacedModuleImport() && Tok.isNot(tok::r_brace) &&
-           Tok.isNot(tok::eof)) {
+    while (!Kept && !tryParseMisplacedModuleImport() &&
+           Tok.isNot(tok::r_brace) && Tok.isNot(tok::eof)) {
       // Each iteration of this loop reads one member-declaration.
       ParseCXXClassMemberDeclarationWithPragmas(
           CurAS, AccessAttrs, static_cast<DeclSpec::TST>(TagType), TagDecl);
@@ -4404,7 +4421,13 @@ ExceptionSpecificationType Parser::tryParseExceptionSpecification(
 
     EnterExpressionEvaluationContext ConstantEvaluated(
         Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-    NoexceptExpr = ParseConstantExpressionInExprEvalContext();
+    // Spec 3a.2: the operand of a template's 'noexcept' that uses macros
+    // is read at the instantiation.
+    if (getLangOpts().ExperimentalMacroSupport && TemplateParameterDepth)
+      NoexceptExpr = TokenInjection->keepTemplateExpression(
+          TokenInjectionParser::KeptExpression::Noexcept);
+    if (!NoexceptExpr.isUsable())
+      NoexceptExpr = ParseConstantExpressionInExprEvalContext();
 
     T.consumeClose();
     if (!NoexceptExpr.isInvalid()) {

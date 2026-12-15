@@ -1803,6 +1803,7 @@ public:
     OS << "\n#ifdef GET_DIAG_STABLE_ID_ARRAYS\n";
     emitStableIDs(OS);
     emitLegacyStableIDs(OS);
+    emitStableIDOffsets(OS, Records);
     emitDescriptions(OS, Records);
     OS << "#endif // GET_DIAG_STABLE_ID_ARRAYS\n\n";
   }
@@ -1856,6 +1857,35 @@ private:
         OS << "\n";
         StartOfLine = true;
       }
+    }
+    OS << "};\n\n";
+  }
+
+  /// Emit, for each diagnostic, its offset in the stable ID table and, when it
+  /// has legacy stable IDs, the start of their list, as enumerators that the
+  /// definitions (-gen-clang-diags-defs) name:
+  ///
+  /// \code
+  ///   enum {
+  ///     DIAG_STABLE_ID_err_foo = 1234,
+  ///     DIAG_LEGACY_STABLE_IDS_err_bar = 7,
+  ///   };
+  /// \endcode
+  ///
+  /// The offsets depend on every diagnostic of every component; a definition
+  /// that named the number would change with each diagnostic added anywhere,
+  /// and with it every component's Diagnostic*Kinds.inc and everything that
+  /// includes a Diagnostic*.h header. Named, a definition changes only with
+  /// its own diagnostic, as with DIAG_DESC_OFFSET_ below.
+  void emitStableIDOffsets(raw_ostream &OS, const RecordKeeper &Records) const {
+    OS << "enum {\n";
+    for (const Record &R :
+         make_pointee_range(Records.getAllDerivedDefinitions("Diagnostic"))) {
+      OS << "  DIAG_STABLE_ID_" << R.getName() << " = " << getStableIDOffset(R)
+         << ",\n";
+      if (uint32_t Start = getLegacyStableIDsStartOffset(R.getName()))
+        OS << "  DIAG_LEGACY_STABLE_IDS_" << R.getName() << " = " << Start
+           << ",\n";
     }
     OS << "};\n\n";
   }
@@ -2002,14 +2032,14 @@ void clang::EmitClangDiagsDefs(const RecordKeeper &Records, raw_ostream &OS,
     // Category number.
     OS << ", " << CategoryIDs.getID(getDiagnosticCategory(&R, DGParentMap));
 
-    // Stable ID.
-    uint32_t StableIDOffset = StableIDs.getStableIDOffset(R);
-    OS << ", " << StableIDOffset;
-
-    // Previous Stable IDs.
-    uint32_t LegacyStableIDsStartOffset =
-        StableIDs.getLegacyStableIDsStartOffset(R.getName());
-    OS << ", " << LegacyStableIDsStartOffset;
+    // Stable ID and previous Stable IDs: named, defined by
+    // DiagnosticStableIDs.inc (DiagStableIDsMap::emitStableIDOffsets), so that
+    // this definition does not change when a diagnostic is added elsewhere.
+    OS << ", DIAG_STABLE_ID_" << R.getName();
+    if (StableIDs.getLegacyStableIDsStartOffset(R.getName()))
+      OS << ", DIAG_LEGACY_STABLE_IDS_" << R.getName();
+    else
+      OS << ", 0";
 
     OS << ")\n";
   }

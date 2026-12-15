@@ -221,7 +221,7 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
 }
 
 void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
-                                               Expr *Impl) {
+                                               Expr *Impl, bool AnyReceiver) {
   // 3.10: nothing else of the name of a macro declared without '!' in the
   // same scope, a macro with '!' (named X!) included. (The declaration is not
   // visible yet.)
@@ -257,7 +257,7 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
   Expr *Checked =
       Impl ? checkMacroImplementation(SemaRef, FD, Form, Impl) : nullptr;
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Checked, Form,
-                                          FD->getLocation()));
+                                          AnyReceiver, FD->getLocation()));
 }
 
 void SemaTokenInjection::checkMacroRedeclaration(FunctionDecl *FD) {
@@ -296,7 +296,7 @@ void SemaTokenInjection::instantiateMacroAttr(
                                           Subst.get());
   }
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Impl, A->getForm(),
-                                          A->getRange()));
+                                          A->getAnyReceiver(), A->getRange()));
 }
 
 FunctionDecl *
@@ -439,6 +439,18 @@ static Expr *receiverArgument(const SemaTokenInjection::MacroReceiver &R) {
   return R.Object;
 }
 
+/// As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member or
+/// a block-scope declaration found by ordinary lookup turns off
+/// argument-dependent lookup.
+static bool turnsOffADL(const LookupResult &R) {
+  return llvm::any_of(R, [](const NamedDecl *D) {
+    const DeclContext *DC =
+        D->getUnderlyingDecl()->getDeclContext()->getRedeclContext();
+    return isa<UsingShadowDecl>(D) ? false
+                                   : DC->isRecord() || DC->isFunctionOrMethod();
+  });
+}
+
 /// Selects the macro declaration \p Name ("name!") called with \p Args
 /// (after the object of \p Recv) among the declarations \p R found and, if
 /// \p ADL, those argument-dependent lookup finds, with the explicit template
@@ -480,24 +492,18 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   };
   for (NamedDecl *D : R)
     Consider(D);
-  // As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member
-  // or a block-scope declaration found by ordinary lookup turns off
-  // argument-dependent lookup.
-  if (llvm::any_of(R, [](const NamedDecl *D) {
-        const DeclContext *DC =
-            D->getUnderlyingDecl()->getDeclContext()->getRedeclContext();
-        return isa<UsingShadowDecl>(D) ? false
-                                       : DC->isRecord() || DC->isFunctionOrMethod();
-      }))
+  if (turnsOffADL(R))
     ADL = false;
   if (ADL) {
-    // As for a function call: at the definition, what depends on a template
-    // parameter brings no namespaces (\p ADLArgs leaves it out); in template
-    // code read at an instantiation, the actual types bring theirs, friends
-    // included (spec 3.7).
+    // Spec 3.5: through the receiver alone (the namespaces of its type, the
+    // friends of its class). At the definition, a receiver that depends on a
+    // template parameter brings none (\p ADLArgs leaves it out); in template
+    // code read at an instantiation, the actual type brings its own (3.7).
     ADLResult Found;
     S.ArgumentDependentLookup(
-        Name, Loc, ADLArgs ? ArrayRef<Expr *>(*ADLArgs) : ArrayRef<Expr *>(CallArgs),
+        Name, Loc,
+        ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
+                : ArrayRef<Expr *>(CallArgs).take_front(Recv ? 1 : 0),
         Found);
     for (NamedDecl *D : Found)
       Consider(D);
@@ -585,6 +591,17 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     Explicit = *TemplateArgs;
   S.AddOverloadedCallCandidates(F, TemplateArgs ? &Explicit : nullptr,
                                 CallArgs, CS);
+  // Spec 3.2: a receiver declared 'this ...' is not ranked. As for the
+  // object of a static member function ([over.match.best]/1), its conversion
+  // is neither better nor worse than any other. (A function template's
+  // candidate is deduced first: Clang defers the deduction otherwise.)
+  if (Recv) {
+    CS.InjectNonDeducedTemplateCandidates(S);
+    for (OverloadCandidate &C : CS)
+      if (const TIMacroAttr *A = macroAttr(C.FoundDecl.getDecl());
+          A && A->getAnyReceiver())
+        C.IgnoreObjectArgument = true;
+  }
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:
@@ -721,58 +738,6 @@ static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
     }
 }
 
-/// Spec 3a.2 (-fexperimental-macro-support): a generic lambda with a
-/// capture-default is read where it is, so that its implicit captures are
-/// known when the closure is made; a macro call there whose choice depends on
-/// the lambda's own parameters cannot be decided. Reports it and returns true
-/// if a dependent argument of \p ArgExprs names a parameter of the innermost
-/// lambda or a type of its template parameters.
-static bool diagnoseDefaultCaptureWait(Sema &S, SourceLocation NameLoc,
-                                       IdentifierInfo *MacroName,
-                                       ArrayRef<Expr *> ArgExprs) {
-  if (!S.getLangOpts().ExperimentalMacroSupport)
-    return false;
-  sema::LambdaScopeInfo *LSI = S.getCurLambda();
-  if (!LSI || LSI->ImpCaptureStyle == sema::LambdaScopeInfo::ImpCap_None ||
-      !LSI->CallOperator)
-    return false;
-  struct Finder : DynamicRecursiveASTVisitor {
-    const CXXMethodDecl *Op;
-    unsigned Depth;
-    bool HasDepth;
-    const NamedDecl *Found = nullptr;
-    bool VisitDeclRefExpr(DeclRefExpr *E) override {
-      if (isa<ParmVarDecl>(E->getDecl()) &&
-          E->getDecl()->getDeclContext() == Op && E->isTypeDependent())
-        Found = E->getDecl();
-      return !Found;
-    }
-    bool VisitTemplateTypeParmType(TemplateTypeParmType *T) override {
-      if (HasDepth && T->getDepth() == Depth && T->getDecl())
-        Found = T->getDecl();
-      return !Found;
-    }
-  } F;
-  F.Op = LSI->CallOperator;
-  F.HasDepth = LSI->TemplateParams.size() || LSI->GLTemplateParameterList;
-  F.Depth = LSI->AutoTemplateParameterDepth;
-  for (Expr *E : ArgExprs) {
-    if (!E->isTypeDependent() && !E->isValueDependent())
-      continue;
-    F.TraverseStmt(E);
-    if (!F.Found)
-      F.TraverseType(E->getType());
-    if (F.Found)
-      break;
-  }
-  if (!F.Found)
-    return false;
-  S.Diag(NameLoc, diag::err_ti_lambda_default_capture_macro)
-      << MacroName << F.Found;
-  S.Diag(LSI->IntroducerRange.getBegin(), diag::note_ti_lambda_list_captures);
-  return true;
-}
-
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -891,7 +856,26 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   }
   // Spec 3.5 (P3294 89891be): argument-dependent lookup only for the
   // receiver form (and operators); name!(...) uses ordinary lookup alone.
+  // The receiver is read before the call (review [3.3]): the candidates
+  // found through it are known now, and their typed positions are analyzed
+  // as those of the others.
   bool UseADL = SS.isEmpty() && Receiver;
+  if (UseADL && !UnknownReceiver && !turnsOffADL(R)) {
+    ADLResult Through;
+    S.ArgumentDependentLookup(R.getLookupName(), NameLoc, Receiver->Object,
+                              Through);
+    size_t Ordinary = Found.size();
+    for (NamedDecl *D : Through)
+      if (const TIMacroAttr *A = macroAttr(D);
+          (!A || A->getForm() == Want) &&
+          !llvm::is_contained(ArrayRef(Found).take_front(Ordinary), D))
+        Found.push_back(D);
+    if (Found.size() != Ordinary) {
+      std::tie(Limit, Mixed) = typedPositions(Found);
+      if (Mixed)
+        Limit = std::min(Limit, *Mixed);
+    }
+  }
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
   bool More = false;
@@ -928,17 +912,12 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     return E->isTypeDependent() || E->isValueDependent() ||
            E->isInstantiationDependent();
   };
-  for (Expr *E : ArgExprs)
-    if (!Depends(E))
-      ADLArgs.push_back(E);
   if (UnknownReceiver || llvm::any_of(ArgExprs, Depends)) {
     SmallVector<Expr *, 4> Known;
     if (!UnknownReceiver &&
         substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
       ArgExprs.assign(Known.begin(), Known.end());
     } else if (isParsingTemplateCode()) {
-      if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
-        return {};
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
       // 3.7: where the template is defined. If the choice depends on a
@@ -957,8 +936,6 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                     /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
                     UnknownReceiver, &ChoiceDepends, Analyzed);
       if (ChoiceDepends) {
-        if (diagnoseDefaultCaptureWait(S, NameLoc, MacroName, ArgExprs))
-          return {};
         return MacroExpansion::dependent(/*IsExpression=*/true);
       }
       ASTContext &Ctx = S.Context;
@@ -1014,6 +991,26 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
 }
 
 const TokenSequence *SemaTokenInjection::callMacro(
+    Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS, DeclarationName Name,
+    SourceLocation NameLoc, const TemplateArgumentListInfo *TemplateArgs,
+    ArrayRef<Token> ReceiverTokens, bool IsArrow,
+    ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
+    const ConstevalBlockDecl **Block) {
+  Sema &S = SemaRef;
+  // Spec 3a.2 (CTAD): a call of a constructor declaration that was read at
+  // the definition is not run again by a read of the member list.
+  for (const ClassMemberRead &Read : llvm::reverse(ClassMemberReads))
+    if (const TokenSequence *Once = Read.Once.lookup(NameLoc))
+      return Once;
+  const TokenSequence *Expansion =
+      callMacroNow(Sc, R, CallSS, Name, NameLoc, TemplateArgs, ReceiverTokens,
+                   IsArrow, Args, Site, DumpKind, Block);
+  if (CollectingOnce && Expansion)
+    CollectingOnce->push_back({NameLoc, Expansion});
+  return Expansion;
+}
+
+const TokenSequence *SemaTokenInjection::callMacroNow(
     Scope *Sc, LookupResult &R, CXXScopeSpec &CallSS, DeclarationName Name,
     SourceLocation NameLoc, const TemplateArgumentListInfo *TemplateArgs,
     ArrayRef<Token> ReceiverTokens, bool IsArrow,

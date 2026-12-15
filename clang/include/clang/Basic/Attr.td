@@ -1025,6 +1025,46 @@ def TIConstantValue : InheritableParamAttr {
 // of the member template, not when the class is instantiated). Not
 // inherited: decorators belong to one declaration, not to its
 // redeclarations.
+// Spec 3a.2 (-fexperimental-macro-support): the member list of a class
+// template that uses macros, kept as tokens (an InjectedTokensExpr whose
+// placeholder holds them) and read for each specialization as template code
+// with its arguments known. On the pattern only.
+def TIKeptMembers : Attr {
+  let Spellings = [];
+  // Bases: the base clause from its ':', when it uses macros (then read with
+  // the member list).
+  // Once: the expansions of the macro calls of the constructor declarations
+  // read at the definition (CTAD), each an InjectedTokensExpr at the name of
+  // its macro; the reads of the member list use them.
+  let Args = [ExprArgument<"Kept">, ExprArgument<"Bases", /*opt=*/1>,
+              VariadicExprArgument<"Once">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// Spec 3a.2 (CTAD): a constructor of a kept member list, read at the
+// definition, that gave a deduction guide; each read of the list must read
+// it as found. Shown: its declarator as written.
+// Spec 3a.2: an out-of-class definition of a member of a class template
+// whose member list is kept, from its 'template' to the end of its body
+// (an InjectedTokensExpr): read with each read of the member list.
+def TIKeptOutOfClass : Attr {
+  let Spellings = [];
+  let Args = [ExprArgument<"Kept">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+def TIGuideConstructor : Attr {
+  let Spellings = [];
+  let Args = [StringArgument<"Shown">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def TIDecorators : Attr {
   let Spellings = [];
   let Args = [VariadicExprArgument<"Decorators">,
@@ -1093,7 +1133,8 @@ def TIHiding : Attr {
 // the function is the same macro.
 def TIMacro : InheritableAttr {
   let Spellings = [];
-  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">];
+  let Args = [ExprArgument<"Impl", /*opt=*/1>, UnsignedArgument<"Form">,
+              BoolArgument<"AnyReceiver", /*opt=*/1>];
   let TemplateDependent = 1;
   let SemaHandler = 0;
   let Documentation = [InternalOnly];
@@ -1111,6 +1152,8 @@ def TIMacro : InheritableAttr {
     NoBangForm = 4,
   };
   MacroForm getMacroForm() const { return MacroForm(getForm()); }
+  // getAnyReceiver(): the receiver was declared 'this ...' and is the first
+  // parameter, which accepts any type and is not ranked (spec 3.2).
   }];
 }
 

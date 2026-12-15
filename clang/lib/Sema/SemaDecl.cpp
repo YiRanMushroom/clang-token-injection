@@ -839,6 +839,10 @@ void Sema::DiagnoseUnknownTypeName(IdentifierInfo *&II,
     SuggestedType =
         ActOnTypenameType(S, SourceLocation(), *SS, *II, IILoc).get();
   } else if (isDependentScopeSpecifier(*SS)) {
+    // Spec 3a.6: in a body read as if at the instantiation, the read is
+    // dropped (the body is read at each instantiation).
+    if (getLangOpts().ExperimentalMacroSupport)
+      TokenInjection().dropAsIfBody(IILoc);
     unsigned DiagID = diag::err_typename_missing;
     if (getLangOpts().MSVCCompat && isMicrosoftMissingTypename(SS, S))
       DiagID = diag::ext_typename_missing;
@@ -10423,8 +10427,9 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   // An expression or operator macro (T2-OPER): before the checks that
   // depend on it (operator=, operator[] and operator() may be non-members).
   if (unsigned Form = D.getDeclSpec().getTIMacroForm())
-    TokenInjection().ActOnMacroDeclaration(NewFD, Form,
-                                           D.getDeclSpec().getTIMacroImpl());
+    TokenInjection().ActOnMacroDeclaration(
+        NewFD, Form, D.getDeclSpec().getTIMacroImpl(),
+        D.getDeclSpec().getTIMacroAnyReceiver());
 
   if (OriginalLexicalContext && OriginalLexicalContext->isObjCContainer())
     NewFD->setTopLevelDeclInObjCContainer();

@@ -35,6 +35,7 @@
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "TypeLocBuilder.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -549,11 +550,14 @@ InjectedTokensStmt *SemaTokenInjection::BuildInjectedTokensStmt(
 ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
     const InjectionSite &Site, const TokenSequence *Tokens, SourceRange Range,
     ArrayRef<Expr *> Operands, const InjectedTokensCall &Call) {
-  return InjectedTokensExpr::Create(
-      getASTContext(),
+  InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
-                              InjectedTokensForm::Expression),
-      Operands, Call);
+                              InjectedTokensForm::Expression);
+  // A waiting call (T3-DEPMAC) knows its dependent names at the
+  // instantiation; a kept part says otherwise (BuildKeptTemplateExpression).
+  Placeholder->setRelaxedNames(true);
+  return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
+                                    Call);
 }
 
 //===----------------------------------------------------------------------===//
@@ -999,6 +1003,7 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
                           SR.ArgPackSubstIndex,
                           SR.CXXThisTypeOverride,
                           InnermostTemplateCode};
+  State.RelaxedNames = S->hasRelaxedNames();
   InnermostTemplateCode = &State;
   // Names are looked up as of the point where the tokens started to wait
   // (R2), also in the substitution of each statement.
@@ -1052,6 +1057,8 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
 bool SemaTokenInjection::isKnownTypeName(const CXXScopeSpec &SS,
                                          const IdentifierInfo &II,
                                          SourceLocation NameLoc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return false;
   CXXScopeSpec Known(SS);
   if (!substituteKnown(Known))
     return false;
@@ -1073,11 +1080,28 @@ Stmt *SemaTokenInjection::BuildKeptTemplateBody(const InjectionSite &Site,
                                                 ArrayRef<Token> Toks) {
   ASTContext &Ctx = getASTContext();
   SourceRange Range(Toks.front().getLocation(), Toks.back().getLocation());
-  Stmt *Kept = BuildInjectedTokensStmt(Site, /*Generator=*/nullptr,
-                                       TokenSequence::create(Ctx, Toks), Range,
-                                       InjectedTokensForm::FunctionBody);
+  InjectedTokensStmt *Kept = BuildInjectedTokensStmt(
+      Site, /*Generator=*/nullptr, TokenSequence::create(Ctx, Toks), Range,
+      InjectedTokensForm::FunctionBody);
+  Kept->setRelaxedNames(getLangOpts().RelaxedDependentNames);
   return CompoundStmt::Create(Ctx, Kept, FPOptionsOverride(), Range.getBegin(),
                               Range.getEnd());
+}
+
+ExprResult
+SemaTokenInjection::BuildKeptTemplateExpression(const InjectionSite &Site,
+                                                ArrayRef<Token> Toks) {
+  ASTContext &Ctx = getASTContext();
+  // An empty part (a member list kept for its base clause) is at the site.
+  SourceRange Range = Toks.empty() ? SourceRange(Site.Loc)
+                                   : SourceRange(Toks.front().getLocation(),
+                                                 Toks.back().getLocation());
+  ExprResult E = BuildInjectedTokensExpr(
+      Site, TokenSequence::create(Ctx, Toks), Range,
+      /*Operands=*/{}, InjectedTokensCall());
+  cast<InjectedTokensExpr>(E.get())->getPlaceholder()->setRelaxedNames(
+      getLangOpts().RelaxedDependentNames);
+  return E;
 }
 
 InjectedTokensStmt *
@@ -1124,6 +1148,7 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
                           SR.ArgPackSubstIndex,
                           SR.CXXThisTypeOverride,
                           InnermostTemplateCode};
+  State.RelaxedNames = Kept->hasRelaxedNames();
   InnermostTemplateCode = &State;
   llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
   // Names at namespace scope as of the definition (3a.1).
@@ -1136,6 +1161,235 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   H->ReadTemplateBodyAtInstantiation(FD, Kept->getTokens()->tokens(), Site);
   SR.FunctionScopes.push_back(Specialization);
   return FD->getBody();
+}
+
+/// Attaches \p D and what it contains to \p M, as declarations injected at
+/// an instantiation of a template of M are (spec 0.3).
+static void attachReadToModule(Decl *D, Module *M) {
+  D->setModuleOwnershipKind(Decl::ModuleOwnershipKind::Visible);
+  D->setLocalOwningModule(M);
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    if (Decl *Templated = TD->getTemplatedDecl())
+      attachReadToModule(Templated, M);
+  if (auto *DC = dyn_cast<DeclContext>(D))
+    for (Decl *Member : DC->decls())
+      attachReadToModule(Member, M);
+}
+
+CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
+    CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+  Sema &SR = SemaRef;
+  ASTContext &C = getASTContext();
+  const auto *A = Pattern->getAttr<TIKeptMembersAttr>();
+  InjectedTokensStmt *Kept =
+      cast<InjectedTokensExpr>(A->getKept())->getPlaceholder();
+  ArrayRef<Token> Bases;
+  if (A->getBases())
+    Bases = cast<InjectedTokensExpr>(A->getBases())
+                ->getPlaceholder()
+                ->getTokens()
+                ->tokens();
+  InjectionSite Site = keptCodeSite(Kept, Args, Loc);
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
+  if (!H)
+    return nullptr;
+  // The copy: a class of the template that lookup does not find, so its
+  // members are template code; the specialization is its instantiation as
+  // it is the pattern's.
+  auto *Copy = CXXRecordDecl::Create(C, Pattern->getTagKind(),
+                                     Pattern->getDeclContext(),
+                                     Pattern->getBeginLoc(),
+                                     Pattern->getLocation(),
+                                     Pattern->getIdentifier());
+  // (A partial specialization's copy is described by the primary template:
+  // what names it is mapped to the specialization all the same.)
+  ClassTemplateDecl *Template = Pattern->getDescribedClassTemplate();
+  if (auto *PS = dyn_cast<ClassTemplatePartialSpecializationDecl>(Pattern))
+    Template = PS->getSpecializedTemplate();
+  Copy->setDescribedClassTemplate(Template);
+  Copy->setLexicalDeclContext(Pattern->getLexicalDeclContext());
+  Copy->setAccess(Pattern->getAccess());
+  Copy->setImplicit();
+  // As Sema::ActOnTag starts a definition.
+  Copy->startDefinition();
+  ClassMemberCopies[Instantiation] = Copy;
+  AllCopies.push_back({Copy, Pattern});
+  ClassMemberRead &Read = ClassMemberReads.emplace_back();
+  Read.Copy = Copy;
+  Read.Pattern = Pattern;
+  for (Expr *E : A->once())
+    Read.Once[E->getBeginLoc()] =
+        cast<InjectedTokensExpr>(E)->getPlaceholder()->getTokens();
+  llvm::scope_exit PopRead([&] { ClassMemberReads.pop_back(); });
+  // As readTemplateBodyAt.
+  TemplateCodeParse State{&Args,
+                          Copy,
+                          SR.CurContext,
+                          SR.CurrentInstantiationScope,
+                          SR.ArgPackSubstIndex,
+                          SR.CXXThisTypeOverride,
+                          InnermostTemplateCode};
+  State.RelaxedNames = Kept->hasRelaxedNames();
+  InnermostTemplateCode = &State;
+  llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
+  H->ReadClassMembersAtInstantiation(Copy, Bases, Kept->getTokens()->tokens(),
+                                     Site, Pattern->getBraceRange());
+  // The out-of-class definitions of its members seen so far: each is a
+  // template definition of its own (not template code with the arguments),
+  // read where it stands, with the copy as its class.
+  InnermostTemplateCode = nullptr;
+  for (const auto *OC : Pattern->specific_attrs<TIKeptOutOfClassAttr>())
+    readOutOfClassInto(Copy, Pattern, OC->getKept());
+  InnermostTemplateCode = &State;
+  // A class template of another module, read here: what the read made
+  // belongs to that module (its macros and names are visible to the later
+  // reads of kept bodies, as at an instantiation of its own templates).
+  if (Module *M = Pattern->getOwningModule();
+      M && M != SR.getCurrentModule() &&
+      SR.getLangOpts().trackLocalOwningModule()) {
+    attachReadToModule(Copy, M);
+    // And the definitions read out of the class (redeclarations in the
+    // namespace).
+    for (Decl *D : Copy->decls()) {
+      if (auto *TD = dyn_cast<TemplateDecl>(D))
+        D = TD->getTemplatedDecl();
+      if (!D)
+        continue;
+      for (Decl *Redecl : D->redecls())
+        if (Redecl != D)
+          attachReadToModule(Redecl, M);
+    }
+  }
+  // Each constructor that gave a guide is read as it was found: it is a
+  // constructor of the copy, its name where it was.
+  auto Constructors = [](const CXXRecordDecl *RD) {
+    SmallVector<const CXXConstructorDecl *, 4> Out;
+    for (const Decl *D : RD->decls()) {
+      if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+        D = FTD->getTemplatedDecl();
+      if (const auto *CD = dyn_cast<CXXConstructorDecl>(D))
+        Out.push_back(CD);
+    }
+    return Out;
+  };
+  llvm::SmallDenseSet<SourceLocation, 4> ReadAt;
+  for (const CXXConstructorDecl *CD : Constructors(Copy))
+    ReadAt.insert(CD->getLocation());
+  for (const CXXConstructorDecl *CD : Constructors(Pattern))
+    if (const auto *G = CD->getAttr<TIGuideConstructorAttr>();
+        G && !ReadAt.contains(CD->getLocation())) {
+      Diag(Loc, diag::err_ti_guide_constructor_not_read)
+          << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
+      Diag(CD->getLocation(), diag::note_ti_guide_constructor);
+    }
+  return Copy;
+}
+
+void SemaTokenInjection::readOutOfClassInto(CXXRecordDecl *Copy,
+                                            CXXRecordDecl *Pattern,
+                                            Expr *Kept) {
+  InjectedTokensStmt *P = cast<InjectedTokensExpr>(Kept)->getPlaceholder();
+  // The site is a namespace, outside any template: nothing to map.
+  InjectionSite Site;
+  Site.Context = P->getContext();
+  Site.Loc = P->getBeginLoc();
+  Site.LookupMark = P->getLookupMark();
+  ArrayRef<InjectedTokensBinding> Bindings = P->getBindings();
+  unsigned I = 0;
+  for (const InjectedTokensFrame &F : P->getFrames()) {
+    InjectionSite::Frame NF;
+    for (unsigned E = I + F.NumBindings; I != E; ++I)
+      NF.Decls.push_back(Bindings[I].Decl);
+    Site.Frames.push_back(std::move(NF));
+  }
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(Site.Loc);
+  if (!H)
+    return;
+  bool Pushed = ClassMemberReads.empty() ||
+                ClassMemberReads.back().Copy != Copy;
+  if (Pushed) {
+    ClassMemberRead &Read = ClassMemberReads.emplace_back();
+    Read.Copy = Copy;
+    Read.Pattern = Pattern;
+  }
+  // Names at namespace scope as of the definition itself.
+  LookupMarkScope Mark(*this, Site.LookupMark);
+  H->ReadOutOfClassDefinition(P->getTokens()->tokens(), Site);
+  if (Pushed)
+    ClassMemberReads.pop_back();
+}
+
+void SemaTokenInjection::readOutOfClassDefinitionForExisting(
+    CXXRecordDecl *Pattern, Expr *Kept) {
+  SmallVector<CXXRecordDecl *, 4> Copies;
+  for (const auto &[Copy, P] : AllCopies)
+    if (P == Pattern)
+      Copies.push_back(Copy);
+  for (CXXRecordDecl *Copy : Copies)
+    readOutOfClassInto(Copy, Pattern, Kept);
+}
+
+UnsignedOrNone
+SemaTokenInjection::packSizeAtInstantiation(const NamedDecl *Pack) const {
+  const TemplateCodeParse *T = InnermostTemplateCode;
+  if (!T || !T->Args)
+    return std::nullopt;
+  if (isa<VarDecl>(Pack)) {
+    // A function parameter pack (or an init-capture pack): its elements.
+    LocalInstantiationScope *Locals =
+        T->Locals ? T->Locals : SemaRef.CurrentInstantiationScope;
+    if (!Locals)
+      return std::nullopt;
+    auto *Found = Locals->getInstantiationOfIfExists(Pack);
+    if (!Found)
+      return std::nullopt;
+    if (auto *Elements =
+            dyn_cast<LocalInstantiationScope::DeclArgumentPack *>(*Found))
+      return Elements->size();
+    return std::nullopt;
+  }
+  if (!isa<TemplateTypeParmDecl, NonTypeTemplateParmDecl,
+           TemplateTemplateParmDecl>(Pack))
+    return std::nullopt;
+  auto [Depth, Index] = getDepthAndIndex(Pack);
+  if (!T->Args->hasTemplateArgument(Depth, Index))
+    return std::nullopt;
+  const TemplateArgument &A = (*T->Args)(Depth, Index);
+  if (A.getKind() != TemplateArgument::Pack)
+    return std::nullopt;
+  return A.pack_size();
+}
+
+CXXRecordDecl *SemaTokenInjection::readCopyOf(CXXRecordDecl *RD) const {
+  if (!RD)
+    return RD;
+  for (const ClassMemberRead &R : llvm::reverse(ClassMemberReads))
+    if (R.Pattern->getCanonicalDecl() == RD->getCanonicalDecl())
+      return const_cast<CXXRecordDecl *>(R.Copy);
+  return RD;
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersReadPattern(const CXXRecordDecl *Copy) const {
+  for (const ClassMemberRead &R : ClassMemberReads)
+    if (R.Copy == Copy)
+      return R.Pattern;
+  return nullptr;
+}
+
+Expr *SemaTokenInjection::BuildOnceExpansion(const InjectionSite &Site,
+                                             const OnceExpansion &Once) {
+  return BuildInjectedTokensExpr(Site, Once.second, SourceRange(Once.first),
+                                 /*Operands=*/{}, InjectedTokensCall())
+      .get();
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersRead(const CXXRecordDecl *Instantiation) const {
+  return ClassMemberCopies.lookup(Instantiation);
 }
 
 void SemaTokenInjection::endTemplateBodyRead(FunctionDecl *FD) {
@@ -1273,6 +1527,63 @@ bool SemaTokenInjection::substituteKnown(ArrayRef<Expr *> Exprs,
     return false;
   Out.assign(Result.begin(), Result.end());
   return true;
+}
+
+std::optional<bool>
+SemaTokenInjection::isKnownMemberTemplate(QualType ObjectType,
+                                          DeclarationName Name,
+                                          SourceLocation Loc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return std::nullopt;
+  KnownChecker C(InnermostTemplateCode->Locals);
+  C.TraverseType(ObjectType);
+  if (!C.Known)
+    return std::nullopt;
+  std::optional<bool> IsTemplate;
+  withKnownArguments([&] {
+    QualType T = SemaRef.SubstType(ObjectType, *InnermostTemplateCode->Args,
+                                   Loc, DeclarationName());
+    if (T.isNull() || T->isDependentType())
+      return false;
+    if (const auto *PT = T->getAs<PointerType>())
+      T = PT->getPointeeType();
+    auto *RD = T->getAsCXXRecordDecl();
+    if (!RD || !SemaRef.isCompleteType(Loc, T))
+      return false;
+    LookupResult R(SemaRef, Name, Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    SemaRef.LookupQualifiedName(R, RD);
+    IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
+      return isa<TemplateDecl>(D->getUnderlyingDecl());
+    });
+    return true;
+  });
+  return IsTemplate;
+}
+
+std::optional<bool>
+SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
+                                        DeclarationName Name,
+                                        SourceLocation Loc) {
+  if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
+    return std::nullopt;
+  CXXScopeSpec Known(SS);
+  if (!substituteKnown(Known))
+    return std::nullopt;
+  std::optional<bool> IsTemplate;
+  withKnownArguments([&] {
+    DeclContext *DC = SemaRef.computeDeclContext(Known);
+    if (!DC || SemaRef.RequireCompleteDeclContext(Known, DC))
+      return false;
+    LookupResult R(SemaRef, Name, Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    SemaRef.LookupQualifiedName(R, DC);
+    IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
+      return isa<TemplateDecl>(D->getUnderlyingDecl());
+    });
+    return true;
+  });
+  return IsTemplate;
 }
 
 bool SemaTokenInjection::substituteKnown(CXXScopeSpec &SS) {

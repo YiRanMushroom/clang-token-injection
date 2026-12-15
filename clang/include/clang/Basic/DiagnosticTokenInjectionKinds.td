@@ -298,6 +298,9 @@ def err_native_module_name : Error<
 def err_native_module_version : Error<
   "the native module file '%0' (-fnative-module-file=) was built by a "
   "different compiler (%1) than this one (%2); build the project to update it">;
+def err_native_module_standard : Error<
+  "the native module file '%0' (-fnative-module-file=) was built with "
+  "-std=%1, and this compilation uses -std=%2; build it with -std=%2">;
 def err_native_no_function : Error<
   "the native code has no function known as '%0'">;
 def err_native_no_signature : Error<
@@ -398,6 +401,12 @@ def err_ti_macro_decl_empty_impl : Error<
 def err_ti_macro_decl_after_impl : Error<
   "expected ';' after the implementation function of "
   "%select{expression|operator}0 macro %1">;
+def err_ti_guide_constructor_not_read : Error<
+  "the constructor '%0', which a deduction guide was made from, is not read "
+  "as declared when the member list is read for %1: a macro or block reads "
+  "ahead past it, changes it, or turns it into something else">;
+def note_ti_guide_constructor : Note<
+  "the constructor declared here, found at the definition">;
 def err_ti_macro_decl_bad_impl : Error<
   "the implementation of %select{expression|operator}0 macro %1 is not a "
   "'consteval' function callable as a macro (std::meta::token_sequence "
@@ -425,10 +434,12 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
-def err_ti_lambda_default_capture_macro : Error<
-  "cannot determine what the default capture of this lambda captures: the "
-  "call of macro %0 depends on the type of lambda parameter %1">;
-def note_ti_lambda_list_captures : Note<"list the captures explicitly">;
+def err_ti_lambda_uncaptured_in_expansion : Error<
+  "the expansion of macro '%0' uses %1, which this lambda does not capture">;
+def note_ti_lambda_uncaptured_in_expansion : Note<
+  "pass it to the macro, or list it in the captures">;
+def note_ti_lambda_scan_capture : Note<
+  "%0 is captured because the body of this lambda names it">;
 def err_ti_macro_mixed_position : Error<
   "argument %0 of the call of macro %1 is '...' in a declaration found for "
   "the call %select{and has a written type in another|but was analyzed to "

@@ -142,5 +142,5 @@ static_assert(thrower(1) == 0); // expected-error {{not an integral constant exp
 static_assert(thrower(2) == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'thrower(}}
 // expected-note@#throwDerived {{uncaught exception of type 'Derived': 'derived'}}
 static_assert(thrower(3) == 0); // expected-error {{not an integral constant expression}} expected-note {{in call to 'thrower(}}
-// expected-note@#throwNoWhat {{uncaught exception of type 'NoWhat': '&NoWhat{7}'}}
+// expected-note@#throwNoWhat {{uncaught exception of type 'NoWhat': '{7}'}}
 #endif

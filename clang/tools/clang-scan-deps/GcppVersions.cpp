@@ -33,8 +33,9 @@
 #include "clang/Driver/ToolChain.h"
 #include "clang/Driver/Types.h"
 #include "clang/Frontend/TextDiagnosticPrinter.h"
+#include "clang/Options/OptionUtils.h"
 #include "clang/Options/Options.h"
-#include "clang/Tooling/JSONCompilationDatabase.h"
+#include "clang/Tooling/CompilationDatabase.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Option/ArgList.h"
@@ -133,6 +134,14 @@ std::vector<DriverArg> driverArgs(const std::vector<std::string> &CommandLine,
     Out.push_back(std::move(D));
   }
   return Out;
+}
+
+/// Whether the command line \p CommandLine (the compiler first) has the
+/// option \p ID.
+bool hasOption(const std::vector<std::string> &CommandLine, options::ID ID) {
+  llvm::opt::InputArgList Args;
+  return llvm::any_of(driverArgs(CommandLine, Args),
+                      [&](const DriverArg &D) { return D.is(ID); });
 }
 
 /// Whether \p D is an output of the build's dependency scanning or
@@ -411,24 +420,24 @@ private:
   std::set<std::string> Deps;
 };
 
-std::optional<StringRef> optionValue(const std::vector<std::string> &Args,
-                                     StringRef Opt) {
-  std::optional<StringRef> V;
-  for (const std::string &A : Args)
-    if (StringRef(A).starts_with(Opt))
-      V = StringRef(A).substr(Opt.size());
+/// The value of the last option \p ID of the command line \p CommandLine
+/// (the compiler first).
+std::optional<std::string>
+lastValue(const std::vector<std::string> &CommandLine, options::ID ID) {
+  std::optional<std::string> V;
+  llvm::opt::InputArgList Args;
+  for (const DriverArg &D : driverArgs(CommandLine, Args))
+    if (D.is(ID))
+      V = D.value().str();
   return V;
 }
 
-bool hasOption(const std::vector<std::string> &Args, StringRef Opt) {
-  return llvm::any_of(Args, [&](const std::string &A) { return A == Opt; });
-}
-
 /// The version and machine of a compile command (spec 4.6).
-void versionOf(const std::vector<std::string> &Args, bool &NativeVersion,
+void versionOf(const std::vector<std::string> &CommandLine, bool &NativeVersion,
                bool &NativeMachine) {
-  NativeVersion = optionValue(Args, "-fmodule-version=") == StringRef("native");
-  NativeMachine = hasOption(Args, "-fnative-machine");
+  NativeVersion =
+      lastValue(CommandLine, options::OPT_fmodule_version_EQ) == "native";
+  NativeMachine = hasOption(CommandLine, options::OPT_fnative_machine);
 }
 
 /// The logical name an import of \p Name requires in a compile of version
@@ -490,8 +499,15 @@ bool isLoadArg(const DriverArg &D, StringRef LoadDir, StringRef Directory) {
     return D.value().starts_with("@") && InLoadDir(D.value().drop_front());
   // The load file as a dependency of the compile (the CMake package): the
   // plan step writes it, so its scans and compiles do not depend on it.
-  if (D.is(options::OPT_Xclang) && D.value().starts_with("-fdepfile-entry="))
-    return InLoadDir(D.value().substr(strlen("-fdepfile-entry=")));
+  if (D.is(options::OPT_Xclang)) {
+    bool Load = false;
+    forEachOption(D.value().str(), llvm::opt::Visibility(options::CC1Option),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_fdepfile_entry))
+                      Load = InLoadDir(A.getValue());
+                  });
+    return Load;
+  }
   return D.is(options::OPT_fnative_macro_lib_EQ) ||
          D.is(options::OPT_fnative_module_dir_EQ) ||
          D.is(options::OPT_fnative_module_file_EQ) ||
@@ -624,7 +640,8 @@ struct TargetDesc {
     std::string Target; // or a project target
   };
   std::string Name, Kind;
-  std::vector<std::pair<std::string, std::string>> Sources; // file, object
+  std::vector<std::pair<std::string, std::string>>
+      Sources; // file or "", object
   std::vector<std::string> Links, Link;
   std::optional<std::string> File;
   std::vector<std::string> NativeCompileOptions;
@@ -664,6 +681,8 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
     Errs << "'" << Path << "': " << What << "\n";
     return false;
   };
+  // The paths of targets.json are absolute (4.6).
+  auto Relative = [](StringRef P) { return !llvm::sys::path::is_absolute(P); };
   const llvm::json::Object *Root = V->getAsObject();
   if (!Root || Root->getInteger("version") != 1)
     return Bad("not a targets.json of version 1");
@@ -689,18 +708,29 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
       return Bad("target '" + D.Name + "': no \"sources\"");
     for (const llvm::json::Value &SV : *Ss) {
       const llvm::json::Object *S = SV.getAsObject();
-      auto F = S ? S->getString("file") : std::nullopt;
       auto Ob = S ? S->getString("object") : std::nullopt;
-      if (!F || !Ob)
-        return Bad("target '" + D.Name + "': a source without file and object");
-      D.Sources.push_back({gcpp::planFile(*F, "/"), gcpp::planFile(*Ob, "/")});
+      if (!Ob)
+        return Bad("target '" + D.Name + "': a source without \"object\"");
+      auto F = S->getString("file");
+      if (Relative(*Ob) || (F && Relative(*F)))
+        return Bad("target '" + D.Name + "': a source path is not absolute: '" +
+                   (Relative(*Ob) ? *Ob : *F).str() + "'");
+      D.Sources.push_back(
+          {F ? gcpp::planFile(*F, "/") : "", gcpp::planFile(*Ob, "/")});
     }
     if (!stringList(*T, "links", D.Links) || !stringList(*T, "link", D.Link) ||
         !stringList(*T, "native-compile-options", D.NativeCompileOptions) ||
         !stringList(*T, "native-link-options", D.NativeLinkOptions))
       return Bad("target '" + D.Name + "': a list is missing or not of strings");
-    if (auto F = T->getString("file"))
+    if (auto F = T->getString("file")) {
+      if (Relative(*F))
+        return Bad("target '" + D.Name + "': \"file\" is not absolute: '" +
+                   F->str() + "'");
       D.File = F->str();
+    } else if (D.Kind == "static" || D.Kind == "shared") {
+      return Bad("target '" + D.Name + "': a " + D.Kind +
+                 " target without \"file\"");
+    }
     const llvm::json::Array *NL = T->getArray("native-link");
     if (!NL)
       return Bad("target '" + D.Name + "': no \"native-link\"");
@@ -723,6 +753,9 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
       if (!N || !S)
         return Bad("target '" + D.Name + "': an imported module without name "
                    "and source");
+      if (Relative(*S))
+        return Bad("target '" + D.Name + "': imported module '" + N->str() +
+                   "': \"source\" is not absolute: '" + S->str() + "'");
       D.Imported.push_back({N->str(), gcpp::planFile(*S, "/")});
     }
     Targets.push_back(std::move(D));
@@ -869,7 +902,8 @@ bool gcpp::rewriteRule(const CompileCommand &Command, StringRef CWD,
   return true;
 }
 
-bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
+bool gcpp::writePlan(DependencyScanningTool &Tool,
+                     ArrayRef<CompileCommand> Commands, StringRef DatabasePath,
                      StringRef TargetsPath, StringRef DirArg,
                      llvm::raw_ostream &Errs) {
   if (DatabasePath.empty() || TargetsPath.empty() || DirArg.empty()) {
@@ -890,19 +924,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   for (size_t T = 0; T != Targets.size(); ++T)
     TargetIndex[Targets[T].Name] = T;
 
-  std::string Err;
-  std::unique_ptr<JSONCompilationDatabase> DB =
-      JSONCompilationDatabase::loadFromFile(DatabasePath, Err,
-                                            JSONCommandLineSyntax::AutoDetect);
-  if (!DB) {
-    Errs << Err << "\n";
-    return false;
-  }
-  // The database entry of each unit: the one with its file and object.
+  // The database entry of each unit: the one with its object, and its file
+  // when targets.json gives one (4.6).
   std::vector<CompileCommand> All;
-  for (const CompileCommand &C : DB->getAllCompileCommands())
-    if (!optionValue(C.CommandLine, "-fmodule-version=") &&
-        !hasOption(C.CommandLine, "-fnative-machine"))
+  for (const CompileCommand &C : Commands)
+    if (!hasOption(C.CommandLine, options::OPT_fmodule_version_EQ) &&
+        !hasOption(C.CommandLine, options::OPT_fnative_machine))
       All.push_back(C);
   auto EntryObject = [](const CompileCommand &C) {
     if (!C.Output.empty())
@@ -911,20 +938,28 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     keptArgs(C, "", false, Object);
     return Object;
   };
+  llvm::StringMap<std::vector<const CompileCommand *>> ByObject;
+  for (const CompileCommand &C : All)
+    ByObject[EntryObject(C)].push_back(&C);
   std::vector<CompileCommand> Cmds;
   std::vector<size_t> TargetOf;
   for (size_t T = 0; T != Targets.size(); ++T)
     for (const auto &[File, Object] : Targets[T].Sources) {
       const CompileCommand *Found = nullptr;
-      for (const CompileCommand &C : All)
-        if (gcpp::planFile(C.Filename, C.Directory) == File &&
-            EntryObject(C) == Object) {
-          Found = &C;
-          break;
-        }
+      auto It = ByObject.find(Object);
+      if (It != ByObject.end())
+        for (const CompileCommand *C : It->second)
+          if (File.empty() ||
+              gcpp::planFile(C->Filename, C->Directory) == File) {
+            Found = C;
+            break;
+          }
       if (!Found) {
-        Errs << "target '" << Targets[T].Name << "': no entry for " << File
-             << " with object " << Object << " in '" << DatabasePath << "'\n";
+        Errs << "target '" << Targets[T].Name << "': no entry with object "
+             << Object;
+        if (!File.empty())
+          Errs << " for " << File;
+        Errs << " in '" << DatabasePath << "'\n";
         return false;
       }
       Cmds.push_back(*Found);
@@ -959,9 +994,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
   auto AddNativeTarget = [&](std::vector<std::string> &V,
                              const CompileCommand &Cmd) {
     if (NativeTargetArg.empty() ||
-        llvm::any_of(Cmd.CommandLine, [](const std::string &A) {
-          return StringRef(A).starts_with("-fnative-target=");
-        }))
+        hasOption(Cmd.CommandLine, options::OPT_fnative_target_EQ))
       return;
     V.push_back(NativeTargetArg);
   };
@@ -976,14 +1009,10 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     std::vector<const CompileCommand *> Order;
     for (const CompileCommand &Cmd : Cmds)
       Order.push_back(&Cmd);
-    std::stable_partition(Order.begin(), Order.end(),
-                          [](const CompileCommand *C) {
-                            return llvm::any_of(
-                                C->CommandLine, [](const std::string &A) {
-                                  return StringRef(A).starts_with(
-                                      "-fnative-target=");
-                                });
-                          });
+    std::stable_partition(
+        Order.begin(), Order.end(), [](const CompileCommand *C) {
+          return hasOption(C->CommandLine, options::OPT_fnative_target_EQ);
+        });
     for (const CompileCommand *CmdP : Order) {
       const CompileCommand &Cmd = *CmdP;
       std::vector<std::string> G = targetFlags(Cmd);
@@ -1004,9 +1033,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
         Cross = *PT != *NT;
         NativeTriple = llvm::Triple(*NT);
         NativeTargetArg.clear();
-        for (const std::string &A : G)
-          if (StringRef(A).starts_with("-fnative-target="))
-            NativeTargetArg = A;
+        forEachOption(
+            G, llvm::opt::Visibility(options::ClangOption),
+            [&](const llvm::opt::Arg &A, ArrayRef<std::string> W) {
+              if (A.getOption().matches(options::OPT_fnative_target_EQ))
+                NativeTargetArg = llvm::join(W, "");
+            });
       }
       if (*PT != *NT)
         break;
@@ -1341,23 +1373,35 @@ bool gcpp::writePlan(DependencyScanningTool &Tool, StringRef DatabasePath,
     if (!Windows)
       return;
     appendUnique(Dirs, In("native"));
+    // The strings of native-link as the driver reads them: the directory of
+    // each file, and each -L directory (a library whose DLL is not next to
+    // its import library gives that directory in native-link itself).
+    std::vector<std::string> Strs;
+    for (const TargetDesc::Item &I : Targets[X].NativeLink)
+      if (I.Target.empty())
+        Strs.push_back(I.Str);
+    std::vector<std::string> DirOf(Strs.size());
+    forEachOption(Strs, llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_L))
+                      DirOf[A.getIndex()] = A.getValue();
+                    else if (A.getOption().getKind() ==
+                             llvm::opt::Option::InputClass)
+                      DirOf[A.getIndex()] =
+                          llvm::sys::path::parent_path(A.getValue()).str();
+                  });
+    size_t S = 0;
     for (const TargetDesc::Item &I : Targets[X].NativeLink) {
-      std::string F;
+      std::string Dir;
       if (!I.Target.empty()) {
         const TargetDesc &R = Targets[TargetIndex[I.Target]];
         if (!HasCopy[TargetIndex[I.Target]] && R.File)
-          F = *R.File;
-      } else if (StringRef(I.Str).starts_with("-L") && I.Str.size() > 2) {
-        // A library whose DLL is not next to its import library gives that
-        // directory in native-link itself.
-        appendUnique(Dirs, I.Str.substr(2));
-        continue;
-      } else if (!StringRef(I.Str).starts_with("-")) {
-        F = I.Str;
+          Dir = llvm::sys::path::parent_path(*R.File).str();
+      } else {
+        Dir = DirOf[S++];
       }
-      StringRef Dir = llvm::sys::path::parent_path(F);
       if (!Dir.empty())
-        appendUnique(Dirs, Dir.str());
+        appendUnique(Dirs, Dir);
     }
   };
   auto LoadOf = [&](size_t T) {

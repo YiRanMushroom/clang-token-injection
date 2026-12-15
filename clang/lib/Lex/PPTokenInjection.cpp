@@ -80,8 +80,11 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
                    Kind == SrcMgr::ExpansionKind::SetInitializer;
   FileIDAndOffset SiteBegin = SM.getDecomposedLoc(SM.getFileLoc(Begin));
   FileIDAndOffset SiteEnd = SM.getDecomposedLoc(SM.getFileLoc(End));
+  // A point (the site of an injection, or of template code read where it
+  // stands) holds no token, also not one that starts there.
+  bool PointSite = SiteBegin == SiteEnd;
   auto InSite = [&](FileID FID, unsigned Off) {
-    return FID == SiteBegin.first && FID == SiteEnd.first &&
+    return !PointSite && FID == SiteBegin.first && FID == SiteEnd.first &&
            Off >= SiteBegin.second && Off <= SiteEnd.second;
   };
 

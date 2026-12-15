@@ -1,0 +1,51 @@
+//===--- gtl/detail/raw - What gtl::string and gtl::vector share -*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+// gtl/detail/raw: the parts of <gtl/string> and <gtl/vector> that are the same
+// (recon/spec/behavior.md 17.6): the error of a misuse, and the growth of a
+// block of std::meta::raw memory.
+
+#ifndef GTL_DETAIL_RAW
+#define GTL_DETAIL_RAW
+
+#include <cstddef>
+#include <meta>
+#include <string_view>
+
+namespace gtl::__detail {
+
+/// A misuse of a gtl container (pop_back on an empty one, ...): a library
+/// error at the call.
+[[noreturn]] consteval void __error(std::string_view __what) {
+  std::meta::library_error(__what);
+}
+
+/// Room for \p __need elements of \p __size bytes in the raw block \p __p of
+/// \p __cap elements, \p __n of them in use: when it is too small, a new block
+/// of twice the capacity (at least \p __need and \p __min), the elements
+/// copied, the old block freed.
+consteval void __raw_grow(std::meta::raw::address &__p, std::size_t &__cap,
+                          std::size_t __n, std::size_t __need,
+                          std::size_t __size, std::size_t __min) {
+  if (__need <= __cap)
+    return;
+  std::size_t __c = __cap * 2 > __need ? __cap * 2 : __need;
+  if (__c < __min)
+    __c = __min;
+  std::meta::raw::address __q = std::meta::raw::alloc(__c * __size);
+  if (__n)
+    std::meta::raw::copy(__q, __p, __n * __size);
+  if (__p)
+    std::meta::raw::free(__p);
+  __p = __q;
+  __cap = __c;
+}
+
+} // namespace gtl::__detail
+
+#endif

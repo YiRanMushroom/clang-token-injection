@@ -2448,6 +2448,11 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
     return Actions.FinalizeDeclaratorGroup(getCurScope(), DS, ThisDecl);
   }
 
+  // Spec 3a.2: an out-of-class definition of a static data member of a class
+  // template whose member list is read late is read with it.
+  if (getLangOpts().ExperimentalMacroSupport &&
+      TokenInjection->keepOutOfClassVariable(D, TemplateInfo))
+    return nullptr;
   SmallVector<Decl *, 8> DeclsInGroup;
   Decl *FirstDecl =
       ParseDeclarationAfterDeclaratorAndAttributes(D, TemplateInfo, FRI);
@@ -2748,7 +2753,15 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
       }
 
       PreferredType.enterVariableInit(Tok.getLocation(), ThisDecl);
-      ExprResult Init = ParseInitializer(ThisDecl);
+      // Spec 3a.2: a variable template's initializer that uses macros is
+      // read at the instantiation.
+      ExprResult Init;
+      if (getLangOpts().ExperimentalMacroSupport &&
+          isa_and_nonnull<VarTemplateDecl>(OuterDecl))
+        Init = TokenInjection->keepTemplateExpression(
+            TokenInjectionParser::KeptExpression::Initializer);
+      if (!Init.isUsable())
+        Init = ParseInitializer(ThisDecl);
 
       // If this is the only decl in (possibly) range based for statement,
       // our best guess is that the user meant ':' instead of '='.
@@ -8097,6 +8110,16 @@ void Parser::ParseParameterDeclarationClause(
           ConsumeToken();
           ArgStartLoc = Tok.getLocation();
 
+          // Spec 3a.2: a default argument of a template that uses macros
+          // is read at the instantiation.
+          ExprResult Kept;
+          if (getLangOpts().ExperimentalMacroSupport && TemplateParameterDepth)
+            Kept = TokenInjection->keepTemplateExpression(
+                TokenInjectionParser::KeptExpression::DefaultArgument);
+          if (Kept.isUsable()) {
+            Actions.ActOnParamDefaultArgument(Param, EqualLoc, Kept.get());
+          } else {
+
           // The default argument may contain a lambda whose body triggers
           // MaybeDestroyTemplateIds at the end of the inner statements; avoid
           // destroying parsed template-ids that may still be referenced by
@@ -8136,6 +8159,7 @@ void Parser::ParseParameterDeclarationClause(
             // Inform the actions module about the default argument
             Actions.ActOnParamDefaultArgument(Param, EqualLoc,
                                               DefArgResult.get());
+          }
           }
         }
         if (TokenInjection)

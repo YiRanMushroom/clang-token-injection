@@ -41,6 +41,37 @@ consteval bool change() {
 }
 static_assert(change());
 
+// Every search, with each needle and position, gives what std::string_view's
+// gives (R9: the text searches run in place, rfind on a primitive).
+consteval bool search() {
+  constexpr std::string_view hay = "aababcabcdabc";
+  gtl::string s = hay;
+  std::string_view needles[] = {"",    "a",   "ab",  "abc",           "abcd",
+                                "c",   "x",   "bca", "aababcabcdabc", "aababcabcdabcx",
+                                "dab", "aa"};
+  for (std::string_view n : needles) {
+    gtl::string g = n;
+    for (std::size_t pos = 0; pos <= hay.size() + 2; ++pos) {
+      if (s.find(n, pos) != hay.find(n, pos) || s.rfind(n, pos) != hay.rfind(n, pos) ||
+          s.find(g, pos) != hay.find(n, pos) || s.rfind(g, pos) != hay.rfind(n, pos))
+        return false;
+    }
+    if (s.rfind(n) != hay.rfind(n) || s.rfind(g) != hay.rfind(n))
+      return false;
+  }
+  for (char c : {'a', 'b', 'c', 'd', 'x'}) {
+    for (std::size_t pos = 0; pos <= hay.size() + 2; ++pos)
+      if (s.find(c, pos) != hay.find(c, pos) || s.rfind(c, pos) != hay.rfind(c, pos))
+        return false;
+    if (s.rfind(c) != hay.rfind(c))
+      return false;
+  }
+  gtl::string e;
+  return e.rfind('a') == gtl::string::npos && e.find("") == 0 && e.rfind("") == 0 &&
+         e.find("a") == gtl::string::npos;
+}
+static_assert(search());
+
 consteval bool query() {
   gtl::string s = "one two one";
   return s.find("one") == 0 && s.find("one", 1) == 8 && s.rfind("one") == 8 &&

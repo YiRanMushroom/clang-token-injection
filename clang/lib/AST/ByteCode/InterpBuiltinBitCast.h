@@ -37,9 +37,10 @@ bool readPointerToBuffer(const Context &Ctx, const Pointer &FromPtr,
 bool DoMemcpy(InterpState &S, CodePtr OpPC, const Pointer &SrcPtr,
               const Pointer &DestPtr, Bits Size);
 
-/// <gtl/raw> (InterpBuiltinRaw.cpp): writes the object \p Src points to into
-/// the host memory \p Dst in the target's layout, a reflection as its handle
-/// (RawMemory.h); padding and uninitialized members are left as they are.
+/// std::meta::raw (InterpBuiltinRaw.cpp): writes the object \p Src points to
+/// into the host memory \p Dst in the target's layout, a reflection as its
+/// handle (RawMemory.h); padding and uninitialized members are left as they
+/// are.
 /// False for a member raw memory cannot hold (a pointer, a bit-field).
 bool writeObjectToRaw(InterpState &S, const Pointer &Src, std::byte *Dst);
 /// The reverse: initializes the object \p Dst points to from \p Src, and

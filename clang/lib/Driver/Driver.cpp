@@ -1646,15 +1646,12 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     std::string NT;
     if (Arg *A = Args.getLastArg(options::OPT_fnative_target_EQ))
       NT = A->getValue();
-    else if (Program.getArch() == Host.getArch() &&
-             Program.getOS() == Host.getOS())
+    else if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
       NT = Program.str();
     else
       NT = DefaultTriple.str();
     llvm::Triple Native(llvm::Triple::normalize(NT));
-    bool Same = Native.getArch() == Program.getArch() &&
-                Native.getOS() == Program.getOS() &&
-                Native.getEnvironment() == Program.getEnvironment();
+    bool Same = gcpp::sameMachine(Native, Program);
     if (!Same) {
       llvm::SmallSetVector<unsigned, 16> Drop;
       for (const Arg *A : Args)
@@ -1668,9 +1665,12 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
       if (Program.isWindowsMSVCEnvironment() &&
           !Native.isWindowsMSVCEnvironment()) {
         std::vector<std::string> Kept;
-        for (const Arg *A : Args.filtered(options::OPT_Xclang))
-          if (!StringRef(A->getValue()).starts_with("--dependent-lib="))
-            Kept.push_back(A->getValue());
+        forEachOption(Args.getAllArgValues(options::OPT_Xclang),
+                      llvm::opt::Visibility(options::CC1Option),
+                      [&](const Arg &A, ArrayRef<std::string> Words) {
+                        if (!A.getOption().matches(options::OPT_dependent_lib))
+                          llvm::append_range(Kept, Words);
+                      });
         Args.eraseArg(options::OPT_Xclang);
         for (std::string &K : Kept) {
           Extra.push_back("-Xclang");
@@ -1702,19 +1702,23 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
       }
       bool Static = false;
       std::vector<std::string> Xclang;
-      for (const Arg *A : Args.filtered(options::OPT_Xclang)) {
-        StringRef V = A->getValue();
-        if (V.consume_front("--dependent-lib=") &&
-            (V.starts_with("libcmt") || V.starts_with("msvcrt"))) {
-          Chosen = true;
-          if (V.consume_front("libcmt")) {
-            Static = true;
-            Xclang.push_back(("--dependent-lib=msvcrt" + V).str());
-            continue;
-          }
-        }
-        Xclang.push_back(A->getValue());
-      }
+      forEachOption(
+          Args.getAllArgValues(options::OPT_Xclang),
+          llvm::opt::Visibility(options::CC1Option),
+          [&](const Arg &A, ArrayRef<std::string> Words) {
+            if (A.getOption().matches(options::OPT_dependent_lib)) {
+              StringRef V = A.getValue();
+              if (V.starts_with("libcmt") || V.starts_with("msvcrt")) {
+                Chosen = true;
+                if (V.consume_front("libcmt")) {
+                  Static = true;
+                  Xclang.push_back(("--dependent-lib=msvcrt" + V).str());
+                  return;
+                }
+              }
+            }
+            llvm::append_range(Xclang, Words);
+          });
       if (Static) {
         Args.eraseArg(options::OPT_Xclang);
         for (std::string &X : Xclang) {

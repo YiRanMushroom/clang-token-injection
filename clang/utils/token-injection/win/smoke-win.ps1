@@ -165,13 +165,27 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 # Which CMake the CMake tests use (their behaviour changes with CMake releases).
 $cmakeVersion = (Invoke-Cmd 'cmake --version' $work).Out -split "`n" | Select-Object -First 1
 Write-Host "using $cmakeVersion"
+# The example's other project shapes (example/check-matrix.sh has the Linux ones): geo as a
+# shared library whose native code imports gtl.tokens (an imported library's module), and geo
+# as an object library with mathc static.
+$shapes = @(
+  @{ Name = 'shared-gtl'; Args = '-DGCPP_EX_GEO=SHARED -DGCPP_EX_IMPORT_GTL=ON' },
+  @{ Name = 'object-static'; Args = '-DGCPP_EX_GEO=OBJECT -DGCPP_EX_MATHC=STATIC' })
 if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
   if ((Test-Path $vswhere) -and (& $vswhere -products * -prerelease -latest -property installationPath)) {
     $script:lastOut = Test-Example 'example-msvc' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc'
     Add-Result 'cmake example: program and native code for x86_64-pc-windows-msvc' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+    foreach ($s in $shapes) {
+      $script:lastOut = Test-Example "example-msvc-$($s.Name)" "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc $($s.Args)"
+      Add-Result "cmake example ($($s.Name)) for x86_64-pc-windows-msvc" $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+    }
   }
   $script:lastOut = Test-Example 'example-mingw' ''
   Add-Result 'cmake example: program and native code for mingw' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+  foreach ($s in $shapes) {
+    $script:lastOut = Test-Example "example-mingw-$($s.Name)" $s.Args
+    Add-Result "cmake example ($($s.Name)) for mingw" $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
+  }
 }
 
 # `import std;` with CMake (CMAKE_CXX_MODULE_STD), for mingw: the package's libc++.modules.json

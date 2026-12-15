@@ -353,6 +353,7 @@ set(gtl_files
 )
 set(gtl_detail_files
   gtl/detail/hash
+  gtl/detail/raw
 )
 # The gtl headers as named modules (import gtl.syntax; ...): their sources,
 # not part of the resource headers, go to <prefix>/share/gtl, where the gcpp

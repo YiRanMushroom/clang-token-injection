@@ -159,6 +159,15 @@ endmacro(add_clang_library)
 
 macro(add_clang_executable name)
   add_llvm_executable( ${name} ${ARGN} )
+  # Native code asks the compiler through the host table the executable
+  # exports (clang/Sema/NativeHost.h): every clang executable has it.
+  if(TARGET clangNativeHost)
+    target_sources(${name} PRIVATE $<TARGET_OBJECTS:clangNativeHost>)
+    if(NOT WIN32 AND NOT APPLE)
+      target_link_options(${name} PRIVATE
+        "LINKER:--export-dynamic-symbol=__gcpp_native_host")
+    endif()
+  endif()
   set_clang_windows_version_resource_properties(${name})
   set_target_properties(${name} PROPERTIES XCODE_GENERATE_SCHEME ON)
 endmacro(add_clang_executable)
