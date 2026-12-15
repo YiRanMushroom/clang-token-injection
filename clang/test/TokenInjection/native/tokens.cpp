@@ -64,13 +64,17 @@ export namespace gen {
          s.back() == id("b") && !s.empty() && token_sequence{}.empty() &&
          (s.end() - s.begin()) == 3 && s == tokenize("a + b") &&
          !(s == tokenize("a + c")) && token_sequence(id("x", 1)) == tokenize("x1") &&
-         // Integer pieces at their own width, also 128 bits.
+         // Integer pieces at their own width, also 128 bits and wider.
          token_sequence(id("x", (unsigned __int128)1 << 100)) ==
              tokenize("x1267650600228229401496703205376") &&
          tokenize(-((__int128)1 << 90), ";") ==
              tokenize("-1237940039285380274899124224;") &&
          tokenize(~(unsigned __int128)0) ==
              tokenize("340282366920938463463374607431768211455") &&
+         tokenize(-((_BitInt(200))1 << 150)) ==
+             tokenize("-1427247692705959881058285969449495136382746624") &&
+         token_sequence(id("x", ~(unsigned _BitInt(200))0)) ==
+             tokenize("x1606938044258990275541962092341162602522202993782792835301375") &&
          gtl::split_commas(tokenize("A<b, c>")).size() == 2 &&
          gtl::split_commas(tokenize("A<b, c>"), {.angle_brackets = true}).size() == 1;
 }

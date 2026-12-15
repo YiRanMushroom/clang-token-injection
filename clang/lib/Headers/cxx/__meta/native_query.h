@@ -298,7 +298,7 @@ wire_data __arg(_Tp __v) {
   if constexpr (is_same_v<_Tp, char>) {
     return __arg(::std::string_view(&__v, 1));
   } else {
-    // At its own width: wire_data takes any integer of up to 128 bits.
+    // At its own width: wire_data takes an integer of any width.
     using _Ip = typename ::std::conditional_t<
         is_enum_v<_Tp>, ::std::underlying_type<_Tp>,
         ::std::type_identity<_Tp>>::type;
