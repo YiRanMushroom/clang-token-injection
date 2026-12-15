@@ -239,7 +239,8 @@ private:
   const APValue *reflectionOf(uint64_t Handle) const;
   void beginCallFrame();
   void endCallFrame();
-  /// In-process calls: GCPP_NATIVE_HOST names this process's host.
+  /// In-process calls: this compiler answers the queries of native code
+  /// (the executable's host table, NativeHost.h).
   static void installInProcessHost();
   /// The SemaNative answering this thread's queries; returns the previous.
   static SemaNative *exchangeActive(SemaNative *N);

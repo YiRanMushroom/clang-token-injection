@@ -7,6 +7,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeLoad.h"
+#include "clang/Sema/NativeHost.h"
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
 #ifdef _WIN32
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/Windows/WindowsSupport.h"
@@ -46,4 +50,16 @@ clang::loadNativeLibrary(const std::string &Path,
   (void)Dirs;
   return llvm::sys::DynamicLibrary::getLibrary(Path.c_str(), Err);
 #endif
+}
+
+clang::native_host::Table *clang::native_host::find() {
+  using GetFn = Table *(*)();
+#ifdef _WIN32
+  auto Get = reinterpret_cast<GetFn>(reinterpret_cast<void *>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), "__gcpp_native_host")));
+#else
+  auto Get =
+      reinterpret_cast<GetFn>(::dlsym(RTLD_DEFAULT, "__gcpp_native_host"));
+#endif
+  return Get ? Get() : nullptr;
 }

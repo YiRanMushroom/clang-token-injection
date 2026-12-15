@@ -17,6 +17,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/NativeHelperProtocol.h"
+#include "clang/Sema/NativeHost.h"
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "llvm/Support/DynamicLibrary.h"
@@ -195,27 +196,6 @@ int hostQuery(const char *Q, unsigned long long N, char **Out,
   return Status;
 }
 void hostFree(char *P) { std::free(P); }
-using HostFn = int (*)(const char *, unsigned long long, char **,
-                       unsigned long long *);
-using HostFreeFn = void (*)(char *);
-void getHost(HostFn *F, HostFreeFn *Free) {
-  *F = hostQuery;
-  *Free = hostFree;
-}
-
-/// GCPP_NATIVE_HOST: "<process id>:<address of getHost>" (native_query.h).
-void setHostVariable() {
-  char Buf[64];
-#ifdef _WIN32
-  snprintf(Buf, sizeof Buf, "%d:%llx", _getpid(),
-           (unsigned long long)(uintptr_t)&getHost);
-  _putenv_s("GCPP_NATIVE_HOST", Buf);
-#else
-  snprintf(Buf, sizeof Buf, "%d:%llx", int(getpid()),
-           (unsigned long long)(uintptr_t)&getHost);
-  setenv("GCPP_NATIVE_HOST", Buf, 1);
-#endif
-}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -236,7 +216,10 @@ int main(int argc, char **argv) {
   ProtoOut = dup(1);
   dup2(2, 1);
 #endif
-  setHostVariable();
+  // Native code finds the host in this executable's table (NativeHost.h).
+  clang::native_host::Table *T = __gcpp_native_host();
+  T->Free = hostFree;
+  T->Query = hostQuery;
   serve(nullptr, nullptr);
   return 0;
 }
