@@ -9,15 +9,21 @@
 // std::meta::native (recon/spec/behavior.md 4.4): native code asks the
 // compiler through the host table of the process it runs in. Every clang
 // executable exports it as __gcpp_native_host (NativeHost.cpp, added to each
-// one by add_clang_executable); native code finds it in the executable
-// (native_query.h), whichever library it is in, also one loaded only as a
-// dependency of another. The compiler (in-process calls) and
+// one by add_clang_executable), and so do the libraries a program embeds the
+// compiler through (libclang, libclang-cpp). Native code, whichever library
+// it is in (also one loaded only as a dependency of another), and the
+// compiler find the same table, in this order (find(); native_query.h
+// __find_host): the executable's (on ELF systems and macOS, any in the
+// global scope); else the first loaded module, in load order, that exports
+// one (Linux, macOS, Windows). The compiler (in-process calls) and
 // clang-native-helper fill it in before they run native code.
 //
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_CLANG_SEMA_NATIVEHOST_H
 #define LLVM_CLANG_SEMA_NATIVEHOST_H
+
+#include <string>
 
 namespace clang {
 namespace native_host {
@@ -34,9 +40,12 @@ struct Table {
   FreeFn Free;
 };
 
-/// The table of this process's executable, or null when it exports none
-/// (the compiler embedded in a program that is no clang executable).
+/// The table of this process (the order above), or null when no module
+/// exports one.
 Table *find();
+
+/// The file of the module (executable or library) that holds the compiler.
+std::string compilerModulePath();
 
 } // namespace native_host
 } // namespace clang

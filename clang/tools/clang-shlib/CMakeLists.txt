@@ -37,6 +37,12 @@ foreach (lib ${clang_libs})
   endif()
 endforeach ()
 
+# The host table native code finds (clang/Sema/NativeHost.h), for a program
+# that embeds the compiler through this library.
+if(TARGET clangNativeHost)
+  list(APPEND _OBJECTS $<TARGET_OBJECTS:clangNativeHost>)
+endif()
+
 if (CLANG_LINK_CLANG_DYLIB)
   set(INSTALL_WITH_TOOLCHAIN INSTALL_WITH_TOOLCHAIN)
 endif()

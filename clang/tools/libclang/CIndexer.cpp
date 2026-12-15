@@ -17,6 +17,7 @@
 #include "clang/Config/config.h"
 #include "clang/Driver/Driver.h"
 #include "clang/Options/OptionUtils.h"
+#include "clang/Sema/NativeUnitBuilder.h"
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
@@ -36,6 +37,9 @@
 #include <dlfcn.h>
 #endif
 
+// Native compile-time code is built by clangNativeBuild (NativeUnitBuilder.h).
+[[maybe_unused]] static int ClangNativeBuildAnchorDest =
+    clang::ClangNativeBuildAnchorSource;
 using namespace clang;
 
 #ifdef _AIX

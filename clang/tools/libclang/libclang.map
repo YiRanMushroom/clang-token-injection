@@ -463,6 +463,12 @@ LLVM_23 {
     clang_ModuleCache_pruneWithCallback;
 };
 
+LLVM_24 {
+  global:
+    # The host table of native code (clang/Sema/NativeHost.h).
+    __gcpp_native_host;
+};
+
 # Example of how to add a new symbol version entry.  If you do add a new symbol
 # version, please update the example to depend on the version you added.
 # LLVM_X {
