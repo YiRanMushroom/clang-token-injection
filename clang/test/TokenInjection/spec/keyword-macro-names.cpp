@@ -1,0 +1,40 @@
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fcxx-exceptions -fexceptions -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexceptions -fsyntax-only -verify %s
+
+// Spec 3.1: a keyword names a macro when 'kw ! (' never begins standard code;
+// not a keyword after which an operand may stand. Followed by '!' '(' such a
+// keyword is the name of a call, whatever macros are declared.
+#include <meta>
+using seq = std::meta::token_sequence;
+consteval seq try_impl(seq, seq a) { return ^^{ (\(a)) + 100 }; }
+consteval try!(...) = try_impl;
+constexpr int parse(int s) { return s; }
+static_assert(try!(parse(1)) == 101);
+
+consteval seq if_impl(seq, seq) { return ^^{ 7 }; }
+consteval if!(...) = if_impl;
+constexpr int f(bool b) {
+  if !consteval { return 1; }   // not a call: no '(' after '!'
+  if (b) return if!(x);
+  return try!(2);
+}
+static_assert(f(true) == 7 && f(false) == 102);
+
+#define T try!(3)
+static_assert(T == 103);         // in a preprocessor macro's tokens
+template <class U> constexpr int g(U u) { return try!(u); }
+static_assert(g(4) == 104);
+constexpr int h() { try { return 1; } catch (...) { return 2; } }
+static_assert(h() == 1);
+
+struct S {
+  consteval class!(...) = if_impl;
+  static constexpr int k = S::class!();
+};
+static_assert(S::k == 7);
+
+constexpr int u = for!(1); // expected-error {{there is no macro 'for!'}}
+
+consteval seq r_impl(seq, seq) { return {}; }
+consteval return!(...) = r_impl; // expected-error {{a macro cannot be named 'return!': an operand may follow 'return', so 'return !(' already means something}}
+consteval sizeof!(...) = r_impl; // expected-error {{a macro cannot be named 'sizeof!'}}

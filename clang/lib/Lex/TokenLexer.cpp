@@ -745,6 +745,12 @@ bool TokenLexer::Lex(Token &Tok) {
     // turning "for" into a keyword.
     IdentifierInfo *II = Tok.getIdentifierInfo();
     Tok.setKind(II->getTokenID());
+    // Spec 3.1: a keyword that names a macro.
+    if (II->isTIKeywordMacroName())
+      PP.convertTIKeywordMacroName(
+          Tok, CurTokenIdx + 1 < NumTokens &&
+                   Tokens[CurTokenIdx].is(tok::exclaim) &&
+                   Tokens[CurTokenIdx + 1].is(tok::l_paren));
 
     // If this identifier was poisoned and from a paste, emit an error.  This
     // won't be handled by Preprocessor::HandleIdentifier because this is coming
