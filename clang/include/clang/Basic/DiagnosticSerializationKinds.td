@@ -48,6 +48,11 @@ def err_ast_file_targetopt_feature_mismatch : Error<
     "not">;
 def err_ast_file_langopt_mismatch : Error<"%0 was %select{disabled|enabled}1 in "
     "precompiled file '%3' but is currently %select{disabled|enabled}2">;
+def err_ast_file_macro_support_mismatch : Error<
+    "precompiled file '%0' is for the %select{restrictive|permissive}1 version "
+    "of the language (built %select{without|with}1 "
+    "-fexperimental-macro-support), but this compilation is the "
+    "%select{permissive|restrictive}1 version (%select{with|without}1 it)">;
 def warn_ast_file_config_mismatch
     : Warning<"precompiled file '%0' cannot be loaded due to a configuration "
               "mismatch with the current "
