@@ -132,10 +132,10 @@ machine. Imported libraries named there must be built for the native machine.
 The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
 compiles there, and clangd uses them.
 
-Native calls run in a separate process, `clang-native-helper` next to the compiler
-(`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that
-crashes ends that process, not the compiler. `-fnative-calls=in-process` runs them in the
-compiler itself; `-fnative-calls=none` runs none.
+The compiler runs native calls in its own process (`-fnative-calls=in-process`, the default,
+spec 4.1). `-fnative-calls=isolated` runs them in a separate process, `clang-native-helper` next
+to the compiler, so native code that crashes ends that process, not the compiler; clangd uses
+isolated by default (`--native-calls=` changes it). `-fnative-calls=none` runs none.
 
 The compiler and clangd load a copy of each native library, made in the native cache
 (`%LOCALAPPDATA%\gcpp-native\load` on Windows, `~/.cache/gcpp-native/load` elsewhere) and named
