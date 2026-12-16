@@ -150,6 +150,8 @@ public:
     /// recon/spec/behavior.md 4.5): native code imports it with
     /// `native import`, else with `import`.
     bool NativeVersion = false;
+    /// The names its native implementations are known under.
+    std::vector<std::string> Implementations;
     /// An input file of it (not a system header) that changed, or is gone,
     /// since it was written: the module file is out of date. Empty if none.
     std::string ChangedInput;

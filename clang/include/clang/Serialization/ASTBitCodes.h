@@ -371,6 +371,11 @@ enum ControlRecordTypes {
   /// Record code for the directories this AST file depends on the listing of.
   /// Only emitted when non-empty.
   MODULE_DIRECTORY_DEPENDENCIES,
+
+  /// The names the native implementations of this module are known under
+  /// (gcpp, recon/spec/behavior.md 4.3), each ended by a NUL, in the blob.
+  /// Only emitted when non-empty.
+  NATIVE_IMPLEMENTATIONS,
 };
 
 /// Record types that occur within the options block inside

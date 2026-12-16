@@ -189,6 +189,12 @@ public:
   /// The qualified name \p FD is known under in native code.
   static std::string knownName(const FunctionDecl *FD);
 
+  /// This compilation's native implementations (@native_consteval_
+  /// implementation): their known names go into the module file (record
+  /// NATIVE_IMPLEMENTATIONS), by which the generated unit of a call declared
+  /// outside any module imports the native version that has the function.
+  SmallVector<const FunctionDecl *, 0> OwnImplementations;
+
 private:
   /// The values of keptEnumerator, by the pattern's canonical declaration.
   llvm::DenseMap<const EnumConstantDecl *, ConstantExpr *> KeptEnumerators;
