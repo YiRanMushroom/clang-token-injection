@@ -4003,7 +4003,9 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
       Actions.ActOnCXXExitDeclInitializer(/*S=*/nullptr, Var);
   }
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
-  if (!ReachConsumerWithEnclosing)
+  // (A local variable is emitted with its function: of a specialization,
+  // whose body is being instantiated.)
+  if (!ReachConsumerWithEnclosing && !Var->isLocalVarDecl())
     Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Var));
 }
 
