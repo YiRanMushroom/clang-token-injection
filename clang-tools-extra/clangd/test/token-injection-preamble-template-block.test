@@ -1,0 +1,37 @@
+# A template in a header read from the preamble whose consteval block runs at
+# an instantiation in the main file: the tokens it inserts are at the block
+# (spec 0.3a), in the preamble, and are ordered with the main file where they
+# were inserted (FIX-SM-ORDER-AST-SITES; inlay hints and the features at each
+# token ran into "Unsortable locations found").
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/main.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Built preamble
+# CHECK: Building inlay hints
+# CHECK: Testing features at each token
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-xc++
+-std=c++26
+-freflection
+-ftoken-injection
+
+#--- tmpl.h
+#pragma once
+#include <meta>
+template <class T> struct Box {
+  consteval { std::meta::queue_injection(^^{ static constexpr T zero() { return T{}; } }); }
+  T v;
+};
+template <class T> constexpr int twice(T t) {
+  consteval { std::meta::queue_injection(^^::, ^^{ constexpr int from_block = 2; }); }
+  return t * 2;
+}
+
+#--- main.cpp
+#include "tmpl.h"
+Box<int> b{3};
+int z = Box<int>::zero() + b.v + twice(4) + from_block;

@@ -368,6 +368,7 @@ void SourceManager::clearIDTables() {
   LastLookupStartOffset = LastLookupEndOffset = 0;
 
   IncludedLocMap.clear();
+  InsertionPoints.clear();
   if (LineTable)
     LineTable->clear();
 
@@ -1923,6 +1924,16 @@ SourceManager::getMacroArgExpandedLocation(SourceLocation Loc) const {
   return Loc;
 }
 
+void SourceManager::setInsertionPoint(SourceLocation Expansion,
+                                      SourceLocation Point) {
+  FileID FID = getFileID(Expansion);
+  if (isLoadedFileID(FID) || !getSLocEntry(FID).isExpansion() ||
+      !isLoadedSourceLocation(
+          getSLocEntry(FID).getExpansion().getExpansionLocStart()))
+    return;
+  InsertionPoints[FID] = Point;
+}
+
 FileIDAndOffset SourceManager::getDecomposedIncludedLoc(FileID FID) const {
   if (FID.isInvalid())
     return std::make_pair(FileID(), 0);
@@ -1998,6 +2009,12 @@ bool SourceManager::isInTheSameTranslationUnitImpl(
 static bool MoveUpTranslationUnitIncludeHierarchy(FileIDAndOffset &Loc,
                                                   const SourceManager &SM) {
   FileIDAndOffset UpperLoc = SM.getDecomposedIncludedLoc(Loc.first);
+  // An expansion at a site in an AST file goes up from where its tokens were
+  // inserted (InsertionPoints).
+  if (UpperLoc.first.isValid() &&
+      !SM.isInTheSameTranslationUnitImpl(UpperLoc, Loc))
+    if (SourceLocation At = SM.getInsertionPoint(Loc.first); At.isValid())
+      UpperLoc = SM.getDecomposedLoc(At);
   if (UpperLoc.first.isInvalid() ||
       !SM.isInTheSameTranslationUnitImpl(UpperLoc, Loc))
     return true; // We reached the top.

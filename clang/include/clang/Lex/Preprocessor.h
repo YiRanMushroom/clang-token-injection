@@ -2613,6 +2613,16 @@ public:
   void relocateInjectedTokens(MutableArrayRef<Token> Toks, SourceRange Site,
                               SrcMgr::ExpansionKind Kind);
 
+  /// An expansion location for an inserted token (spec 0.3a): spelled at
+  /// \p Spelling, expanded at \p Begin to \p End. With a site in an AST file,
+  /// the SourceManager also keeps where the parse is, to order the token with
+  /// the code of this translation unit (SourceManager::setInsertionPoint).
+  SourceLocation createInsertedExpansionLoc(SourceLocation Spelling,
+                                            SourceLocation Begin,
+                                            SourceLocation End, unsigned Length,
+                                            bool TokenRange,
+                                            SrcMgr::ExpansionKind Kind);
+
   /// Copies \p Toks, relocates them as relocateInjectedTokens does and
   /// enters them as a token stream without macro expansion, marked as
   /// reinjected.
