@@ -2348,7 +2348,6 @@ ExprResult Sema::BuildLambdaExpr(SourceLocation StartLoc,
     // Token injection (spec 3a.2): a body kept to be read later captured
     // what its tokens name.
     if (Init.isInvalid() && IsImplicit && From.isVariableCapture() &&
-        LangOpts.ExperimentalMacroSupport &&
         TokenInjection().keptTemplateBody(CallOperator))
       Diag(From.getLocation(), diag::note_ti_lambda_scan_capture)
           << From.getVariable();

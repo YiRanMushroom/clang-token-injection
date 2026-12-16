@@ -159,6 +159,13 @@ public:
     /// The operand of 'noexcept', after its '('.
     Noexcept,
   };
+  /// The keep* functions and the 3a.2 hooks of the upstream parser
+  /// (expandPacksOfStatement, skipDroppedAsIfBody, checkOmittedTypename,
+  /// storeTemplateBody) are called only under -fexperimental-macro-support:
+  /// the caller tests the option (one bool in the upstream parser's paths);
+  /// they do not test it again. Hooks that are no-ops without the data the
+  /// option makes (DropAsIfBody, the isKnown* queries) are called always.
+  ///
   /// Spec 3a.2 (-fexperimental-macro-support): the expression part \p Part
   /// that starts at the current token, if it uses macros or blocks, is kept
   /// as one waiting expression of its tokens (InjectedTokensExpr), read at

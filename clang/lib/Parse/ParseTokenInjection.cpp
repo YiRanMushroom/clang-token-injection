@@ -785,8 +785,7 @@ bool TokenInjectionParser::keepClassBases(Decl *TagDecl) {
 
 CXXRecordDecl *TokenInjectionParser::keptOutOfClassTarget(
     const CXXScopeSpec &SS, const Parser::ParsedTemplateInfo &TemplateInfo) {
-  if (!P.getLangOpts().ExperimentalMacroSupport ||
-      TemplateInfo.Kind != ParsedTemplateKind::Template ||
+  if (TemplateInfo.Kind != ParsedTemplateKind::Template ||
       SS.isEmpty() || !TemplateInfo.TemplateParams ||
       TemplateInfo.TemplateParams->empty())
     return nullptr;

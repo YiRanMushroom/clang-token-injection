@@ -6106,9 +6106,8 @@ static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
   auto *ParentRD = cast<CXXRecordDecl>(Field->getParent());
   CXXRecordDecl *ClassPattern = ParentRD->getTemplateInstantiationPattern();
   // Token injection (spec 3a.2): a member list read for the specialization.
-  if (S.getLangOpts().ExperimentalMacroSupport)
-    if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
-      ClassPattern = Read;
+  if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
+    ClassPattern = Read;
   DeclContext::lookup_result Lookup =
       ClassPattern->lookup(Field->getDeclName());
   auto Rng = llvm::make_filter_range(
