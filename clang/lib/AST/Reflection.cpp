@@ -226,14 +226,15 @@ const FunctionDecl *ReflectionValue::castAsMacro() const {
   return static_cast<const FunctionDecl *>(Operand);
 }
 
-ReflectionValue ReflectionValue::makeUsingDeclaration(const UsingDecl *UD) {
+ReflectionValue
+ReflectionValue::makeUsingDeclaration(const BaseUsingDecl *UD) {
   assert(UD && "reflection of a null using-declaration");
   return ReflectionValue(ReflectionKind::UsingDeclaration, UD);
 }
 
-const UsingDecl *ReflectionValue::castAsUsingDeclaration() const {
+const BaseUsingDecl *ReflectionValue::castAsUsingDeclaration() const {
   assert(isUsingDeclaration() && "not a using-declaration reflection");
-  return static_cast<const UsingDecl *>(Operand);
+  return static_cast<const BaseUsingDecl *>(Operand);
 }
 
 QualType ReflectionValue::castAsType() const {

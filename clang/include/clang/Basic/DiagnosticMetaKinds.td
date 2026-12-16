@@ -75,7 +75,8 @@ def metafn_name_is_not_identifier : Note<
   "names of "
   "%select{template specializations|constructors|destructors|operators|"
            "conversion functions|constructor templates|operator templates|"
-           "conversion function templates}0 are not identifiers">;
+           "conversion function templates|using-enum-declarations}0 are not "
+  "identifiers">;
 def metafn_inconsistent_name : Note<
   "reflected %0 has inconsistent identifiers between declarations">;
 def metafn_name_of_unnamed_singleton: Note<

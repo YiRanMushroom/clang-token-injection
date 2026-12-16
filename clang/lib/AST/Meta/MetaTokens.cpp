@@ -856,83 +856,111 @@ static bool evaluateQueueResumeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
 DeclOfResult clang::declOfTokens(
     ASTContext &C, const APValue &V, SmallVectorImpl<Token> &Toks,
     llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex) {
-  auto Bad = [] { return DeclOfResult::NotDeclaration; };
   if (!V.isReflection())
-    return Bad();
+    return DeclOfResult::NotDeclaration;
   ReflectionValue RV = V.getReflection();
+  PrintingPolicy Policy = C.getPrintingPolicy();
+  bool Lexed = true;
   auto Key = [&](tok::TokenKind K) { Toks.push_back(makeToken(C, K)); };
   auto Entity = [&](const APValue &E) {
     Toks.push_back(TokenSequence::makeBoundToken(C, C.MetaInfoTy, E,
                                                  SourceLocation()));
   };
-  auto TypeTok = [&](QualType T) {
-    Entity(APValue(ReflectionValue::makeType(T)));
-  };
   auto Ident = [&](const IdentifierInfo *II) {
     Toks.push_back(makeIdentifierToken(*const_cast<IdentifierInfo *>(II)));
   };
+  // Text the declaration wrote (an attribute, a default argument, a template
+  // head), as tokens.
+  auto Text = [&](StringRef S) {
+    SmallVector<Token, 8> Spelled;
+    if (!Lex(S, Spelled))
+      Lexed = false;
+    Toks.append(Spelled.begin(), Spelled.end());
+  };
+  // A type: an entity token, or for a dependent type (of a template's
+  // parameters) its spelling, so that the names are those of the template
+  // head the tokens are parsed after.
+  auto TypeTok = [&](QualType T) {
+    if (T->isDependentType())
+      Text(T.getAsString(Policy));
+    else
+      Entity(APValue(ReflectionValue::makeType(T)));
+  };
+  auto ExprText = [&](const Expr *E) {
+    std::string S;
+    llvm::raw_string_ostream OS(S);
+    E->printPretty(OS, nullptr, Policy);
+    Text(S);
+  };
+  // The attributes the declaration wrote ([[nodiscard]], __attribute__((x))).
+  auto Attrs = [&](const Decl *D) {
+    for (const Attr *A : D->attrs()) {
+      if (A->isImplicit() || A->isInherited() || isa<CXX26AnnotationAttr>(A))
+        continue;
+      if (!A->isCXX11Attribute() && !A->isC23Attribute() &&
+          !A->isGNUAttribute() && !A->isDeclspecAttribute())
+        continue;
+      std::string S;
+      llvm::raw_string_ostream OS(S);
+      A->printPretty(OS, Policy);
+      Text(S);
+    }
+  };
   // The name: a specialization's is an entity token for it.
-  auto Name = [&](const NamedDecl *ND, bool Specialization) {
+  auto Name = [&](const NamedDecl *ND, const APValue *Specialization) {
     if (Specialization) {
-      Entity(V);
-      return true;
+      Entity(*Specialization);
+      return;
     }
     DeclarationName DN = ND->getDeclName();
     switch (DN.getNameKind()) {
     case DeclarationName::Identifier:
       Ident(DN.getAsIdentifierInfo());
-      return true;
+      return;
     case DeclarationName::CXXConstructorName:
       Ident(cast<CXXRecordDecl>(ND->getDeclContext())->getIdentifier());
-      return true;
+      return;
     case DeclarationName::CXXDestructorName:
       Key(tok::tilde);
       Ident(cast<CXXRecordDecl>(ND->getDeclContext())->getIdentifier());
-      return true;
+      return;
     case DeclarationName::CXXConversionFunctionName:
       Key(tok::kw_operator);
       TypeTok(DN.getCXXNameType());
-      return true;
-    default: {
-      SmallVector<Token, 4> Spelled;
-      if (!Lex(DN.getAsString(), Spelled))
-        return false;
-      Toks.append(Spelled.begin(), Spelled.end());
-      return true;
-    }
+      return;
+    default:
+      Text(DN.getAsString());
+      return;
     }
   };
-  if (RV.isType()) {
-    QualType T = RV.castAsType();
-    if (const auto *TST = T->getAs<TemplateSpecializationType>();
-        TST && TST->isTypeAlias()) {
-      Key(tok::kw_using);
-      Entity(V);
-    } else if (const auto *TT = T->getAs<TypedefType>()) {
-      Key(tok::kw_using);
-      Ident(TT->getDecl()->getIdentifier());
-    } else if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl()) {
-      switch (RD->getTagKind()) {
-      case TagTypeKind::Class:
-        Key(tok::kw_class);
-        break;
-      case TagTypeKind::Union:
-        Key(tok::kw_union);
-        break;
-      default:
-        Key(tok::kw_struct);
-        break;
-      }
-      Name(RD, isa<ClassTemplateSpecializationDecl>(RD));
-    } else {
-      return Bad();
+  auto Record = [&](const CXXRecordDecl *RD, const APValue *Specialization) {
+    switch (RD->getTagKind()) {
+    case TagTypeKind::Class:
+      Key(tok::kw_class);
+      break;
+    case TagTypeKind::Union:
+      Key(tok::kw_union);
+      break;
+    default:
+      Key(tok::kw_struct);
+      break;
     }
-    return DeclOfResult::Ok;
-  }
-  if (!RV.isDeclaration())
-    return Bad();
-  const ValueDecl *D = RV.castAsDeclaration();
-  if (const auto *VD = dyn_cast<VarDecl>(D); VD && !isa<ParmVarDecl>(VD)) {
+    Attrs(RD);
+    Name(RD, Specialization);
+  };
+  auto Enum = [&](const EnumDecl *ED) {
+    Key(tok::kw_enum);
+    if (ED->isScoped())
+      Key(ED->isScopedUsingClassTag() ? tok::kw_class : tok::kw_struct);
+    Attrs(ED);
+    Name(ED, nullptr);
+    if (ED->getIntegerTypeSourceInfo()) {
+      Key(tok::colon);
+      TypeTok(ED->getIntegerType());
+    }
+  };
+  auto Var = [&](const VarDecl *VD, const APValue *Specialization) {
+    Attrs(VD);
     if (VD->isConstexpr())
       Key(tok::kw_constexpr);
     if (VD->hasAttr<ConstInitAttr>())
@@ -949,89 +977,190 @@ DeclOfResult clang::declOfTokens(
     if (VD->isConstexpr() && T.isLocalConstQualified())
       T.removeLocalConst();
     TypeTok(T);
-    Name(VD, isa<VarTemplateSpecializationDecl>(VD));
-    return DeclOfResult::Ok;
-  }
-  const auto *FD = dyn_cast<FunctionDecl>(D);
-  if (!FD)
-    return Bad();
-  const auto *MD = dyn_cast<CXXMethodDecl>(FD);
-  if (MD && MD->isStatic())
-    Key(tok::kw_static);
-  if (MD && MD->isVirtualAsWritten())
-    Key(tok::kw_virtual);
-  if (FD->isConsteval())
-    Key(tok::kw_consteval);
-  else if (FD->isConstexprSpecified())
-    Key(tok::kw_constexpr);
-  if (FD->isInlineSpecified())
-    Key(tok::kw_inline);
-  if (ExplicitSpecifier::getFromDecl(const_cast<FunctionDecl *>(FD))
-          .isExplicit())
-    Key(tok::kw_explicit);
-  if (!isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(FD)) {
-    QualType RT = FD->getDeclaredReturnType();
-    if (const auto *AT = dyn_cast<AutoType>(RT.getTypePtr());
-        AT && !RT.hasLocalQualifiers()) {
-      if (AT->isDecltypeAuto()) {
-        Key(tok::kw_decltype);
-        Key(tok::l_paren);
-        Key(tok::kw_auto);
-        Key(tok::r_paren);
+    Name(VD, Specialization);
+  };
+  auto Field = [&](const FieldDecl *FD) {
+    Attrs(FD);
+    if (FD->isMutable())
+      Key(tok::kw_mutable);
+    TypeTok(FD->getType());
+    if (FD->getIdentifier())
+      Ident(FD->getIdentifier());
+    if (FD->isBitField()) {
+      Key(tok::colon);
+      if (FD->getBitWidth()->isValueDependent())
+        ExprText(FD->getBitWidth());
+      else
+        Text(std::to_string(FD->getBitWidthValue()));
+    }
+  };
+  auto Function = [&](const FunctionDecl *FD) {
+    const auto *MD = dyn_cast<CXXMethodDecl>(FD);
+    Attrs(FD);
+    if (FD->getFriendObjectKind() != Decl::FOK_None)
+      Key(tok::kw_friend);
+    if (MD && MD->isStatic())
+      Key(tok::kw_static);
+    if (MD && MD->isVirtualAsWritten())
+      Key(tok::kw_virtual);
+    if (FD->isConsteval())
+      Key(tok::kw_consteval);
+    else if (FD->isConstexprSpecified())
+      Key(tok::kw_constexpr);
+    if (FD->isInlineSpecified())
+      Key(tok::kw_inline);
+    if (ExplicitSpecifier::getFromDecl(const_cast<FunctionDecl *>(FD))
+            .isExplicit())
+      Key(tok::kw_explicit);
+    if (!isa<CXXConstructorDecl, CXXDestructorDecl, CXXConversionDecl>(FD)) {
+      QualType RT = FD->getDeclaredReturnType();
+      if (const auto *AT = dyn_cast<AutoType>(RT.getTypePtr());
+          AT && !RT.hasLocalQualifiers()) {
+        if (AT->isDecltypeAuto()) {
+          Key(tok::kw_decltype);
+          Key(tok::l_paren);
+          Key(tok::kw_auto);
+          Key(tok::r_paren);
+        } else {
+          Key(tok::kw_auto);
+        }
       } else {
-        Key(tok::kw_auto);
+        TypeTok(RT);
       }
+    }
+    Name(FD, nullptr);
+    Key(tok::l_paren);
+    for (unsigned I = 0, N = FD->getNumParams(); I != N; ++I) {
+      const ParmVarDecl *PVD = FD->getParamDecl(I);
+      if (I)
+        Key(tok::comma);
+      Attrs(PVD);
+      if (PVD->isExplicitObjectParameter())
+        Key(tok::kw_this);
+      TypeTok(PVD->getType());
+      if (const IdentifierInfo *II = PVD->getIdentifier())
+        Ident(II);
+      // A default argument this declaration wrote (one it inherits from an
+      // earlier declaration may not be written again). One not parsed yet
+      // (in its class) is not known here (FIX-DECL-OF-DEFAULT-ARGS).
+      if (PVD->hasDefaultArg() && !PVD->hasInheritedDefaultArg() &&
+          !PVD->hasUnparsedDefaultArg()) {
+        Key(tok::equal);
+        ExprText(PVD->hasUninstantiatedDefaultArg()
+                     ? PVD->getUninstantiatedDefaultArg()
+                     : PVD->getDefaultArg());
+      }
+    }
+    if (FD->isVariadic()) {
+      if (FD->getNumParams())
+        Key(tok::comma);
+      Key(tok::ellipsis);
+    }
+    Key(tok::r_paren);
+    if (MD && MD->isImplicitObjectMemberFunction()) {
+      if (MD->isConst())
+        Key(tok::kw_const);
+      if (MD->isVolatile())
+        Key(tok::kw_volatile);
+      if (MD->getRefQualifier() == RQ_LValue)
+        Key(tok::amp);
+      else if (MD->getRefQualifier() == RQ_RValue)
+        Key(tok::ampamp);
+    }
+    if (const auto *FPT = FD->getType()->getAs<FunctionProtoType>()) {
+      switch (FPT->getExceptionSpecType()) {
+      case EST_BasicNoexcept:
+      case EST_NoexceptTrue:
+      case EST_DynamicNone:
+        Key(tok::kw_noexcept);
+        break;
+      case EST_NoexceptFalse:
+        Key(tok::kw_noexcept);
+        Key(tok::l_paren);
+        Key(tok::kw_false);
+        Key(tok::r_paren);
+        break;
+      default:
+        break;
+      }
+    }
+  };
+  auto Done = [&] {
+    return Lexed ? DeclOfResult::Ok : DeclOfResult::NotLexed;
+  };
+
+  if (RV.isType()) {
+    QualType T = RV.castAsType();
+    if (const auto *TST = T->getAs<TemplateSpecializationType>();
+        TST && TST->isTypeAlias()) {
+      Key(tok::kw_using);
+      Entity(V);
+    } else if (const auto *TT = T->getAs<TypedefType>()) {
+      Key(tok::kw_using);
+      Ident(TT->getDecl()->getIdentifier());
+    } else if (const CXXRecordDecl *RD = T->getAsCXXRecordDecl()) {
+      Record(RD, isa<ClassTemplateSpecializationDecl>(RD) ? &V : nullptr);
+    } else if (const auto *ET = T->getAs<EnumType>()) {
+      Enum(ET->getDecl());
     } else {
-      TypeTok(RT);
+      return DeclOfResult::NotDeclaration;
     }
+    return Done();
   }
-  if (!Name(FD, false))
-    return DeclOfResult::NotLexed;
-  Key(tok::l_paren);
-  for (unsigned I = 0, N = FD->getNumParams(); I != N; ++I) {
-    const ParmVarDecl *PVD = FD->getParamDecl(I);
-    if (I)
-      Key(tok::comma);
-    if (PVD->isExplicitObjectParameter())
-      Key(tok::kw_this);
-    TypeTok(PVD->getType());
-    if (const IdentifierInfo *II = PVD->getIdentifier())
-      Ident(II);
-  }
-  if (FD->isVariadic()) {
-    if (FD->getNumParams())
-      Key(tok::comma);
-    Key(tok::ellipsis);
-  }
-  Key(tok::r_paren);
-  if (MD && MD->isImplicitObjectMemberFunction()) {
-    if (MD->isConst())
-      Key(tok::kw_const);
-    if (MD->isVolatile())
-      Key(tok::kw_volatile);
-    if (MD->getRefQualifier() == RQ_LValue)
-      Key(tok::amp);
-    else if (MD->getRefQualifier() == RQ_RValue)
-      Key(tok::ampamp);
-  }
-  if (const auto *FPT = FD->getType()->getAs<FunctionProtoType>()) {
-    switch (FPT->getExceptionSpecType()) {
-    case EST_BasicNoexcept:
-    case EST_NoexceptTrue:
-    case EST_DynamicNone:
-      Key(tok::kw_noexcept);
-      break;
-    case EST_NoexceptFalse:
-      Key(tok::kw_noexcept);
-      Key(tok::l_paren);
-      Key(tok::kw_false);
-      Key(tok::r_paren);
-      break;
-    default:
-      break;
+  if (RV.isNamespace()) {
+    const Decl *D = RV.castAsNamespace();
+    if (const auto *NS = dyn_cast<NamespaceDecl>(D)) {
+      if (NS->isInline())
+        Key(tok::kw_inline);
+      Key(tok::kw_namespace);
+      Attrs(NS);
+      Ident(NS->getIdentifier());
+    } else if (const auto *NA = dyn_cast<NamespaceAliasDecl>(D)) {
+      Key(tok::kw_namespace);
+      Ident(NA->getIdentifier());
+    } else {
+      return DeclOfResult::NotDeclaration;
     }
+    return Done();
   }
-  return DeclOfResult::Ok;
+  if (RV.isTemplate()) {
+    const TemplateDecl *TD = RV.castAsTemplate().getAsTemplateDecl();
+    if (!TD || isa<TemplateTemplateParmDecl, BuiltinTemplateDecl>(TD))
+      return DeclOfResult::NotDeclaration;
+    std::string Head;
+    llvm::raw_string_ostream OS(Head);
+    TD->getTemplateParameters()->print(OS, C, Policy);
+    Text(Head);
+    const NamedDecl *Templated = TD->getTemplatedDecl();
+    if (isa<ConceptDecl>(TD)) {
+      Key(tok::kw_concept);
+      Ident(TD->getIdentifier());
+    } else if (const auto *RD = dyn_cast<CXXRecordDecl>(Templated)) {
+      Record(RD, nullptr);
+    } else if (const auto *FD = dyn_cast<FunctionDecl>(Templated)) {
+      Function(FD);
+    } else if (const auto *VD = dyn_cast<VarDecl>(Templated)) {
+      Var(VD, nullptr);
+    } else if (isa<TypeAliasDecl>(Templated)) {
+      Key(tok::kw_using);
+      Ident(Templated->getIdentifier());
+    } else {
+      return DeclOfResult::NotDeclaration;
+    }
+    return Done();
+  }
+  if (!RV.isDeclaration())
+    return DeclOfResult::NotDeclaration;
+  const ValueDecl *D = RV.castAsDeclaration();
+  if (const auto *VD = dyn_cast<VarDecl>(D); VD && !isa<ParmVarDecl>(VD))
+    Var(VD, isa<VarTemplateSpecializationDecl>(VD) ? &V : nullptr);
+  else if (const auto *FD = dyn_cast<FieldDecl>(D))
+    Field(FD);
+  else if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    Function(FD);
+  else
+    return DeclOfResult::NotDeclaration;
+  return Done();
 }
 
 /// std::meta::decl_of (spec 12.2).

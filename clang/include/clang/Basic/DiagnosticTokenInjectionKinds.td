@@ -220,7 +220,8 @@ def note_ti_interp_reflect_constant : Note<
 // Token sequence builtins (notes of a failed constant evaluation).
 def note_ti_cannot_become_token : Note<"%0 cannot become a token">;
 def note_ti_decl_of_kind : Note<
-  "'std::meta::decl_of' takes a class, an alias, a variable or a function">;
+  "'std::meta::decl_of' takes a class, an enumeration, an alias, a variable, "
+  "a data member, a function, a namespace, a namespace alias or a template">;
 def note_ti_invalid_identifier : Note<"'%0' is not a valid identifier">;
 def note_ti_first_piece_not_string : Note<
   "the first argument must be a string">;

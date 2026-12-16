@@ -392,8 +392,8 @@ public:
     ReflectionValue M =
         Pattern->hasAttr<TIMacroAttr>()
             ? ReflectionValue::makeMacro(cast<FunctionDecl>(Pattern))
-        : isa<UsingDecl>(D)
-            ? ReflectionValue::makeUsingDeclaration(cast<UsingDecl>(D))
+        : isa<UsingDecl, UsingEnumDecl>(D)
+            ? ReflectionValue::makeUsingDeclaration(cast<BaseUsingDecl>(D))
             : makeDeclReflection(Ctx.getASTContext(), D);
     if (M.isNull())
       return true;

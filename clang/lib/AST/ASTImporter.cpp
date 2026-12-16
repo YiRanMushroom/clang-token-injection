@@ -11101,11 +11101,11 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
           ASTImportError::UnsupportedConstruct);
     case ReflectionKind::UsingDeclaration: {
       Decl *ToD = importChecked(
-          Err, const_cast<UsingDecl *>(From.castAsUsingDeclaration()));
+          Err, const_cast<BaseUsingDecl *>(From.castAsUsingDeclaration()));
       if (Err)
         return std::move(Err);
       Result = APValue(
-          ReflectionValue::makeUsingDeclaration(cast<UsingDecl>(ToD)));
+          ReflectionValue::makeUsingDeclaration(cast<BaseUsingDecl>(ToD)));
       break;
     }
     case ReflectionKind::Macro: {
