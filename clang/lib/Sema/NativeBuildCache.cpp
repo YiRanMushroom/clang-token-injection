@@ -209,15 +209,38 @@ CacheLock tryLock(StringRef Path) {
   return *Got ? std::move(L) : nullptr;
 }
 
-/// Wait until the lock \p Path is released or its owner has died (at most
-/// ten minutes).
-void waitForLock(StringRef Path) {
-  llvm::LockFileManager L(Path);
-  llvm::Expected<bool> Got = L.tryLock();
-  if (!Got)
+/// Take the lock \p Path, or wait until \p Done: the result another compiler
+/// builds under the lock is in the cache. Null when done. Another compiler
+/// may take the lock first when it is released (its holder built nothing),
+/// so this waits for as many holders as come, one after the other; it gives
+/// up (\p TimedOut) only when one compiler holds the lock for StaleAfter, or
+/// the lock cannot be taken or read for as long.
+CacheLock lockOrWait(StringRef Path, llvm::function_ref<bool()> Done,
+                     bool &TimedOut) {
+  TimedOut = false;
+  auto Since = std::chrono::steady_clock::now();
+  while (!Done()) {
+    auto L = std::make_unique<llvm::LockFileManager>(Path);
+    llvm::Expected<bool> Got = L->tryLock();
+    if (Got && *Got)
+      return Done() ? nullptr : std::move(L);
+    if (Got) {
+      if (L->waitForUnlockFor(StaleAfter) ==
+          llvm::WaitForUnlockResult::Timeout) {
+        TimedOut = true;
+        return nullptr;
+      }
+      Since = std::chrono::steady_clock::now();
+      continue;
+    }
     llvm::consumeError(Got.takeError());
-  else if (!*Got)
-    L.waitForUnlockFor(StaleAfter);
+    if (std::chrono::steady_clock::now() - Since >= StaleAfter) {
+      TimedOut = true;
+      return nullptr;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  return nullptr;
 }
 
 /// Move \p From to \p To, which may exist already (another compiler built
@@ -733,27 +756,38 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
     // Released before waiting for others, who may wait for these.
     Held.clear();
 
-    // The builds of other compilers: wait, then take the result, or build it
-    // here if they failed.
-    SmallVector<size_t, 8> Again;
+    // The builds of other compilers: wait, then take the result or the
+    // failure they recorded, or build it here if they built nothing. A unit
+    // taken over is built before the next wait: a compiler waits holding no
+    // lock, so two cannot wait for each other.
     for (size_t I : Theirs) {
       std::string Lock = join(Root, "lock", Keys[I]);
-      waitForLock(Lock);
-      if (lookupObject(Keys[I], Objects[I])) {
-        if (S.Verbose)
-          Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].describe() << BuiltByOther << "";
-      } else if (CacheLock L = tryLock(Lock)) {
-        Held.push_back(std::move(L));
-        Again.push_back(I);
-      } else {
+      Failure F;
+      bool Failed = false, TimedOut;
+      CacheLock L = lockOrWait(
+          Lock,
+          [&] {
+            return lookupObject(Keys[I], Objects[I]) ||
+                   (Failed = lookupFailure(SourceKeys[I], F));
+          },
+          TimedOut);
+      if (L) {
+        size_t One[] = {I};
+        Ok &= runJobs(Loc, One, Sources, Paths, Keys, Opts, Objects, Pch,
+                      &Retry);
+      } else if (TimedOut) {
         Diags.Report(Loc, diag::err_native_source_locked)
-            << Sources[I].describe();
+            << Sources[I].describe() << StaleAfter.count() / 60
+            << Lock + ".lock";
         Ok = false;
+      } else if (Failed) {
+        reportCompileError(Loc, Sources[I], F);
+        Ok = false;
+      } else if (S.Verbose) {
+        Diags.Report(Loc, diag::remark_native_source)
+            << 0 << Sources[I].describe() << BuiltByOther << "";
       }
     }
-    Ok &= runJobs(Loc, Again, Sources, Paths, Keys, Opts, Objects, Pch,
-                  &Retry);
   };
   SmallVector<size_t, 8> All, Retry, Unused;
   for (size_t I = 0; I != N; ++I)
@@ -797,14 +831,12 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
   if (lookupFailure(Key, F))
     return false;
   std::string Lock = join(Root, "lock", Key);
-  CacheLock Held = tryLock(Lock);
-  if (!Held) {
-    waitForLock(Lock);
-    if (lookupObject(Key, Out, ".pch"))
-      return true;
-    if (!(Held = tryLock(Lock)))
-      return false;
-  }
+  bool TimedOut;
+  CacheLock Held = lockOrWait(
+      Lock, [&] { return lookupObject(Key, Out, ".pch"); }, TimedOut);
+  // Without it after the wait, the units compile without the header.
+  if (!Held)
+    return !TimedOut;
   // The header stays in the cache: the precompiled header names it.
   std::string Tmp =
       join(Root, "tmp",
@@ -907,17 +939,16 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   std::string Key = H.hex();
   std::string Lib = join(Root, "lib", Key + librarySuffix());
   std::string Lock = join(Root, "lock", Key);
-  CacheLock Held;
-  for (int Attempt = 0; Attempt < 2; ++Attempt) {
-    if (llvm::sys::fs::exists(Lib)) {
-      if (S.Verbose)
-        Diags.Report(Loc, diag::remark_native_source)
-            << 1 << Lib << FoundInCache << "";
-      return Lib;
-    }
-    if ((Held = tryLock(Lock)))
-      break;
-    waitForLock(Lock);
+  // After the wait, linked here without the lock: the library moves into
+  // place whole.
+  bool TimedOut;
+  CacheLock Held = lockOrWait(
+      Lock, [&] { return llvm::sys::fs::exists(Lib); }, TimedOut);
+  if (!Held && !TimedOut) {
+    if (S.Verbose)
+      Diags.Report(Loc, diag::remark_native_source)
+          << 1 << Lib << FoundInCache << "";
+    return Lib;
   }
 
   std::string Tmp = join(
