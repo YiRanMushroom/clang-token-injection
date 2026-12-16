@@ -1270,6 +1270,7 @@ const llvm::StringMap<Binding> &customBindings() {
               break;
             case 'q':
             case 'k':
+            case 'h': // a reflection piece of __tokenize_at
               Args.push_back(Q.info(X.R));
               break;
             default:
@@ -1279,10 +1280,12 @@ const llvm::StringMap<Binding> &customBindings() {
           return Q.callInfo(TS, Args, R);
         };
         APValue R;
+        // __tokenize_at (21: file, line, column, pieces...) takes its
+        // reflection pieces itself.
         if (Op != 10 || llvm::none_of(A, [](const QArg &X) { return X.K == 'h'; })) {
           if (!Run(A, R))
             return Q.Error.empty() ? Bad(Q) : false;
-          Q.encInfo(R, Op == 10 ? 'q' : 'k');
+          Q.encInfo(R, Op == 10 || Op == 21 ? 'q' : 'k');
           return true;
         }
         // tokenize with reflection pieces.
@@ -1325,6 +1328,7 @@ const llvm::StringMap<Binding> &customBindings() {
     M["id"] = Pieces(8);
     M["str_lit"] = Pieces(9);
     M["tokenize"] = Pieces(10);
+    M["__tokenize_at"] = Pieces(21);
 
     // Names (names.h, tokens.h).
     auto OpSymbol = [](bool U8) {

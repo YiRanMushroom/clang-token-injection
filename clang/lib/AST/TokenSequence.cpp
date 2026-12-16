@@ -18,6 +18,7 @@
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TextOrigin.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Lex/Lexer.h"
@@ -196,18 +197,90 @@ std::optional<StrayToken> clang::getStrayToken(const Token &Tok,
   return StrayToken{false, Octal};
 }
 
-bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
-                         SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
-                         llvm::function_ref<bool(const StrayToken &)> OnStray) {
-  SourceManager &SM = C.getSourceManager();
+/// A buffer of \p Text named \p BufferName, included at \p IncludeLoc.
+static FileID createTextBuffer(SourceManager &SM, StringRef Text,
+                               StringRef BufferName,
+                               SourceLocation IncludeLoc) {
   // An include location in an AST file (code of a module evaluated here)
   // cannot be written to an AST file of this translation unit: the buffer is
   // included at the start of the main file instead.
   if (IncludeLoc.isValid() && SM.isLoadedSourceLocation(SM.getFileLoc(IncludeLoc)))
     IncludeLoc = SM.getLocForStartOfFile(SM.getMainFileID());
-  FileID FID = SM.createFileID(
+  return SM.createFileID(
       llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName), SrcMgr::C_User,
       /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);
+}
+
+/// A buffer of \p Text at \p Origin (lexTokenTextAt), and the number of
+/// spaces before the text.
+static std::pair<FileID, unsigned>
+createOriginBuffer(SourceManager &SM, StringRef Text, const TextOrigin &Origin,
+                   SourceLocation IncludeLoc) {
+  unsigned Pad = Origin.Column > 1 ? Origin.Column - 1 : 0;
+  std::string Padded(Pad, ' ');
+  Padded += Text;
+  FileID FID = createTextBuffer(SM, Padded, TextOriginBufferName, IncludeLoc);
+  // The first line of the buffer is Origin.Line: a line note at its start
+  // names the line after it (SourceManager::getPresumedLoc).
+  SM.AddLineNote(SM.getLocForStartOfFile(FID), Origin.Line + 1,
+                 SM.getLineTableFilenameID(Origin.File),
+                 /*IsFileEntry=*/false, /*IsFileExit=*/false, SrcMgr::C_User);
+  return {FID, Pad};
+}
+
+static bool lexBuffer(ASTContext &C, FileID FID, SmallVectorImpl<Token> &Out,
+                      llvm::function_ref<bool(const StrayToken &)> OnStray);
+
+bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
+                         SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
+                         llvm::function_ref<bool(const StrayToken &)> OnStray) {
+  return lexBuffer(C,
+                   createTextBuffer(C.getSourceManager(), Text, BufferName,
+                                    IncludeLoc),
+                   Out, OnStray);
+}
+
+bool clang::lexTokenTextAt(ASTContext &C, StringRef Text,
+                           const TextOrigin &Origin, SourceLocation IncludeLoc,
+                           SmallVectorImpl<Token> &Out,
+                           llvm::function_ref<bool(const StrayToken &)> OnStray) {
+  SourceManager &SM = C.getSourceManager();
+  auto [FID, Pad] = createOriginBuffer(SM, Text, Origin, IncludeLoc);
+  size_t First = Out.size();
+  if (!lexBuffer(C, FID, Out, OnStray))
+    return false;
+  // The padding is not the text's: the first token has a leading space if
+  // the text has one before it.
+  if (Pad && Out.size() != First) {
+    Token &T = Out[First];
+    T.setFlagValue(Token::LeadingSpace,
+                   SM.getFileOffset(T.getLocation()) > Pad);
+  }
+  return true;
+}
+
+SourceLocation clang::makeTextOriginLoc(ASTContext &C, const TextOrigin &Origin,
+                                        SourceLocation IncludeLoc) {
+  SourceManager &SM = C.getSourceManager();
+  auto [FID, Pad] = createOriginBuffer(SM, " ", Origin, IncludeLoc);
+  return SM.getLocForStartOfFile(FID).getLocWithOffset(Pad);
+}
+
+TextOrigin clang::advanceTextOrigin(TextOrigin Origin, StringRef Text) {
+  for (char Ch : Text) {
+    if (Ch == '\n') {
+      ++Origin.Line;
+      Origin.Column = 1;
+    } else {
+      ++Origin.Column;
+    }
+  }
+  return Origin;
+}
+
+static bool lexBuffer(ASTContext &C, FileID FID, SmallVectorImpl<Token> &Out,
+                      llvm::function_ref<bool(const StrayToken &)> OnStray) {
+  SourceManager &SM = C.getSourceManager();
   Lexer L(FID, SM.getBufferOrFake(FID), SM, C.getLangOpts());
   while (true) {
     Token T;

@@ -18,6 +18,21 @@
 // RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
 // RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -DORIGIN main.cpp 2>&1 | FileCheck %s --check-prefix=ORIGIN
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -DORIGIN main.cpp 2>&1 | FileCheck %s --check-prefix=ORIGIN
+
+// native::tokenize with a text_origin (spec 1.3): the error is at the origin,
+// with one note at the call that made the tokens.
+// ORIGIN:      rows.def:5:3: error: use of undeclared identifier 'boom'
+// ORIGIN-NOT:  {{error|note}}
+// ORIGIN:      main.cpp:[[#]]:40: note: in tokens made by tokenize here
+// ORIGIN-NEXT: queue_injection(gen::originated(^^origin_x));
 
 //--- gen.cppm
 module;
@@ -158,6 +173,12 @@ export namespace gen {
   c.expect("(", "expected (");
   return 0;
 }
+// Text from somewhere else: its position (spec 1.3). The reflection piece
+// stands at 4:10, the text after it goes on from there.
+@impl token_sequence originated(info r) {
+  return tokenize(text_origin{"rows.def", 4, 2}, "int r", 1, " = ", r,
+                  " +\n  boom;");
+}
 // A sequence kept past its call throws native::exception when used.
 @impl std::string keep(token_sequence s) {
   static token_sequence saved;
@@ -197,7 +218,12 @@ namespace gen {
 @nc consteval std::string keep(std::meta::token_sequence);
 @nc consteval std::string gtl_helpers(std::meta::token_sequence);
 @nc consteval int cursor_error(std::meta::token_sequence);
+@nc consteval std::meta::token_sequence originated(std::meta::info);
 } // namespace gen
+#ifdef ORIGIN
+int origin_x;
+consteval { std::meta::queue_injection(gen::originated(^^origin_x)); }
+#endif
 
 struct P {
   int x, y;
