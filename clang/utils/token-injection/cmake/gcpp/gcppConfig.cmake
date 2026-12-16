@@ -55,10 +55,11 @@ set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
 # a new compiler reruns the compile. Through gcpp::gcpp it reaches every
 # compile of gcpp code, those of the imported modules CMake compiles for the
 # program (gcpp::gtl, gcpp::std_all) included. The driver does not pass
-# -fdepfile-entry= on, so -Xclang does; SHELL: keeps CMake from merging the
-# -Xclang of two options.
+# -fdepfile-entry= on, so -Xclang= does, in one argument: CMake merges equal
+# options, and the -Xclang of two separate ones would lose one (CMake 4.5's
+# module compiles of imported modules).
 list(APPEND GCPP_COMPILE_OPTIONS
-  "SHELL:-Xclang -fdepfile-entry=${CMAKE_BINARY_DIR}/gcpp/compiler")
+  "-Xclang=-fdepfile-entry=${CMAKE_BINARY_DIR}/gcpp/compiler")
 set(_gcpp_nt "$<TARGET_PROPERTY:GCPP_NATIVE_TARGET>")
 list(APPEND GCPP_COMPILE_OPTIONS
   "$<$<BOOL:${_gcpp_nt}>:-fnative-target=${_gcpp_nt}>")
@@ -933,7 +934,7 @@ function(_gcpp_setup)
     # A change in what the target loads reruns its compiles: the file is in
     # their dependency files.
     target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp"
-      "SHELL:-Xclang -fdepfile-entry=${dir}/load/${t}.rsp")
+      "-Xclang=-fdepfile-entry=${dir}/load/${t}.rsp")
     _gcpp_runtime_env(${t} env)
     if(env)
       get_target_property(l ${t} CXX_COMPILER_LAUNCHER)
