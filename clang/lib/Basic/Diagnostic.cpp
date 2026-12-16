@@ -21,6 +21,8 @@
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/FileManager.h"
+#include "clang/Basic/TextOrigin.h"
 #include "clang/Basic/Specifiers.h"
 #include "clang/Basic/TokenKinds.h"
 #include "llvm/ADT/IntrusiveRefCntPtr.h"
@@ -698,9 +700,40 @@ static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
   }
 }
 
+/// Where a diagnostic at \p Loc, spelled in a text origin buffer, goes: the
+/// position in the origin, in the file itself if it can be opened, else in
+/// the buffer, which presumes that position (spec 1.3).
+static SourceLocation textOriginLoc(SourceManager &SM, SourceLocation Loc) {
+  PresumedLoc P = SM.getPresumedLoc(Loc);
+  if (P.isInvalid())
+    return Loc;
+  OptionalFileEntryRef F = SM.getFileManager().getOptionalFileRef(
+      P.getFilename(), /*OpenFile=*/true);
+  if (!F)
+    return Loc;
+  SourceLocation In = SM.translateLineCol(SM.getOrCreateFileID(*F, SrcMgr::C_User),
+                                          P.getLine(), P.getColumn());
+  return In.isValid() ? In : Loc;
+}
+
 /// ProcessDiag - This is the method used to report a diagnostic that is
 /// finally fully formed.
 bool DiagnosticsEngine::ProcessDiag(const DiagnosticBuilder &DiagBuilder) {
+  // A diagnostic on tokens of tokenize with a text_origin is at the origin,
+  // and one note at the tokenize call follows it, in place of the levels of
+  // its injection (spec 1.3).
+  SourceLocation TokenizeCall;
+  if (hasSourceManager() && DiagBuilder.DiagLoc.isValid()) {
+    SourceManager &SM = getSourceManager();
+    SourceLocation Spelling = SM.getSpellingLoc(DiagBuilder.DiagLoc);
+    FileID FID = SM.getFileID(Spelling);
+    if (isTextOriginBuffer(SM, FID)) {
+      TokenizeCall = SM.getIncludeLoc(FID);
+      // The builder is done with: this is its last use.
+      const_cast<DiagnosticBuilder &>(DiagBuilder).DiagLoc =
+          textOriginLoc(SM, Spelling);
+    }
+  }
   Diagnostic Info(this, DiagBuilder);
 
   assert(getClient() && "DiagnosticClient not set!");
@@ -772,7 +805,9 @@ bool DiagnosticsEngine::ProcessDiag(const DiagnosticBuilder &DiagBuilder) {
 
   // Finally, report it.
   Report(DiagLevel, Info);
-  if (DiagID != diag::note_ti_expansion)
+  if (TokenizeCall.isValid())
+    Report(TokenizeCall, diag::note_ti_text_origin);
+  else if (DiagID != diag::note_ti_expansion)
     reportTokenInjectionExpansions(*this, Info.getLocation());
   return true;
 }

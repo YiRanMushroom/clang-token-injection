@@ -12,6 +12,7 @@
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TextOrigin.h"
 #include "clang/Edit/EditedSource.h"
 #include "clang/Lex/Lexer.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -132,9 +133,14 @@ void DiagnosticRenderer::emitBasicNote(StringRef Message) {
 /// \param Level The diagnostic level of the message this stack pertains to.
 void DiagnosticRenderer::emitIncludeStack(FullSourceLoc Loc, PresumedLoc PLoc,
                                           DiagnosticsEngine::Level Level) {
+  // Text of tokenize with a text_origin is included at the tokenize call,
+  // which a note of its own shows (spec 1.3): it has no include stack.
+  bool TextOrigin = Loc.isFileID() && isTextOriginBuffer(Loc.getManager(),
+                                                         Loc.getFileID());
   FullSourceLoc IncludeLoc =
-      PLoc.isInvalid() ? FullSourceLoc()
-                       : FullSourceLoc(PLoc.getIncludeLoc(), Loc.getManager());
+      PLoc.isInvalid() || TextOrigin
+          ? FullSourceLoc()
+          : FullSourceLoc(PLoc.getIncludeLoc(), Loc.getManager());
 
   // Skip redundant include stacks altogether.
   if (LastIncludeLoc == IncludeLoc)

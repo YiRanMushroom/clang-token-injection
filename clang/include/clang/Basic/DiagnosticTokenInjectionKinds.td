@@ -157,6 +157,8 @@ def err_ti_injected_module_decl : Error<
   "injected tokens%select{|; write the import in the source file}0">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
 // kind is SrcMgr::ExpansionKind minus one).
+// After a diagnostic on tokens of tokenize with a text_origin, at the call.
+def note_ti_text_origin : Note<"in tokens made by tokenize here">;
 def note_ti_expansion : Note<
   "%select{in expansion of macro '%1'|in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
