@@ -31,6 +31,7 @@
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaConcept.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -1767,6 +1768,28 @@ namespace {
     TransformOpenACCRoutineDeclAttr(const OpenACCRoutineDeclAttr *A);
     ExprResult TransformPredefinedExpr(PredefinedExpr *E);
     ExprResult TransformDeclRefExpr(DeclRefExpr *E);
+
+    /// recon/spec/behavior.md 4.3: a constant that depends on no template
+    /// parameter and ran a native call where the template is defined is not
+    /// evaluated again: every instantiation uses its value
+    /// (SemaNative::TemplateValues).
+    bool isNativeTemplateValue(const Expr *E) {
+      auto *CE = dyn_cast_or_null<ConstantExpr>(E);
+      return CE && SemaNative::callsRun() && CE->hasAPValueResult() &&
+             !CE->isInstantiationDependent() &&
+             SemaRef.TokenInjection().native().TemplateValues.count(CE);
+    }
+    ExprResult TransformConstantExpr(ConstantExpr *E) {
+      if (isNativeTemplateValue(E))
+        return E;
+      return inherited::TransformConstantExpr(E);
+    }
+    /// An initializer too (TreeTransform strips its outer full-expression).
+    ExprResult TransformInitializer(Expr *Init, bool NotCopyInit) {
+      if (isNativeTemplateValue(Init))
+        return Init;
+      return inherited::TransformInitializer(Init, NotCopyInit);
+    }
     ExprResult TransformMemberExpr(MemberExpr *E);
     ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E);
     ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,

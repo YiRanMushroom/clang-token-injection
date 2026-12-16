@@ -57,6 +57,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenACC.h"
@@ -15528,9 +15529,15 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       EvalProxy SProxy(*this);
       if (!var->isConstexpr() && !var->hasAttr<ConstInitAttr>())
         SProxy.setTried();
+      uint64_t NativeCalls = SemaNative::callsRun();
       HasConstInit = var->checkForConstantInitialization(Notes, SProxy);
       if (HasConstInit)
         SProxy.commitEffects();
+      // In a template, an initializer that ran a native call: instantiations
+      // use its value (4.3).
+      if (HasConstInit && SemaNative::callsRun() != NativeCalls &&
+          var->isTemplated())
+        TokenInjection().native().TemplateInitializers.insert(var);
     }
 
     if (!HasConstInit && isConstexprErroneous(Notes)) {
