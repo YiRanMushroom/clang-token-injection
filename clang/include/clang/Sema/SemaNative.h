@@ -137,6 +137,21 @@ private:
 
 public:
 
+  /// \name A module's own policy (recon/spec/behavior.md 4.1)
+  ///@{
+  struct PolicyRequest {
+    /// 0: in_process, 1: isolated.
+    unsigned Policy;
+    SourceLocation Loc;
+  };
+  /// request_execution_policy in the module interface being compiled.
+  void requestPolicy(unsigned Policy, SourceLocation Loc);
+  /// The request in the module file of \p Module (a.b or a.b:p), read.
+  void importPolicy(StringRef Module, unsigned Policy, SourceLocation Loc);
+  /// This module interface's own request: written to its module file.
+  std::optional<PolicyRequest> OwnPolicy;
+  ///@}
+
   /// recon/spec/behavior.md 4.3: a native call in a template that depends on
   /// no template parameter runs where the template is defined, and every
   /// instantiation uses its value. callsRun() is the number of native calls
@@ -294,7 +309,17 @@ private:
   void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
   /// What noteOutOfDate said (files; ":" and a module name).
   llvm::StringSet<> NotedOutOfDate;
-  enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
+  /// The libraries, in this process ([0]) and in the helper ([1]).
+  enum class LibState { NotLoaded, Loaded, Failed };
+  LibState Libs[2] = {LibState::NotLoaded, LibState::NotLoaded};
+  /// The requests known, by the module's primary interface name; false
+  /// after a diagnostic of two different ones.
+  llvm::StringMap<PolicyRequest> Policies;
+  bool addPolicy(StringRef Owner, PolicyRequest R);
+  /// The modules warn_native_policy_not_granted was given for.
+  llvm::StringSet<> NotGranted;
+  /// The call being run runs in the helper (isolated()).
+  bool CallIsolated = false;
   /// The entry of each generated translation unit loaded (by its text).
   llvm::StringMap<Entry> Entries;
 };

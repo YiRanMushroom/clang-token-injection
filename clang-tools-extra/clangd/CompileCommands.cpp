@@ -376,6 +376,10 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
       ToAppend.insert(ToAppend.end(),
                       {"-Xclang", "-fnative-helper-optional"});
   }
+  // A module's request to run its calls in-process that the setting does not
+  // grant is not warned about (spec 4.1).
+  if (HasPrefix("-fnative-macro-lib=") || HasPrefix("-fnative-module-file="))
+    ToAppend.push_back("-Wno-native-policy-not-granted");
 
   // Don't set `-isysroot` if it is already set or if `--sysroot` is set.
   // `--sysroot` is a superset of the `-isysroot` argument.

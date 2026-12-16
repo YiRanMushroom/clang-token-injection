@@ -189,6 +189,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
           {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
     else if (Op == 14)
       Shapes.assign({S::Info, S::Info}); // (r, t)
+    else if (Op == 15)
+      Shapes.assign({S::Integer}); // (p)
     else
       return false;
     return true;

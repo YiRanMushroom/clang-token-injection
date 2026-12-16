@@ -157,6 +157,7 @@ public:
                     const TokenSequence *Tokens, SourceLocation Loc,
                     APValue &Result, std::string &Error) override;
   void nativeDependsOn(StringRef Path) override;
+  void nativeRequestPolicy(unsigned Policy, SourceLocation Loc) override;
   /// Records the value of __COUNTER__, given back when undone (a trial).
   void recordCounter();
   const Module *findImportedModule(StringRef Name) override;

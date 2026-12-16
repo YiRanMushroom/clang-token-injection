@@ -116,6 +116,10 @@ public:
   /// compiler's default), "isolated" (in a separate process,
   /// clang-native-helper; clangd's default) or "none" (spec 4.4).
   std::string NativeCalls = "in-process";
+  /// What a native module's own request of where its calls run may change
+  /// (-fnative-calls-override=, spec 4.1): "default" (only from in-process
+  /// to isolated) or "permissive" (also to in-process under "isolated").
+  std::string NativeCallsOverride = "default";
   /// -fnative-helper-optional (clangd's default mode): "isolated" without
   /// the helper runs no call, as "none", instead of an error.
   bool NativeHelperOptional = false;

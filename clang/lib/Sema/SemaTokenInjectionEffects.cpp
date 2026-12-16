@@ -516,6 +516,25 @@ void EffectJournal::nativeDependsOn(StringRef Path) {
   record(std::make_unique<DependsOn>(Path));
 }
 
+void EffectJournal::nativeRequestPolicy(unsigned Policy, SourceLocation Loc) {
+  // Kept with the module interface when the evaluation commits.
+  struct RequestPolicy final : JournalEntry {
+    unsigned Policy;
+    SourceLocation Loc;
+    RequestPolicy(unsigned Policy, SourceLocation Loc)
+        : Policy(Policy), Loc(Loc) {}
+    void undo(Sema &) override {}
+    void commit(Sema &S) override {
+      S.TokenInjection().native().requestPolicy(Policy, Loc);
+    }
+  };
+  if (!hasOpenFrame()) {
+    S.TokenInjection().native().requestPolicy(Policy, Loc);
+    return;
+  }
+  record(std::make_unique<RequestPolicy>(Policy, Loc));
+}
+
 void EffectJournal::recordCounter() {
   // Spec 2.7: a trial gives back the values of __COUNTER__ it took.
   struct Counter final : JournalEntry {
