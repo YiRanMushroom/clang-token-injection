@@ -602,8 +602,7 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
       // the arguments known, the name is a template or not as the known
       // scope says; 'template' may be left out.
       bool KnownTemplate = false;
-      if (MemberOfUnknownSpecialization && !Disambiguation && !IsTypename &&
-          getLangOpts().ExperimentalMacroSupport) {
+      if (MemberOfUnknownSpecialization && !Disambiguation && !IsTypename) {
         std::optional<bool> Known =
             ObjectType ? Actions.TokenInjection().isKnownMemberTemplate(
                              Actions.GetTypeFromParser(ObjectType), &II,
@@ -622,7 +621,7 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
            isTemplateArgumentList(1) == TPResult::True)) {
         // Spec 3a.6: in a body read as if at the instantiation, the read is
         // dropped (the body is read at each instantiation).
-        if (getLangOpts().ExperimentalMacroSupport && !KnownTemplate)
+        if (!KnownTemplate)
           TokenInjection->DropAsIfBody();
         // If we had errors before, ObjectType can be dependent even without any
         // templates. Do not report missing template keyword in that case.
@@ -2477,8 +2476,7 @@ bool Parser::ParseUnqualifiedIdTemplateId(
       // the arguments known, a member of the object's type is a template or
       // not as that type says; 'template' may be left out.
       if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
-          ObjectType && TemplateKWLoc.isInvalid() &&
-          getLangOpts().ExperimentalMacroSupport) {
+          ObjectType && TemplateKWLoc.isInvalid()) {
         if (std::optional<bool> Known =
                 Actions.TokenInjection().isKnownMemberTemplate(
                     Actions.GetTypeFromParser(ObjectType),

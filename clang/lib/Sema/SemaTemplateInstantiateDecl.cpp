@@ -6253,7 +6253,8 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
   }
 
   // Spec 3a.2 (-fexperimental-macro-support): a body kept as tokens is read
-  // below, for this specialization.
+  // below, for this specialization. (The option first: a fast path for every
+  // function instantiation; a kept body exists only with it.)
   bool ReadBody = getLangOpts().ExperimentalMacroSupport &&
                   TokenInjection().keptTemplateBody(PatternDecl);
 

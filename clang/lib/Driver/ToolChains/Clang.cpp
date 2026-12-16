@@ -7890,6 +7890,15 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("-fshort-enums");
 
   RenderCharacterOptions(Args, AuxTriple ? *AuxTriple : RawTriple, CmdArgs);
+  // Spec 3a.6: the setting applies to template code read at an
+  // instantiation, which only -fexperimental-macro-support reads; without
+  // it the argument is unused.
+  if (const Arg *A = Args.getLastArg(options::OPT_frelaxed_dependent_names,
+                                     options::OPT_fno_relaxed_dependent_names);
+      A && A->getOption().matches(options::OPT_frelaxed_dependent_names) &&
+      !Args.hasFlag(options::OPT_fexperimental_macro_support,
+                    options::OPT_fno_experimental_macro_support, false))
+    D.Diag(diag::warn_drv_unused_argument) << A->getAsString(Args);
   RenderNativeOptions(D, Args, CmdArgs);
 
   // The dumps: -fdump-lang-<name> writes <output base>.<name> (the output

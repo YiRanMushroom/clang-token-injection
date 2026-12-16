@@ -842,8 +842,7 @@ void Sema::DiagnoseUnknownTypeName(IdentifierInfo *&II,
   } else if (isDependentScopeSpecifier(*SS)) {
     // Spec 3a.6: in a body read as if at the instantiation, the read is
     // dropped (the body is read at each instantiation).
-    if (getLangOpts().ExperimentalMacroSupport)
-      TokenInjection().dropAsIfBody(IILoc);
+    TokenInjection().dropAsIfBody(IILoc);
     unsigned DiagID = diag::err_typename_missing;
     if (getLangOpts().MSVCCompat && isMicrosoftMissingTypename(SS, S))
       DiagID = diag::ext_typename_missing;
