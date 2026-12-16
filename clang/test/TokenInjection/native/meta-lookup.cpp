@@ -18,6 +18,7 @@ table row {
 x
 //--- main.cpp
 #include <meta>
+#include <string_view>
 #include <vector>
 
 namespace app {
@@ -47,6 +48,16 @@ consteval {
   std::meta::depends_on("schema.db");
   std::meta::depends_on("data/extra.txt");
 }
+
+// It returns the path recorded, made absolute (relative to this file's
+// directory, the dots removed).
+consteval bool absolute() {
+  std::string_view P = std::meta::depends_on("data/../data/extra.txt");
+  return (P.starts_with("/") || P.find(":\\") == 1 || P.find(":/") == 1) &&
+         (P.ends_with("/data/extra.txt") || P.ends_with("\\data\\extra.txt")) &&
+         P.find("..") == P.npos;
+}
+static_assert(absolute());
 
 consteval {
   std::meta::error_in_file("schema.db", 3, 8, "unknown type 'strng'");

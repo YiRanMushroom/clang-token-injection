@@ -1454,7 +1454,7 @@ const llvm::StringMap<Binding> &customBindings() {
       Q.encInfo(R);
       return true;
     };
-    M["depends_on"] = selected(Builtin::BI__builtin_ti_native, {11}, RK::void_);
+    M["depends_on"] = selected(Builtin::BI__builtin_ti_native, {11}, RK::text);
     M["error_in_file"] =
         selected(Builtin::BI__builtin_ti_native, {12}, RK::void_);
     return M;
