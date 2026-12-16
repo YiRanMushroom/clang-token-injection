@@ -407,8 +407,10 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       std::string Path;
       if (!readText(Ctx, 1, Args, Path))
         return false;
-      TIS->nativeDependsOn(pathAtCall(Ctx, Path));
-      Result = Ctx.makeStaticString("", C.CharTy);
+      // The path recorded, made absolute: what native code opens (4.4).
+      Path = pathAtCall(Ctx, Path);
+      TIS->nativeDependsOn(Path);
+      Result = Ctx.makeStaticString(Path, C.CharTy);
       return true;
     }
     if (Op == 12) {

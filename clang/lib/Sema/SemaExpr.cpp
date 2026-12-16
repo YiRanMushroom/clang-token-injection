@@ -19277,10 +19277,17 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
   // in an immediate function context and it is [...] an immediate invocation
   // that is not a constant expression and is not a subexpression of an
   // immediate invocation.
+  //
+  // Whether it is one is only tried: its failure makes the function immediate,
+  // not the program ill-formed, so it runs no native call (behavior.md 4.3),
+  // which is then not a constant expression. The call runs once, when the
+  // function that escalated is evaluated.
   APValue Cached;
   auto CheckConstantExpressionAndKeepResult = [&]() {
+    sema::MandatedEvaluationOptions Opts;
+    Opts.Tried = true;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
-        *this, E.get(), ConstantExprKind::ImmediateInvocation);
+        *this, E.get(), ConstantExprKind::ImmediateInvocation, Opts);
     if (!Eval.isConstant())
       return false;
     Cached = std::move(Eval.Val);

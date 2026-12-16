@@ -216,7 +216,7 @@ __TIN_NATIVE_QUERY(annotations_of_with_type, infos)
 __TIN_NATIVE_QUERY(current_module, info)
 __TIN_NATIVE_QUERY(is_exported, bool)
 __TIN_NATIVE_QUERY(lookup, info)
-__TIN_NATIVE_QUERY(depends_on, void)
+__TIN_NATIVE_QUERY(depends_on, text)
 __TIN_NATIVE_QUERY(error_in_file, void)
 __TIN_NATIVE_QUERY(error_at, void)
 // 1.6 token reflections (with -ftoken-reflections, as in std::meta).

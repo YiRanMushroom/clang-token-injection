@@ -20,8 +20,11 @@ project(native_example CXX)
 # the example.
 set(GCPP_EX_GEO STATIC CACHE STRING "geo: STATIC, SHARED or OBJECT")
 set(GCPP_EX_MATHC SHARED CACHE STRING
-    "mathc: SHARED, STATIC, or IMPORTED (the library GCPP_EX_MATHC_FILE)")
-set(GCPP_EX_MATHC_FILE "" CACHE FILEPATH "mathc built elsewhere (IMPORTED)")
+    "mathc: SHARED, STATIC, IMPORTED (the library GCPP_EX_MATHC_FILE) or SHARED_IMPORTED")
+set(GCPP_EX_MATHC_FILE "" CACHE FILEPATH
+    "mathc built elsewhere (IMPORTED; SHARED_IMPORTED: the .so or .dll)")
+set(GCPP_EX_MATHC_IMPLIB "" CACHE FILEPATH
+    "SHARED_IMPORTED on Windows: mathc's import library, in another directory than the DLL")
 option(GCPP_EX_IMPORT_GTL "geo's native code imports gtl.tokens" OFF)
 
 # Ordinary C++, used by the native code. Made before find_package(gcpp):
@@ -29,6 +32,15 @@ option(GCPP_EX_IMPORT_GTL "geo's native code imports gtl.tokens" OFF)
 if(GCPP_EX_MATHC STREQUAL "IMPORTED")
   add_library(mathc UNKNOWN IMPORTED)
   set_target_properties(mathc PROPERTIES IMPORTED_LOCATION "${GCPP_EX_MATHC_FILE}")
+elseif(GCPP_EX_MATHC STREQUAL "SHARED_IMPORTED")
+  # As a package's config file gives a shared library: the runtime file
+  # (IMPORTED_LOCATION) and, on Windows, the import library (IMPORTED_IMPLIB),
+  # which need not be in the same directory (4.6).
+  add_library(mathc SHARED IMPORTED)
+  set_target_properties(mathc PROPERTIES IMPORTED_LOCATION "${GCPP_EX_MATHC_FILE}")
+  if(GCPP_EX_MATHC_IMPLIB)
+    set_target_properties(mathc PROPERTIES IMPORTED_IMPLIB "${GCPP_EX_MATHC_IMPLIB}")
+  endif()
 else()
   add_library(mathc ${GCPP_EX_MATHC} mathc/mathc.cpp)
   set_target_properties(mathc PROPERTIES WINDOWS_EXPORT_ALL_SYMBOLS ON
