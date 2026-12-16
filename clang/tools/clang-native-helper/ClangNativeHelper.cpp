@@ -16,6 +16,7 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/Sema/NativeCallState.h"
 #include "clang/Sema/NativeHelperProtocol.h"
 #include "clang/Sema/NativeHost.h"
 #include "clang/Sema/NativeLoad.h"
@@ -166,7 +167,11 @@ bool serve(std::string *Answer, int *AnswerStatus) {
       char *Buf = nullptr;
       unsigned long long N = 0;
       std::string Arg = In.substr(4);
-      int Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+      int Status;
+      {
+        clang::native::CallStateScope State;
+        Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+      }
       putU32(Out, uint32_t(Status));
       if (Buf) {
         Out.append(Buf, size_t(N));

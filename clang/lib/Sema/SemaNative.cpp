@@ -32,6 +32,7 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
 #include "clang/Sema/NativeHelper.h"
+#include "clang/Sema/NativeCallState.h"
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
@@ -1600,8 +1601,11 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     unsigned long Exception = 0;
     std::optional<RunningCall> Outer =
         std::exchange(Running, RunningCall{Name, Loc});
-    Status = native::callGuarded(E.Call, I.data(), I.size(), &Buf, &N,
-                                 Exception);
+    {
+      native::CallStateScope State;
+      Status = native::callGuarded(E.Call, I.data(), I.size(), &Buf, &N,
+                                   Exception);
+    }
     Running = std::move(Outer);
     exchangeActive(Prev);
     if (Exception) {
