@@ -167,7 +167,11 @@ add_clang_library(clangSema
   )
 
 # The in-process native call has a structured exception handler (__try);
-# MinGW clang compiles it with Microsoft extensions.
+# MinGW clang compiles it with Microsoft extensions. Its options differ from
+# those of the precompiled header clangSema reuses (clangAST's), which a
+# PCH must match: it is compiled without it.
+set_source_files_properties(NativeCallGuard.cpp PROPERTIES
+  SKIP_PRECOMPILE_HEADERS ON)
 if (MINGW AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   set_source_files_properties(NativeCallGuard.cpp PROPERTIES
     COMPILE_OPTIONS "-fms-extensions")
