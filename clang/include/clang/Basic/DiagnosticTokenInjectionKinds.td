@@ -515,6 +515,8 @@ def err_ti_hiding_marker_misplaced : Error<
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'; a decorator that is another expression "
   "is written in parentheses, '@(...)'">;
+def err_ti_static_block_exported : Error<
+  "a static block cannot be exported">;
 def err_ti_decorator_after_export : Error<
   "a decorator stands before 'export', not after it">;
 def err_ti_decorator_grammar : Error<
