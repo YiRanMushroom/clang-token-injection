@@ -485,6 +485,11 @@ public:
   /// Whether a template has on_substitution metafunctions: only then need
   /// the places where specializations are formed call specializationFormed.
   bool hasSubstitutionHooks() const { return !SubstitutionHooks.empty(); }
+  /// While a declaration of an explicit specialization of a function
+  /// template is matched with the templates (Sema::
+  /// CheckFunctionTemplateSpecialization): what deduction forms there is no
+  /// specialization made from the primary template (spec 12.5).
+  bool MatchingExplicitSpecialization = false;
   /// The specialization \p Key (its canonical declaration; of an alias
   /// template, its canonical type) of the template \p TD was formed (named,
   /// or produced by substitution, also only to try something), at \p Loc:

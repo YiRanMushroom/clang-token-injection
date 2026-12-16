@@ -9835,6 +9835,11 @@ bool Sema::CheckFunctionTemplateSpecialization(
       // FIXME: It is somewhat wasteful to build
       TemplateDeductionInfo Info(FailedCandidates.getLocation());
       FunctionDecl *Specialization = nullptr;
+      std::optional<llvm::SaveAndRestore<bool>> Matching;
+      if (getLangOpts().Decorators)
+        Matching.emplace(
+            TokenInjection().decorators().MatchingExplicitSpecialization,
+            true);
       if (TemplateDeductionResult TDK = DeduceTemplateArguments(
               cast<FunctionTemplateDecl>(FunTmpl->getFirstDecl()),
               ExplicitTemplateArgs ? &Args : nullptr, FT, Specialization, Info);

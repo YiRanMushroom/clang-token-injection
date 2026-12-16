@@ -279,7 +279,8 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
         CT->specializations().begin(), CT->specializations().end());
     for (ClassTemplateSpecializationDecl *Spec : Specs)
       if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
-          Spec->isCompleteDefinition() && !Spec->isInvalidDecl())
+          Spec->isCompleteDefinition() && !Spec->isInvalidDecl() &&
+          !madeFromPartial(Spec))
         PassedHooks.push_back({Spec, Op});
   }
   return true;
@@ -3349,9 +3350,19 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
   if (It == SubstitutionHooks.end())
     return;
   // Only for specializations made from the primary template (review
-  // [3.11]).
+  // [3.11]): not for one made from a partial specialization, nor for an
+  // explicit specialization (spec 12.5), named or being declared.
   if (Spec && madeFromPartial(Spec))
     return;
+  if (MatchingExplicitSpecialization)
+    return;
+  if (auto *CTS = dyn_cast_or_null<ClassTemplateSpecializationDecl>(Spec);
+      CTS && CTS->getSpecializationKind() == TSK_ExplicitSpecialization)
+    return;
+  if (auto *FD = dyn_cast_or_null<FunctionDecl>(Spec))
+    for (const FunctionDecl *R : FD->redecls())
+      if (R->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+        return;
   // While the arguments contain a template parameter nothing runs.
   if ((!T.isNull() && T->isInstantiationDependentType()) ||
       (Spec && Spec->getDeclContext()->isDependentContext()))
