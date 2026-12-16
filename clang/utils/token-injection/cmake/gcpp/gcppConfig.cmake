@@ -708,11 +708,17 @@ function(_gcpp_setup)
     set(dir "${CMAKE_BINARY_DIR}/gcpp")
   endif()
 
+  # Each target's entry is evaluated with that target as the head target: a
+  # usage requirement copied from what it links may name the consumer
+  # ($<TARGET_PROPERTY:prop>, as Qt's targets do), which file(GENERATE) alone
+  # cannot evaluate.
   set(entries "")
   foreach(t IN LISTS listed)
     set_property(TARGET ${t} PROPERTY EXPORT_COMPILE_COMMANDS ON)
     _gcpp_target_json(${t} "${listed}" e)
-    list(APPEND entries "${e}")
+    set_property(TARGET ${t} PROPERTY _GCPP_TARGET_JSON "${e}")
+    list(APPEND entries
+         "$<TARGET_GENEX_EVAL:${t},$<TARGET_PROPERTY:${t},_GCPP_TARGET_JSON>>")
   endforeach()
   list(JOIN entries ",\n" entries_j)
   file(GENERATE OUTPUT "${dir}/targets.json" CONTENT
