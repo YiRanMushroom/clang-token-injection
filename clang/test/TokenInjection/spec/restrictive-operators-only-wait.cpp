@@ -45,7 +45,7 @@ void f(int p, int q) {
   auto g = [=](auto x) { return x + p; };
   g(W{1});
   auto h = [=](auto x) { return x * p; };
-  h(W{1}); // expected-error@-1 {{'q' is not captured: only the expansion of operator macro 'operator*' names it}}
+  h(W{1}); // expected-error@-1 {{the expansion of operator macro 'operator*' uses 'q', which this lambda does not capture}}
 }
 
 // Every other call is expanded at the definition: the code after it sees

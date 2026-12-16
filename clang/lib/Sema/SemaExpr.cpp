@@ -20976,31 +20976,8 @@ bool Sema::tryCaptureVariable(
         if (getLangOpts().ExperimentalMacroSupport &&
             LSI->ImpCaptureStyle != CapturingScopeInfo::ImpCap_None &&
             ExprLoc.isMacroID()) {
-          // The innermost macro call it comes from, named as the expansion
-          // notes name it (the identifier at the start of the call).
-          SourceManager &SM = getSourceManager();
-          StringRef Macro;
-          for (SourceLocation L = ExprLoc; L.isMacroID() && Macro.empty();
-               L = SM.getImmediateMacroCallerLoc(L)) {
-            if (SM.isMacroArgExpansion(L))
-              continue;
-            const SrcMgr::ExpansionInfo &Expansion =
-                SM.getSLocEntry(SM.getFileID(L)).getExpansion();
-            if (Expansion.getKind() != SrcMgr::ExpansionKind::MacroCall)
-              continue;
-            const char *Begin = SM.getCharacterData(
-                SM.getSpellingLoc(Expansion.getExpansionLocStart()));
-            const char *End = Begin;
-            while (isAsciiIdentifierContinue(*End) || !isASCII(*End))
-              ++End;
-            Macro = StringRef(Begin, End - Begin);
-          }
-          // (Tokens that an implementation queued are located at the call
-          // as an injection, not as the call's expansion.)
-          Diag(ExprLoc, diag::err_ti_lambda_uncaptured_in_expansion)
-              << Macro << Var << Macro.empty();
-          Diag(LSI->Lambda->getBeginLoc(),
-               diag::note_ti_lambda_uncaptured_in_expansion);
+          TokenInjection().diagnoseUncapturedInExpansion(
+              ExprLoc, Var, LSI->Lambda->getBeginLoc());
           return true;
         }
         if (LSI->ImpCaptureStyle == CapturingScopeInfo::ImpCap_None) {

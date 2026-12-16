@@ -468,11 +468,13 @@ def err_ti_found_from_block : Error<
   "explicit qualification required to use member %0: a consteval block of the "
   "class template adds it, so it is named as a member of a dependent base "
   "(write 'this->')">;
-def err_ti_lambda_uncaptured_in_expansion : Error<
-  "%select{the expansion of macro '%0!'|tokens injected here}2 use%select{s|}2 "
-  "%1, which this lambda does not capture">;
-def note_ti_lambda_uncaptured_in_expansion : Note<
-  "pass it to the macro, or list it in the captures">;
+def err_ti_uncaptured_in_expansion : Error<
+  "%select{the expansion of macro %1|the expansion of operator macro %1|"
+  "tokens injected here}0 use%select{s|s|}0 %2, which this lambda does not "
+  "capture">;
+def note_ti_uncaptured_in_expansion : Note<
+  "%select{pass it to the macro|name it in an operand|pass it to the macro}0, "
+  "or list it in the captures">;
 def note_ti_lambda_scan_capture : Note<
   "%0 is captured because the body of this lambda names it">;
 def err_ti_macro_mixed_position : Error<
@@ -485,9 +487,6 @@ def err_ti_macro_redeclared : Error<
   "macro %0 is already declared with the same parameters">;
 def err_ti_macro_expr_bad_arguments : Error<
   "the arguments of expression macro %0 are not expressions">;
-def err_ti_operator_macro_uncaptured : Error<
-  "%0 is not captured: only the expansion of operator macro %1 names it, and "
-  "what a lambda captures is decided by the expression as written">;
 def err_ti_macro_expr_dependent : Error<
   "the call of macro %0 cannot be expanded here: %select{choosing the macro "
   "needs a type that depends on a template parameter|its template arguments "
