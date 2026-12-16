@@ -785,6 +785,7 @@ void ASTStmtReader::VisitConstantExpr(ConstantExpr *E) {
   E->ConstantExprBits.BitWidth = Record.readInt();
   E->ConstantExprBits.HasCleanup = false; // Not serialized, see below.
   E->ConstantExprBits.IsImmediateInvocation = Record.readInt();
+  E->ConstantExprBits.IsNativeTemplateValue = Record.readInt();
 
   switch (StorageKind) {
   case ConstantResultStorageKind::None:

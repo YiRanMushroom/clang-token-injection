@@ -143,10 +143,12 @@ CrashRecoveryContext *CrashRecoveryContext::GetCurrent() {
   return CRCI->CRC;
 }
 
-CrashRecoveryContext::ForeignCodeScope::ForeignCodeScope()
+CrashRecoveryContext::ForeignCodeScope::ForeignCodeScope(bool Foreign)
     : Prev(InForeignCode) {
-  InForeignCode = true;
+  InForeignCode = Foreign;
 }
+
+bool CrashRecoveryContext::isInForeignCode() { return InForeignCode; }
 
 CrashRecoveryContext::ForeignCodeScope::~ForeignCodeScope() {
   InForeignCode = Prev;

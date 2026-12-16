@@ -198,47 +198,60 @@ std::vector<std::string> readDepfile(StringRef Path, StringRef Input = "") {
 /// released when destroyed.
 using CacheLock = std::unique_ptr<llvm::LockFileManager>;
 
-/// Take the lock \p Path; null if another compiler holds it.
-CacheLock tryLock(StringRef Path) {
+/// Take the lock \p Path; null if another compiler holds it, or if it cannot
+/// be taken (\p Error: a cache on a read-only or link-less file system).
+/// Without the lock the caller builds anyway, as clang's module cache does:
+/// what it builds moves into place whole (moveIntoPlace), and an error of
+/// the cache itself is then reported when it is written.
+CacheLock tryLock(StringRef Path, bool &Error) {
+  Error = false;
   auto L = std::make_unique<llvm::LockFileManager>(Path);
   llvm::Expected<bool> Got = L->tryLock();
   if (!Got) {
     llvm::consumeError(Got.takeError());
+    Error = true;
     return nullptr;
   }
   return *Got ? std::move(L) : nullptr;
 }
 
+/// What lockOrWait found.
+enum class Waited {
+  /// Build here: under the lock returned, or without one if it cannot be
+  /// taken (tryLock).
+  Mine,
+  /// The result another compiler built is in the cache.
+  Done,
+  /// One compiler held the lock for StaleAfter.
+  TimedOut,
+};
+
 /// Take the lock \p Path, or wait until \p Done: the result another compiler
-/// builds under the lock is in the cache. Null when done. Another compiler
-/// may take the lock first when it is released (its holder built nothing),
-/// so this waits for as many holders as come, one after the other; it gives
-/// up (\p TimedOut) only when one compiler holds the lock for StaleAfter, or
-/// the lock cannot be taken or read for as long.
+/// builds under the lock is in the cache. Another compiler may take the lock
+/// first when it is released (its holder built nothing), so this waits for
+/// as many holders as come, one after the other.
 CacheLock lockOrWait(StringRef Path, llvm::function_ref<bool()> Done,
-                     bool &TimedOut) {
-  TimedOut = false;
-  auto Since = std::chrono::steady_clock::now();
+                     Waited &W) {
+  W = Waited::Done;
   while (!Done()) {
     auto L = std::make_unique<llvm::LockFileManager>(Path);
     llvm::Expected<bool> Got = L->tryLock();
-    if (Got && *Got)
-      return Done() ? nullptr : std::move(L);
-    if (Got) {
-      if (L->waitForUnlockFor(StaleAfter) ==
-          llvm::WaitForUnlockResult::Timeout) {
-        TimedOut = true;
-        return nullptr;
-      }
-      Since = std::chrono::steady_clock::now();
-      continue;
-    }
-    llvm::consumeError(Got.takeError());
-    if (std::chrono::steady_clock::now() - Since >= StaleAfter) {
-      TimedOut = true;
+    if (!Got) {
+      llvm::consumeError(Got.takeError());
+      W = Waited::Mine;
       return nullptr;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    if (*Got) {
+      if (Done())
+        return nullptr;
+      W = Waited::Mine;
+      return L;
+    }
+    if (L->waitForUnlockFor(StaleAfter) ==
+        llvm::WaitForUnlockResult::Timeout) {
+      W = Waited::TimedOut;
+      return nullptr;
+    }
   }
   return nullptr;
 }
@@ -745,11 +758,16 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
               << 0 << Sources[I].describe() << FoundInCache << "";
         reportCompileError(Loc, Sources[I], F);
         Ok = false;
-      } else if (CacheLock L = tryLock(join(Root, "lock", Keys[I]))) {
-        Held.push_back(std::move(L));
-        Mine.push_back(I);
       } else {
-        Theirs.push_back(I);
+        bool LockError;
+        CacheLock L = tryLock(join(Root, "lock", Keys[I]), LockError);
+        if (L || LockError) {
+          if (L)
+            Held.push_back(std::move(L));
+          Mine.push_back(I);
+        } else {
+          Theirs.push_back(I);
+        }
       }
     }
     Ok &= runJobs(Loc, Mine, Sources, Paths, Keys, Opts, Objects, Pch, &Retry);
@@ -763,19 +781,20 @@ bool NativeBuildCache::buildObjects(SourceLocation Loc,
     for (size_t I : Theirs) {
       std::string Lock = join(Root, "lock", Keys[I]);
       Failure F;
-      bool Failed = false, TimedOut;
+      bool Failed = false;
+      Waited W;
       CacheLock L = lockOrWait(
           Lock,
           [&] {
             return lookupObject(Keys[I], Objects[I]) ||
                    (Failed = lookupFailure(SourceKeys[I], F));
           },
-          TimedOut);
-      if (L) {
+          W);
+      if (W == Waited::Mine) {
         size_t One[] = {I};
         Ok &= runJobs(Loc, One, Sources, Paths, Keys, Opts, Objects, Pch,
                       &Retry);
-      } else if (TimedOut) {
+      } else if (W == Waited::TimedOut) {
         Diags.Report(Loc, diag::err_native_source_locked)
             << Sources[I].describe() << StaleAfter.count() / 60
             << Lock + ".lock";
@@ -831,12 +850,12 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
   if (lookupFailure(Key, F))
     return false;
   std::string Lock = join(Root, "lock", Key);
-  bool TimedOut;
+  Waited W;
   CacheLock Held = lockOrWait(
-      Lock, [&] { return lookupObject(Key, Out, ".pch"); }, TimedOut);
+      Lock, [&] { return lookupObject(Key, Out, ".pch"); }, W);
   // Without it after the wait, the units compile without the header.
-  if (!Held)
-    return !TimedOut;
+  if (W != Waited::Mine)
+    return W == Waited::Done;
   // The header stays in the cache: the precompiled header names it.
   std::string Tmp =
       join(Root, "tmp",
@@ -941,10 +960,10 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   std::string Lock = join(Root, "lock", Key);
   // After the wait, linked here without the lock: the library moves into
   // place whole.
-  bool TimedOut;
+  Waited W;
   CacheLock Held = lockOrWait(
-      Lock, [&] { return llvm::sys::fs::exists(Lib); }, TimedOut);
-  if (!Held && !TimedOut) {
+      Lock, [&] { return llvm::sys::fs::exists(Lib); }, W);
+  if (W == Waited::Done) {
     if (S.Verbose)
       Diags.Report(Loc, diag::remark_native_source)
           << 1 << Lib << FoundInCache << "";

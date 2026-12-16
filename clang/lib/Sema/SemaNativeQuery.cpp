@@ -49,6 +49,7 @@
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
+#include "llvm/Support/CrashRecoveryContext.h"
 #include "llvm/Support/Process.h"
 #include "llvm/Support/Signals.h"
 #include "llvm/Support/SaveAndRestore.h"
@@ -204,6 +205,9 @@ thread_local SemaNative *ActiveNative = nullptr;
 
 int hostQuery(const char *In, unsigned long long N, char **Out,
               unsigned long long *OutN) {
+  // The compiler's code: a crash here is the compiler's, not the native
+  // code's (NativeCallGuard.cpp).
+  llvm::CrashRecoveryContext::ForeignCodeScope Compiler(/*Foreign=*/false);
   std::string Answer;
   int Status = 1;
   if (ActiveNative)

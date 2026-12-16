@@ -15535,9 +15535,8 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
         SProxy.commitEffects();
       // In a template, an initializer that ran a native call: instantiations
       // use its value (4.3).
-      if (HasConstInit && SemaNative::callsRun() != NativeCalls &&
-          var->isTemplated())
-        TokenInjection().native().TemplateInitializers.insert(var);
+      if (HasConstInit)
+        SemaNative::noteTemplateInitializer(*this, var, NativeCalls);
     }
 
     if (!HasConstInit && isConstexprErroneous(Notes)) {

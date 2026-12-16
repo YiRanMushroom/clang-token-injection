@@ -70,7 +70,64 @@ void SemaNative::noteTemplateValue(Sema &S, ConstantExpr *CE,
                                    uint64_t CallsBefore) {
   if (CallsRun != CallsBefore && S.CurContext->isDependentContext() &&
       !CE->isInstantiationDependent())
-    S.TokenInjection().native().TemplateValues.insert(CE);
+    CE->setNativeTemplateValue();
+}
+
+void SemaNative::noteTemplateInitializer(Sema &S, VarDecl *Var,
+                                         uint64_t CallsBefore) {
+  Expr *Init = Var->getInit();
+  const APValue *V = Var->getEvaluatedValue();
+  if (CallsRun == CallsBefore || !Var->isTemplated() || !Init || !V ||
+      Init->isInstantiationDependent() || Var->getType()->isDependentType() ||
+      Var->getType()->isArrayType())
+    return;
+  auto *CE = dyn_cast<ConstantExpr>(Init);
+  if (!CE) {
+    // In place: the initializer keeps its evaluation.
+    CE = ConstantExpr::Create(S.Context, Init, *V);
+    *Var->getInitAddress() = CE;
+  } else if (!CE->hasAPValueResult()) {
+    CE->SetResult(*V, S.Context);
+  }
+  CE->setNativeTemplateValue();
+}
+
+/// The value of the enumerator \p EC (under the conversion to the
+/// underlying type; IgnoreImpCasts would also skip the ConstantExpr).
+static ConstantExpr *enumeratorValue(const EnumConstantDecl *EC) {
+  const Expr *Init = EC->getInitExpr();
+  while (auto *ICE = dyn_cast_or_null<ImplicitCastExpr>(Init))
+    Init = ICE->getSubExpr();
+  auto *CE = const_cast<ConstantExpr *>(dyn_cast_or_null<ConstantExpr>(Init));
+  return CE && CE->hasAPValueResult() ? CE : nullptr;
+}
+
+ConstantExpr *SemaNative::keptEnumerator(const EnumConstantDecl *Pattern) {
+  while (!ImportedEnumerators.empty()) {
+    auto Imported = std::move(ImportedEnumerators);
+    ImportedEnumerators.clear();
+    ExternalASTSource *Ext = S.Context.getExternalSource();
+    for (auto [P, I] : Imported)
+      if (ConstantExpr *CE =
+              enumeratorValue(cast<EnumConstantDecl>(Ext->GetExternalDecl(I))))
+        KeptEnumerators.try_emplace(
+            cast<EnumConstantDecl>(Ext->GetExternalDecl(P))->getCanonicalDecl(),
+            CE);
+  }
+  return KeptEnumerators.lookup(Pattern->getCanonicalDecl());
+}
+
+void SemaNative::keepEnumerator(const EnumConstantDecl *Pattern,
+                                const EnumConstantDecl *Inst) {
+  if (ConstantExpr *CE = enumeratorValue(Inst)) {
+    KeptEnumerators.try_emplace(Pattern->getCanonicalDecl(), CE);
+    OwnKeptEnumerators.push_back({Pattern, Inst});
+  }
+}
+
+void SemaNative::importKeptEnumerator(GlobalDeclID Pattern,
+                                      GlobalDeclID Inst) {
+  ImportedEnumerators.push_back({Pattern, Inst});
 }
 SemaNative::~SemaNative() { release(); }
 
