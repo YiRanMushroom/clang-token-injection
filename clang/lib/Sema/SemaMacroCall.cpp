@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Lex/Lexer.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
@@ -300,6 +301,15 @@ void SemaTokenInjection::instantiateMacroAttr(
                                           A->getAnyReceiver(), A->getRange()));
 }
 
+/// Whether the implementation of the macro \p FD depends on a template
+/// parameter (a member of the class template that declares it): it is known
+/// at an instantiation.
+static bool implementationDepends(const FunctionDecl *FD) {
+  const auto *A = FD->getAttr<TIMacroAttr>();
+  const Expr *Impl = A ? A->getImpl() : nullptr;
+  return Impl && !isa<ConstantExpr>(Impl) && Impl->isInstantiationDependent();
+}
+
 FunctionDecl *
 SemaTokenInjection::getMacroImplementation(const FunctionDecl *FD) const {
   const auto *A = FD->getAttr<TIMacroAttr>();
@@ -386,6 +396,43 @@ static PositionKind positionKind(const NamedDecl *D, unsigned I) {
   if (Pos < NP || (PackLast && Pos >= NP - 1))
     return PositionKind::Typed;
   return FD->isVariadic() ? PositionKind::Dots : PositionKind::Absent;
+}
+
+/// Whether the macro declaration \p D takes \p N arguments (after the
+/// receiver): its required ones, and no more than it has, unless it has '...'
+/// or a parameter pack.
+static bool takesArguments(const NamedDecl *D, unsigned N) {
+  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+  if (!FD)
+    return false;
+  const TIMacroAttr *A = macroAttr(D);
+  unsigned Self =
+      FD->getNumParams() && A && A->getForm() == TIMacroAttr::ReceiverForm;
+  unsigned Required = FD->getMinRequiredArguments();
+  Required = Required > Self ? Required - Self : 0;
+  if (N < Required)
+    return false;
+  return N + Self <= FD->getNumParams() || FD->isVariadic() ||
+         (FD->getNumParams() > Self &&
+          FD->getParamDecl(FD->getNumParams() - 1)->isParameterPack());
+}
+
+/// Whether the parameter of the macro declaration \p D at argument position
+/// \p I (a written type) is an unconstrained placeholder: auto, auto&,
+/// const auto&, auto&&, or such a pack.
+static bool acceptsAnyType(const NamedDecl *D, unsigned I) {
+  const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+  const TIMacroAttr *A = macroAttr(D);
+  unsigned NP = FD->getNumParams();
+  unsigned Self = NP && A && A->getForm() == TIMacroAttr::ReceiverForm;
+  const ParmVarDecl *P = FD->getParamDecl(std::min(I + Self, NP - 1));
+  QualType T = P->getType();
+  if (const auto *PE = T->getAs<PackExpansionType>())
+    T = PE->getPattern();
+  T = T.getNonReferenceType();
+  const auto *TTP = T->getAs<TemplateTypeParmType>();
+  const TemplateTypeParmDecl *Param = TTP ? TTP->getDecl() : nullptr;
+  return Param && Param->isImplicit() && !Param->hasTypeConstraint();
 }
 
 /// How far the declarations \p Ds have written types (~0u: a parameter pack),
@@ -549,6 +596,33 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
               return true;
           return false;
         });
+    // Restrictive 3a.5 (P3294 cfc54eb): a dependent argument at a position
+    // whose type is an unconstrained placeholder (auto, const auto&, ...) in
+    // the only declaration found that reaches it and takes the call's number
+    // of arguments accepts any type: nothing about its type decides, so the
+    // call is chosen now (the argument stands as plain tokens, as at '...').
+    // With the option the call waits instead.
+    if (*ChoiceDepends && !F.empty() && !ReceiverDepends &&
+        !S.getLangOpts().ExperimentalMacroSupport) {
+      bool Binds = true;
+      for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
+        if (!DependentArgs[I])
+          continue;
+        const NamedDecl *Reaches = nullptr;
+        unsigned Count = 0;
+        for (const NamedDecl *D : F)
+          if (positionKind(D, I) != PositionKind::Absent &&
+              takesArguments(D, N)) {
+            Reaches = D;
+            ++Count;
+          }
+        Binds = Count == 1 &&
+                (positionKind(Reaches, I) == PositionKind::Dots ||
+                 acceptsAnyType(Reaches, I));
+      }
+      if (Binds)
+        *ChoiceDepends = false;
+    }
     return nullptr;
   }
   if (F.empty() && NoneAccepts) {
@@ -944,8 +1018,50 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)
     return {};
+  // A macro of a class template whose implementation depends on a template
+  // parameter (= m_impl, a member of it): known in the specialization, where
+  // the call is expanded. In template code parsed at an instantiation, the
+  // macro of the specialization (lookup found the template's).
+  if (implementationDepends(Macro) && isParsingTemplateCode()) {
+    withKnownArguments([&] {
+      if (auto *Inst = dyn_cast_or_null<FunctionDecl>(SemaRef.FindInstantiatedDecl(
+              NameLoc, Macro, *InnermostTemplateCode->Args)))
+        Macro = Inst;
+      return true;
+    });
+  }
   CalledMacros[NameLoc.getRawEncoding()] = Macro;
   FunctionDecl *Impl = getMacroImplementation(Macro);
+  if (!Impl && implementationDepends(Macro)) {
+    // Restrictive 3a.5: without the option the call is read once, where the
+    // template is defined; the macro depends on a template parameter, as a
+    // dependent macro name does.
+    if (!S.getLangOpts().ExperimentalMacroSupport) {
+      Expr *Named = Macro->getAttr<TIMacroAttr>()->getImpl();
+      const FunctionDecl *ImplFD = namedImplementation(S, Named);
+      std::string What =
+          ImplFD ? ImplFD->getQualifiedNameAsString()
+                 : Lexer::getSourceText(
+                       CharSourceRange::getTokenRange(Named->getSourceRange()),
+                       S.getSourceManager(), S.getLangOpts())
+                       .str();
+      if (ImplFD)
+        if (const auto *RD = dyn_cast<CXXRecordDecl>(ImplFD->getDeclContext());
+            RD && RD->getDescribedClassTemplate()) {
+          // Box<T>::m_impl: the template with its parameters.
+          What = QualType(S.Context.getCanonicalTagType(RD)).getAsString(
+                     S.getPrintingPolicy()) +
+                 "::" + ImplFD->getNameAsString();
+        }
+      S.Diag(NameLoc, diag::err_ti_macro_impl_dependent)
+          << Macro << ("'" + What + "'");
+      S.Diag(ImplFD ? ImplFD->getLocation() : Named->getExprLoc(),
+             diag::note_ti_macro_impl)
+          << Macro;
+      return {};
+    }
+    return MacroExpansion::dependent(/*IsExpression=*/true);
+  }
   // An erroneous implementation has been diagnosed at the declaration.
   if (!Impl)
     return {};

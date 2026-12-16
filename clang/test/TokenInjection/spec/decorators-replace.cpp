@@ -200,8 +200,8 @@ template <class T> constexpr int lv() { @rvl int m = 1; return m + sizeof(T); }
 template <class T> constexpr int la() { int k = 2; @ral using A = T; return sizeof(A) + k; }
 template <class T> constexpr int le() { @rel enum E { e }; return e; }
 static_assert(lv<char>() == 8 && la<char>() == sizeof(long) + 2 && le<int>() == 5);
-consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }
-template <class T> int lb() { @boom int m = 1; return m; }   // expected-error {{boom ran}}
+consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }   // expected-error {{boom ran}}
+template <class T> int lb() { @boom int m = 1; return m; }
 int lbx = lb<int>();
 
 // Spec 11.1: the replaced class is gone; a member of it is not offered as a

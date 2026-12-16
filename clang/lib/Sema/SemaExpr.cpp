@@ -2646,6 +2646,13 @@ bool Sema::DiagnoseDependentMemberLookup(const LookupResult &R) {
   if (R.getRepresentativeDecl()->getDeclContext()->Equals(R.getNamingClass())) {
     DiagID = getLangOpts().MSVCCompat ? diag::ext_found_later_in_class
                                       : diag::err_found_later_in_class;
+  } else if (getLangOpts().TokenInjection &&
+             R.getRepresentativeDecl()->getDeclContext()->isRecord() &&
+             R.getRepresentativeDecl()->getDeclContext()->Encloses(
+                 CurContext)) {
+    // Token injection: a member of the class itself, which a consteval block
+    // of the class template added (CXXRecordDecl::hasAnyDependentBases).
+    DiagID = diag::err_ti_found_from_block;
   } else if (getLangOpts().MSVCCompat) {
     DiagID = diag::ext_found_in_dependent_base;
     NoteID = diag::note_dependent_member_use;
@@ -2693,7 +2700,12 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
   // at an instantiation do not see unqualified (as in C++ templates).
   if (getLangOpts().TokenInjection && SS.isEmpty())
     if (NamedDecl *D = TokenInjection().takeSkippedBaseMember(Name)) {
-      Diag(R.getNameLoc(), diag::err_found_in_dependent_base)
+      // A member of the class itself: one a consteval block of the class
+      // template added (CXXRecordDecl::hasAnyDependentBases).
+      const auto *RD = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+      Diag(R.getNameLoc(), RD && RD->Encloses(CurContext)
+                               ? diag::err_ti_found_from_block
+                               : diag::err_found_in_dependent_base)
           << Name << FixItHint::CreateInsertion(R.getNameLoc(), "this->");
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;
@@ -19265,10 +19277,17 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
   // in an immediate function context and it is [...] an immediate invocation
   // that is not a constant expression and is not a subexpression of an
   // immediate invocation.
+  //
+  // Whether it is one is only tried: its failure makes the function immediate,
+  // not the program ill-formed, so it runs no native call (behavior.md 4.3),
+  // which is then not a constant expression. The call runs once, when the
+  // function that escalated is evaluated.
   APValue Cached;
   auto CheckConstantExpressionAndKeepResult = [&]() {
+    sema::MandatedEvaluationOptions Opts;
+    Opts.Tried = true;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
-        *this, E.get(), ConstantExprKind::ImmediateInvocation);
+        *this, E.get(), ConstantExprKind::ImmediateInvocation, Opts);
     if (!Eval.isConstant())
       return false;
     Cached = std::move(Eval.Val);
@@ -20971,8 +20990,10 @@ bool Sema::tryCaptureVariable(
               ++End;
             Macro = StringRef(Begin, End - Begin);
           }
+          // (Tokens that an implementation queued are located at the call
+          // as an injection, not as the call's expansion.)
           Diag(ExprLoc, diag::err_ti_lambda_uncaptured_in_expansion)
-              << (Macro + "!").str() << Var;
+              << Macro << Var << Macro.empty();
           Diag(LSI->Lambda->getBeginLoc(),
                diag::note_ti_lambda_uncaptured_in_expansion);
           return true;

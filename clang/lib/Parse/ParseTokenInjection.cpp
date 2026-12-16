@@ -637,11 +637,27 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
           (Next(1) == tok::exclaim && Next(2) == tok::l_paren))
         return true;
       break;
+    case tok::greater:
+    case tok::greatergreater:
+      // The end of the template arguments of a macro template (name<T>!(...));
+      // also a comparison with a negation, which is read the same when kept.
+      if (Next(1) == tok::exclaim && Next(2) == tok::l_paren)
+        return true;
+      break;
     case tok::kw_consteval:
-    case tok::kw_static:
+    case tok::kw_static: {
+      // Not 'if consteval {' or 'if !consteval {', a statement.
+      auto Prev = [&](size_t K) {
+        return I >= K ? Toks[I - K].getKind() : tok::unknown;
+      };
+      if (T.is(tok::kw_consteval) &&
+          (Prev(1) == tok::kw_if ||
+           (Prev(1) == tok::exclaim && Prev(2) == tok::kw_if)))
+        break;
       if (Next(1) == tok::l_brace)
         return true;
       break;
+    }
     case tok::at:
       return true;
     default:
@@ -3498,10 +3514,9 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   // pattern.
   SourceManager &SM = P.PP.getSourceManager();
   auto Fresh = [&](Token &T, SourceLocation At) {
-    T.setLocation(SM.createExpansionLoc(
+    T.setLocation(P.PP.createInsertedExpansionLoc(
         T.getLocation(), At, At, std::max(T.getLength(), 1u),
-        /*ExpansionIsTokenRange=*/true, /*LoadedID=*/0, /*LoadedOffset=*/0,
-        SrcMgr::ExpansionKind::Injection));
+        /*TokenRange=*/true, SrcMgr::ExpansionKind::Injection));
   };
   auto Copy = [&](ArrayRef<Tk> Pattern, unsigned I, SmallVectorImpl<Tk> &Out,
                   SourceLocation Site) {

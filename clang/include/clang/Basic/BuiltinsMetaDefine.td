@@ -33,6 +33,13 @@ def MetaDefineAggregate : CXXMetaBuiltin<"define_aggregate",
 def MetaReflectConstantArray : CXXMetaBuiltin<"reflect_constant_array",
     "std::meta::info(std::meta::info, std::meta::info const*, size_t)",
     [NoThrow]>;
+// reflect_constant_array_of(info T, const T *p, size_t n, bool zero_terminated),
+// T an arithmetic or enumeration type: reflect_constant_array of the n values
+// p[0], ..., p[n - 1], and of T() after them when zero_terminated, read in one
+// go (<meta> reflect_constant_array and reflect_constant_string of a
+// contiguous range, so define_static_array and define_static_string).
+def MetaReflectConstantArrayOf : CXXMetaBuiltin<"reflect_constant_array_of",
+    "std::meta::info(...)", [NoThrow, CustomTypeChecking]>;
 // [meta.string.literal] is_string_literal(p) for a pointer to a character type.
 def MetaIsStringLiteral : CXXMetaBuiltin<"is_string_literal",
     "bool(...)", [NoThrow, CustomTypeChecking]>;

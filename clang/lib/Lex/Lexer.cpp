@@ -3338,6 +3338,20 @@ bool Lexer::LexEndOfFile(Token &Result, const char *CurPtr) {
 /// peekNextPPToken - Return std::nullopt if there are no more tokens in the
 /// buffer controlled by this lexer, otherwise return the next unexpanded
 /// token.
+bool Lexer::isBangParenNext() const {
+  const char *P = BufferPtr;
+  auto SkipSpace = [&] {
+    while (P != BufferEnd && isWhitespace(*P))
+      ++P;
+  };
+  SkipSpace();
+  if (P == BufferEnd || *P != '!' || (P + 1 != BufferEnd && P[1] == '='))
+    return false;
+  ++P;
+  SkipSpace();
+  return P != BufferEnd && *P == '(';
+}
+
 std::optional<Token> Lexer::peekNextPPToken() {
   assert(!LexingRawMode && "How can we expand a macro from a skipping buffer?");
 

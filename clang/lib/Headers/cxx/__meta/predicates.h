@@ -367,6 +367,27 @@ consteval bool has_c_language_linkage(info __r) {
 /// namespace whose name has linkage; \c false otherwise.
 consteval bool has_linkage(info __r) { return __builtin_meta_has_linkage(__r); }
 
+// Reflection queries the fork adds (recon/spec/behavior.md 16e).
+
+/// \return \c true if \p __r represents a function or a variable declared
+/// \c constexpr (or a function declared \c consteval).
+consteval bool is_constexpr(info __r) {
+  return __builtin_meta_is_constexpr(__r);
+}
+
+/// \return \c true if \p __r represents an immediate function: declared
+/// \c consteval, or a \c constexpr function that became immediate.
+consteval bool is_immediate_function(info __r) {
+  return __builtin_meta_is_immediate_function(__r);
+}
+
+/// \return \c true if \p __r represents a variable, function, class or
+/// enumeration with a name for the linker: one not local to its translation
+/// unit.
+consteval bool has_linkage_name(info __r) {
+  return __builtin_meta_has_linkage_name(__r);
+}
+
 #if defined(__cpp_impl_token_injection)
 // Token injection extensions (the GCC fork's <meta>).
 

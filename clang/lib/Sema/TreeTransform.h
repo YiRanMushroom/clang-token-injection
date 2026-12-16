@@ -17011,14 +17011,28 @@ TreeTransform<Derived>::TransformLambdaExpr(LambdaExpr *E) {
 
   bool Invalid = false;
 
+  // Token injection (spec 3a.2, -fexperimental-macro-support): a generic
+  // lambda whose body is kept is not transformed here, so the implicit
+  // captures that the names of its tokens made are transformed as the
+  // explicit ones are.
+  bool KeptBody =
+      getSema().TokenInjection().keptTemplateBody(E->getCallOperator());
+  bool FinishedExplicit = false;
+
   // Transform captures.
   for (LambdaExpr::capture_iterator C = E->capture_begin(),
                                  CEnd = E->capture_end();
        C != CEnd; ++C) {
     // When we hit the first implicit capture, tell Sema that we've finished
     // the list of explicit captures.
-    if (C->isImplicit())
-      break;
+    if (C->isImplicit()) {
+      if (!KeptBody)
+        break;
+      if (!FinishedExplicit) {
+        getSema().finishLambdaExplicitCaptures(LSI);
+        FinishedExplicit = true;
+      }
+    }
 
     // Capturing 'this' is trivial.
     if (C->capturesThis()) {
@@ -17146,7 +17160,8 @@ TreeTransform<Derived>::TransformLambdaExpr(LambdaExpr *E) {
     getSema().tryCaptureVariable(CapturedVar, C->getLocation(), Kind,
                                  EllipsisLoc);
   }
-  getSema().finishLambdaExplicitCaptures(LSI);
+  if (!FinishedExplicit)
+    getSema().finishLambdaExplicitCaptures(LSI);
 
   // Transform the template parameters, and add them to the current
   // instantiation scope. The null case is handled correctly.

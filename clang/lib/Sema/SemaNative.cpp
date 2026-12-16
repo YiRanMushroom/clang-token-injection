@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaNative.h"
+#include "NativeCallGuard.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/ConstevalProfiler.h"
@@ -43,6 +44,7 @@
 #include "llvm/Support/ConvertUTF.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/Format.h"
 #include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/MD5.h"
 #include "llvm/Support/MemoryBuffer.h"
@@ -1069,8 +1071,12 @@ bool SemaNative::makeCache(SourceLocation Loc, bool Quiet) {
 }
 
 /// The headers every generated translation unit includes first: the library
-/// types that cross (4.2) can be named there.
+/// types that cross (4.2) can be named there. The unit's text has it, and
+/// its precompiled header is made of it: the guard keeps a unit compiled
+/// with that header from defining __tin_type again (which failed every such
+/// compile, and the unit was compiled again without the header).
 static const char NativeUnitPrelude[] =
+    "#ifndef __TIN_NATIVE_UNIT_PRELUDE\n#define __TIN_NATIVE_UNIT_PRELUDE\n"
     "#include <array>\n#include <deque>\n#include <expected>\n"
     "#include <forward_list>\n#include <list>\n#include <map>\n"
     "#include <optional>\n#include <set>\n#include <string>\n"
@@ -1078,7 +1084,7 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n"
     // How a type template argument is written in __builtin_ti_native_ref(2).
-    "template <class> struct __tin_type {};\n";
+    "template <class> struct __tin_type {};\n#endif\n";
 
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).
@@ -1580,8 +1586,16 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     unsigned long long N = 0;
     installInProcessHost();
     SemaNative *Prev = exchangeActive(this);
-    Status = E.Call(I.data(), I.size(), &Buf, &N);
+    unsigned long Exception = 0;
+    Status = native::callGuarded(E.Call, I.data(), I.size(), &Buf, &N,
+                                 Exception);
     exchangeActive(Prev);
+    if (Exception) {
+      std::string Code;
+      llvm::raw_string_ostream(Code) << llvm::format_hex(Exception, 10);
+      S.Diag(Loc, diag::err_native_crashed) << Name << Code;
+      return false;
+    }
     if (Buf) {
       Out.assign(Buf, N);
       E.Free(Buf);

@@ -305,6 +305,16 @@ NamedDecl *meta::findTypeDecl(QualType T) {
 // qualifiers; a class or enumeration type named with a keyword or qualifier
 // becomes the canonical tag type (what the fork's ElaboratedType removal
 // did). R2b adds splice types here.
+QualType meta::writtenAlias(QualType Written) {
+  if (Written.hasLocalQualifiers())
+    return QualType();
+  while (const auto *U = dyn_cast<UsingType>(Written.getTypePtr()))
+    Written = U->desugar();
+  return isa<TypedefType>(Written.getTypePtr()) && !Written.hasLocalQualifiers()
+             ? Written
+             : QualType();
+}
+
 QualType meta::desugarType(QualType T, bool UnwrapAliases, bool DropCV,
                            bool DropRefs) {
   bool IsConst = false, IsVolatile = false;
@@ -906,6 +916,8 @@ static constexpr MetaExceptionText MetaExceptionTexts[] = {
                 "reflection does not represent a complete enumeration type"),
     forFunction("has_definition", "reflection does not represent an entity "
                                   "that has a definition"),
+    forFunction("linkage_name_of",
+                "reflection does not represent an entity with a linkage name"),
     // Templates.
     forFunction("template_of", "reflection does not have template arguments"),
     forFunction("template_arguments_of",
@@ -932,6 +944,8 @@ static constexpr MetaExceptionText MetaExceptionTexts[] = {
     forFunction("via", "via argument other than null or complete class type "
                        "reflection"),
     // Layout.
+    forError("offset_of", diag::metafn_cannot_introspect_type,
+             "the class is not complete yet"),
     forFunction("offset_of", "reflection unsuitable for offset_of"),
     forFunction("size_of", "reflection not suitable for size_of"),
     forFunction("alignment_of", "reflection not suitable for alignment_of"),

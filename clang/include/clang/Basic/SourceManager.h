@@ -845,6 +845,13 @@ class SourceManager : public RefCountedBase<SourceManager> {
   /// function.
   mutable llvm::DenseMap<FileID, FileIDAndOffset> IncludedLocMap;
 
+  /// For a local expansion whose expansion location is in an AST file (the
+  /// tokens a template's consteval block from a PCH, a preamble or a module
+  /// inserts here, spec 0.3a): the place in this translation unit where they
+  /// were inserted. isBeforeInTranslationUnit orders the expansion there; its
+  /// own way up stops at the site, which is not in this translation unit.
+  llvm::DenseMap<FileID, SourceLocation> InsertionPoints;
+
   /// The key value into the IsBeforeInTUCache table.
   using IsBeforeInTUCacheKey = std::pair<FileID, FileID>;
 
@@ -1350,6 +1357,17 @@ public:
   /// Returns the "included/expanded in" decomposed location of the given
   /// FileID.
   FileIDAndOffset getDecomposedIncludedLoc(FileID FID) const;
+
+  /// Records \p Point, a file location of this translation unit, as where
+  /// the tokens of the local expansion \p Expansion were inserted, when its
+  /// expansion location is loaded from an AST file (InsertionPoints).
+  void setInsertionPoint(SourceLocation Expansion, SourceLocation Point);
+
+  /// Where the tokens of the local expansion \p FID, whose expansion location
+  /// is in an AST file, were inserted; invalid if not recorded.
+  SourceLocation getInsertionPoint(FileID FID) const {
+    return InsertionPoints.lookup(FID);
+  }
 
   /// Returns the offset from the start of the file that the
   /// specified SourceLocation represents.

@@ -1121,6 +1121,26 @@ Pointer::computeSplitPoint(const Pointer &A, const Pointer &B) {
 }
 
 /// Convert a pointer to a composite value to an rvalue.
+/// Whether an element of a primitive array is a zero the array filler can
+/// stand for: an integer, character, boolean or fixed-point zero, a
+/// positive floating zero. Pointers and other values are kept.
+template <typename T> static bool isZeroElement(const T &) { return false; }
+template <unsigned Bits, bool Signed>
+static bool isZeroElement(const Integral<Bits, Signed> &V) {
+  return V.isZero();
+}
+template <bool Signed> static bool isZeroElement(const IntegralAP<Signed> &V) {
+  return V.isZero();
+}
+template <bool Signed> static bool isZeroElement(const Char<Signed> &V) {
+  return V.isZero();
+}
+static bool isZeroElement(const Boolean &V) { return V.isZero(); }
+static bool isZeroElement(const FixedPoint &V) { return V.isZero(); }
+static bool isZeroElement(const Floating &V) {
+  return V.isZero() && !V.isNegative();
+}
+
 static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
   const ASTContext &ASTCtx = Ctx.getASTContext();
   if (const auto *AT = Ty->getAs<AtomicType>())
@@ -1212,28 +1232,53 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     QualType ElemTy = AT->getElementType();
     OptPrimType ElemT = Ctx.classify(ElemTy);
 
-    // Trailing zeros of a primitive array become the array filler, as the
-    // other evaluator gives them (int a[10] = {1} is {1} with a filler): the
-    // value is printed (clangd's hover, Hover.Structured; test
-    // AST/ByteCode/array-filler-value.cpp). Character arrays keep every
-    // element: their value prints as a string.
-    bool UseFiller = !ElemTy->isAnyCharacterType();
-    auto IsZero = [](const APValue &V) {
-      return (V.isInt() && V.getInt().isZero()) ||
-             (V.isFloat() && V.getFloat().isPosZero());
-    };
+    // A primitive array has the shape of value the other evaluator gives it
+    // (int a[10] = {1} is {1} with a filler; char s[8] = "ab" is {'a', 'b'}
+    // with one; an initializer naming every element gives every element): the
+    // value is printed (template arguments, clangd's hover; tests
+    // AST/ByteCode/array-filler-value.cpp, gcpp-array-filler-once.cpp), and
+    // a large zero-filled array takes no value per element. The filler
+    // starts where the initializer stopped naming elements (fillerStart).
+    // There the other evaluator grows the stored elements on a write to at
+    // least twice as many and at least 8 (ExprConstant.cpp expandArray): the
+    // elements written since that are not zeros are taken as written in
+    // index order.
+    std::optional<uint64_t> FillerStart =
+        ElemT ? Ptr.getInitMap().fillerStart() : std::nullopt;
     if (ElemT) {
-      SmallVector<APValue, 8> Elems(NumElems);
-      for (unsigned I = 0; I != NumElems; ++I)
-        TYPE_SWITCH(*ElemT, Elems[I] = Ptr.elem<T>(I).toAPValue(ASTCtx));
       size_t NumInits = NumElems;
-      while (UseFiller && NumInits != 0 && IsZero(Elems[NumInits - 1]))
-        --NumInits;
+      if (FillerStart && *FillerStart < NumElems) {
+        // The elements are ElemSize apart (an offset may not fit 32 bits).
+        const char *Elems =
+            reinterpret_cast<const char *>(&Ptr.elem<uint8_t>(0));
+        size_t ElemSize = FieldDesc->getElemSize();
+        TYPE_SWITCH(*ElemT, {
+          auto IsZero = [&](size_t I) {
+            return isZeroElement(
+                *reinterpret_cast<const T *>(Elems + I * ElemSize));
+          };
+          size_t Last = NumElems;
+          while (Last != *FillerStart && IsZero(Last - 1))
+            --Last;
+          NumInits = *FillerStart;
+          for (size_t I = NumInits;;) {
+            while (I < Last && IsZero(I))
+              ++I;
+            if (I >= Last)
+              break;
+            NumInits = std::min<size_t>(
+                NumElems, std::max<size_t>({I + 1, NumInits * 2, 8}));
+            I = NumInits;
+          }
+        });
+      }
       R = APValue(APValue::UninitArray{}, NumInits, NumElems);
       for (unsigned I = 0; I != NumInits; ++I)
-        R.getArrayInitializedElt(I) = std::move(Elems[I]);
+        TYPE_SWITCH(*ElemT, R.getArrayInitializedElt(I) =
+                                Ptr.elem<T>(I).toAPValue(ASTCtx));
       if (R.hasArrayFiller())
-        R.getArrayFiller() = std::move(Elems[NumInits]);
+        TYPE_SWITCH(*ElemT, R.getArrayFiller() =
+                                Ptr.elem<T>(NumInits).toAPValue(ASTCtx));
       return true;
     }
 

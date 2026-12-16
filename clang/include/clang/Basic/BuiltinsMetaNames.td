@@ -35,3 +35,8 @@ def MetaSourceLocationOf : CXXMetaBuiltin<"source_location_of",
 // template argument, from "Dm" on (an extension; spec shared with GCC).
 def MetaHash : CXXMetaBuiltin<"hash",
     "size_t(std::meta::info)", [NoThrow]>;
+// Spec 16e: the name for the linker under the target's ABI.
+def MetaLinkageNameOf : CXXMetaBuiltin<"linkage_name_of",
+    "char const*(std::meta::info)", [NoThrow]>;
+def MetaHasLinkageName : CXXMetaBuiltin<"has_linkage_name",
+    "bool(std::meta::info)", [NoThrow]>;

@@ -36,6 +36,7 @@
 #include "clang/Lex/Token.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/TokenInjectionHandler.h"
+#include <functional>
 
 using namespace clang;
 using namespace clang::sema;
@@ -639,6 +640,67 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
     if (EnumDecl *Def = ED->getDefinition())
       for (EnumConstantDecl *E : Def->enumerators())
         Export(E);
+  // A namespace (behavior.md 5.3): every declaration in it that export could
+  // be written on, nested namespaces included, as if declared inside export
+  // namespace; the others are left as they are.
+  std::function<void(DeclContext *)> ExportMembers = [&](DeclContext *DC) {
+    for (Decl *M : DC->decls()) {
+      // extern "C++" { } and export { } blocks: their declarations.
+      if (isa<LinkageSpecDecl, ExportDecl>(M)) {
+        ExportMembers(cast<DeclContext>(M));
+        continue;
+      }
+      auto *ND = dyn_cast<NamedDecl>(M);
+      if (!ND || ND->isImplicit() || ND->isFromASTFile() ||
+          !ND->getDeclName() || isa<EnumConstantDecl>(ND))
+        continue;
+      // Attached to this module, or declared in it within extern "C++" (the
+      // implicit global module), where export can be written too.
+      Module *MO = ND->getOwningModule();
+      if (!MO || MO->isPrivateModule() || MO->isExplicitGlobalModule() ||
+          (!MO->isImplicitGlobalModule() &&
+           MO->getTopLevelModule() != Cur->getTopLevelModule()))
+        continue;
+      if (auto *NS = dyn_cast<NamespaceDecl>(ND)) {
+        if (NS->isAnonymousNamespace())
+          continue;
+        if (NS->getModuleOwnershipKind() !=
+            Decl::ModuleOwnershipKind::VisibleWhenImported) {
+          Entry->Old.push_back({NS, NS->getModuleOwnershipKind()});
+          NS->setModuleOwnershipKind(
+              Decl::ModuleOwnershipKind::VisibleWhenImported);
+        }
+        ExportMembers(NS);
+        continue;
+      }
+      // Not a declaration export can be written on: an explicit
+      // specialization, a name with internal linkage.
+      if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(ND))
+        continue;
+      if (auto *FD = dyn_cast<FunctionDecl>(ND);
+          FD && FD->getTemplateSpecializationKind() != TSK_Undeclared)
+        continue;
+      if (!isa<UsingDecl>(ND) && ND->getFormalLinkage() == Linkage::Internal)
+        continue;
+      if (isExportedEntity(ND))
+        continue;
+      Export(ND);
+      if (auto *TD = dyn_cast<TemplateDecl>(ND))
+        if (Decl *Pattern = TD->getTemplatedDecl())
+          Export(Pattern);
+      if (auto *UD = dyn_cast<UsingDecl>(ND))
+        for (UsingShadowDecl *Shadow : UD->shadows())
+          Export(Shadow);
+      if (auto *ED = dyn_cast<EnumDecl>(ND); ED && !ED->isScoped())
+        if (EnumDecl *Def = ED->getDefinition())
+          for (EnumConstantDecl *E : Def->enumerators())
+            Export(E);
+    }
+  };
+  if (auto *NS = dyn_cast<NamespaceDecl>(D))
+    for (NamespaceDecl *R : NS->redecls())
+      if (!R->isFromASTFile())
+        ExportMembers(R);
   record(std::move(Entry));
   return ModuleExportResult::Exported;
 }

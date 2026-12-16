@@ -2631,9 +2631,16 @@ bool Compiler<Emitter>::visitInitList(ArrayRef<const Expr *> Inits,
       }
     }
 
-    // Expand the filler expression.
+    // Expand the filler expression. A primitive element's filler is a value
+    // initialization: evaluated once, stored into all remaining elements.
     // FIXME: This should go away.
-    if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller)) {
+    if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller) && InitT &&
+        ElementIndex != NumElems) {
+      if (!this->visit(ArrayFiller))
+        return false;
+      if (!this->emitInitElems(*InitT, ElementIndex, ArrayFiller))
+        return false;
+    } else if (ArrayFiller && !isa<NoInitExpr>(ArrayFiller)) {
       for (; ElementIndex != NumElems; ++ElementIndex) {
         if (!this->visitArrayElemInit(ElementIndex, ArrayFiller, InitT))
           return false;
@@ -3302,23 +3309,17 @@ bool Compiler<Emitter>::VisitStringLiteral(const StringLiteral *E) {
     }
   }
 
-  // Fill up the rest of the char array with NUL bytes.
-  for (unsigned I = N; I != ArraySize; ++I) {
-    if (CharWidth == 1) {
-      this->emitConstSint8(0, E);
-      this->emitInitElemSint8(I, E);
-    } else if (CharWidth == 2) {
-      this->emitConstUint16(0, E);
-      this->emitInitElemUint16(I, E);
-    } else if (CharWidth == 4) {
-      this->emitConstUint32(0, E);
-      this->emitInitElemUint32(I, E);
-    } else {
-      llvm_unreachable("unsupported character width");
-    }
-  }
-
-  return true;
+  // Fill up the rest of the char array with NUL bytes: the array's filler,
+  // as for an initializer list (InitElems).
+  if (N == ArraySize)
+    return true;
+  if (CharWidth == 1)
+    return this->emitConstSint8(0, E) && this->emitInitElemsSint8(N, E);
+  if (CharWidth == 2)
+    return this->emitConstUint16(0, E) && this->emitInitElemsUint16(N, E);
+  if (CharWidth == 4)
+    return this->emitConstUint32(0, E) && this->emitInitElemsUint32(N, E);
+  llvm_unreachable("unsupported character width");
 }
 
 template <class Emitter>
@@ -5582,13 +5583,11 @@ bool Compiler<Emitter>::visitZeroArrayInitializer(QualType T, const Expr *E) {
   size_t NumElems = cast<ConstantArrayType>(AT)->getZExtSize();
 
   if (OptPrimType ElemT = classify(ElemType)) {
-    for (size_t I = 0; I != NumElems; ++I) {
-      if (!this->visitZeroInitializer(*ElemT, ElemType, E))
-        return false;
-      if (!this->emitInitElem(*ElemT, I, E))
-        return false;
-    }
-    return true;
+    if (NumElems == 0)
+      return true;
+    if (!this->visitZeroInitializer(*ElemT, ElemType, E))
+      return false;
+    return this->emitInitElems(*ElemT, 0, E);
   }
   if (ElemType->isRecordType()) {
     const Record *R = getRecord(ElemType);
@@ -7459,6 +7458,13 @@ bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
   // statement expression are destroyed by the cleanups below.
   if (this->InStmtExpr && !Ctx.getLangOpts().TokenInjection)
     return this->emitUnsupported(RS);
+  // An expression evaluated on its own (EvalEmitter; function bodies are
+  // compiled by ByteCodeEmitter) that a return would leave: no value, not a
+  // constant expression (as CodeGen's isEvaluatable asks of a ?: with such a
+  // branch, spec 16a).
+  if constexpr (std::is_same_v<Emitter, EvalEmitter>)
+    if (this->InStmtExpr)
+      return this->emitInvalid(RS);
 
   if (const Expr *RE = RS->getRetValue()) {
     LocalScope<Emitter> RetScope(this);
@@ -7725,8 +7731,8 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
   LabelTy EndLabel = this->getLabel();
   LabelTy CondLabel = this->getLabel();
   LabelTy IncLabel = this->getLabel();
+  LabelTy BreakLabel = this->getLabel();
   LocalScope<Emitter> WholeLoopScope(this);
-  LoopScope<Emitter> LS(this, S, EndLabel, IncLabel);
 
   // Emit declarations needed in the loop.
   if (Init && !this->visitStmt(Init))
@@ -7739,6 +7745,10 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
     return false;
 
   LocalScope<Emitter> CondScope(this);
+  // The loop variable is in CondScope, so a break or continue in the body
+  // leaves it to BreakLabel or IncLabel to destroy ([stmt.ranged]: it is
+  // destroyed at the end of each iteration, before ++__begin).
+  LoopScope<Emitter> LS(this, S, BreakLabel, IncLabel);
   // Now the condition as well as the loop variable assignment.
   this->fallthrough(CondLabel);
   this->emitLabel(CondLabel);
@@ -7751,21 +7761,21 @@ bool Compiler<Emitter>::visitCXXForRangeStmt(const CXXForRangeStmt *S) {
     return false;
 
   // Body.
-  {
-    if (!this->visitStmt(Body))
-      return false;
+  if (!this->visitStmt(Body))
+    return false;
 
-    this->fallthrough(IncLabel);
-    this->emitLabel(IncLabel);
-    if (!this->discard(Inc))
-      return false;
-  }
-
+  this->fallthrough(IncLabel);
+  this->emitLabel(IncLabel);
   if (!CondScope.destroyLocals())
+    return false;
+  if (!this->discard(Inc))
     return false;
   if (!this->jump(CondLabel, S))
     return false;
 
+  this->emitLabel(BreakLabel);
+  if (!CondScope.destroyLocals())
+    return false;
   this->fallthrough(EndLabel);
   this->emitLabel(EndLabel);
   return WholeLoopScope.destroyLocals();

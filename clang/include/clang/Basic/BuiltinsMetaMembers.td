@@ -14,6 +14,8 @@
 
 def MetaTypeOf : CXXMetaBuiltin<"type_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;
+def MetaDeclaredTypeOf : CXXMetaBuiltin<"declared_type_of",
+    "std::meta::info(std::meta::info)", [NoThrow]>;
 def MetaParentOf : CXXMetaBuiltin<"parent_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;
 def MetaHasParent : CXXMetaBuiltin<"has_parent",

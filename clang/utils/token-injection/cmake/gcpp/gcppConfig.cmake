@@ -403,6 +403,20 @@ function(_gcpp_linker_file x out)
   endif()
 endfunction()
 
+# The runtime file of an imported shared library target that is not the
+# file it links with (a DLL beside its import library, IMPORTED_LOCATION and
+# IMPORTED_IMPLIB), per configuration, or nothing: native-link names it so
+# that the compiler finds it (4.6, -fnative-library-dir=).
+function(_gcpp_runtime_file x out)
+  set(${out} "" PARENT_SCOPE)
+  get_target_property(type ${x} TYPE)
+  get_target_property(imported ${x} IMPORTED)
+  if(imported AND type STREQUAL "SHARED_LIBRARY")
+    set(f "$<TARGET_FILE:${x}>")
+    set(${out} "$<$<AND:$<BOOL:${f}>,$<NOT:$<STREQUAL:${f},$<TARGET_LINKER_FILE:${x}>>>>:${f}>" PARENT_SCOPE)
+  endif()
+endfunction()
+
 # A link item as CMake stores it, for a link line: the target or library it
 # names, or nothing. CMake's markers of the directory an item was added in
 # (::@(id), ::@) name nothing; $<LINK_ONLY:x> and $<BUILD_INTERFACE:x> are x
@@ -426,10 +440,12 @@ endfunction()
 # gcpp), and of the targets it links, for a native build: include
 # directories (as -isystem for an imported target, as CMake does), compile
 # definitions and options, the files and items to link, and the targets of
-# targets.json it links (by name).
+# targets.json it links (by name). With a seventh argument, also the runtime
+# files of the imported shared libraries (_gcpp_runtime_file).
 function(_gcpp_usage x listed opts_out link_out lopts_out targets_out)
   set(opts "")
   set(link "")
+  set(runtime "")
   set(targets "")
   set(lopts "")
   set(seen "")
@@ -482,6 +498,10 @@ function(_gcpp_usage x listed opts_out link_out lopts_out targets_out)
     if(lf)
       list(APPEND link "${lf}")
     endif()
+    _gcpp_runtime_file(${r} rf)
+    if(rf)
+      list(APPEND runtime "${rf}")
+    endif()
     get_target_property(v ${r} INTERFACE_LINK_LIBRARIES)
     if(v)
       list(APPEND todo ${v})
@@ -491,6 +511,9 @@ function(_gcpp_usage x listed opts_out link_out lopts_out targets_out)
   set(${link_out} "${link}" PARENT_SCOPE)
   set(${lopts_out} "${lopts}" PARENT_SCOPE)
   set(${targets_out} "${targets}" PARENT_SCOPE)
+  if(ARGC GREATER 6)
+    set(${ARGV6} "${runtime}" PARENT_SCOPE)
+  endif()
 endfunction()
 
 # <t>'s entry of targets.json (4.6).
@@ -566,6 +589,7 @@ function(_gcpp_target_json t listed out)
   _gcpp_native_reqs(${t} LINK_LIBRARIES nlibs)
   _gcpp_native_reqs(${t} LINK_OPTIONS nlo)
   set(nl "")
+  set(nrt "")
   foreach(l IN LISTS nlibs)
     _gcpp_link_item("${l}" l)
     if(NOT l)
@@ -575,7 +599,7 @@ function(_gcpp_target_json t listed out)
     if(x AND x IN_LIST listed)
       list(APPEND nl "{ \"target\": \"${x}\" }")
     elseif(x)
-      _gcpp_usage(${x} "${listed}" xopts xlink xlopts xtargets)
+      _gcpp_usage(${x} "${listed}" xopts xlink xlopts xtargets xruntime)
       list(APPEND nco ${xopts})
       list(APPEND nlo ${xlopts})
       foreach(xt IN LISTS xtargets)
@@ -585,6 +609,7 @@ function(_gcpp_target_json t listed out)
         _gcpp_json(q "${lf}")
         list(APPEND nl "${q}")
       endforeach()
+      list(APPEND nrt ${xruntime})
     else()
       _gcpp_json(q "${l}")
       list(APPEND nl "${q}")
@@ -592,6 +617,13 @@ function(_gcpp_target_json t listed out)
   endforeach()
   list(REMOVE_DUPLICATES nl)
   list(JOIN nl ", " nl_j)
+  # A runtime file, after the files to link (one of them is its import
+  # library): the item, or nothing in a configuration that has none.
+  list(REMOVE_DUPLICATES nrt)
+  foreach(rf IN LISTS nrt)
+    _gcpp_json(q "${rf}")
+    string(APPEND nl_j "$<$<BOOL:${rf}>:$<COMMA> ${q}>")
+  endforeach()
   _gcpp_json_list(nco_j ${nco})
   _gcpp_json_list(nlo_j ${nlo})
 

@@ -101,6 +101,61 @@ static const char *actionName(int Kind) {
   return "keep";
 }
 
+/// The expansion log (-fdump-lang-injection), in the format of the GCC
+/// implementation: a record for the run of the decorator or hook
+/// \p Callable (\p Kind: "decorator", "hook:on_finalize", ...) on \p Target
+/// at \p Loc; one level deeper, what it did while it ran (written by the
+/// builtins) and then each operation of its result, "op:<action>", with its
+/// tokens. Not for the library's own decorators (a reserved name).
+namespace {
+class DumpedRun {
+public:
+  DumpedRun(TokenInjectionDump *Dump, StringRef Kind, const Expr *Callable,
+            std::string Target, SourceLocation Loc, StringRef Extra)
+      : Dump(Dump), Name(TokenInjectionDump::calleeName(Callable)),
+        Target(std::move(Target)), Loc(Loc) {
+    StringRef Last = StringRef(Name).rsplit("::").second;
+    if (Last.empty())
+      Last = Name;
+    if (Dump && Last.starts_with("__"))
+      this->Dump = nullptr;
+    if (!this->Dump)
+      return;
+    Level = Dump->levelOf(Loc);
+    Dump->record(Level, Kind, Name, this->Target, Loc, Extra,
+                 /*Toks=*/nullptr);
+    Dump->pushEvaluation(Level + 1);
+  }
+  ~DumpedRun() { finish(); }
+  /// The evaluation has ended (what follows is the parse of its results).
+  void finish() {
+    if (Dump && !Finished)
+      Dump->popEvaluation();
+    Finished = true;
+  }
+  void operations(ArrayRef<SemaDecorator::Operation> Ops) {
+    if (!Dump)
+      return;
+    for (const SemaDecorator::Operation &Op : Ops) {
+      std::string Extra;
+      if (Op.Namespace)
+        Extra =
+            "in " + TokenInjectionDump::entityName(cast<Decl>(Op.Namespace));
+      Dump->record(Level + 1, std::string("op:") + actionName(Op.Kind),
+                   Op.Metafn ? TokenInjectionDump::entityName(Op.Metafn) : Name,
+                   Target, Loc, Extra, Op.Tokens);
+    }
+  }
+
+private:
+  TokenInjectionDump *Dump;
+  std::string Name, Target;
+  SourceLocation Loc;
+  unsigned Level = 0;
+  bool Finished = false;
+};
+} // namespace
+
 bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
@@ -393,6 +448,8 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   // declaration has been parsed, like the other results (spec 13.2).
   InjectionSource Source;
   Source.TokenDecoratorPlace = S.CurContext;
+  DumpedRun Dumped(S.TokenInjection().getInjectionDump(), "decorator", Callable,
+                   /*Target=*/"", Loc, /*Extra=*/"");
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -422,6 +479,7 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     Opts.Source = Source;
     Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
                                     Opts);
+    Dumped.finish();
   }
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
@@ -437,6 +495,7 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   size_t Start = Ops.size();
   if (!readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
+  Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start, [&] {
     return queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
   });
@@ -1605,12 +1664,14 @@ void SemaDecorator::runAtClassInstantiation(
   }
   // A specialization of a member template E<X>::MT (spec 12.5): the members
   // the decorators before its head gave the member template; those
-  // decorators ran on it, not on its specializations.
+  // decorators ran on it, not on its specializations. Of a class template
+  // with -fexperimental-macro-support: those that use macros (3a.2). Not for
+  // one made from a partial specialization, whose pattern is its own.
   auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst);
-  if (CTS && !MemberTemplateMembers.empty()) {
-    auto It = MemberTemplateMembers.find(
+  if (CTS && !SpecializationMembers.empty() && !madeFromPartial(CTS)) {
+    auto It = SpecializationMembers.find(
         CTS->getSpecializedTemplate()->getCanonicalDecl());
-    if (It != MemberTemplateMembers.end())
+    if (It != SpecializationMembers.end())
       for (const Operation &Op : SmallVector<Operation, 1>(It->second)) {
         if (!generatedDepthOk(Op.Tokens, Op.Site))
           continue;
@@ -1653,7 +1714,7 @@ void SemaDecorator::runAtClassInstantiation(
         }
         if (Expr *Callee = nameMetafunction(Inst, Metafn, Loc)) {
           // A function run by a result may return void (spec 9).
-          HookCallees.insert(Callee);
+          HookCallees.try_emplace(Callee, OnInstantiation);
           Items.push_back(Callee);
         }
       }
@@ -1938,6 +1999,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
   SmallVector<Operation, 4> Later;
   constexpr unsigned MaxRounds = 256;
   for (unsigned Round = 0;; ++Round) {
+    llvm::SaveAndRestore InRound(WorkQueueRound, Round + 1);
     // A round takes everything attached to the class so far.
     SmallVector<Hook, 4> Items;
     llvm::erase_if(Completing, [&](const Hook &H) {
@@ -1969,7 +2031,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       if (H.Derived) {
         if (!Callee)
           continue;
-        HookCallees.insert(Callee);
+        HookCallees.try_emplace(Callee, OnDerived);
         Expr *One[] = {Callee};
         RunContext DerivedCtx = Ctx;
         DerivedCtx.InPlaceClass = true;
@@ -2016,14 +2078,21 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
                                      SmallVectorImpl<Hook> &Items) {
   const CXXRecordDecl *Derived = RD;
   llvm::SmallPtrSet<const CXXRecordDecl *, 8> Visited;
-  auto Walk = [&](auto &Self, const CXXRecordDecl *C) -> void {
+  // What a hook inserts is where the derived class names the base through
+  // which the hook is reached, its base specifier (spec 0.3a, as for
+  // on_substitution: at the event that runs the hook), not at the decorator
+  // of the base, which may be in another file or in an AST file (a preamble:
+  // its tokens could not be ordered with the derived class's file).
+  auto Walk = [&](auto &Self, const CXXRecordDecl *C,
+                  SourceLocation Site) -> void {
     if (!C->hasDefinition())
       return;
     for (const CXXBaseSpecifier &B : C->bases()) {
       const CXXRecordDecl *Base = B.getType()->getAsCXXRecordDecl();
       if (!Base || !Visited.insert(Base->getCanonicalDecl()).second)
         continue;
-      Self(Self, Base);
+      SourceLocation At = C == Derived ? B.getBaseTypeLoc() : Site;
+      Self(Self, Base, At);
       auto It = DerivedHooks.find(Base->getCanonicalDecl());
       if (It == DerivedHooks.end())
         if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Base))
@@ -2034,11 +2103,20 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
         continue;
       for (const auto &[Metafn, Loc] : It->second)
         if (Seen.insert(Metafn).second)
-          Items.push_back({Derived, Metafn, Loc, /*FromMember=*/false,
+          Items.push_back({Derived, Metafn, At, /*FromMember=*/false,
                            /*Derived=*/true});
     }
   };
-  Walk(Walk, RD);
+  Walk(Walk, RD, SourceLocation());
+}
+
+bool SemaDecorator::hasDerivedHooksFrom(const CXXRecordDecl *RD) {
+  if (DerivedHooks.empty())
+    return false;
+  llvm::SmallPtrSet<const Decl *, 4> Seen;
+  SmallVector<Hook, 2> Items;
+  collectOnDerived(RD, Seen, Items);
+  return !Items.empty();
 }
 
 bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
@@ -2114,6 +2192,17 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
   Source.Decorated = D;
+  auto Hook = HookCallees.find(Callable);
+  std::string DumpKind = M == Mode::Final          ? "hook:on_finalize"
+                         : M == Mode::Queue        ? "hook:on_class_completing"
+                         : M == Mode::Substitution ? "hook:on_substitution"
+                         : Hook != HookCallees.end()
+                             ? std::string("hook:") + actionName(Hook->second)
+                             : "decorator";
+  DumpedRun Dumped(S.TokenInjection().getInjectionDump(), DumpKind, Callable,
+                   TokenInjectionDump::entityName(Entity ? Entity : D), Loc,
+                   WorkQueueRound ? "round " + std::to_string(WorkQueueRound)
+                                  : "");
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -2172,6 +2261,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     Opts.Source = Source;
     Result = sema::evaluateMandated(S, Full.get(), ConstantExprKind::Normal,
                                     Opts);
+    Dumped.finish();
   }
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
@@ -2189,6 +2279,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   if (!ResultTy->isVoidType() &&
       !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
     return false;
+  Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start,
                      [&] { return queuedOperations(D, Queued, M, Ops); });
 }
@@ -2384,7 +2475,7 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
         !RD->isCompleteDefinition() &&
         CT->getInstantiatedFromMemberTemplate()) {
       if (!Op.Tokens->empty())
-        MemberTemplateMembers[CT->getCanonicalDecl()].push_back(Op);
+        SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
       return true;
     }
     bool FromMember = Op.MemberOf;
@@ -2423,6 +2514,15 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       return false;
     if (Op.Tokens->empty())
       return true;
+    // -fexperimental-macro-support (spec 3a.2, 12.1): template code of a
+    // class template that uses macros is read for each specialization, as a
+    // kept member list is: each gets the members when it is instantiated.
+    if (CT && !FromMember && !CT->getDeclContext()->isDependentContext() &&
+        S.getLangOpts().ExperimentalMacroSupport &&
+        H->TokensUseMacros(Op.Tokens->tokens())) {
+      SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
+      return true;
+    }
     SmallVector<Token, 32> Toks(Op.Tokens->tokens());
     S.getPreprocessor().relocateInjectedTokens(
         Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
@@ -2997,8 +3097,8 @@ void SemaDecorator::forEachSaved(
         F(E);
       }
   };
-  for (const auto &[CT, Ops] : MemberTemplateMembers)
-    Code(SavedKind::MemberTemplateMembers, CT, Ops);
+  for (const auto &[CT, Ops] : SpecializationMembers)
+    Code(SavedKind::SpecializationMembers, CT, Ops);
   for (const auto &[Pattern, Ops] : TemplateAdditions)
     Code(SavedKind::TemplateAddition, Pattern, Ops);
   for (const auto &[Key, Ops] : AwaitingDefinition)
@@ -3088,9 +3188,9 @@ void SemaDecorator::addSaved(const Saved &E) {
   case SavedKind::Derived:
     Hook(DerivedHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
     return;
-  case SavedKind::MemberTemplateMembers:
+  case SavedKind::SpecializationMembers:
     ReadTokens.insert(E.Op.Tokens);
-    MemberTemplateMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
+    SpecializationMembers[cast<ClassTemplateDecl>(E.Entity->getCanonicalDecl())]
         .push_back(E.Op);
     return;
   case SavedKind::TemplateAddition:

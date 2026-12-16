@@ -87,6 +87,9 @@ public:
   /// name!(...), an identifier that names a macro declared without '!',
   /// 'consteval {', 'static {' or '@', outside token sequence literals.
   bool templateBodyUsesMacros(ArrayRef<Token> Toks);
+  bool TokensUseMacros(ArrayRef<Token> Toks) override {
+    return templateBodyUsesMacros(Toks);
+  }
   /// What storeTemplateBody did with a body.
   enum class StoredBody {
     /// It uses macros or blocks: \p Toks hold it, to be kept.

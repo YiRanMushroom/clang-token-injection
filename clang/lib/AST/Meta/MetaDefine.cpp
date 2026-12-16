@@ -437,6 +437,65 @@ bool meta::reflectConstantArray(MetaContext &Ctx, QualType T,
   return true;
 }
 
+/// reflect_constant_array_of(T, p, n, zero_terminated): reflect_constant_array
+/// of the values p[0], ..., p[n - 1] (and T() when zero_terminated), T an
+/// arithmetic or enumeration type, read in one go.
+static bool evaluateReflectConstantArrayOf(MetaContext &Ctx,
+                                           ArrayRef<MetaArg> Args,
+                                           APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  ReflectionValue TypeR = Args[0].getReflection();
+  if (!TypeR.isType())
+    return failExpectedReflection(Ctx, "a type", TypeR);
+  QualType T = desugarType(TypeR.castAsType(), /*UnwrapAliases=*/true,
+                           /*DropCV=*/true, /*DropRefs=*/false);
+  uint64_t N = Args[2].getInt().getZExtValue();
+  bool Terminated = Args[3].getInt().getBoolValue();
+  QualType ElemTy = Ctx.getCall()
+                        ->getArg(1)
+                        ->getType()
+                        ->getPointeeType()
+                        .getUnqualifiedType();
+  if (!C.hasSameUnqualifiedType(ElemTy, T) || N + Terminated == 0) {
+    Ctx.fail(diag::metafn_result_not_representable) << (N + Terminated ? 0 : 1);
+    return false;
+  }
+  APValue Array(APValue::UninitArray(), N + Terminated, N + Terminated);
+  // Bytes in one read; other elements one at a time.
+  bool Bytes = C.getTypeSizeInChars(T).isOne() &&
+               (T->isIntegerType() || T->isEnumeralType()) && !T->isBooleanType();
+  if (Bytes && N) {
+    std::string S;
+    if (!Ctx.readString(1, N, S))
+      return false;
+    llvm::APSInt V(8, T->isUnsignedIntegerOrEnumerationType());
+    for (uint64_t I = 0; I != N; ++I) {
+      V = (unsigned char)S[I];
+      Array.getArrayInitializedElt(I) = APValue(V);
+    }
+  } else {
+    for (uint64_t I = 0; I != N; ++I)
+      if (!Ctx.readElement(1, I, Array.getArrayInitializedElt(I)))
+        return false;
+  }
+  if (Terminated) {
+    APValue &Z = Array.getArrayInitializedElt(N);
+    if (T->isRealFloatingType())
+      Z = APValue(llvm::APFloat::getZero(C.getFloatTypeSemantics(T)));
+    else
+      Z = APValue(C.MakeIntValue(0, T));
+  }
+  QualType ArrTy = C.getConstantArrayType(
+      T, llvm::APInt(C.getTypeSize(C.getSizeType()), N + Terminated), nullptr,
+      ArraySizeModifier::Normal, 0);
+  const TemplateParamObjectDecl *TPO =
+      C.getTemplateParamObjectDecl(ArrTy, Array);
+  APValue LV(APValue::LValueBase(TPO), CharUnits::Zero(),
+             ArrayRef<APValue::LValuePathEntry>(), /*OnePastTheEnd=*/false);
+  Result = APValue(ReflectionValue::makeObject(C, TPO->getType(), LV));
+  return true;
+}
+
 /// is_string_literal(p): whether p points into a string literal object.
 static bool evaluateIsStringLiteral(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                     APValue &Result) {
@@ -462,6 +521,9 @@ bool meta::evaluateMetaDefine(unsigned BuiltinID, MetaContext &Ctx,
   case Builtin::BI__builtin_meta_reflect_constant_array:
     Handled = true;
     return evaluateReflectConstantArray(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_reflect_constant_array_of:
+    Handled = true;
+    return evaluateReflectConstantArrayOf(Ctx, Args, Result);
   case Builtin::BI__builtin_meta_is_string_literal:
     Handled = true;
     return evaluateIsStringLiteral(Ctx, Args, Result);

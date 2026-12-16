@@ -55,8 +55,17 @@ For the Microsoft ABI:
 
 ## CMake: the gcpp package
 
-`find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` when the package's `bin`
-directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
+The whole setup of a project is the package's toolchain file:
+
+    cmake -G Ninja -S <src> -B <build> -DCMAKE_TOOLCHAIN_FILE=<package>/lib/cmake/gcpp/gcpp-toolchain.cmake
+
+It makes the package's `clang`, `clang++` and `clang-scan-deps` the project's compilers (found from the
+file's own location) and puts the package on `CMAKE_PREFIX_PATH`. It chooses no target: add
+`-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc` for the Microsoft ABI, or a target and sysroot for a
+cross build, as usual. Without it, set `CMAKE_CXX_COMPILER` to the package's `clang++` yourself.
+
+`find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` with the toolchain file, when the package's
+`bin` directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 `-Dgcpp_DIR=<package>/lib/cmake/gcpp`). It provides:
 
 - `gcpp::gcpp`, an interface target with `-std=c++26 -freflection -ftoken-injection
@@ -132,10 +141,10 @@ machine. Imported libraries named there must be built for the native machine.
 The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
 compiles there, and clangd uses them.
 
-Native calls run in a separate process, `clang-native-helper` next to the compiler
-(`-fnative-calls=isolated`, the default, for the compiler and clangd alike): native code that
-crashes ends that process, not the compiler. `-fnative-calls=in-process` runs them in the
-compiler itself; `-fnative-calls=none` runs none.
+The compiler runs native calls in its own process (`-fnative-calls=in-process`, the default,
+spec 4.1). `-fnative-calls=isolated` runs them in a separate process, `clang-native-helper` next
+to the compiler, so native code that crashes ends that process, not the compiler; clangd uses
+isolated by default (`--native-calls=` changes it). `-fnative-calls=none` runs none.
 
 The compiler and clangd load a copy of each native library, made in the native cache
 (`%LOCALAPPDATA%\gcpp-native\load` on Windows, `~/.cache/gcpp-native/load` elsewhere) and named

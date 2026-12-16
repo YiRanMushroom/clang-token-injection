@@ -49,7 +49,7 @@ static_assert(std::is_same_v<decltype(pr), Priv<int>>);
 // A macro call that needs T in a constructor declaration.
 template <class T> struct Bad {
   field!(n)
-  Bad(decltype(sz!(T{}))) {} // expected-error {{call of expression macro 'sz!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+  Bad(decltype(sz!(T{}))) {} // expected-error {{call of macro 'sz!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
 };
 
 // A constructor that a macro adds gives no guide.

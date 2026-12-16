@@ -11,6 +11,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "CGCXXABI.h"
+#include "clang/AST/BlockExprValue.h"
 #include "CGDebugInfo.h"
 #include "CGHLSLRuntime.h"
 #include "CGObjCRuntime.h"
@@ -1390,10 +1391,26 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
   isExternallyDestructed |= destructNonTrivialCStruct;
   Dest.setExternallyDestructed(isExternallyDestructed);
 
+  // A branch that never yields a value (spec 16a: a void statement
+  // expression that ends with throw, return, break or continue) is emitted
+  // for its effects, not into the result; the block it leaves from ends.
+  auto VisitBranch = [&](const Expr *Branch) {
+    if (isJumpOperand(Branch) && !isa<CXXThrowExpr>(Branch->IgnoreParens())) {
+      CGF.EmitIgnoredExpr(Branch);
+      if (CGF.HaveInsertPoint()) {
+        CGF.Builder.CreateUnreachable();
+        CGF.Builder.ClearInsertionPoint();
+      }
+      CGF.EnsureInsertPoint();
+      return;
+    }
+    Visit(const_cast<Expr *>(Branch));
+  };
+
   eval.begin(CGF);
   CGF.EmitBlock(LHSBlock);
   CGF.incrementProfileCounter(CGF.UseExecPath, E);
-  Visit(E->getTrueExpr());
+  VisitBranch(E->getTrueExpr());
   eval.end(CGF);
 
   assert(CGF.HaveInsertPoint() && "expression evaluation ended with no IP!");
@@ -1408,7 +1425,7 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
   eval.begin(CGF);
   CGF.EmitBlock(RHSBlock);
   CGF.incrementProfileCounter(CGF.UseSkipPath, E);
-  Visit(E->getFalseExpr());
+  VisitBranch(E->getFalseExpr());
   eval.end(CGF);
 
   if (destructNonTrivialCStruct)

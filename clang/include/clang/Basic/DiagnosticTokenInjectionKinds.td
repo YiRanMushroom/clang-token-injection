@@ -276,7 +276,9 @@ def note_native_source_output : Note<
   "the native %select{compiler|linker}0 said: %1">;
 def err_native_source_store : Error<
   "cannot store %select{the object of %1|the native library}0 in '%2': %3">;
-def err_native_source_locked : Error<"%0 is locked by another compiler">;
+def err_native_source_locked : Error<
+  "%0 is still locked by another compiler after %1 minutes; if no compiler is "
+  "running, delete '%2'">;
 def remark_native_source : Remark<
   "%select{%1|native library '%1'}0: %select{found in the cache|"
   "compiling: %3|linking|built by another compiler}2">,
@@ -352,6 +354,8 @@ def err_native_helper : Error<
   "%select{the native call of '%1' ended the helper process (the native code "
   "crashed or exited)|the helper process for native calls failed: %1|"
   "the native call of '%1' was stopped: the parse was abandoned}0">;
+def err_native_crashed : Error<
+  "the native call of '%0' ended with an exception it did not handle (%1)">;
 def err_native_helper_missing : Error<
   "-fnative-calls=isolated runs native calls in the helper process '%0', "
   "which is not there">;
@@ -439,8 +443,18 @@ def err_ti_macro_expr_no_match : Error<
 def err_ti_macro_expr_ambiguous : Error<
   "call of macro %0 is ambiguous">;
 def err_ti_macro_undeclared : Error<"there is no macro %0">;
+def warn_ti_hidden_by_added_member : Warning<
+  "'%0' refers to '%1', found at the definition; %2 has its own '%0', added "
+  "by %select{decorator '%4'|a consteval block|an on_derived hook}3; write "
+  "'this->%0' to use it">, InGroup<DiagGroup<"gcpp-hidden-by-added-member">>;
+def note_ti_added_member : Note<"%0 is added here">;
+def err_ti_found_from_block : Error<
+  "explicit qualification required to use member %0: a consteval block of the "
+  "class template adds it, so it is named as a member of a dependent base "
+  "(write 'this->')">;
 def err_ti_lambda_uncaptured_in_expansion : Error<
-  "the expansion of macro '%0' uses %1, which this lambda does not capture">;
+  "%select{the expansion of macro '%0!'|tokens injected here}2 use%select{s|}2 "
+  "%1, which this lambda does not capture">;
 def note_ti_lambda_uncaptured_in_expansion : Note<
   "pass it to the macro, or list it in the captures">;
 def note_ti_lambda_scan_capture : Note<
@@ -459,9 +473,16 @@ def err_ti_operator_macro_uncaptured : Error<
   "%0 is not captured: only the expansion of operator macro %1 names it, and "
   "what a lambda captures is decided by the expression as written">;
 def err_ti_macro_expr_dependent : Error<
-  "the call of %select{expression|raw-token}1 macro %0 cannot be expanded "
-  "here: %select{choosing the macro needs a type that depends on a template "
-  "parameter|its template arguments depend on a template parameter}2">;
+  "the call of macro %0 cannot be expanded here: %select{choosing the macro "
+  "needs a type that depends on a template parameter|its template arguments "
+  "depend on a template parameter}1">;
+def err_ti_macro_keyword_name : Error<
+  "a macro cannot be named '%0!': an operand may follow '%0', so '%0 !(' "
+  "already means something">;
+def err_ti_macro_impl_dependent : Error<
+  "macro %0 depends on a template parameter through its implementation %1, "
+  "so it cannot be expanded at the definition">;
+def note_ti_macro_impl : Note<"implementation of macro %0 declared here">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;
@@ -530,13 +551,15 @@ def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
 // M9: a std::meta::exception that escapes a consteval block or a decorator
-// call. The note is what the evaluation reports, at the throw (%2, not
-// shown: the raw location of the declaration of the entity the exception
-// carries, or 0); the caller turns it into the error there, with the message
-// as its text.
+// call. The note is what the evaluation reports, at the throw (not shown: %2
+// the entity the exception carries, its from(), or null; %3 the raw location
+// its where() names, or 0); the caller turns it into the error at where(),
+// with the message as its text, and a note at from() (spec 2.1).
 def note_ti_uncaught_meta_exception : Note<
   "uncaught exception of type %0: '%1'">;
 def err_ti_meta_exception_escaped : Error<"%0">;
+def note_ti_meta_exception_from : Note<
+  "the exception is about %0, declared here">;
 def err_ti_decorator_not_constant : Error<
   "the call of the decorator is not a constant expression">;
 def err_ti_decorator_result_malformed : Error<

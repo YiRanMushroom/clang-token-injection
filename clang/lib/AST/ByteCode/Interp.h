@@ -2565,6 +2565,57 @@ bool InitElem(InterpState &S, CodePtr OpPC, uint32_t Idx) {
   return true;
 }
 
+/// Initializes the elements of a primitive array from \p Start on with the
+/// value (the array filler of an initializer list, a zero-initialization):
+/// one value for all, not one evaluation per element. A trivially copyable
+/// value is stored directly; the elements are then all initialized at once
+/// when the ones before \p Start are.
+template <PrimType Name, class T = typename PrimConv<Name>::T>
+bool InitElems(InterpState &S, CodePtr OpPC, uint32_t Start) {
+  const T &Value = S.Stk.pop<T>();
+  const Pointer &Ptr = S.Stk.peek<Pointer>();
+  if (Ptr.isConstexprUnknown())
+    return false;
+  const Descriptor *Desc = Ptr.getFieldDesc();
+  if (!Desc->isPrimitiveArray() || Desc->isUnknownSizeArray())
+    return false;
+  if (!CheckLive(S, OpPC, Ptr, AK_Assign))
+    return false;
+  unsigned NumElems = Desc->getNumElems();
+  if (Start >= NumElems)
+    return true;
+  if constexpr (std::is_trivially_copyable_v<T>) {
+    // The array's init map (at the array itself, as initializeElement uses
+    // it) says all initialized once the elements before Start are, if no
+    // element's lifetime has ended.
+    InitMapPtr &IM = Ptr.view().getInitMap();
+    bool BeforeInitialized =
+        IM.allInitialized() ||
+        (IM.hasInitMap() ? IM->allElementsAlive() : Start == 0);
+    if (IM.hasInitMap())
+      for (unsigned I = 0; I != Start && BeforeInitialized; ++I)
+        BeforeInitialized = IM->isElementInitialized(I);
+    if (BeforeInitialized) {
+      // The elements are ElemSize apart (an offset may not fit 32 bits).
+      char *Elems = reinterpret_cast<char *>(&Ptr.elem<T>(0));
+      size_t ElemSize = Desc->getElemSize();
+      for (size_t I = Start; I != NumElems; ++I)
+        *reinterpret_cast<T *>(Elems + I * ElemSize) = Value;
+      IM.noteAllInitializedFrom(Start);
+      return true;
+    }
+  }
+  for (unsigned I = Start; I != NumElems; ++I) {
+    bool WasInitialized = Ptr.isElementInitialized(I);
+    Ptr.initializeElement(I);
+    initPrimitive(Ptr.elem<T>(I), Value, WasInitialized);
+  }
+  InitMapPtr &IM = Ptr.view().getInitMap();
+  if (IM.allInitialized())
+    IM.noteAllInitializedFrom(Start);
+  return true;
+}
+
 /// The same as InitElem, but pops the pointer as well.
 template <PrimType Name, class T = typename PrimConv<Name>::T>
 bool InitElemPop(InterpState &S, CodePtr OpPC, uint32_t Idx) {
@@ -3686,6 +3737,11 @@ inline bool CopyArray(InterpState &S, CodePtr OpPC, uint32_t SrcIndex,
     DestPtr.elem<T>(DestIndex + I) = SrcPtr.elem<T>(SrcIndex + I);
     DestPtr.initializeElement(DestIndex + I);
   }
+  // A copy of the whole array has the filler of the source (toRValue).
+  if (SrcIndex == 0 && DestIndex == 0 && Size == DestDesc->getNumElems())
+    if (std::optional<uint64_t> F = SrcPtr.view().getInitMap().fillerStart())
+      if (DestPtr.view().getInitMap().allInitialized())
+        DestPtr.view().getInitMap().noteAllInitializedFrom(*F);
   return true;
 }
 
@@ -3815,6 +3871,13 @@ inline bool InvalidTargetLabel(InterpState &S, CodePtr OpPC, bool IsContinue) {
       << S.Current->getRange(OpPC) << IsContinue;
   return false;
 }
+
+/// Runs \p Func, a function of the standard library the interpreter knows
+/// (Function::getStdCall), on the arguments on the stack, as the library
+/// would in constant evaluation, and replaces them with its result. Does
+/// nothing and returns false when the arguments are not ones it handles;
+/// the library's own definition is then called (InterpStdCall.cpp).
+bool callStdFunction(InterpState &S, CodePtr OpPC, const Function *Func);
 
 inline bool PushIgnoreDiags(InterpState &S) {
   ++S.DiagIgnoreDepth;

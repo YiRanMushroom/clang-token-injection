@@ -2074,6 +2074,10 @@ public:
   /// again, or is read by a directive or as an argument of a preprocessor
   /// macro. Returns true if the handler expanded it.
   bool expandTIPlainMacro(Token &Tok);
+  /// Spec 3.1: \p Tok is a keyword that may name a macro
+  /// (IdentifierInfo::isTIKeywordMacroName). Followed by '!' '('
+  /// (\p BangParen), it is an identifier, the name of a call.
+  void convertTIKeywordMacroName(Token &Tok, bool BangParen);
   /// Spec 2.9: whether macros declared without '!' are expanded as they are
   /// lexed; returns the previous setting.
   bool suspendTIPlainMacros(bool Suspend) {
@@ -2608,6 +2612,16 @@ public:
   /// location of the site instead.
   void relocateInjectedTokens(MutableArrayRef<Token> Toks, SourceRange Site,
                               SrcMgr::ExpansionKind Kind);
+
+  /// An expansion location for an inserted token (spec 0.3a): spelled at
+  /// \p Spelling, expanded at \p Begin to \p End. With a site in an AST file,
+  /// the SourceManager also keeps where the parse is, to order the token with
+  /// the code of this translation unit (SourceManager::setInsertionPoint).
+  SourceLocation createInsertedExpansionLoc(SourceLocation Spelling,
+                                            SourceLocation Begin,
+                                            SourceLocation End, unsigned Length,
+                                            bool TokenRange,
+                                            SrcMgr::ExpansionKind Kind);
 
   /// Copies \p Toks, relocates them as relocateInjectedTokens does and
   /// enters them as a token stream without macro expansion, marked as

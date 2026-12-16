@@ -404,10 +404,10 @@ private:
   /// parameter (name<T>!()).
   bool dependentTemplateArgs() const;
 
-  /// The parsed call depends on a template parameter (\p IsExpression: an
-  /// expression macro was found): the expression that waits for the
-  /// instantiation as the call's tokens, or an error (diagnosed).
-  ExprResult waitingCall(MacroCallSite Site, bool IsExpression);
+  /// The parsed call depends on a template parameter: the expression that
+  /// waits for the instantiation as the call's tokens, or an error
+  /// (diagnosed).
+  ExprResult waitingCall(MacroCallSite Site);
 
   TokenInjectionParser &TIP;
   Parser &P;
@@ -846,8 +846,7 @@ std::string TokenInjectionParser::MacroCallParser::diagName() const {
 }
 
 ExprResult
-TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
-                                                   bool IsExpression) {
+TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   // Spec 3a.5 (both versions; restrictive P3294 bb3efe0): in a template only
   // an operator expression waits for the instantiation. A macro call that
   // cannot be expanded where it is read (a written type meets an argument or
@@ -860,11 +859,15 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
   // known (InjectedTokensExpr). A receiver call keeps its receiver as written
   // and the '.' or '->' in front of the call (the whole postfix-expression is
   // replaced).
-  if (!P.Actions.TokenInjection().isParsingTemplateCode()) {
+  // An error is an expression that contains errors, of no type, so that
+  // what it stands in (a deduced return type) is not taken as 'void'.
+  auto Failed = [&] {
     P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
-        << diagName() << !IsExpression << dependentTemplateArgs();
-    return ExprError();
-  }
+        << diagName() << dependentTemplateArgs();
+    return P.Actions.CreateRecoveryExpr(NameLoc, P.Tok.getLocation(), {});
+  };
+  if (!P.Actions.TokenInjection().isParsingTemplateCode())
+    return Failed();
   SmallVector<Token, 32> Toks(ReceiverTokens.begin(), ReceiverTokens.end());
   Toks.append(ReceiverOps.begin(), ReceiverOps.end());
   size_t Kept = Toks.size();
@@ -894,9 +897,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site,
         SourceRange(Start, P.Tok.getLocation()), Operands, Call);
   }
 
-  P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
-      << diagName() << !IsExpression << dependentTemplateArgs();
-  return ExprError();
+  return Failed();
 }
 
 bool TokenInjectionParser::MacroCallParser::dependentTemplateArgs() const {
@@ -1164,7 +1165,7 @@ void TokenInjectionParser::MacroCallParser::splice(
   // one expression, like an erroneous one.
   ExprResult Value = ExprError();
   if (Exp.Dependent)
-    Value = waitingCall(Site, Exp.IsExpression);
+    Value = waitingCall(Site);
   if (const TokenSequence *Seq = Exp.Tokens) {
     // What the implementation queued is one level deeper than the call
     // (spec 0.1, -fexpansion-depth).
@@ -1732,18 +1733,21 @@ void TokenInjectionParser::separateCopies(MutableArrayRef<Token> Toks,
       New = Given[Made.size()];
     } else if (L.isMacroID()) {
       // A token relocated to the site (relocateInjectedTokens()): a copy
-      // there, spelled where the first is.
+      // there, spelled where the first is, introduced as the first is (spec
+      // 2.5: a bracket of a ^^{ } interpolated into itself is introduced at
+      // each level).
       CharSourceRange Range = SM.getImmediateExpansionRange(L);
-      New = SM.createExpansionLoc(SM.getImmediateSpellingLoc(L),
-                                  Range.getBegin(), Range.getEnd(),
-                                  T.getLength());
+      New = P.PP.createInsertedExpansionLoc(
+          SM.getImmediateSpellingLoc(L), Range.getBegin(), Range.getEnd(),
+          T.getLength(), Range.isTokenRange(),
+          SM.getSLocEntry(SM.getFileID(L)).getExpansion().getKind());
     } else {
       // A token written inside the site (an argument), which keeps its
       // location: the copy is expanded at the site.
-      New = SM.createExpansionLoc(L, Site.getBegin(),
-                                  Site.getEnd().isValid() ? Site.getEnd()
-                                                          : Site.getBegin(),
-                                  T.getLength());
+      New = P.PP.createInsertedExpansionLoc(
+          L, Site.getBegin(),
+          Site.getEnd().isValid() ? Site.getEnd() : Site.getBegin(),
+          T.getLength(), /*TokenRange=*/true, SrcMgr::ExpansionKind::Macro);
     }
     Made.push_back(New);
     T.setLocation(New);
@@ -2569,7 +2573,18 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     ++BangIdx;
   }
   bool NoBang = false;
-  if (peekToken(P, NameIdx).is(tok::identifier) &&
+  // Spec 3.1: a keyword names a macro when 'kw ! (' never begins standard
+  // code; another keyword is an error.
+  const Token NameTok = peekToken(P, NameIdx);
+  const IdentifierInfo *NameII =
+      NameTok.isAnnotation() ? nullptr : NameTok.getIdentifierInfo();
+  bool KeywordName = NameTok.isNot(tok::identifier) &&
+                     NameTok.isNot(tok::kw_operator) && NameII &&
+                     BangIdx == NameIdx + 1 &&
+                     peekToken(P, BangIdx).is(tok::exclaim) &&
+                     peekToken(P, BangIdx + 1).is(tok::l_paren);
+  bool BadKeywordName = KeywordName && !NameII->isTIKeywordMacroName();
+  if ((NameTok.is(tok::identifier) || KeywordName) &&
       peekToken(P, BangIdx).is(tok::exclaim)) {
     NameLen = BangIdx - NameIdx;
   } else if (peekToken(P, NameIdx).is(tok::kw_operator)) {
@@ -2705,6 +2720,10 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     P.Diag(peekToken(P, OpenIdx), diag::err_ti_plain_macro_params);
     Erroneous = true;
   }
+  if (BadKeywordName) {
+    P.Diag(NameTok, diag::err_ti_macro_keyword_name) << NameII->getName();
+    Erroneous = true;
+  }
   // Take the tokens.
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   SmallVector<Token, 32> Written;
@@ -2744,6 +2763,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
     // The name is the identifier "name!" (3.5), followed by the template
     // arguments of an explicit specialization.
     Token Id = Written[NameIdx];
+    Id.setKind(tok::identifier); // also a keyword name (spec 3.1)
     Id.setIdentifierInfo(P.Actions.TokenInjection().getMacroIdentifier(
         Written[NameIdx].getIdentifierInfo()));
     Rewrite.push_back(Id);

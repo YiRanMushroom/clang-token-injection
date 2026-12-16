@@ -60,6 +60,10 @@
 
 using namespace clang;
 
+/// A statement that leaves without a value: return, continue, a throw (and
+/// break if \p Break), or a block that ends with one.
+static bool isJumpStmt(Stmt *St, bool Break = false);
+
 namespace {
 
 class BlockValue {
@@ -70,6 +74,11 @@ public:
 
   /// Whether \p St, written last in a block, gives it a value.
   bool has(Stmt *St);
+  /// A branch of an if that gives the value, or ends with a jump written as
+  /// a statement (spec 16a: it takes the type of the other branches).
+  bool hasOrJumps(Stmt *Branch) { return has(Branch) || isJumpStmt(Branch, true); }
+  /// The value of a branch: hasOrJumps(Branch). Null after an error.
+  Expr *branch(Stmt *Branch, bool &IsTail);
   /// \p St gives a value (has(St)), built at instantiation: marks the tails
   /// it is made of in the AST and removes them from Tails.
   void mark(Stmt *St);
@@ -138,7 +147,12 @@ bool BlockValue::has(Stmt *St) {
       return *Taken && has(*Taken);
     // Without an else, the missing value is operator return void's (or an
     // error, given when the then-branch's type is known).
-    return has(If->getThen()) && (!If->getElse() || has(If->getElse()));
+    // A branch ending with return, break, continue or throw written as a
+    // statement takes the type of the other (spec 16a); one has the value.
+    Stmt *Then = If->getThen(), *Else = If->getElse();
+    if (!Else)
+      return has(Then);
+    return hasOrJumps(Then) && hasOrJumps(Else) && (has(Then) || has(Else));
   }
   if (auto *Sw = dyn_cast<SwitchStmt>(St)) {
     SmallVector<Group, 4> G;
@@ -195,11 +209,12 @@ void BlockValue::mark(Stmt *St) {
   }
 }
 
-/// A statement that leaves without a value: return, continue, a throw.
-static bool isJumpStmt(Stmt *St) {
+static bool isJumpStmt(Stmt *St, bool Break) {
   if (auto *C = dyn_cast_or_null<CompoundStmt>(St))
-    return !C->body_empty() && isJumpStmt(C->body_back());
+    return !C->body_empty() && isJumpStmt(C->body_back(), Break);
   if (isa_and_nonnull<ReturnStmt, ContinueStmt>(St))
+    return true;
+  if (Break && isa_and_nonnull<BreakStmt>(St))
     return true;
   auto *E = dyn_cast_or_null<Expr>(St);
   return E && isa<CXXThrowExpr>(E->IgnoreImplicit()->IgnoreParens());
@@ -371,6 +386,18 @@ Expr *BlockValue::blockValue(ArrayRef<Stmt *> Body, SourceLocation L,
   return wrap(B, Last, L, R);
 }
 
+Expr *BlockValue::branch(Stmt *Branch, bool &IsTail) {
+  if (has(Branch))
+    return build(Branch, IsTail);
+  // Its statements in a void statement expression that ends with the jump
+  // (isJumpOperand).
+  IsTail = false;
+  auto *C = dyn_cast<CompoundStmt>(Branch);
+  if (!C)
+    return wrap(Branch, nullptr, Branch->getBeginLoc(), Branch->getEndLoc());
+  return wrap(C->body(), nullptr, C->getLBracLoc(), C->getRBracLoc());
+}
+
 Expr *BlockValue::build(Stmt *St, bool &IsTail) {
   IsTail = false;
   if (Tails.erase(St)) {
@@ -401,11 +428,11 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
         V = F.isUsable() ? F.get() : nullptr;
       }
     } else {
-      Expr *T = build(If->getThen(), Unused);
+      Expr *T = branch(If->getThen(), Unused);
       if (!T)
         return nullptr;
       Expr *E = If->getElse()
-                    ? build(If->getElse(), Unused)
+                    ? branch(If->getElse(), Unused)
                     : missingPart(T->getType(), If->getIfLoc(), nullptr, {});
       if (!E)
         return nullptr;

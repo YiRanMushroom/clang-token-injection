@@ -84,13 +84,14 @@ static_assert(display_string_of(^^{ 3.5 }) == "3.5");
 // M7c: an uncaught string is printed as its text.
 consteval { throw "plain text"; }              // expected-error {{could not evaluate consteval block}} expected-note {{uncaught exception of type 'const char *': 'plain text'}}
 
-// M9: an escaping std::meta::exception is the error, at the entity it
-// carries, else at the decorated declaration or the block.
-struct Carried {};                               // expected-error {{carried here}}
-consteval { throw std::meta::exception(u8"carried here", ^^Carried); }
+// M9: an escaping std::meta::exception is the error, at its where() (by
+// default where it was constructed), with a note at the entity it carries
+// (spec 2.1).
+struct Carried {};
+consteval { throw std::meta::exception(u8"carried here", ^^Carried); }   // expected-error {{carried here}}
 consteval { throw std::meta::exception(u8"no entity", info{}); }   // expected-error {{no entity}}
-consteval decorator_result fails(info) { throw std::meta::exception(u8"decorator failed", info{}); }
-@fails int decorated;                            // expected-error {{decorator failed}}
+consteval decorator_result fails(info) { throw std::meta::exception(u8"decorator failed", info{}); }   // expected-error {{decorator failed}}
+@fails int decorated;
 
 // M4: GNU and Microsoft attributes mix with decorators in any order.
 consteval decorator_result same(info) { return keep(); }

@@ -806,10 +806,15 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     return nullptr;
   }
 
-  // Raw-token macro calls where a declaration starts.
+  // Raw-token macro calls where a declaration starts. What they leave may
+  // be the end of the file (an empty expansion, what queue_resume_at
+  // removed): no declaration.
+  bool Spliced = false;
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::Declaration))
-    ;
+    Spliced = true;
+  if (Spliced && Tok.is(tok::eof))
+    return nullptr;
 
   // A static block (spec 16d): the declaration of its variable.
   switch (TokenInjection->tryEnterStaticBlock(

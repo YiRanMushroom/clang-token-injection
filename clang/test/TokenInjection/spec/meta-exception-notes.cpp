@@ -1,9 +1,9 @@
 // REQUIRES: cxx-stdlib
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -fno-color-diagnostics %s 2>&1 | FileCheck %s --strict-whitespace
 
-// A std::meta::exception escaping a decorator: the error is its message;
-// the call stack below it shows each call at its caret only, with long
-// arguments (the message being built) shown as "...".
+// An escaping std::meta::exception: its message is the error, at its where()
+// (its construction), a note at its entity (spec 2.1); then the call stack,
+// each call at its caret only, long arguments (the message) as "...".
 #include <meta>
 #include <string>
 using namespace std::meta;
@@ -24,7 +24,8 @@ consteval decorator_result managed(info c) {
 }
 @managed struct S { int *p; };
 
-// CHECK:      meta-exception-notes.cpp:25:26: error: raw pointer member 'p' in a managed class; use a handle
+// CHECK:      meta-exception-notes.cpp:10:56: error: raw pointer member 'p' in a managed class; use a handle
+// CHECK:      meta-exception-notes.cpp:25:26: note: the exception is about 'p', declared here
 // CHECK:      meta-exception-notes.cpp:14:7: note: in call to 'fail(..., ^^S::p)'
 // CHECK-NEXT:    14 |       fail(
 // CHECK-NEXT:       |       ^{{$}}

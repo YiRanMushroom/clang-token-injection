@@ -411,8 +411,8 @@ public:
     LimitedInstantiation,
     /// Entity: the class (canonical; a class template's pattern); Metafn.
     Derived,
-    /// Entity: the member template E<X>::MT (canonical); Op (spec 12.5).
-    MemberTemplateMembers,
+    /// Entity: the class template (canonical); Op (spec 12.5, 3a.2).
+    SpecializationMembers,
     /// Entity: the pattern of the class template (canonical); Op (spec
     /// 15.3, queue_meta_function).
     TemplateAddition,
@@ -455,7 +455,7 @@ public:
     QualType Result{};
     /// Of FriendAnnotationGiven.
     unsigned Index = 0;
-    /// Of MemberTemplateMembers, TemplateAddition and AwaitingDefinition:
+    /// Of SpecializationMembers, TemplateAddition and AwaitingDefinition:
     /// Kind, Tokens, Metafn, Namespace and Site.
     Operation Op{};
     SourceLocation Loc{};
@@ -619,9 +619,11 @@ private:
   /// a decorator before its head, run when E<X> was instantiated; E<X>::MT
   /// is only declared then, so they are added to each of its
   /// specializations when that is instantiated (template code of the
-  /// template).
+  /// template). Also those of a class template that use macros, with
+  /// -fexperimental-macro-support (spec 3a.2, 12.1: read for each
+  /// specialization, as a kept member list is).
   llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
-      MemberTemplateMembers;
+      SpecializationMembers;
   /// The on_instantiation metafunctions of each class template (its
   /// pattern, canonical), in the order they were attached.
   llvm::DenseMap<const CXXRecordDecl *,
@@ -666,9 +668,14 @@ public:
   /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
   /// not the template's.
   bool isReplacedVarSpecialization(const VarDecl *VS) const;
-  /// The on_instantiation metafunctions, run as decorators after the
-  /// template-head: they may return void.
-  llvm::SmallPtrSet<const Expr *, 4> HookCallees;
+  /// The metafunctions of on_instantiation, run as decorators after the
+  /// template-head, and of a base's on_derived, run as decorators of the
+  /// class: they may return void. The value is the action (the expansion
+  /// log names the hook).
+  llvm::DenseMap<const Expr *, int> HookCallees;
+  /// The round of the work queue running (from 1; 0: none), for the
+  /// expansion log.
+  unsigned WorkQueueRound = 0;
   /// While a metafunction applied with queue_meta_function runs (spec 15.3).
   unsigned MetaFunctionDepth = 0;
   /// The classes with bases, at their end (for on_derived attached later).
@@ -846,6 +853,8 @@ private:
   void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
 
 public:
+  /// Whether a base of \p RD, direct or not, has on_derived metafunctions.
+  bool hasDerivedHooksFrom(const CXXRecordDecl *RD);
   /// std::meta::add_base added a base to the open class \p RD; kept if its
   /// decorators are running (a replacement gets it, spec 11.2).
   void noteAddedBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,

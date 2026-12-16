@@ -133,9 +133,37 @@ static bool checkIsStringLiteral(Sema &S, unsigned BuiltinID,
   return convertCharPointerArg(S, BuiltinID, TheCall, 0, /*NarrowOnly=*/false);
 }
 
+/// reflect_constant_array_of(info T, const T *p, size_t n,
+/// bool zero_terminated), T an arithmetic or enumeration type.
+static bool checkReflectConstantArrayOf(Sema &S, unsigned BuiltinID,
+                                        CallExpr *TheCall) {
+  if (S.checkArgCount(TheCall, 4))
+    return true;
+  ASTContext &C = S.Context;
+  if (convertArg(S, TheCall, 0, C.MetaInfoTy))
+    return true;
+  ExprResult R = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(1));
+  if (R.isInvalid())
+    return true;
+  QualType PT = R.get()->getType();
+  QualType ElemTy =
+      PT->isPointerType() ? PT->getPointeeType() : QualType();
+  if (ElemTy.isNull() ||
+      !(ElemTy->isArithmeticType() || ElemTy->isEnumeralType()))
+    return S.Diag(R.get()->getExprLoc(),
+                  diag::err_meta_builtin_requires_pointer_argument)
+           << 2 << C.BuiltinInfo.getQuotedName(BuiltinID) << PT;
+  TheCall->setArg(1, R.get());
+  return convertArg(S, TheCall, 2, C.getSizeType()) ||
+         convertArg(S, TheCall, 3, C.BoolTy);
+}
+
 bool clang::checkMetaDefineCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
                                 bool &Handled) {
   switch (BuiltinID) {
+  case Builtin::BI__builtin_meta_reflect_constant_array_of:
+    Handled = true;
+    return checkReflectConstantArrayOf(S, BuiltinID, TheCall);
   case Builtin::BI__builtin_meta_data_member_spec:
     Handled = true;
     return checkDataMemberSpec(S, BuiltinID, TheCall);

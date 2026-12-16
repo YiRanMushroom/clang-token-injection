@@ -45,6 +45,7 @@
 #include "clang/Basic/Module.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Lexer.h"
 #include "llvm/Support/raw_ostream.h"
 #include <iterator>
@@ -766,6 +767,73 @@ static bool evaluateHash(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 }
 
 //===----------------------------------------------------------------------===//
+// linkage_name_of, has_linkage_name (spec 16e)
+//===----------------------------------------------------------------------===//
+
+/// The variable, function, class or enumeration whose linkage name \p R asks
+/// for, if it has one: an entity that is not local to its translation unit
+/// (Clang's linkage is externally visible: external, module, or none but
+/// visible, as a local class of an inline function), not dependent.
+static const NamedDecl *getLinkageNameDecl(ReflectionValue R) {
+  const NamedDecl *D = nullptr;
+  if (R.isDeclaration()) {
+    const ValueDecl *VD = R.castAsDeclaration();
+    if (isa<VarDecl, FunctionDecl>(VD))
+      D = VD;
+  } else if (R.isType()) {
+    QualType T = R.castAsType();
+    if (!isTypeAliasAsReflectionName(T) && !T->isDependentType())
+      D = T->getAsTagDecl();
+  }
+  if (!D || D->isInvalidDecl() || D->getDeclContext()->isDependentContext())
+    return nullptr;
+  if (!isExternallyVisible(D->getLinkageInternal()))
+    return nullptr;
+  return D;
+}
+
+static bool evaluateLinkageName(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                APValue &Result, bool Has) {
+  ReflectionValue R = Args[0].getReflection();
+  const NamedDecl *D = getLinkageNameDecl(R);
+  if (Has) {
+    Result = Ctx.makeBool(D);
+    return true;
+  }
+  if (!D)
+    return failExpectedReflection(Ctx, "an entity with a linkage name", R);
+  ASTContext &C = Ctx.getASTContext();
+  // As CodeGen names the symbol (CodeGenModule::getMangledName), with the
+  // target's mangling context; a class or enumeration by the name its
+  // type_info has.
+  std::unique_ptr<MangleContext> MC(C.createMangleContext());
+  SmallString<128> Name;
+  llvm::raw_svector_ostream OS(Name);
+  if (const auto *TD = dyn_cast<TagDecl>(D)) {
+    MC->mangleCXXRTTIName(C.getCanonicalTagType(TD), OS);
+  } else if (MC->shouldMangleDeclName(D)) {
+    GlobalDecl GD;
+    if (const auto *CD = dyn_cast<CXXConstructorDecl>(D))
+      GD = GlobalDecl(CD, Ctor_Complete);
+    else if (const auto *DD = dyn_cast<CXXDestructorDecl>(D))
+      GD = GlobalDecl(DD, Dtor_Complete);
+    else
+      GD = GlobalDecl(D);
+    MC->mangleName(GD, OS);
+  } else {
+    OS << D->getName();
+  }
+  StringRef Str = Name;
+  Str.consume_front("\01");
+  // The Itanium type_info name is the mangling without the "_ZTS" of its
+  // symbol (ItaniumRTTIBuilder::GetAddrOfTypeName).
+  if (isa<TagDecl>(D) && C.getTargetInfo().getCXXABI().isItaniumFamily())
+    Str.consume_front("_ZTS");
+  Result = Ctx.makeStaticString(Str, C.CharTy);
+  return true;
+}
+
+//===----------------------------------------------------------------------===//
 // Dispatch
 //===----------------------------------------------------------------------===//
 
@@ -790,6 +858,10 @@ bool meta::evaluateMetaNames(unsigned BuiltinID, MetaContext &Ctx,
     return evaluateSourceLocationOf(Ctx, Args, Result);
   case Builtin::BI__builtin_meta_hash:
     return evaluateHash(Ctx, Args, Result);
+  case Builtin::BI__builtin_meta_linkage_name_of:
+    return evaluateLinkageName(Ctx, Args, Result, /*Has=*/false);
+  case Builtin::BI__builtin_meta_has_linkage_name:
+    return evaluateLinkageName(Ctx, Args, Result, /*Has=*/true);
   default:
     Handled = false;
     return false;
