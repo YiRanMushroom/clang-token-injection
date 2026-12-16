@@ -116,15 +116,15 @@ template <class T> using TA = typ!(T*);
 template <class T> constexpr (consteval { std::meta::queue_injection(^^{ T }); }) tv = T(3);
 static_assert(ft(2) == 2 && __is_same(TA<int>, int *) && tv<long> == 3);
 
-// A typed macro with a dependent argument: where an expression can stand it
-// is a dependent expression; elsewhere the argument is plain tokens, which
-// only '...' accepts.
+// A typed macro with a dependent argument, in a declaration: choosing the
+// macro needs T, so the call is ill-formed (3a.5), wherever it stands; only
+// '...' takes the argument as plain tokens.
 consteval seq pick_int(seq, seq) { return ^^{ int }; }
 consteval seq pick_long(seq, seq) { return ^^{ long }; }
 consteval pick!(int) = pick_int;
 consteval pick!(long) = pick_long;
 template <class T> decltype(pick!(T{})) gpick(T);  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
-template <class T> pick!(T{}) hpick(T);    // expected-error {{no macro 'pick!' accepts the arguments}} expected-error {{expected unqualified-id}}
+template <class T> pick!(T{}) hpick(T);    // expected-error {{choosing the macro needs a type that depends on a template parameter}} expected-error {{expected unqualified-id}}
 consteval seq pick_any(seq, seq) { return ^^{ char }; }
 consteval raw!(...) = pick_any;
 template <class T> raw!(T{}) kpick(T);

@@ -56,6 +56,15 @@ template <class T> constexpr auto fd(T t) -> decltype(dbg!(t)) { return t + 1; }
 static_assert(fd(2) == 3);
 template <class T> auto gd(T t) -> decltype(sq!(t)); // def-error {{the call of macro 'sq!' cannot be expanded here}} withopt-error {{the call of macro 'sq!' cannot be expanded here}}
 
+// A pack argument (R2 K8): one dependent-choice error per call, wherever the
+// call stands (after a '(' it is first read as a possible type), and nothing
+// else; with the option each element's copy is read with its type.
+constexpr int sum(auto... v) { return (0 + ... + v); }
+template <class... Ts> constexpr int pf(Ts... ts) { return (sq!(ts) * ...); }      // def-error {{the call of macro 'sq!' cannot be expanded here}}
+template <class... Ts> constexpr int pl(Ts... ts) { return (... + sq!(ts)); }      // def-error {{the call of macro 'sq!' cannot be expanded here}}
+template <class... Ts> constexpr int pe(Ts... ts) { return sum((sq!(ts) + 1)...); } // def-error {{the call of macro 'sq!' cannot be expanded here}}
+
 #ifdef WITH_OPTION
+static_assert(pf(2, 3) == 36 && pl(2, 3) == 13 && pe(2, 3) == 15);
 static_assert(g(3) == 9 && i(1) == 0 && j(1) == 0);
 #endif

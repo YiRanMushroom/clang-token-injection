@@ -350,22 +350,6 @@ public:
   SemaTokenInjection::MacroExpansion
   evaluate(const SemaTokenInjection::MacroReceiver *Receiver);
 
-  /// Spec 3.7: the call forms part of a template declaration (outside of a
-  /// function body, a class body and an expression): the macro is chosen at
-  /// the definition, an argument that depends on a template parameter being
-  /// plain tokens, which only '...' accepts.
-  bool DeclarationPart = false;
-  void setDeclarationPart(MacroCallSite Site) {
-    DeclarationPart =
-        (P.TemplateParameterDepth > 0 ||
-         P.Actions.CurContext->isDependentContext()) &&
-        !P.Actions.TokenInjection().isParsingTemplateCode() &&
-        (Site == MacroCallSite::Declaration ||
-         Site == MacroCallSite::MemberDeclaration ||
-         Site == MacroCallSite::DeclSpecifier ||
-         Site == MacroCallSite::DeclSpecifierScan);
-  }
-
   /// Replaces the tokens from \p Begin through the call by the expansion
   /// \p Exp, or by what an erroneous call (no tokens) leaves at \p Site.
   void splice(Preprocessor::CurrentTokenMark Begin, MacroCallSite Site,
@@ -863,11 +847,17 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   // written and the '.' or '->' in front of the call (the whole
   // postfix-expression is replaced).
   // An error is an expression that contains errors, of no type, so that
-  // what it stands in (a deduced return type) is not taken as 'void'.
-  auto Failed = [&] {
+  // what it stands in (a deduced return type) is not taken as 'void'; it
+  // holds the arguments, so that a pack among them is still expanded. Where
+  // a type is read, it is an invalid expression, as for any erroneous call.
+  auto Failed = [&]() -> ExprResult {
     P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
         << diagName() << dependentTemplateArgs();
-    return P.Actions.CreateRecoveryExpr(NameLoc, P.Tok.getLocation(), {});
+    if (Site == MacroCallSite::DeclSpecifier ||
+        Site == MacroCallSite::DeclSpecifierScan)
+      return ExprError();
+    return P.Actions.CreateRecoveryExpr(NameLoc, P.Tok.getLocation(),
+                                        Operands);
   };
   if (!P.Actions.TokenInjection().isParsingTemplateCode())
     return Failed();
@@ -985,15 +975,6 @@ TokenInjectionParser::MacroCallParser::evaluate(
           return !E || E->containsErrors();
         });
       };
-      // An argument that depends on a template parameter, where the call
-      // forms part of a template declaration: plain tokens.
-      auto Known = [&](Expr *E) -> Expr * {
-        if (!DeclarationPart || !E->isInstantiationDependent())
-          return E;
-        AllClean = false;
-        return new (P.Actions.Context) OpaqueValueExpr(
-            E->getBeginLoc(), P.Actions.Context.VoidTy, VK_PRValue);
-      };
       // The first Limit arguments as an expression-list (so that a comma in
       // a template argument list stays inside its argument), else piece by
       // piece; an argument that is no expression is an invalid argument of
@@ -1001,8 +982,6 @@ TokenInjectionParser::MacroCallParser::evaluate(
       SmallVector<Expr *, 4> List;
       if (TIP.parseArgumentsInPlace(Args, NameLoc, Limit, List, RestBegin) &&
           Clean(List)) {
-        for (Expr *&E : List)
-          E = Known(E);
         Out.append(List.begin(), List.end());
       } else {
         RestBegin = Args.size();
@@ -1032,7 +1011,7 @@ TokenInjectionParser::MacroCallParser::evaluate(
               TIP.parseInPlace(Piece, NameLoc, /*One=*/nullptr, &One,
                                /*Runs=*/{}) &&
               One.size() == 1 && Clean(One))
-            E = Known(One.front());
+            E = One.front();
           else {
             E = new (Ctx) OpaqueValueExpr(Loc, Ctx.VoidTy, VK_PRValue);
             AllClean = false;
@@ -1275,7 +1254,6 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
     return false;
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   Call.parseFromName();
-  Call.setDeclarationPart(Site);
   Call.splice(Begin, Site, Call.evaluate(/*Receiver=*/nullptr));
   return true;
 }
@@ -1330,7 +1308,6 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
   Call.setImplicitBang();
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   Call.parseFromName();
-  Call.setDeclarationPart(MacroCallSite::Declaration);
   Call.splice(Begin, MacroCallSite::Declaration, Call.evaluate(nullptr));
   return true;
 }
