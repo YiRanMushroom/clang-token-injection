@@ -98,6 +98,20 @@ using FunctionDeclTy =
 /// \endverbatim
 class Function final {
 public:
+  /// A function of the standard library that the interpreter runs itself
+  /// when its arguments allow (InterpStdCall.cpp): a static member of
+  /// std::char_traits<C> for a character type C, whose loops over the
+  /// characters would otherwise be interpreted one character at a time.
+  enum class StdCall : uint8_t {
+    None,
+    TraitsAssign,  // assign(C *, size_t, C)
+    TraitsCopy,    // copy(C *, const C *, size_t)
+    TraitsMove,    // move(C *, const C *, size_t)
+    TraitsLength,  // length(const C *)
+    TraitsCompare, // compare(const C *, const C *, size_t)
+    TraitsFind,    // find(const C *, size_t, const C &)
+  };
+
   enum class FunctionKind {
     Normal,
     Ctor,
@@ -124,6 +138,9 @@ public:
   unsigned getFrameSize() const { return FrameSize; }
   /// Returns the size of the argument stack.
   unsigned getArgSize() const { return ArgSize; }
+
+  /// Which standard library function the interpreter may run itself.
+  StdCall getStdCall() const { return StdCallKind; }
 
   /// Returns a pointer to the start of the code.
   CodePtr getCodeBegin() const { return Code.data(); }
@@ -360,6 +377,7 @@ private:
   unsigned Immediate : 1;
   LLVM_PREFERRED_TYPE(bool)
   unsigned Constexpr : 1;
+  StdCall StdCallKind = StdCall::None;
 
 public:
   /// Dumps the disassembled bytecode to \c llvm::errs().

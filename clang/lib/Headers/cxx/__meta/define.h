@@ -226,6 +226,12 @@ namespace meta {
 // constant evaluation.
 template <class _Tp, bool __term, class _Rp>
 consteval info __reflect_constant_sized(_Rp &&__r, __SIZE_TYPE__ __n) {
+  // Numbers in contiguous memory: read in one go.
+  if constexpr (ranges::contiguous_range<_Rp> &&
+                is_same_v<remove_cv_t<ranges::range_value_t<_Rp>>, _Tp> &&
+                (is_arithmetic_v<_Tp> || is_enum_v<_Tp>))
+    return __builtin_meta_reflect_constant_array_of(^^_Tp, ranges::data(__r),
+                                                    __n, __term);
   info *__v = new info[__n + __term];
   __SIZE_TYPE__ __i = 0;
   if constexpr (is_array_v<remove_reference_t<_Rp>>) {

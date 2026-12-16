@@ -3864,6 +3864,13 @@ inline bool InvalidTargetLabel(InterpState &S, CodePtr OpPC, bool IsContinue) {
   return false;
 }
 
+/// Runs \p Func, a function of the standard library the interpreter knows
+/// (Function::getStdCall), on the arguments on the stack, as the library
+/// would in constant evaluation, and replaces them with its result. Does
+/// nothing and returns false when the arguments are not ones it handles;
+/// the library's own definition is then called (InterpStdCall.cpp).
+bool callStdFunction(InterpState &S, CodePtr OpPC, const Function *Func);
+
 inline bool PushIgnoreDiags(InterpState &S) {
   ++S.DiagIgnoreDepth;
   if (S.DiagIgnoreDepth != 1)

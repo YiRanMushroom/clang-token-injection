@@ -851,6 +851,32 @@ static bool rangeOf(InterpState &S, const Pointer &First, uint64_t N,
   return uint64_t(First.getIndex()) + N <= First.getNumElems();
 }
 
+/// Whether the elements of the primitive array \p D are integers of 8 to 64
+/// bits whose storage is all value bits (not a narrower bit-precise integer):
+/// copied from and to raw memory as they are, without looking at each one's
+/// type.
+static bool plainIntegerElements(const Descriptor *D) {
+  switch (D->getPrimType()) {
+  case PT_Sint8:
+  case PT_Uint8:
+  case PT_Sint16:
+  case PT_Uint16:
+  case PT_Sint32:
+  case PT_Uint32:
+  case PT_Sint64:
+  case PT_Uint64:
+    return !D->getElemQualType()->isBitIntType();
+  default:
+    return false;
+  }
+}
+
+/// The storage of element \p I of the primitive array \p A.
+static char *elementData(PtrView A, uint64_t I) {
+  return reinterpret_cast<char *>(A.Pointee->data()) + A.Base +
+         sizeof(InitMapPtr) + I * A.getFieldDesc()->getElemSize();
+}
+
 bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
                                     uint64_t N, std::byte *Dst) {
   // An element of a composite array comes narrowed to the element.
@@ -864,6 +890,24 @@ bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
   if (!D->isArray() || !First.isArrayElement())
     return writeObjectToRaw(S, First, Dst);
   uint64_t Idx = First.getIndex();
+  if (D->isPrimitiveArray() && plainIntegerElements(D)) {
+    PtrView A = First.view().getArray();
+    InitMapPtr &IM = A.getInitMap();
+    bool All = IM.allInitialized();
+    bool OK = true;
+    BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
+      for (uint64_t I = 0; I != N && OK; ++I) {
+        if (!All && (!IM.hasInitMap() || !IM->isElementInitialized(Idx + I)))
+          continue;
+        const T &V = *reinterpret_cast<const T *>(elementData(A, Idx + I));
+        if (!V.isNumber())
+          OK = false;
+        else
+          V.bitcastToMemory(Dst + I * Size);
+      }
+    });
+    return OK;
+  }
   if (D->isPrimitiveArray()) {
     PrimType T = D->getPrimType();
     PtrView V = First.view();
@@ -892,6 +936,30 @@ bool clang::interp::readRangeFromRaw(InterpState &S, const std::byte *Src,
   if (!D->isArray() || !First.isArrayElement())
     return readObjectFromRaw(S, Src, First);
   uint64_t Idx = First.getIndex();
+  if (D->isPrimitiveArray() && plainIntegerElements(D)) {
+    PtrView A = First.view().getArray();
+    BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
+      for (uint64_t I = 0; I != N; ++I)
+        *reinterpret_cast<T *>(elementData(A, Idx + I)) =
+            T::bitcastFromMemory(Src + I * Size, T::bitWidth());
+    });
+    // Initialized, as initialize() on each one does.
+    InitMapPtr &IM = A.getInitMap();
+    if (IM.allInitialized())
+      return true;
+    if (Idx == 0 && N == D->getNumElems()) {
+      IM.noteAllInitialized();
+      return true;
+    }
+    if (!IM.hasInitMap())
+      IM.setInitMap(new InitMap(D->getNumElems()));
+    for (uint64_t I = 0; I != N; ++I)
+      if (IM->initializeElement(Idx + I)) {
+        IM.noteAllInitialized();
+        break;
+      }
+    return true;
+  }
   if (D->isPrimitiveArray()) {
     PrimType T = D->getPrimType();
     Bits Width(S.getASTContext().getTypeSize(D->getElemQualType()));

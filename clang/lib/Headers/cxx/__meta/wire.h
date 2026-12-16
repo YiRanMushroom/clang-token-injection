@@ -900,8 +900,14 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
     __wire_address __b = __bytes();
     ::std::size_t __n = __wire_load64(__b + 1);
     if consteval {
-      ::std::string __s(__n, '\0');
-      __wire_load_range(__s.data(), __b + 9, __n);
+      // The characters in one copy: resize_and_overwrite allocates without
+      // writing each character first, as std::string(__n, c) does in
+      // constant evaluation.
+      ::std::string __s;
+      __s.resize_and_overwrite(__n, [&](char *__p, ::std::size_t __m) {
+        __wire_load_range(__p, __b + 9, __m);
+        return __m;
+      });
       return __s;
     } else {
       return ::std::string(__wire_view(__b + 9, __n));
