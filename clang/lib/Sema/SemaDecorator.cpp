@@ -1475,10 +1475,15 @@ bool SemaDecorator::isReplaced(const Decl *D) const {
 /// The kind of entity replace must keep (spec 11.1): a class or class
 /// template, a function or function template, a variable, data member or
 /// variable template (a member may change from static to non-static or
-/// back, spec 11.4), an alias or alias template; -1 for anything else.
+/// back, spec 11.4), an alias or alias template, a namespace, a namespace
+/// alias; -1 for anything else.
 static int replaceKind(const Decl *D) {
   if (isa<ConceptDecl>(D))
     return 5;
+  if (isa<NamespaceDecl>(D))
+    return 7;
+  if (isa<NamespaceAliasDecl>(D))
+    return 8;
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     D = TD->getTemplatedDecl();
   if (!D)
