@@ -21,7 +21,9 @@
 # same through the toolchain file of a package of CXX, with the CMake
 # GCPP_OLD_CMAKE (skipped without it): one before 4.5, which compiles std once
 # for all targets, and GCPP_OLD_CMAKE_ARGS (its
-# -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> after 3.31). cross-import-std: the
+# -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> after 3.31);
+# toolchain-msvc-configure: that CMake and toolchain file configure a project
+# for x86_64-pc-windows-msvc (not built). cross-import-std: the
 # program only (the package's libc++); native code gets this machine's
 # default library in a cross build. upgrade: the import-gtl shape built with a
 # package, which is then upgraded in place (its VERSION changes) and built
@@ -138,8 +140,25 @@ if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
   run import-std-toolchain "-DCMAKE_TOOLCHAIN_FILE=$W/pkg/lib/cmake/gcpp/gcpp-toolchain.cmake \
 -DGCPP_EX_IMPORT_STD=ON ${GCPP_STD_ARGS:-} ${GCPP_OLD_CMAKE_ARGS:-}" 1 "$W/pkg/bin/$(basename "$CXX")"
   RUN_CXXFLAGS= RUN_CMAKE= RUN_GCPP_DIR=
+  # toolchain-msvc-configure: the same CMake and toolchain file configure a
+  # project for x86_64-pc-windows-msvc, where CMake finds the compiler's
+  # features by compiling with each older standard (configured, not built).
+  T="$W/toolchain-msvc-configure"
+  rm -rf "$T" && mkdir -p "$T/src"
+  printf 'cmake_minimum_required(VERSION 3.28)\nproject(p LANGUAGES CXX)\nadd_executable(app main.cpp)\n' > "$T/src/CMakeLists.txt"
+  echo 'int main() {}' > "$T/src/main.cpp"
+  if "$GCPP_OLD_CMAKE" -G Ninja -S "$T/src" -B "$T/b" -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc \
+       -DCMAKE_TOOLCHAIN_FILE="$W/pkg/lib/cmake/gcpp/gcpp-toolchain.cmake" > "$T.log" 2>&1 &&
+     grep -q "Detecting CXX compile features - done" "$T.log" &&
+     grep -q -- "-freflection" "$T/b/build.ninja"; then
+    echo "PASS toolchain-msvc-configure"
+  else
+    echo "FAIL toolchain-msvc-configure (log: $T.log)"
+    failed=1
+  fi
 else
   echo "SKIP import-std-toolchain (GCPP_OLD_CMAKE)"
+  echo "SKIP toolchain-msvc-configure (GCPP_OLD_CMAKE)"
 fi
 if [ -n "$CROSS" ]; then
   upgrade cross-upgrade "$CROSS -DGCPP_EX_IMPORT_GTL=ON" 0
