@@ -93,12 +93,6 @@ struct Unit {
 };
 
 
-/// Whether \p A is a build system's module map of a compile (CMake's
-/// `@<object>.modmap`): written per compile, after the plan.
-bool isModuleMap(StringRef A) {
-  return A.starts_with("@") && A.ends_with(".modmap");
-}
-
 /// One argument of a compile command after the compiler, as the driver's
 /// option table reads it (Clang's options): the option, and the words it was
 /// written as.
@@ -148,7 +142,8 @@ bool hasOption(const std::vector<std::string> &CommandLine, options::ID ID) {
 /// dependency files (-M..., CMake's module map), which the plan's commands
 /// give themselves.
 bool isDependencyArg(const DriverArg &D) {
-  return D.is(options::OPT_M_Group) || (D.isInput() && isModuleMap(D.value()));
+  return D.is(options::OPT_M_Group) ||
+         (D.isInput() && gcpp::isModuleMap(D.value()));
 }
 
 /// The command line of a scan of one version: no dependency file and no

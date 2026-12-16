@@ -4,6 +4,11 @@
 #ifdef APP_IMPORT_STD
 import std; // CMake's import std (check-matrix.sh)
 #endif
+#ifdef APP_IMPORT_GTL
+// A module of an imported library (gcpp::gtl), whose BMI CMake compiles for
+// the program (check-matrix.sh).
+import gtl.tokens;
+#endif
 import geo;
 import units;
 import rec;

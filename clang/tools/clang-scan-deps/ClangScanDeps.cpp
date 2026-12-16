@@ -900,6 +900,24 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
   llvm::cl::PrintOptionValues();
 
   if (!VerbatimArgs) {
+    // The plan step reads the commands without the build system's module
+    // maps: one there from an earlier build would give the native machine's
+    // compiles the program's module files, which the build makes again only
+    // after the native step (an upgraded compiler's build read the old
+    // compiler's).
+    if (Format == ScanningOutputFormat::GcppPlan) {
+      auto Adjusting = std::make_unique<tooling::ArgumentsAdjustingCompilations>(
+          std::move(Compilations));
+      Adjusting->appendArgumentsAdjuster(
+          [](const tooling::CommandLineArguments &Args, StringRef) {
+            tooling::CommandLineArguments Out;
+            for (const std::string &A : Args)
+              if (!gcpp::isModuleMap(A))
+                Out.push_back(A);
+            return Out;
+          });
+      Compilations = std::move(Adjusting);
+    }
     // Expand response files in advance, so that we can "see" all the arguments
     // when adjusting below.
     Compilations = expandResponseFiles(std::move(Compilations),
