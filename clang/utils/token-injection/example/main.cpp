@@ -1,6 +1,9 @@
 // The program: geo::perimeter runs natively at compile time.
 #include <cstdio>
 #include <meta>
+#ifdef APP_IMPORT_STD
+import std; // CMake's import std (check-matrix.sh)
+#endif
 import geo;
 import units;
 import rec;
@@ -8,6 +11,9 @@ import tally;
 
 constexpr int p = geo::perimeter(2, 4);
 static_assert(p == 12);
+#ifdef APP_IMPORT_STD
+static_assert(std::string_view("geo").size() == 3);
+#endif
 static_assert(twice_perimeter_2_4() == 24);
 // units' target version, compiled for the native machine, called from native
 // code (rec).

@@ -11,7 +11,14 @@
 # (gcpp::gtl's gtl.tokens); and each again for a cross build when
 # GCPP_MINGW_SYSROOT names the Windows package (the program for
 # x86_64-w64-mingw32, native code for this machine: built, not run). Windows
-# (mingw and x86_64-pc-windows-msvc): win/smoke-win.ps1.
+# (mingw and x86_64-pc-windows-msvc): win/smoke-win.ps1. import-std: CMake's
+# import std (CXX_MODULE_STD), in the program and in native code; it needs a
+# standard library with a module manifest (else it is skipped), which
+# GCPP_STD_ARGS may name (for a GCC: -DCMAKE_CXX_FLAGS=--gcc-toolchain=<gcc>
+# -DCMAKE_CXX_STDLIB_MODULES_JSON=<gcc>/lib64/libstdc++.modules.json
+# -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,<gcc>/lib64). cross-import-std: the
+# program only (the package's libc++); native code gets this machine's
+# default library in a cross build.
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
 W=${2:-$(mktemp -d)}
@@ -41,6 +48,9 @@ set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_CXX_COMPILER_TARGET x86_64-w64-mingw32)
 set(CMAKE_SYSROOT "$P")
 set(CMAKE_CXX_FLAGS_INIT "-stdlib=libc++")
+# import std: CMake does not tell the library in this cross build.
+set(CMAKE_CXX_STANDARD_LIBRARY libc++)
+set(CMAKE_CXX_STDLIB_MODULES_JSON "$P/x86_64-w64-mingw32/lib/libc++.modules.json")
 # The package's runtime (its clang's defaults), for the links only.
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-fuse-ld=lld --rtlib=compiler-rt --unwindlib=libunwind -resource-dir=$P/lib/clang/$("$CXX" -dumpversion | cut -d. -f1)")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "\${CMAKE_EXE_LINKER_FLAGS_INIT}")
@@ -69,4 +79,16 @@ while IFS=: read -r name args; do
 done <<EOF
 $SHAPES
 EOF
+
+if [ -n "${GCPP_STD_ARGS:-}" ] ||
+   "$CXX" -print-file-name=libstdc++.modules.json | grep -q / ||
+   "$CXX" -print-file-name=libc++.modules.json | grep -q /; then
+  # shellcheck disable=SC2086 # a list of options
+  run import-std "-DGCPP_EX_IMPORT_STD=ON ${GCPP_STD_ARGS:-}" 1
+else
+  echo "SKIP import-std (the standard library has no module manifest; GCPP_STD_ARGS)"
+fi
+if [ -n "$CROSS" ]; then
+  run cross-import-std "$CROSS -DGCPP_EX_IMPORT_STD=ON -DGCPP_EX_NATIVE_IMPORT_STD=OFF" 0
+fi
 exit $failed
