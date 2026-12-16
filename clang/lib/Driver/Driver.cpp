@@ -1641,6 +1641,17 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     Args.eraseArg(options::OPT_fmodule_version_EQ);
   }
   if (Args.hasArg(options::OPT_fnative_machine)) {
+    // Native code exports every symbol (tools::isSymbolExportChoice): a
+    // hidden native function was not found by the code generated for the
+    // calls.
+    {
+      llvm::SmallSetVector<unsigned, 8> Drop;
+      for (const Arg *A : Args)
+        if (tools::isSymbolExportChoice(*A))
+          Drop.insert(A->getOption().getID());
+      for (unsigned O : Drop)
+        Args.eraseArg(O);
+    }
     llvm::Triple Program = computeTargetTriple(D, DefaultTriple, Args);
     llvm::Triple Host(llvm::sys::getProcessTriple());
     std::string NT;
