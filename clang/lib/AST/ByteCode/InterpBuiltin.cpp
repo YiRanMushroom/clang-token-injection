@@ -7311,6 +7311,10 @@ static bool copyComposite(InterpState &S, CodePtr OpPC, PtrView Src,
       TYPE_SWITCH(ET, { DestElem.deref<T>() = Src.elem<T>(I); });
       DestElem.initializeElement(I);
     }
+    // The copy has the source's filler (toRValue).
+    if (std::optional<uint64_t> F = Src.getInitMap().fillerStart())
+      if (Dest.getInitMap().allInitialized())
+        Dest.getInitMap().noteAllInitializedFrom(*F);
     return true;
   }
 

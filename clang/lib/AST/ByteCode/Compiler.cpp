@@ -3309,23 +3309,17 @@ bool Compiler<Emitter>::VisitStringLiteral(const StringLiteral *E) {
     }
   }
 
-  // Fill up the rest of the char array with NUL bytes.
-  for (unsigned I = N; I != ArraySize; ++I) {
-    if (CharWidth == 1) {
-      this->emitConstSint8(0, E);
-      this->emitInitElemSint8(I, E);
-    } else if (CharWidth == 2) {
-      this->emitConstUint16(0, E);
-      this->emitInitElemUint16(I, E);
-    } else if (CharWidth == 4) {
-      this->emitConstUint32(0, E);
-      this->emitInitElemUint32(I, E);
-    } else {
-      llvm_unreachable("unsupported character width");
-    }
-  }
-
-  return true;
+  // Fill up the rest of the char array with NUL bytes: the array's filler,
+  // as for an initializer list (InitElems).
+  if (N == ArraySize)
+    return true;
+  if (CharWidth == 1)
+    return this->emitConstSint8(0, E) && this->emitInitElemsSint8(N, E);
+  if (CharWidth == 2)
+    return this->emitConstUint16(0, E) && this->emitInitElemsUint16(N, E);
+  if (CharWidth == 4)
+    return this->emitConstUint32(0, E) && this->emitInitElemsUint32(N, E);
+  llvm_unreachable("unsupported character width");
 }
 
 template <class Emitter>

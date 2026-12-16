@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 
 namespace clang {
 namespace interp {
@@ -82,14 +83,32 @@ struct InitMapPtr final {
   /// V's value after the initmap has been destroyed because
   /// all its elements have already been initialized.
   static constexpr intptr_t AllInitializedValue = 1;
+  /// All initialized, the elements from V >> 2 on with the value an
+  /// initializer gives the elements it does not name (InitElems): there the
+  /// value of the array has its filler, as the other evaluator makes it
+  /// (toRValue). An InitMap pointer has its low bits clear.
+  static constexpr uintptr_t FillerFromTag = 3;
   uintptr_t V = NoInitMapValue;
 
   explicit InitMapPtr() = default;
-  bool hasInitMap() const {
-    return V != NoInitMapValue && V != AllInitializedValue;
-  }
+  bool hasInitMap() const { return V != NoInitMapValue && !(V & 1); }
   /// Are all elements in the array already initialized?
-  bool allInitialized() const { return V == AllInitializedValue; }
+  bool allInitialized() const { return V & 1; }
+
+  /// All initialized, the elements from \p Start on by the array's filler.
+  void noteAllInitializedFrom(uint64_t Start) {
+    if (hasInitMap())
+      delete (operator->)();
+    V = Start <= (UINTPTR_MAX >> 2) ? (uintptr_t(Start) << 2) | FillerFromTag
+                                    : AllInitializedValue;
+  }
+  /// The index from which on the elements are the array's filler, if the
+  /// array was initialized so (noteAllInitializedFrom).
+  std::optional<uint64_t> fillerStart() const {
+    if ((V & FillerFromTag) != FillerFromTag)
+      return std::nullopt;
+    return V >> 2;
+  }
 
   void setInitMap(const InitMap *IM) {
     assert(IM != nullptr);

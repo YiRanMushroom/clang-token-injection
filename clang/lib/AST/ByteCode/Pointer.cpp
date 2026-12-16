@@ -1232,28 +1232,46 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     QualType ElemTy = AT->getElementType();
     OptPrimType ElemT = Ctx.classify(ElemTy);
 
-    // Trailing zeros of a primitive array become the array filler, as the
-    // other evaluator gives them (int a[10] = {1} is {1} with a filler): the
-    // value is printed (clangd's hover, Hover.Structured; test
-    // AST/ByteCode/array-filler-value.cpp), and a large zero-filled array
-    // takes no value per element. The zeros are found on the elements, so
-    // only the values that are kept are made. A character array keeps its
-    // first trailing zero, so that its value prints as a string.
+    // A primitive array has the shape of value the other evaluator gives it
+    // (int a[10] = {1} is {1} with a filler; char s[8] = "ab" is {'a', 'b'}
+    // with one; an initializer naming every element gives every element): the
+    // value is printed (template arguments, clangd's hover; tests
+    // AST/ByteCode/array-filler-value.cpp, gcpp-array-filler-once.cpp), and
+    // a large zero-filled array takes no value per element. The filler
+    // starts where the initializer stopped naming elements (fillerStart).
+    // There the other evaluator grows the stored elements on a write to at
+    // least twice as many and at least 8 (ExprConstant.cpp expandArray): the
+    // elements written since that are not zeros are taken as written in
+    // index order.
+    std::optional<uint64_t> FillerStart =
+        ElemT ? Ptr.getInitMap().fillerStart() : std::nullopt;
     if (ElemT) {
       size_t NumInits = NumElems;
-      if (NumElems != 0) {
+      if (FillerStart && *FillerStart < NumElems) {
         // The elements are ElemSize apart (an offset may not fit 32 bits).
         const char *Elems =
             reinterpret_cast<const char *>(&Ptr.elem<uint8_t>(0));
         size_t ElemSize = FieldDesc->getElemSize();
         TYPE_SWITCH(*ElemT, {
-          while (NumInits != 0 && isZeroElement(*reinterpret_cast<const T *>(
-                                      Elems + (NumInits - 1) * ElemSize)))
-            --NumInits;
+          auto IsZero = [&](size_t I) {
+            return isZeroElement(
+                *reinterpret_cast<const T *>(Elems + I * ElemSize));
+          };
+          size_t Last = NumElems;
+          while (Last != *FillerStart && IsZero(Last - 1))
+            --Last;
+          NumInits = *FillerStart;
+          for (size_t I = NumInits;;) {
+            while (I < Last && IsZero(I))
+              ++I;
+            if (I >= Last)
+              break;
+            NumInits = std::min<size_t>(
+                NumElems, std::max<size_t>({I + 1, NumInits * 2, 8}));
+            I = NumInits;
+          }
         });
       }
-      if (ElemTy->isAnyCharacterType() && NumInits != NumElems)
-        ++NumInits;
       R = APValue(APValue::UninitArray{}, NumInits, NumElems);
       for (unsigned I = 0; I != NumInits; ++I)
         TYPE_SWITCH(*ElemT, R.getArrayInitializedElt(I) =

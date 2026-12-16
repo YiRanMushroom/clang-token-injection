@@ -2601,7 +2601,7 @@ bool InitElems(InterpState &S, CodePtr OpPC, uint32_t Start) {
       size_t ElemSize = Desc->getElemSize();
       for (size_t I = Start; I != NumElems; ++I)
         *reinterpret_cast<T *>(Elems + I * ElemSize) = Value;
-      IM.noteAllInitialized();
+      IM.noteAllInitializedFrom(Start);
       return true;
     }
   }
@@ -2610,6 +2610,9 @@ bool InitElems(InterpState &S, CodePtr OpPC, uint32_t Start) {
     Ptr.initializeElement(I);
     initPrimitive(Ptr.elem<T>(I), Value, WasInitialized);
   }
+  InitMapPtr &IM = Ptr.view().getInitMap();
+  if (IM.allInitialized())
+    IM.noteAllInitializedFrom(Start);
   return true;
 }
 
@@ -3734,6 +3737,11 @@ inline bool CopyArray(InterpState &S, CodePtr OpPC, uint32_t SrcIndex,
     DestPtr.elem<T>(DestIndex + I) = SrcPtr.elem<T>(SrcIndex + I);
     DestPtr.initializeElement(DestIndex + I);
   }
+  // A copy of the whole array has the filler of the source (toRValue).
+  if (SrcIndex == 0 && DestIndex == 0 && Size == DestDesc->getNumElems())
+    if (std::optional<uint64_t> F = SrcPtr.view().getInitMap().fillerStart())
+      if (DestPtr.view().getInitMap().allInitialized())
+        DestPtr.view().getInitMap().noteAllInitializedFrom(*F);
   return true;
 }
 
