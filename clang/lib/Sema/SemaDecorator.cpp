@@ -1943,7 +1943,15 @@ void SemaDecorator::specializationUsed(Decl *D) {
       return;
     Pattern = VS->getTemplateInstantiationPattern();
   }
-  const auto *A = Pattern ? Pattern->getAttr<TIDecoratorsAttr>() : nullptr;
+  // The decorators stand on the declaration that has them, which need not
+  // be the one the pattern is (a decorated declaration, defined later).
+  const TIDecoratorsAttr *A = nullptr;
+  if (Pattern)
+    for (const Decl *R : Pattern->redecls())
+      if ((A = R->getAttr<TIDecoratorsAttr>())) {
+        Pattern = R;
+        break;
+      }
   if (!A || !A->getAfterTemplateHead() ||
       !SpecializationsRun.insert(D->getCanonicalDecl()).second)
     return;
