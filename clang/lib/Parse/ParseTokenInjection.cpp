@@ -447,14 +447,26 @@ void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
 /// belongs to, so when no block of NS is in the current module unit (NS was
 /// declared in the global module fragment, or is imported), the namespace is
 /// reopened here, as `namespace N {` written at the injection would: only
-/// then can the tokens export (recon/spec/behavior.md 2.2, 5).
+/// then can the tokens export (recon/spec/behavior.md 2.2, 5). Nor is a block
+/// written `export namespace N` reused unless the parser is in it: its
+/// members are exported, and injected tokens are only if written with export
+/// (spec 7.3).
 static NamespaceDecl *reopenInCurrentModule(Sema &S, NamespaceDecl *NS,
                                             SourceLocation Loc) {
   Module *Current = S.getCurrentModule();
   if (!Current || !Current->isNamedModule())
     return NS;
+  auto IsOpen = [&](const NamespaceDecl *R) {
+    for (const DeclContext *C = S.CurContext; C; C = C->getLexicalParent())
+      if (C == R)
+        return true;
+    return false;
+  };
   for (NamespaceDecl *R = NS->getMostRecentDecl(); R; R = R->getPreviousDecl())
-    if (R->getOwningModule() == Current)
+    if (R->getOwningModule() == Current &&
+        (R->getModuleOwnershipKind() !=
+             Decl::ModuleOwnershipKind::VisibleWhenImported ||
+         IsOpen(R)))
       return R;
   DeclContext *Parent = NS->getDeclContext();
   if (auto *Outer = dyn_cast<NamespaceDecl>(Parent))
@@ -521,8 +533,6 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
   // (recon/spec/behavior.md 0.3).
   Ctx.AttachTo = P.Actions.TokenInjection().instantiationModule(
       Decl::castFromDeclContext(P.Actions.CurContext));
-  if (auto *NS = dyn_cast<NamespaceDecl>(Target))
-    Target = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
   Ctx.Context = Decl::castToDeclContext(Target);
   Ctx.Owner = Target;
   InjectedResult Result;
@@ -2485,9 +2495,17 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::MemberSpecification:
     parseMemberSpecification(IPS, Toks, Ctx, Result);
     break;
-  case InjectedPosition::DeclarationSeq:
-    parseDeclarationSeq(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
+  case InjectedPosition::DeclarationSeq: {
+    // Into a namespace from elsewhere (queue_injection(^^ns, ...),
+    // define_outside): its block in this module unit.
+    InjectionContext Into = Ctx;
+    if (auto *NS = dyn_cast<NamespaceDecl>(Ctx.Context); NS && !Ctx.InPlace) {
+      Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
+      Into.Owner = cast<Decl>(Into.Context);
+    }
+    parseDeclarationSeq(IPS, Toks, Into, ReachConsumerWithEnclosing);
     break;
+  }
   case InjectedPosition::Expression:
     parseExpression(IPS, Toks, Ctx, Result);
     break;
