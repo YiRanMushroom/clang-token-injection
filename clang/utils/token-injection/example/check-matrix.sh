@@ -18,7 +18,10 @@
 # -DCMAKE_CXX_STDLIB_MODULES_JSON=<gcc>/lib64/libstdc++.modules.json
 # -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,<gcc>/lib64). cross-import-std: the
 # program only (the package's libc++); native code gets this machine's
-# default library in a cross build.
+# default library in a cross build. upgrade: the import-gtl shape built with a
+# package, which is then upgraded in place (its VERSION changes) and built
+# again (check.sh, GCPP_UPGRADE); cross-upgrade: in a cross build, where a
+# module file of the program read by the native side fails.
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
 W=${2:-$(mktemp -d)}
@@ -88,7 +91,27 @@ if [ -n "${GCPP_STD_ARGS:-}" ] ||
 else
   echo "SKIP import-std (the standard library has no module manifest; GCPP_STD_ARGS)"
 fi
+# A package of CXX: what is beside its bin directory, and a VERSION file.
+mkdir -p "$W/pkg"
+for e in "$(cd "$(dirname "$CXX")/.." && pwd)"/*; do
+  [ "$(basename "$e")" = VERSION ] || ln -sfn "$e" "$W/pkg/$(basename "$e")"
+done
+upgrade() {
+  name=$1 args=$2 runs=$3
+  echo "before" > "$W/pkg/VERSION"
+  rm -rf "$W/$name"
+  if GCPP_UPGRADE="$W/pkg/VERSION" GCPP_RUN=$runs GCPP_CMAKE_ARGS="$args" \
+       sh "$HERE/check.sh" "$W/pkg/bin/$(basename "$CXX")" "$W/$name" \
+       > "$W/$name.log" 2>&1; then
+    echo "PASS $name"
+  else
+    echo "FAIL $name (log: $W/$name.log)"
+    failed=1
+  fi
+}
+upgrade upgrade "-DGCPP_EX_IMPORT_GTL=ON" 1
 if [ -n "$CROSS" ]; then
+  upgrade cross-upgrade "$CROSS -DGCPP_EX_IMPORT_GTL=ON" 0
   run cross-import-std "$CROSS -DGCPP_EX_IMPORT_STD=ON -DGCPP_EX_NATIVE_IMPORT_STD=OFF" 0
 fi
 exit $failed

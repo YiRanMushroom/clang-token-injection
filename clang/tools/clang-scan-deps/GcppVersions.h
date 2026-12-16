@@ -20,6 +20,13 @@
 namespace clang {
 namespace gcpp {
 
+/// Whether \p A is a build system's module map of a compile (CMake's
+/// `@<object>.modmap`): written per compile, after the plan, and naming the
+/// program's module files. The plan step reads the commands without it.
+inline bool isModuleMap(llvm::StringRef A) {
+  return A.starts_with("@") && A.ends_with(".modmap");
+}
+
 /// Renames the P1689 rule \p Rule of \p Command for its version and machine
 /// (-fmodule-version=, -fnative-machine). Returns false on errors
 /// (diagnosed to \p Errs).

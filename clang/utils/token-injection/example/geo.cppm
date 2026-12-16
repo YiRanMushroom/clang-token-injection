@@ -6,6 +6,12 @@ native target module;
 #endif
 #include <meta>
 export native target module geo;
+#ifdef GEO_IMPORT_GTL
+// A module of an imported library (gcpp::gtl) in both versions; the native
+// version's is compiled for the native machine. gtl.native imports
+// gtl.tokens (check-matrix.sh).
+import gtl.native;
+#endif
 
 #ifdef __GCPP_NATIVE__
 import geohelp; // compiled for the native machine
@@ -13,11 +19,6 @@ import geohelp; // compiled for the native machine
 // The standard library's module, compiled for the native machine
 // (check-matrix.sh).
 import std;
-#endif
-#ifdef GEO_IMPORT_GTL
-// A module of an imported library (gcpp::gtl), compiled for the native
-// machine (check-matrix.sh).
-import gtl.tokens;
 #endif
 namespace geo {
 int twice_sum(int a, int b); // geo_impl.cpp

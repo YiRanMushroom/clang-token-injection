@@ -24,7 +24,7 @@
 // CHECK-NEXT:      "name": "ext@for-native",
 // CHECK-NEXT:      "source": "[[PREFIX]]/pkg/ext.cppm",
 // CHECK-NEXT:      "requires": ["ext2@for-native"],
-// CHECK-NEXT:      "command": [{{.*}}"--precompile", "[[PREFIX]]/pkg/ext.cppm", "-o", "[[PREFIX]]/g/imported/ext@for-native.pcm", "-fmodule-file=ext2@for-native=[[PREFIX]]/g/imported/ext2@for-native.pcm"{{.*}}],
+// CHECK-NEXT:      "command": [{{.*}}"--precompile", "-x", "c++-module", "[[PREFIX]]/pkg/ext.cppm", "-o", "[[PREFIX]]/g/imported/ext@for-native.pcm", "-fmodule-file=ext2@for-native=[[PREFIX]]/g/imported/ext2@for-native.pcm"{{.*}}],
 // CHECK-NEXT:      "inputs": ["[[PREFIX]]/pkg/ext.cppm", "[[PREFIX]]/g/imported/ext2@for-native.pcm"],
 // CHECK:           "name": "ext2@for-native",
 // CHECK-NEXT:      "source": "[[PREFIX]]/pkg/ext2.cppm",
