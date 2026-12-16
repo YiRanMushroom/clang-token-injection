@@ -131,6 +131,7 @@ public:
   void printAfter(QualType T, raw_ostream &OS);
   void printTagType(const TagType *T, raw_ostream &OS);
   void printFunctionAfter(const FunctionType::ExtInfo &Info, raw_ostream &OS);
+  void printCallingConvInDeclarator(const FunctionType *T, raw_ostream &OS);
 #define ABSTRACT_TYPE(CLASS, PARENT)
 #define TYPE(CLASS, PARENT)                                                    \
   void print##CLASS##Before(const CLASS##Type *T, raw_ostream &OS);            \
@@ -211,6 +212,12 @@ bool TypePrinter::canPrefixQualifiers(const Type *T,
     UnderlyingType = AT->desugar().getTypePtr();
   if (const auto *Subst = dyn_cast<SubstTemplateTypeParmType>(T))
     UnderlyingType = Subst->getReplacementType().getTypePtr();
+  // A resolved splice prints as the type it designates (an interpolated
+  // pointer type takes a following const after its '*').
+  if (const auto *Splice = dyn_cast<ReflectionSpliceType>(T);
+      Splice && Splice->isSugared())
+    return canPrefixQualifiers(Splice->desugar().getTypePtr(),
+                               NeedARCStrongQualifier);
   Type::TypeClass TC = UnderlyingType->getTypeClass();
 
   switch (TC) {
@@ -981,6 +988,7 @@ void TypePrinter::printFunctionProtoBefore(const FunctionProtoType *T,
     if (!PrevPHIsEmpty.get())
       OS << '(';
   }
+  printCallingConvInDeclarator(T, OS);
 }
 
 StringRef clang::getParameterABISpelling(ParameterABI ABI) {
@@ -1115,9 +1123,50 @@ void TypePrinter::printFunctionProtoAfter(const FunctionProtoType *T,
     printAfter(T->getReturnType(), OS);
 }
 
+// With CallingConvInDeclarator: the calling convention at the start of the
+// declarator, as its keyword where there is one, else as the attribute
+// printFunctionAfter writes.
+void TypePrinter::printCallingConvInDeclarator(const FunctionType *T,
+                                               raw_ostream &OS) {
+  if (!Policy.CallingConvInDeclarator)
+    return;
+  CallingConv CC = T->getCallConv();
+  switch (CC) {
+  case CC_C:
+    return;
+  case CC_X86StdCall:
+    OS << "__stdcall ";
+    return;
+  case CC_X86FastCall:
+    OS << "__fastcall ";
+    return;
+  case CC_X86ThisCall:
+    OS << "__thiscall ";
+    return;
+  case CC_X86VectorCall:
+    OS << "__vectorcall ";
+    return;
+  case CC_X86Pascal:
+    OS << "__pascal ";
+    return;
+  case CC_X86RegCall:
+    OS << "__regcall ";
+    return;
+  default:
+    break;
+  }
+  std::string Attr;
+  llvm::raw_string_ostream AS(Attr);
+  Policy.CallingConvInDeclarator = false;
+  SaveAndRestore NotInside(InsideCCAttribute, false);
+  printFunctionAfter(FunctionType::ExtInfo().withCallingConv(CC), AS);
+  Policy.CallingConvInDeclarator = true;
+  OS << StringRef(Attr).ltrim() << ' ';
+}
+
 void TypePrinter::printFunctionAfter(const FunctionType::ExtInfo &Info,
                                      raw_ostream &OS) {
-  if (!InsideCCAttribute) {
+  if (!InsideCCAttribute && !Policy.CallingConvInDeclarator) {
     switch (Info.getCC()) {
     case CC_C:
       // The C calling convention is the default on the vast majority of platforms
@@ -1233,6 +1282,7 @@ void TypePrinter::printFunctionNoProtoBefore(const FunctionNoProtoType *T,
   printBefore(T->getReturnType(), OS);
   if (!PrevPHIsEmpty.get())
     OS << '(';
+  printCallingConvInDeclarator(T, OS);
 }
 
 void TypePrinter::printFunctionNoProtoAfter(const FunctionNoProtoType *T,
@@ -1896,9 +1946,12 @@ void TypePrinter::printAttributedBefore(const AttributedType *T,
                                         raw_ostream &OS) {
   // FIXME: Generate this with TableGen.
 
-  // Prefer the macro forms of the GC and ownership qualifiers.
+  // Prefer the macro forms of the GC and ownership qualifiers; with
+  // CallingConvInDeclarator, a calling convention is printed from the function
+  // type it makes.
   if (T->getAttrKind() == attr::ObjCGC ||
-      T->getAttrKind() == attr::ObjCOwnership)
+      T->getAttrKind() == attr::ObjCOwnership ||
+      (Policy.CallingConvInDeclarator && T->isCallingConv()))
     return printBefore(T->getEquivalentType(), OS);
 
   if (T->getAttrKind() == attr::ObjCKindOf)
@@ -1954,9 +2007,11 @@ void TypePrinter::printAttributedAfter(const AttributedType *T,
                                        raw_ostream &OS) {
   // FIXME: Generate this with TableGen.
 
-  // Prefer the macro forms of the GC and ownership qualifiers.
+  // Prefer the macro forms of the GC and ownership qualifiers (and see
+  // printAttributedBefore).
   if (T->getAttrKind() == attr::ObjCGC ||
-      T->getAttrKind() == attr::ObjCOwnership)
+      T->getAttrKind() == attr::ObjCOwnership ||
+      (Policy.CallingConvInDeclarator && T->isCallingConv()))
     return printAfter(T->getEquivalentType(), OS);
 
   // If this is a calling convention attribute, don't print the implicit CC from

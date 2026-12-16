@@ -95,6 +95,7 @@ struct PrintingPolicy {
         CleanUglifiedParameters(false), ResolveDecltype(false),
         EntireContentsOfLargeArray(true), PrettyEnums(true),
         UseEnumerators(true), UseEnumeratorsInValues(false),
+        CallingConvInDeclarator(false),
         UseHLSLTypes(LO.HLSL),
         SuppressDeclAttributes(false), SuppressLambdaBody(false) {}
 
@@ -382,6 +383,14 @@ struct PrintingPolicy {
   /// strings use it (as the GCC fork); diagnostics print the integer.
   LLVM_PREFERRED_TYPE(bool)
   unsigned UseEnumeratorsInValues : 1;
+
+  /// Whether a function type's calling convention is printed where it parses
+  /// back as part of a type-id: at the start of the declarator, as its keyword
+  /// where there is one, else as the attribute ("void (__stdcall *)(int)",
+  /// "void (__attribute__((sysv_abi)) *)(int)"), instead of an attribute after
+  /// the parameters. Reflection display strings use it.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned CallingConvInDeclarator : 1;
 
   /// Whether or not we're printing known HLSL code and should print HLSL
   /// sugared types when possible.
