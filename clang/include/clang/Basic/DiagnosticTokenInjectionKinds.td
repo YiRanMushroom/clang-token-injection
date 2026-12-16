@@ -555,7 +555,7 @@ def err_ti_alias_specialization_result : Error<
   "a decorator of a specialization of the alias template %0 cannot return "
   "'%1'">;
 def err_ti_on_instantiation_misplaced : Error<
-  "'on_instantiation' applies to a class template%select{|, not to a "
+  "'on_instantiation' applies to a template%select{|, not to a "
   "specialization}0">;
 def err_ti_decorated_multiple_declarators : Error<
   "a decorated declaration must declare a single entity; split it into "

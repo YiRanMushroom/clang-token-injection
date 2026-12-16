@@ -1840,8 +1840,9 @@ static Decl *getAtRuntimeNamespace(InjectionSource Source) {
 static bool evaluateQueueMetaFunction(MetaContext &Ctx,
                                       ArrayRef<MetaArg> Args) {
   ReflectionValue R = Args[1].getReflection(), F = Args[2].getReflection();
+  // A namespace too: it can be decorated (spec 7.5).
   const Decl *Entity = R.getDecl();
-  if (!Entity || R.isNamespace())
+  if (!Entity)
     return failExpectedReflection(Ctx, "an entity that can be decorated", R);
   const FunctionDecl *Fn = nullptr;
   if (F.isDeclaration())

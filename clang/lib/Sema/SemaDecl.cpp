@@ -17133,7 +17133,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
   FunctionDecl *FD = dcl ? dcl->getAsFunction() : nullptr;
 
   // What waits for the definition of the function (spec 9.3) runs after it.
-  if (getLangOpts().Decorators && FD && !IsInstantiation)
+  if (getLangOpts().Decorators && FD)
     TokenInjection().decorators().definitionDone(FD);
 
   if (FSI->UsesFPIntrin && FD && !FD->hasAttr<StrictFPAttr>())
