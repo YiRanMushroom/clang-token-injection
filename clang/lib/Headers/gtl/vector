@@ -356,27 +356,27 @@ template <class _Tp> class vector<_Tp, false> {
   static constexpr _Tp *__allocate(std::size_t __c) {
     return std::allocator<_Tp>().allocate(__c);
   }
-  /// Frees storage of \p __c elements whose end is \p __end: relocate makes
-  /// every pointer into the moved objects follow them, the vector's own
-  /// pointer to the first included, but not one past the storage.
-  static constexpr void __deallocate_ending(_Tp *__end, std::size_t __c) {
-    std::allocator<_Tp>().deallocate(__end - __c, __c);
+  /// The capacity for at least \p __need elements.
+  constexpr std::size_t __capacity_for(std::size_t __need) const {
+    std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
+    return __c < 4 ? 4 : __c;
+  }
+  /// Moves the elements to \p __q, storage of \p __c elements, and frees the
+  /// old storage.
+  consteval void __move_to(_Tp *__q, std::size_t __c) {
+    if (__b_) {
+      if (__n_)
+        std::meta::raw::relocate_range(__q, __b_, __n_);
+      std::allocator<_Tp>().deallocate(__b_, __cap_);
+    }
+    __b_ = __q;
+    __cap_ = __c;
   }
   consteval void __grow(std::size_t __need) {
     if (__need <= __cap_)
       return;
-    std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
-    if (__c < 4)
-      __c = 4;
-    _Tp *__q = __allocate(__c);
-    if (__b_) {
-      _Tp *__end = __b_ + __cap_;
-      if (__n_)
-        std::meta::raw::relocate_range(__q, __b_, __n_);
-      __deallocate_ending(__end, __cap_);
-    }
-    __b_ = __q;
-    __cap_ = __c;
+    std::size_t __c = __capacity_for(__need);
+    __move_to(__allocate(__c), __c);
   }
   constexpr void __release() {
     if (__b_) {
@@ -480,9 +480,16 @@ public:
 
   // Changes.
   template <class... _Args> consteval _Tp &emplace_back(_Args &&...__args) {
-    // An argument referring to an element follows it when the storage grows.
-    __grow(__n_ + 1);
-    std::construct_at(__b_ + __n_, static_cast<_Args &&>(__args)...);
+    if (__n_ == __cap_) {
+      // An argument may refer to an element: the new one is made in the new
+      // storage before the others move there.
+      std::size_t __c = __capacity_for(__n_ + 1);
+      _Tp *__q = __allocate(__c);
+      std::construct_at(__q + __n_, static_cast<_Args &&>(__args)...);
+      __move_to(__q, __c);
+    } else {
+      std::construct_at(__b_ + __n_, static_cast<_Args &&>(__args)...);
+    }
     return __b_[__n_++];
   }
   consteval void push_back(const _Tp &__v) { emplace_back(__v); }
@@ -513,7 +520,14 @@ public:
       __n_ = __n;
       return;
     }
-    __grow(__n);
+    if (__n > __cap_) {
+      // __v may be an element: the storage moves.
+      _Tp __c(__v);
+      __grow(__n);
+      while (__n_ < __n)
+        std::construct_at(__b_ + __n_++, __c);
+      return;
+    }
     while (__n_ < __n)
       std::construct_at(__b_ + __n_++, __v);
   }
@@ -524,17 +538,14 @@ public:
   template <class... _Args>
   consteval _Tp *emplace(const _Tp *__pos, _Args &&...__args) {
     std::size_t __i = std::size_t(__pos - __b_);
+    if (__i == __n_)
+      return &emplace_back(static_cast<_Args &&>(__args)...);
+    // An argument may refer to an element, which moves: the new element is
+    // made first. The tail moves up one place in one relocation.
+    _Tp __t(static_cast<_Args &&>(__args)...);
     __grow(__n_ + 1);
-    // The tail moves up one place in one relocation; an argument referring to
-    // an element follows it.
-    if (__i < __n_) {
-      // The vector's own pointer to the first element follows it too when
-      // that moves; one past the storage does not.
-      _Tp *__end = __b_ + __cap_;
-      std::meta::raw::relocate_range(__b_ + __i + 1, __b_ + __i, __n_ - __i);
-      __b_ = __end - __cap_;
-    }
-    std::construct_at(__b_ + __i, static_cast<_Args &&>(__args)...);
+    std::meta::raw::relocate_range(__b_ + __i + 1, __b_ + __i, __n_ - __i);
+    std::construct_at(__b_ + __i, static_cast<_Tp &&>(__t));
     ++__n_;
     return __b_ + __i;
   }
