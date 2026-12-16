@@ -211,6 +211,12 @@ bool TypePrinter::canPrefixQualifiers(const Type *T,
     UnderlyingType = AT->desugar().getTypePtr();
   if (const auto *Subst = dyn_cast<SubstTemplateTypeParmType>(T))
     UnderlyingType = Subst->getReplacementType().getTypePtr();
+  // A resolved splice prints as the type it designates (an interpolated
+  // pointer type takes a following const after its '*').
+  if (const auto *Splice = dyn_cast<ReflectionSpliceType>(T);
+      Splice && Splice->isSugared())
+    return canPrefixQualifiers(Splice->desugar().getTypePtr(),
+                               NeedARCStrongQualifier);
   Type::TypeClass TC = UnderlyingType->getTypeClass();
 
   switch (TC) {
