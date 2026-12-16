@@ -36,6 +36,7 @@
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -6851,6 +6852,7 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
     return R.isConstant() && (!RequireInt || R.Val.isInt()) &&
            !(isSFINAEContext() && !MSWarning.empty());
   };
+  uint64_t NativeCalls = SemaNative::callsRun();
   sema::MandatedEvaluation Eval = sema::evaluateMandated(*this, E, Kind, Opts);
   SmallVectorImpl<PartialDiagnosticAt> &Notes = Eval.Notes;
   if (!Eval.Evaluated || (RequireInt && !Eval.Val.isInt())) {
@@ -6872,6 +6874,8 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
         (void)CE;
       } else {
         E = ConstantExpr::Create(Context, Result.get(), Value);
+        SemaNative::noteTemplateValue(*this, cast<ConstantExpr>(E),
+                                      NativeCalls);
       }
       if (!PreNarrowingValue.isAbsent())
         Value = std::move(PreNarrowingValue);

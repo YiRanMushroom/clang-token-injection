@@ -60,6 +60,16 @@
 using namespace clang;
 
 SemaNative::SemaNative(Sema &S) : S(S) {}
+
+static thread_local uint64_t CallsRun = 0;
+uint64_t SemaNative::callsRun() { return CallsRun; }
+
+void SemaNative::noteTemplateValue(Sema &S, ConstantExpr *CE,
+                                   uint64_t CallsBefore) {
+  if (CallsRun != CallsBefore && S.CurContext->isDependentContext() &&
+      !CE->isInstantiationDependent())
+    S.TokenInjection().native().TemplateValues.insert(CE);
+}
 SemaNative::~SemaNative() { release(); }
 
 namespace {
@@ -1568,6 +1578,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   };
   // Runs entry E with input I.
   auto Run = [&](const Entry &E, StringRef I, int &Status) {
+    ++CallsRun;
     ConstevalProfiler::NativeScope Profile(
         S.getASTContext(), ConstevalProfiler::EntryKind::Native, FD);
     Out.clear();

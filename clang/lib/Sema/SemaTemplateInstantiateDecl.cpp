@@ -31,6 +31,7 @@
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaHLSL.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaReflection.h"
@@ -2646,7 +2647,16 @@ void TemplateDeclInstantiator::InstantiateEnumDefinition(
   for (auto *EC : Pattern->enumerators()) {
     // The specified value for the enumerator.
     ExprResult Value((Expr *)nullptr);
-    if (Expr *UninstValue = EC->getInitExpr()) {
+    uint64_t NativeCalls = SemaNative::callsRun();
+    // recon/spec/behavior.md 4.3: a value that depends on no template
+    // parameter and ran a native call is computed once, by the first
+    // instantiation (the enumeration is not evaluated where it is defined).
+    ConstantExpr *Kept = nullptr;
+    if (NativeCalls)
+      Kept = SemaRef.TokenInjection().native().TemplateEnumerators.lookup(EC);
+    if (Kept) {
+      Value = Kept;
+    } else if (Expr *UninstValue = EC->getInitExpr()) {
       // The enumerator's value expression is a constant expression.
       EnterExpressionEvaluationContext Unevaluated(
           SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
@@ -2665,6 +2675,17 @@ void TemplateDeclInstantiator::InstantiateEnumDefinition(
       = SemaRef.CheckEnumConstant(Enum, LastEnumConst,
                                   EC->getLocation(), EC->getIdentifier(),
                                   Value.get());
+    if (!Kept && EnumConst && SemaNative::callsRun() != NativeCalls &&
+        EC->getInitExpr() && !EC->getInitExpr()->isInstantiationDependent()) {
+      // Under the conversion to the underlying type (IgnoreImpCasts would
+      // also skip the ConstantExpr).
+      Expr *Init = EnumConst->getInitExpr();
+      while (auto *ICE = dyn_cast_or_null<ImplicitCastExpr>(Init))
+        Init = ICE->getSubExpr();
+      if (auto *CE = dyn_cast_or_null<ConstantExpr>(Init);
+          CE && CE->hasAPValueResult())
+        SemaRef.TokenInjection().native().TemplateEnumerators[EC] = CE;
+    }
 
     if (isInvalid) {
       if (EnumConst)
@@ -6927,10 +6948,24 @@ void Sema::InstantiateVariableInitializer(
       Decorators->initializeSpecialization(Var, OldVar, TemplateArgs))
     return;
 
-  if (OldVar->getInit()) {
+  if (Expr *OldInit = OldVar->getInit()) {
+    // recon/spec/behavior.md 4.3: an initializer that depends on no template
+    // parameter and ran a native call where the template is defined is not
+    // evaluated again: the instantiation is initialized with its value. Not
+    // an array, initialized by its list.
+    if (SemaNative::callsRun() &&
+        TokenInjection().native().TemplateInitializers.count(OldVar) &&
+        !OldInit->isInstantiationDependent() && !isa<ConstantExpr>(OldInit) &&
+        !OldVar->getType()->isDependentType() &&
+        !OldVar->getType()->isArrayType())
+      if (const APValue *V = OldVar->getEvaluatedValue()) {
+        auto *CE = ConstantExpr::Create(Context, OldInit, *V);
+        TokenInjection().native().TemplateValues.insert(CE);
+        OldInit = CE;
+      }
     // Instantiate the initializer.
     ExprResult Init =
-        SubstInitializer(OldVar->getInit(), TemplateArgs,
+        SubstInitializer(OldInit, TemplateArgs,
                          OldVar->getInitStyle() == VarDecl::CallInit);
 
     if (!Init.isInvalid()) {

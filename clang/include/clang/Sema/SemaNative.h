@@ -29,6 +29,7 @@
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
@@ -39,8 +40,11 @@
 namespace clang {
 
 class CallExpr;
+class ConstantExpr;
 class Decl;
+class EnumConstantDecl;
 class Expr;
+class VarDecl;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
@@ -132,6 +136,25 @@ private:
   std::optional<std::string> HeldLibs;
 
 public:
+
+  /// recon/spec/behavior.md 4.3: a native call in a template that depends on
+  /// no template parameter runs where the template is defined, and every
+  /// instantiation uses its value. callsRun() is the number of native calls
+  /// run in this thread so far, by which an evaluation tells it ran one; the
+  /// values of such evaluations in templates are kept here.
+  static uint64_t callsRun();
+  /// Keeps \p CE's value if the evaluation that gave it, begun when
+  /// callsRun() was \p CallsBefore, ran a native call in a template.
+  static void noteTemplateValue(Sema &S, ConstantExpr *CE,
+                                uint64_t CallsBefore);
+  /// A constant (an immediate invocation, a static_assert condition, an
+  /// instantiation's initializer) that instantiation keeps as it is.
+  llvm::DenseSet<const ConstantExpr *> TemplateValues;
+  /// A templated variable whose constant initializer ran a native call.
+  llvm::DenseSet<const VarDecl *> TemplateInitializers;
+  /// An enumerator of a template whose value, computed by its first
+  /// instantiation, ran a native call.
+  llvm::DenseMap<const EnumConstantDecl *, ConstantExpr *> TemplateEnumerators;
 
   /// A call of __builtin_ti_native_ref: what replaces it.
   ExprResult checkRef(CallExpr *Call);

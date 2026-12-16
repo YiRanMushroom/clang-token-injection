@@ -59,6 +59,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaAMDGPU.h"
 #include "clang/Sema/SemaARM.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaConstevalOnly.h"
@@ -18851,6 +18852,7 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   };
   // Try to evaluate the expression, and produce diagnostics explaining why it's
   // not a constant expression as a side-effect.
+  uint64_t NativeCalls = SemaNative::callsRun();
   sema::MandatedEvaluation EvalResult = sema::evaluateMandated(
       *this,
       [&](Expr::EvalResult &Status, SemaProxy &SProxy) {
@@ -18864,8 +18866,10 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   SmallVectorImpl<PartialDiagnosticAt> &Notes = EvalResult.Notes;
   bool Folded = IsFolded(EvalResult);
 
-  if (Folded && !isa<ConstantExpr>(E))
+  if (Folded && !isa<ConstantExpr>(E)) {
     E = ConstantExpr::Create(Context, E, EvalResult.Val);
+    SemaNative::noteTemplateValue(*this, cast<ConstantExpr>(E), NativeCalls);
+  }
 
   if (!MSWarning.empty() && !isSFINAEContext())
     for (auto &Info : MSWarning)
@@ -19338,6 +19342,7 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
 static void EvaluateAndDiagnoseImmediateInvocation(
     Sema &SemaRef, Sema::ImmediateInvocationCandidate Candidate) {
   ConstantExpr *CE = Candidate.getPointer();
+  uint64_t NativeCalls = SemaNative::callsRun();
   sema::MandatedEvaluation Eval = sema::evaluateMandated(
       SemaRef, CE, ConstantExprKind::ImmediateInvocation);
   if (!Eval.isConstant()) {
@@ -19379,6 +19384,7 @@ static void EvaluateAndDiagnoseImmediateInvocation(
     return;
   }
   CE->MoveIntoResult(Eval.Val, SemaRef.getASTContext());
+  SemaNative::noteTemplateValue(SemaRef, CE, NativeCalls);
 }
 
 static void RemoveNestedImmediateInvocation(
