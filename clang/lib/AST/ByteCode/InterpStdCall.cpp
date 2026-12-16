@@ -92,6 +92,10 @@ static bool charRange(InterpState &S, CodePtr OpPC, const Pointer &P,
 
 /// Whether the characters of \p R are initialized and alive.
 static bool readable(const CharRange &R) {
+  // A global array at the start of its block (a string literal) is
+  // initialized when the block is (PtrView::isElementInitialized).
+  if (R.Arr.Offset == 0 && R.Arr.Pointee->isGlobal())
+    return R.Arr.isElementInitialized(R.First);
   InitMapPtr &IM = R.Arr.getInitMap();
   if (IM.allInitialized())
     return true;
@@ -100,6 +104,64 @@ static bool readable(const CharRange &R) {
   for (unsigned I = R.First, E = R.First + R.N; I != E; ++I)
     if (!IM->isElementInitialized(I) || !IM->isElementAlive(I))
       return false;
+  return true;
+}
+
+/// Characters to read: [First, First + N) of a primitive array (R), or of a
+/// string literal that a string pointer points into (Lit; its elements past
+/// the code units are zeros).
+struct CharSource {
+  CharRange R;
+  const StringLiteral *Lit = nullptr;
+
+  unsigned first() const { return R.First; }
+  unsigned size() const { return R.N; }
+  PrimType type() const { return R.T; }
+  /// Element \p I of the range (0-based), as \p T.
+  template <typename T> T get(unsigned I) const {
+    if (!Lit)
+      return *reinterpret_cast<const T *>(R.at(R.First + I));
+    unsigned Index = R.First + I;
+    return T::from(Index < Lit->getLength() ? Lit->getCodeUnit(Index) : 0);
+  }
+  /// Whether every character is a number (not an address cast to an integer
+  /// type); a literal's always are.
+  template <typename T> bool numbers() const {
+    if (Lit)
+      return true;
+    for (unsigned I = 0; I != R.N; ++I)
+      if (!get<T>(I).isNumber())
+        return false;
+    return true;
+  }
+};
+
+/// The characters \p P points to, to be read: as charRange, the characters
+/// initialized and alive, or of a string literal.
+static bool charSource(InterpState &S, CodePtr OpPC, const Pointer &P,
+                       uint64_t N, bool ToEnd, CharSource &Src) {
+  if (!P.isStringPointer())
+    return charRange(S, OpPC, P, N, /*Write=*/false, ToEnd, Src.R) &&
+           readable(Src.R);
+  const StringLiteral *Lit = P.asStringPointer().getLiteral();
+  const auto *AT = S.getASTContext().getAsConstantArrayType(Lit->getType());
+  OptPrimType T = AT ? S.getContext().classify(AT->getElementType())
+                     : std::nullopt;
+  if (!T || !isIntegerType(*T) || *T == PT_IntAP || *T == PT_IntAPS ||
+      *T == PT_Bool)
+    return false;
+  int64_t I = P.getIndex();
+  uint64_t Size = AT->getZExtSize();
+  if (I < 0 || uint64_t(I) >= Size)
+    return false;
+  if (ToEnd)
+    N = Size - I;
+  if (N == 0 || uint64_t(I) + N > Size)
+    return false;
+  Src.Lit = Lit;
+  Src.R.First = unsigned(I);
+  Src.R.N = unsigned(N);
+  Src.R.T = *T;
   return true;
 }
 
@@ -119,15 +181,6 @@ static void noteWritten(const CharRange &R) {
       return;
     }
   }
-}
-
-/// Whether the characters of \p R are numbers (not addresses cast to an
-/// integer type).
-template <typename T> static bool allNumbers(const CharRange &R) {
-  for (unsigned I = R.First, E = R.First + R.N; I != E; ++I)
-    if (!reinterpret_cast<const T *>(R.at(I))->isNumber())
-      return false;
-  return true;
 }
 
 template <typename T> static uint64_t bits(const T &V) {
@@ -218,47 +271,71 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
   case K::TraitsCopy:
   case K::TraitsMove: {
     uint64_t N;
-    CharRange D, Src;
+    CharRange D;
+    CharSource Src;
     if (*RetT != PT_Ptr || !sizeArg(2, N) ||
-        !charRange(S, OpPC, ptrArg(1), N, /*Write=*/false, false, Src) ||
-        !readable(Src) ||
+        !charSource(S, OpPC, ptrArg(1), N, false, Src) ||
         !charRange(S, OpPC, ptrArg(0), N, /*Write=*/true, false, D) ||
-        D.T != Src.T)
+        D.T != Src.type())
       return false;
     bool Numbers = false;
-    FIXED_SIZE_INT_TYPE_SWITCH(Src.T, { Numbers = allNumbers<T>(Src); });
+    FIXED_SIZE_INT_TYPE_SWITCH(D.T, { Numbers = Src.numbers<T>(); });
     if (!Numbers)
       return false;
-    // The characters are ElemSize apart in both arrays; they may overlap
-    // (move).
-    std::memmove(D.at(D.First), Src.at(Src.First),
-                 size_t(N) * D.Arr.getFieldDesc()->getElemSize());
+    if (Src.Lit) {
+      FIXED_SIZE_INT_TYPE_SWITCH(D.T, {
+        for (unsigned I = 0; I != D.N; ++I)
+          *reinterpret_cast<T *>(D.at(D.First + I)) = Src.get<T>(I);
+      });
+    } else {
+      // The characters are ElemSize apart in both arrays; they may overlap
+      // (move).
+      std::memmove(D.at(D.First), Src.R.at(Src.R.First),
+                   size_t(N) * D.Arr.getFieldDesc()->getElemSize());
+    }
     noteWritten(D);
     ResultP = ptrArg(0);
     break;
   }
   case K::TraitsLength: {
     CharRange R;
-    if (!isIntegerType(*RetT) ||
-        !charRange(S, OpPC, ptrArg(0), 0, /*Write=*/false, /*ToEnd=*/true, R))
+    CharSource Src;
+    if (!isIntegerType(*RetT))
       return false;
     // Up to the first zero, which must be in the array.
     std::optional<unsigned> Len;
-    FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
-      for (unsigned I = R.First, E = R.First + R.N; I != E; ++I) {
-        const T &C = *reinterpret_cast<const T *>(R.at(I));
-        if (!C.isNumber())
-          break;
-        if (C.isZero()) {
-          Len = I - R.First;
-          break;
+    if (ptrArg(0).isStringPointer()) {
+      if (!charSource(S, OpPC, ptrArg(0), 0, /*ToEnd=*/true, Src))
+        return false;
+      FIXED_SIZE_INT_TYPE_SWITCH(Src.type(), {
+        for (unsigned I = 0; I != Src.size(); ++I)
+          if (Src.get<T>(I).isZero()) {
+            Len = I;
+            break;
+          }
+      });
+    } else {
+      if (!charRange(S, OpPC, ptrArg(0), 0, /*Write=*/false, /*ToEnd=*/true,
+                     R))
+        return false;
+      FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
+        for (unsigned I = R.First, E = R.First + R.N; I != E; ++I) {
+          const T &C = *reinterpret_cast<const T *>(R.at(I));
+          if (!C.isNumber())
+            break;
+          if (C.isZero()) {
+            Len = I - R.First;
+            break;
+          }
         }
+      });
+      if (Len) {
+        R.N = *Len + 1;
+        if (!readable(R))
+          return false;
       }
-    });
+    }
     if (!Len)
-      return false;
-    R.N = *Len + 1;
-    if (!readable(R))
       return false;
     ResultKind = ResultInt;
     ResultI = *Len;
@@ -266,11 +343,10 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
   }
   case K::TraitsCompare: {
     uint64_t N;
-    CharRange A, B;
+    CharSource A, B;
     if (!isIntegerType(*RetT) || !sizeArg(2, N) ||
-        !charRange(S, OpPC, ptrArg(0), N, /*Write=*/false, false, A) ||
-        !charRange(S, OpPC, ptrArg(1), N, /*Write=*/false, false, B) ||
-        A.T != B.T || !readable(A) || !readable(B))
+        !charSource(S, OpPC, ptrArg(0), N, false, A) ||
+        !charSource(S, OpPC, ptrArg(1), N, false, B) || A.type() != B.type())
       return false;
     // char compares as unsigned char (std::char_traits<char>::lt); the
     // other character types by value.
@@ -281,10 +357,10 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
                           .getUnqualifiedType() == S.getASTContext().CharTy;
     bool OK = true;
     int Result = 0;
-    FIXED_SIZE_INT_TYPE_SWITCH(A.T, {
-      for (unsigned I = 0; I != A.N && OK && !Result; ++I) {
-        const T &X = *reinterpret_cast<const T *>(A.at(A.First + I));
-        const T &Y = *reinterpret_cast<const T *>(B.at(B.First + I));
+    FIXED_SIZE_INT_TYPE_SWITCH(A.type(), {
+      for (unsigned I = 0; I != A.size() && OK && !Result; ++I) {
+        const T X = A.get<T>(I);
+        const T Y = B.get<T>(I);
         if (!X.isNumber() || !Y.isNumber()) {
           OK = false;
         } else if (AsUnsigned) {
@@ -307,11 +383,10 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
   }
   case K::TraitsFind: {
     uint64_t N;
-    CharRange R, CR;
+    CharSource R;
     const Pointer &CP = ptrArg(2);
     if (*RetT != PT_Ptr || !sizeArg(1, N) ||
-        !charRange(S, OpPC, ptrArg(0), N, /*Write=*/false, false, R) ||
-        !readable(R))
+        !charSource(S, OpPC, ptrArg(0), N, false, R))
       return false;
     // The character searched for: a reference to one.
     if (!CP.isBlockPointer() || CP.isZero() || CP.isDummy() || !CP.isLive() ||
@@ -319,22 +394,22 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
       return false;
     const Descriptor *CD = CP.getFieldDesc();
     bool IsChar = CP.isArrayElement()
-                      ? CD->isPrimitiveArray() && CD->getPrimType() == R.T
-                      : CD->isPrimitive() && CD->getPrimType() == R.T;
+                      ? CD->isPrimitiveArray() && CD->getPrimType() == R.type()
+                      : CD->isPrimitive() && CD->getPrimType() == R.type();
     if (!IsChar)
       return false;
     std::optional<unsigned> At;
     bool OK = true;
-    FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
+    FIXED_SIZE_INT_TYPE_SWITCH(R.type(), {
       const T &C = CP.deref<T>();
       if (!C.isNumber())
         OK = false;
-      for (unsigned I = R.First, E = R.First + R.N; OK && I != E; ++I) {
-        const T &X = *reinterpret_cast<const T *>(R.at(I));
+      for (unsigned I = 0; OK && I != R.size(); ++I) {
+        const T X = R.get<T>(I);
         if (!X.isNumber()) {
           OK = false;
         } else if (X.compare(C) == ComparisonCategoryResult::Equal) {
-          At = I;
+          At = R.first() + I;
           break;
         }
       }

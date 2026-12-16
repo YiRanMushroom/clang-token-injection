@@ -15,7 +15,19 @@
 using namespace clang;
 using namespace clang::interp;
 
-/// Which static member of std::char_traits<C>, C a character type, \p MD is
+/// Whether \p D is in libstdc++'s namespace __gnu_cxx, whose char_traits
+/// template std::char_traits forwards to in constant evaluation and the
+/// std::char_traits of other character types derive from.
+static bool isInGnuCxxNamespace(const Decl *D) {
+  const auto *NS = dyn_cast<NamespaceDecl>(D->getDeclContext());
+  while (NS && NS->isInline())
+    NS = dyn_cast<NamespaceDecl>(NS->getDeclContext());
+  return NS && NS->getIdentifier() && NS->getName() == "__gnu_cxx" &&
+         NS->getDeclContext()->getRedeclContext()->isTranslationUnit();
+}
+
+/// Which static member of std::char_traits<C> (or libstdc++'s
+/// __gnu_cxx::char_traits<C>), C a character type, \p MD is
 /// (Function::StdCall).
 static Function::StdCall classifyStdCall(const CXXMethodDecl *MD) {
   using K = Function::StdCall;
@@ -23,8 +35,8 @@ static Function::StdCall classifyStdCall(const CXXMethodDecl *MD) {
     return K::None;
   const auto *Spec =
       dyn_cast<ClassTemplateSpecializationDecl>(MD->getParent());
-  if (!Spec || !Spec->isInStdNamespace() || !Spec->getIdentifier() ||
-      Spec->getName() != "char_traits")
+  if (!Spec || !Spec->getIdentifier() || Spec->getName() != "char_traits" ||
+      !(Spec->isInStdNamespace() || isInGnuCxxNamespace(Spec)))
     return K::None;
   const TemplateArgumentList &Args = Spec->getTemplateArgs();
   if (Args.size() != 1 || Args[0].getKind() != TemplateArgument::Type)

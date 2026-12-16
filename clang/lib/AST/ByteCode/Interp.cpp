@@ -2716,6 +2716,9 @@ bool Call(InterpState &S, CodePtr OpPC, const Function *Func,
     return Invalid(S, OpPC);
 
   assert(Func);
+  if (Func->getStdCall() != Function::StdCall::None &&
+      callStdFunction(S, OpPC, Func))
+    return true;
   auto cleanup = [&]() -> bool {
     cleanupAfterFunctionCall(S, Func);
     return false;
