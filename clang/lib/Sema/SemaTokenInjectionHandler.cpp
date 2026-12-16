@@ -324,6 +324,9 @@ bool SemaTokenInjection::injectIntoInstantiatedBlock(
     IS = IS->Prev;
   if (!IS)
     return false;
+  // Parsed in the function, also from a class nested in the local class,
+  // instantiated while the local class is (Sema's context is that class).
+  Sema::ContextRAII InFunction(SemaRef, IS->Context);
   size_t Before = IS->Stmts->size();
   IS->inject(/*Target=*/nullptr, Seq, Site);
   for (Stmt *St : llvm::drop_begin(*IS->Stmts, Before))

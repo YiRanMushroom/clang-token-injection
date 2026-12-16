@@ -2825,6 +2825,16 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   DS.setTIMacro(Form, Impl, AnyReceiver);
 }
 
+/// Whether \p D, or a member of the class \p D, at any depth, has decorators
+/// that run on each specialization (spec 12.4).
+static bool decoratedPerSpecialization(const Decl *D) {
+  if (const auto *A = D->getAttr<TIDecoratorsAttr>(); A && A->getPerSpecialization())
+    return true;
+  const auto *RD = dyn_cast<CXXRecordDecl>(D);
+  return RD && RD->isThisDeclarationADefinition() &&
+         llvm::any_of(RD->decls(), decoratedPerSpecialization);
+}
+
 void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
                                                unsigned First,
                                                SourceLocation Begin,
@@ -2842,10 +2852,7 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
   if (P.Actions.CurContext->isDependentContext() && Begin.isValid()) {
     for (unsigned I = First, N = Stmts.size(); I != N; ++I) {
       auto *DS = dyn_cast<DeclStmt>(Stmts[I]);
-      if (!DS || llvm::none_of(DS->decls(), [](const Decl *D) {
-            const auto *A = D->getAttr<TIDecoratorsAttr>();
-            return A && A->getPerSpecialization();
-          }))
+      if (!DS || llvm::none_of(DS->decls(), decoratedPerSpecialization))
         continue;
       InjectionSite Site =
           TI.captureWaitingSite(P.getCurScope(), P.Actions.CurContext,
