@@ -30,6 +30,7 @@ add_clang_library(clangSema
   MultiplexExternalSemaSource.cpp
   NativeBuildCache.cpp
   NativeCallGuard.cpp
+  NativeCallState.cpp
   NativeLoad.cpp
   NativeQuiet.cpp
   NativeHelper.cpp
