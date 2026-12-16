@@ -82,6 +82,7 @@ add_clang_library(clangAST
   ByteCode/Exceptions.cpp
   ByteCode/Function.cpp
   ByteCode/InterpBuiltin.cpp
+  ByteCode/InterpStdCall.cpp
   ByteCode/InterpBuiltinDiag.cpp
   ByteCode/InterpBuiltinMeta.cpp
   ByteCode/InterpBuiltinRaw.cpp

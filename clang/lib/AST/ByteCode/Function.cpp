@@ -15,6 +15,38 @@
 using namespace clang;
 using namespace clang::interp;
 
+/// Which static member of std::char_traits<C>, C a character type, \p MD is
+/// (Function::StdCall).
+static Function::StdCall classifyStdCall(const CXXMethodDecl *MD) {
+  using K = Function::StdCall;
+  if (!MD->isStatic() || !MD->getIdentifier())
+    return K::None;
+  const auto *Spec =
+      dyn_cast<ClassTemplateSpecializationDecl>(MD->getParent());
+  if (!Spec || !Spec->isInStdNamespace() || !Spec->getIdentifier() ||
+      Spec->getName() != "char_traits")
+    return K::None;
+  const TemplateArgumentList &Args = Spec->getTemplateArgs();
+  if (Args.size() != 1 || Args[0].getKind() != TemplateArgument::Type)
+    return K::None;
+  QualType C = Args[0].getAsType().getCanonicalType();
+  if (C.hasQualifiers() || !C->isAnyCharacterType())
+    return K::None;
+  StringRef N = MD->getName();
+  unsigned P = MD->getNumParams();
+  if (N == "length")
+    return P == 1 ? K::TraitsLength : K::None;
+  if (P != 3)
+    return K::None;
+  return llvm::StringSwitch<K>(N)
+      .Case("assign", K::TraitsAssign)
+      .Case("copy", K::TraitsCopy)
+      .Case("move", K::TraitsMove)
+      .Case("compare", K::TraitsCompare)
+      .Case("find", K::TraitsFind)
+      .Default(K::None);
+}
+
 Function::Function(FunctionDeclTy Source, unsigned ArgSize,
                    llvm::SmallVectorImpl<ParamDescriptor> &&ParamDescriptors,
                    bool HasThisPointer, bool HasRVO, bool IsLambdaStaticInvoker)
@@ -46,6 +78,7 @@ Function::Function(FunctionDeclTy Source, unsigned ArgSize,
         Kind = FunctionKind::LambdaCallOperator;
       else if (MD->isCopyAssignmentOperator() || MD->isMoveAssignmentOperator())
         Kind = FunctionKind::CopyOrMoveOperator;
+      StdCallKind = classifyStdCall(MD);
     } else {
       ExplicitThisPointer = false;
       Virtual = false;
