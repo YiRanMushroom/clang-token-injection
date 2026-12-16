@@ -549,13 +549,15 @@ def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
 // M9: a std::meta::exception that escapes a consteval block or a decorator
-// call. The note is what the evaluation reports, at the throw (%2, not
-// shown: the raw location of the declaration of the entity the exception
-// carries, or 0); the caller turns it into the error there, with the message
-// as its text.
+// call. The note is what the evaluation reports, at the throw (not shown: %2
+// the entity the exception carries, its from(), or null; %3 the raw location
+// its where() names, or 0); the caller turns it into the error at where(),
+// with the message as its text, and a note at from() (spec 2.1).
 def note_ti_uncaught_meta_exception : Note<
   "uncaught exception of type %0: '%1'">;
 def err_ti_meta_exception_escaped : Error<"%0">;
+def note_ti_meta_exception_from : Note<
+  "the exception is about %0, declared here">;
 def err_ti_decorator_not_constant : Error<
   "the call of the decorator is not a constant expression">;
 def err_ti_decorator_result_malformed : Error<

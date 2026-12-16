@@ -903,26 +903,41 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
   if (It == Notes.end())
     return false;
   const DiagnosticStorage *St = It->second.getStorage();
-  if (St->NumDiagArgs < 3 ||
-      St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string)
+  if (St->NumDiagArgs < 4 ||
+      St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string ||
+      St->DiagArgumentsKind[2] != DiagnosticsEngine::ak_nameddecl)
     return false;
-  // The entity the exception carries; one declared in a system header (the
-  // library function that threw, such as std::meta::__token_error) says
-  // nothing about the code being compiled: the fallback.
+  // Spec 2.1: the error is at the place its where() names, a note at the
+  // entity its from() names. A place in a system header (a library function
+  // that threw, such as std::meta::__token_error, or a where() it left at
+  // its own throw) says nothing about the code being compiled: the entity,
+  // then the fallback.
   SourceManager &SM = SemaRef.getSourceManager();
-  SourceLocation From = SourceLocation::getFromRawEncoding(
-      static_cast<SourceLocation::UIntTy>(St->DiagArgumentsVal[2]));
-  bool HasFrom =
-      From.isValid() && !SM.isInSystemHeader(SM.getExpansionLoc(From));
-  SemaRef.Diag(HasFrom ? From : Fallback,
-               diag::err_ti_meta_exception_escaped)
+  auto InUserCode = [&](SourceLocation L) {
+    return L.isValid() && !SM.isInSystemHeader(SM.getExpansionLoc(L));
+  };
+  const auto *From =
+      reinterpret_cast<const NamedDecl *>(St->DiagArgumentsVal[2]);
+  SourceLocation FromLoc = From ? From->getLocation() : SourceLocation();
+  SourceLocation Where = SourceLocation::getFromRawEncoding(
+      static_cast<SourceLocation::UIntTy>(St->DiagArgumentsVal[3]));
+  SourceLocation At = InUserCode(Where)     ? Where
+                      : InUserCode(FromLoc) ? FromLoc
+                                            : Fallback;
+  SemaRef.Diag(At, diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
+  if (InUserCode(FromLoc) && FromLoc != At)
+    SemaRef.Diag(FromLoc, diag::note_ti_meta_exception_from) << From;
   // The call stack: each call at its caret only, its long arguments capped
-  // (the message it was building is the error above).
+  // (the message it was building is the error above); not the calls made in
+  // system headers (<meta>, gtl): their internal helpers.
   for (const PartialDiagnosticAt &N : Notes) {
     if (&N == It)
       continue;
     const DiagnosticStorage *NS = N.second.getStorage();
+    if (N.second.getDiagID() == diag::note_constexpr_call_here &&
+        N.first.isValid() && !InUserCode(N.first))
+      continue;
     if (N.second.getDiagID() == diag::note_constexpr_call_here && NS &&
         NS->NumDiagArgs == 1 &&
         NS->DiagArgumentsKind[0] == DiagnosticsEngine::ak_std_string) {

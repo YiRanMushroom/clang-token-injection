@@ -45,10 +45,10 @@ static_assert(Q::a_at == 0 && Q::b_at == 2);
 };
 static_assert(P::n == 2);
 consteval decorator_result too_early(info c) {
-  auto s = size_of(c);
+  auto s = size_of(c);                               // expected-error {{}}
   return keep();
 }
-@too_early struct TE { };                            // expected-error {{}}
+@too_early struct TE { };
 
 // 8.3 The order for a class: members' decorators, the class's, on_finalize.
 consteval decorator_result fin_tag(info c) {

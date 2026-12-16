@@ -21,8 +21,8 @@ consteval decorator_result count(info c) {
 static_assert(P::n == 2);
 
 consteval decorator_result too_early(info c) {
-  auto s = size_of(c);               // expected-note {{in call to 'size_of(^^TE)'}}
+  auto s = size_of(c);               // expected-error {{reflection not suitable for size_of}} expected-note {{in call to 'size_of(^^TE)'}}
   return keep();
 }
-// The example does not apply too_early; the exception makes the decorated declaration an error.
-@too_early struct TE { };            // expected-error {{reflection not suitable for size_of}}
+// The example does not apply too_early; the exception is the error, at the call of size_of (spec 2.1).
+@too_early struct TE { };
