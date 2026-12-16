@@ -1793,7 +1793,11 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   Sema::ArgPackSubstIndexRAII Element(SemaRef, T->PackIndex);
   EnterExpressionEvaluationContext Evaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  // A function scope of its own: the scope being read is the pattern's (a
+  // generic lambda's, whose potential captures are not the block's).
+  SemaRef.PushFunctionScope();
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
+  SemaRef.PopFunctionScopeInfo();
   SemaRef.CXXThisTypeOverride = SavedThis;
   return D;
 }
