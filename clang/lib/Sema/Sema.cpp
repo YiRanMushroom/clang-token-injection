@@ -1297,7 +1297,6 @@ void Sema::ActOnEndOfTranslationUnitFragment(TUFragmentKind Kind) {
     llvm::TimeTraceScope TimeScope("PerformPendingInstantiations");
     PerformPendingInstantiations();
   }
-
   emitDeferredDiags();
 
   assert(LateParsedInstantiations.empty() &&
@@ -1311,8 +1310,13 @@ void Sema::ActOnEndOfTranslationUnit() {
 
   // If code completion is enabled, don't perform any end-of-translation-unit
   // work.
-  if (PP.isCodeCompletionEnabled())
+  if (PP.isCodeCompletionEnabled()) {
+    // Token injection (spec 3a.2): except for a kept function body that
+    // holds the completion point and that nothing has read yet.
+    if (getLangOpts().ExperimentalMacroSupport && !PP.isCodeCompletionReached())
+      TokenInjection().completeInKeptBody();
     return;
+  }
 
   if (getLangOpts().TokenInjection)
     TokenInjection().diagnoseNativeCallsNotRun();

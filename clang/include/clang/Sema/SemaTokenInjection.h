@@ -139,6 +139,22 @@ public:
   /// At the end of the translation unit: the note that native calls were not
   /// run (-fnative-calls=none or isolated), if one was not.
   void diagnoseNativeCallsNotRun();
+  /// Spec 3a.2 and code completion: the function template pattern whose kept
+  /// body holds the completion point, and the site \p Site of its
+  /// definition. Completion happens where the body is
+  /// read, at an instantiation (completeInKeptBody). A kept member list,
+  /// expression or generic lambda body is read only at an instantiation.
+  void noteCompletionBody(FunctionDecl *FD, InjectionSite Site) {
+    CompletionBody = FD;
+    CompletionSite = std::move(Site);
+  }
+  /// At the end of a translation unit parsed for code completion whose
+  /// completion point is not reached, for the body noted by
+  /// noteCompletionBody:
+  /// the first pending instantiation of the body is performed (the end of
+  /// the unit would perform it; a completion run does not), else the body is
+  /// read at the definition, as without the option.
+  void completeInKeptBody();
   /// At the very end of the translation unit: SemaNative::release.
   void releaseNativeCode();
   /// Native code was to be run in this translation unit.
@@ -1255,6 +1271,8 @@ private:
     bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
+  FunctionDecl *CompletionBody = nullptr;
+  InjectionSite CompletionSite;
   /// The reads of kept bodies going on (innermost last): the function, its
   /// kept body, and what it had before.
   struct TemplateBodyRead {

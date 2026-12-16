@@ -606,12 +606,6 @@ ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 
 bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
-  // Code completion in the body: it is read where it is written, as without
-  // the option, so that the completion point is reached (kept, it would be
-  // read only at an instantiation, if any, and the parse ends there).
-  if (llvm::any_of(Toks,
-                   [](const Token &T) { return T.is(tok::code_completion); }))
-    return false;
   for (size_t I = 0, N = Toks.size(); I != N; ++I) {
     const Token &T = Toks[I];
     auto Next = [&](size_t K) {
@@ -1029,10 +1023,14 @@ void TokenInjectionParser::finishAsIfBody(Decl *D) {
 void TokenInjectionParser::keepTemplateBody(FunctionDecl *FD,
                                             CachedTokens &Toks, Scope *S) {
   SemaTokenInjection &TI = P.Actions.TokenInjection();
-  FD->setBody(TI.BuildKeptTemplateBody(
-      TI.captureWaitingSite(S, FD, P.TemplateParameterDepth,
-                            Toks.front().getLocation()),
-      Toks));
+  InjectionSite Site = TI.captureWaitingSite(S, FD, P.TemplateParameterDepth,
+                                             Toks.front().getLocation());
+  FD->setBody(TI.BuildKeptTemplateBody(Site, Toks));
+  // Code completion in the body: it is reached where an instantiation reads
+  // the body, else at the end of the translation unit (completeInKeptBody).
+  if (llvm::any_of(Toks,
+                   [](const Token &T) { return T.is(tok::code_completion); }))
+    TI.noteCompletionBody(FD, std::move(Site));
 }
 
 namespace {

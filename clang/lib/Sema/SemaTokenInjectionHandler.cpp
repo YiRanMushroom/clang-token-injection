@@ -1383,6 +1383,34 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   return FD->getBody();
 }
 
+void SemaTokenInjection::completeInKeptBody() {
+  FunctionDecl *FD = std::exchange(CompletionBody, nullptr);
+  Sema &SR = SemaRef;
+  if (!FD)
+    return;
+  for (const auto &[D, Loc] : SR.PendingInstantiations)
+    if (auto *Spec = dyn_cast<FunctionDecl>(D)) {
+      const FunctionDecl *Pattern = Spec->getTemplateInstantiationPattern();
+      if (Pattern && Pattern->getCanonicalDecl() == FD->getCanonicalDecl()) {
+        SR.InstantiateFunctionDefinition(Loc, Spec);
+        return;
+      }
+    }
+  InjectedTokensStmt *Kept = keptTemplateBody(FD);
+  if (!Kept)
+    return;
+  sema::TokenInjectionHandler *H =
+      requireTokenInjectionHandler(Kept->getBeginLoc());
+  if (!H)
+    return;
+  // At the site of the definition, with the rules of a part read there (no
+  // template code is being read at an instantiation).
+  FD->setBody(nullptr);
+  LookupMarkScope Mark(*this, CompletionSite.LookupMark);
+  H->ReadTemplateBodyAtInstantiation(FD, Kept->getTokens()->tokens(),
+                                     CompletionSite);
+}
+
 /// Attaches \p D and what it contains to \p M, as declarations injected at
 /// an instantiation of a template of M are (spec 0.3).
 static void attachReadToModule(Decl *D, Module *M) {

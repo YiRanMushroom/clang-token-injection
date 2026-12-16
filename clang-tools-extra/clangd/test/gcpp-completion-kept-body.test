@@ -1,7 +1,7 @@
 # gcpp: code completion in a template body that uses macros, under
-# -fexperimental-macro-support (spec 2.4a): a body with the completion point
-# is read where it is written, so members and locals are offered in a macro
-# call's arguments and around it.
+# -fexperimental-macro-support (spec 2.4a): the completion point is reached
+# where the instantiation f(1) reads the kept body (R2 K3), so members and
+# locals are offered in a macro call's arguments and around it.
 #
 # RUN: clangd -compile_args_from=lsp -lit-test < %s | FileCheck %s
 # UNSUPPORTED: system-windows
