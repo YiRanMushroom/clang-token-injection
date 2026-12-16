@@ -131,6 +131,11 @@ public:
   /// one with a header, of the header), so that the statements before it
   /// are known to Sema: a name before a '<' is looked up as declared.
   void expandPacksOfStatement();
+  /// If the tokens from the \p I-th one after the current token on are a
+  /// macro call (any name form, any bracket or none) or a '(consteval { })'
+  /// block, the index of its last token; else 0. (Spec 0: what a call after
+  /// a string literal inserts is joined with it.)
+  unsigned callEndAt(unsigned I);
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);

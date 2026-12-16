@@ -817,6 +817,34 @@ TokenInjectionParser::findInjectedEntityToken(const Token &Tok) const {
   return nullptr;
 }
 
+unsigned TokenInjectionParser::callEndAt(unsigned I) {
+  unsigned Open;
+  if (peekToken(P, I).is(tok::l_paren) &&
+      peekToken(P, I + 1).is(tok::kw_consteval) &&
+      peekToken(P, I + 2).is(tok::l_brace)) {
+    Open = I;
+  } else {
+    std::optional<MacroCallShape> Shape =
+        macroCallName(P, I, /*Bracketless=*/true, /*CheckTemplate=*/true);
+    if (!Shape)
+      return 0;
+    Open = Shape->Bang + 1;
+    if (closerOf(peekToken(P, Open).getKind()) == tok::unknown)
+      return Shape->Bang;
+  }
+  unsigned Depth = 0;
+  for (unsigned K = Open;; ++K) {
+    const Token &T = peekToken(P, K);
+    if (T.is(tok::eof))
+      return 0;
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             --Depth == 0)
+      return K;
+  }
+}
+
 bool TokenInjectionParser::MacroCallParser::tooDeep() {
   unsigned Max = P.getLangOpts().ExpansionDepth;
   if (!Max || TIP.nestingDepth(NameLoc) < Max)
