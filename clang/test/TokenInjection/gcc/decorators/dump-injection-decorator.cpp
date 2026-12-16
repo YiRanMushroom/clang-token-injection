@@ -112,7 +112,8 @@ W<int> w;
 // LOG-NEXT:  #{{[0-9]+}} op:on_finalize fin -> D at {{.*}}:63:2
 // LOG-NEXT:  #{{[0-9]+}} op:on_class_completing check -> D at {{.*}}:63:2
 // LOG-NEXT:#{{[0-9]+}} hook:on_class_completing check -> D at {{.*}}:63:2 round 1
-// LOG-NEXT:#{{[0-9]+}} hook:on_derived derived_hook -> D at {{.*}}:28:2 round 1
+// An on_derived hook is at the base specifier of the derived class (spec 0.3a).
+// LOG-NEXT:#{{[0-9]+}} hook:on_derived derived_hook -> D at {{.*}}:63:37 round 1
 // LOG-NEXT:#{{[0-9]+}} hook:on_finalize fin -> D at {{.*}}:63:2
 // LOG-NEXT:#{{[0-9]+}} decorator on_inst -> W at {{.*}}:72:2
 // LOG-NEXT:  #{{[0-9]+}} op:on_instantiation inst_hook -> W at {{.*}}:72:2

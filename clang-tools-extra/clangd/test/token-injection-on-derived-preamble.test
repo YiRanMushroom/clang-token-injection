@@ -1,0 +1,45 @@
+# A class derived from a root whose decorator returns on_derived, the root
+# declared in a header read from the preamble: the members the hook injects
+# into the derived class have their site in the derived class (its base
+# specifier), not at the root's decorator in the preamble, so their locations
+# can be ordered with the file's tokens (inlay hints of a braced return,
+# selection at each token ran into "Unsortable locations found").
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/braced.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/plain.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Built preamble
+# CHECK: Building inlay hints
+# CHECK: Testing features at each token
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-xc++
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+
+#--- root.h
+#pragma once
+#include <meta>
+using namespace std::meta;
+struct P { int x, y; };
+consteval decorator_result gen(info) {
+  return add_members(^^{ static constexpr P origin() { return { 0, 0 }; } static constexpr int zero() { return 0; } });
+}
+consteval decorator_result root(info r) { return gen(r).with_next(on_derived(^^gen)); }
+@root struct A { };
+
+#--- braced.cpp
+#include "root.h"
+struct B : A { };
+struct C : B { };
+int z = C::zero() + B::origin().x;
+
+#--- plain.cpp
+#include "root.h"
+struct B : A { int own() { return zero(); } };

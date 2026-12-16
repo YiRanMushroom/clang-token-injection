@@ -2078,14 +2078,21 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
                                      SmallVectorImpl<Hook> &Items) {
   const CXXRecordDecl *Derived = RD;
   llvm::SmallPtrSet<const CXXRecordDecl *, 8> Visited;
-  auto Walk = [&](auto &Self, const CXXRecordDecl *C) -> void {
+  // What a hook inserts is where the derived class names the base through
+  // which the hook is reached, its base specifier (spec 0.3a, as for
+  // on_substitution: at the event that runs the hook), not at the decorator
+  // of the base, which may be in another file or in an AST file (a preamble:
+  // its tokens could not be ordered with the derived class's file).
+  auto Walk = [&](auto &Self, const CXXRecordDecl *C,
+                  SourceLocation Site) -> void {
     if (!C->hasDefinition())
       return;
     for (const CXXBaseSpecifier &B : C->bases()) {
       const CXXRecordDecl *Base = B.getType()->getAsCXXRecordDecl();
       if (!Base || !Visited.insert(Base->getCanonicalDecl()).second)
         continue;
-      Self(Self, Base);
+      SourceLocation At = C == Derived ? B.getBaseTypeLoc() : Site;
+      Self(Self, Base, At);
       auto It = DerivedHooks.find(Base->getCanonicalDecl());
       if (It == DerivedHooks.end())
         if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Base))
@@ -2096,11 +2103,11 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
         continue;
       for (const auto &[Metafn, Loc] : It->second)
         if (Seen.insert(Metafn).second)
-          Items.push_back({Derived, Metafn, Loc, /*FromMember=*/false,
+          Items.push_back({Derived, Metafn, At, /*FromMember=*/false,
                            /*Derived=*/true});
     }
   };
-  Walk(Walk, RD);
+  Walk(Walk, RD, SourceLocation());
 }
 
 bool SemaDecorator::hasDerivedHooksFrom(const CXXRecordDecl *RD) {
