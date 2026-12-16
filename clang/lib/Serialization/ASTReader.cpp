@@ -9400,11 +9400,12 @@ void ASTReader::StartTranslationUnit(ASTConsumer *Consumer) {
 void ASTReader::PrintStats() {
   std::fprintf(stderr, "*** AST File Statistics:\n");
 
-  unsigned NumTypesLoaded =
-      TypesLoaded.size() - llvm::count(TypesLoaded.materialized(), QualType());
-  unsigned NumDeclsLoaded =
-      DeclsLoaded.size() -
-      llvm::count(DeclsLoaded.materialized(), (Decl *)nullptr);
+  // What was read is on the materialized pages (a page is materialized when
+  // one of its entries is read; the others are not read).
+  unsigned NumTypesLoaded = llvm::count_if(
+      TypesLoaded.materialized(), [](QualType T) { return !T.isNull(); });
+  unsigned NumDeclsLoaded = llvm::count_if(
+      DeclsLoaded.materialized(), [](Decl *D) { return D != nullptr; });
   unsigned NumIdentifiersLoaded =
       IdentifiersLoaded.size() -
       llvm::count(IdentifiersLoaded, (IdentifierInfo *)nullptr);
@@ -9683,7 +9684,14 @@ void ASTReader::UpdateSema() {
       R.setRecord(Rec);
       while (R.getIdx() < R.size()) {
         SemaDecorator::Saved E{static_cast<SemaDecorator::SavedKind>(R.readInt())};
-        E.Entity = R.readDecl();
+        // A class with bases is read only when needed (an empty importer
+        // reads none of them).
+        bool Lazy = E.Kind == SemaDecorator::SavedKind::ClassWithBases;
+        GlobalDeclID EntityID;
+        if (Lazy)
+          EntityID = R.readDeclID();
+        else
+          E.Entity = R.readDecl();
         E.Metafn = R.readDecl();
         E.Type = R.readQualType();
         for (unsigned I = 0, N = R.readInt(); I != N; ++I)
@@ -9697,7 +9705,11 @@ void ASTReader::UpdateSema() {
         E.Op.Namespace = cast_or_null<DeclContext>(R.readDecl());
         E.Op.Site = R.readSourceLocation();
         E.Loc = R.readSourceLocation();
-        SemaObj->TokenInjection().decorators().addSaved(E);
+        if (Lazy)
+          SemaObj->TokenInjection().decorators().addImportedClassWithBases(
+              EntityID);
+        else
+          SemaObj->TokenInjection().decorators().addSaved(E);
       }
     }
 

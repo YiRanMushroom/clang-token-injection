@@ -19,6 +19,7 @@
 #ifndef LLVM_CLANG_SEMA_SEMADECORATOR_H
 #define LLVM_CLANG_SEMA_SEMADECORATOR_H
 
+#include "clang/AST/DeclID.h"
 #include "clang/AST/DeclarationName.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/TypeBase.h"
@@ -465,6 +466,12 @@ public:
   void forEachSaved(llvm::function_ref<void(const Saved &)> F) const;
   /// Adds an entry read from an AST file.
   void addSaved(const Saved &E);
+  /// Adds a ClassWithBases entry of an AST file, by its ID: the class is read
+  /// only when an on_derived attached later looks at the classes derived
+  /// before (an importer does not read every class with bases at the import).
+  void addImportedClassWithBases(GlobalDeclID ID) {
+    ImportedClassesWithBases.push_back(ID);
+  }
   /// What identifies an operation waiting for a definition among those of
   /// its entity.
   static const void *awaitingId(const Operation &Op);
@@ -680,6 +687,8 @@ public:
   unsigned MetaFunctionDepth = 0;
   /// The classes with bases, at their end (for on_derived attached later).
   SmallVector<CXXRecordDecl *, 8> ClassesWithBases;
+  /// Those of AST files, not read yet (addImportedClassWithBases).
+  SmallVector<GlobalDeclID, 0> ImportedClassesWithBases;
   /// The on_instantiation metafunctions attached then: they run on the
   /// complete specialization.
   llvm::DenseSet<std::pair<const CXXRecordDecl *, const Decl *>>

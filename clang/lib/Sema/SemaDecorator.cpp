@@ -2141,6 +2141,10 @@ bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
     if (Template)
       Template = Template->getCanonicalDecl();
     const Decl *Key = RD->getCanonicalDecl();
+    for (GlobalDeclID ID : ImportedClassesWithBases)
+      ClassesWithBases.push_back(cast<CXXRecordDecl>(
+          S.getASTContext().getExternalSource()->GetExternalDecl(ID)));
+    ImportedClassesWithBases.clear();
     for (CXXRecordDecl *C : ClassesWithBases) {
       if (!C->isCompleteDefinition() || C->isInvalidDecl())
         continue;
@@ -3256,9 +3260,7 @@ void SemaDecorator::addSaved(const Saved &E) {
     return;
   }
   case SavedKind::ClassWithBases:
-    ClassesWithBases.push_back(
-        cast<CXXRecordDecl>(const_cast<Decl *>(E.Entity)));
-    return;
+    llvm_unreachable("read by its ID (addImportedClassWithBases)");
   }
 }
 
