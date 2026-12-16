@@ -49,13 +49,19 @@ struct CharRange {
 
 } // namespace
 
-/// Checks a pointer and its block the way a load or a store through it
-/// does, without a diagnostic.
+/// How the library writes a character: by assignment, or by constructing it
+/// (std::construct_at), which begins its lifetime.
+enum class WriteKind { None, Assign, Construct };
+
+/// Checks a pointer and its block the way a load, a store or a
+/// construct_at through it does, without a diagnostic.
 static bool checkAccess(InterpState &S, CodePtr OpPC, const Pointer &P,
-                        bool Write) {
+                        WriteKind Write) {
   PushIgnoreDiags(S);
-  bool OK = Write ? CheckStore(S, OpPC, P, AK_Assign, /*WillBeActivated=*/false)
-                  : CheckLoad(S, OpPC, P, AK_Read);
+  bool OK = Write != WriteKind::None
+                ? CheckStore(S, OpPC, P, AK_Assign,
+                             /*WillBeActivated=*/Write == WriteKind::Construct)
+                : CheckLoad(S, OpPC, P, AK_Read);
   PopIgnoreDiags(S);
   return OK;
 }
@@ -64,7 +70,7 @@ static bool checkAccess(InterpState &S, CodePtr OpPC, const Pointer &P,
 /// end of the array (\p N is then the number of elements up to it) when
 /// \p ToEnd.
 static bool charRange(InterpState &S, CodePtr OpPC, const Pointer &P,
-                      uint64_t N, bool Write, bool ToEnd, CharRange &R) {
+                      uint64_t N, WriteKind Write, bool ToEnd, CharRange &R) {
   if (!P.isBlockPointer() || P.isZero() || P.isDummy() ||
       P.isConstexprUnknown() || !P.isLive() || !P.isArrayElement())
     return false;
@@ -141,7 +147,7 @@ struct CharSource {
 static bool charSource(InterpState &S, CodePtr OpPC, const Pointer &P,
                        uint64_t N, bool ToEnd, CharSource &Src) {
   if (!P.isStringPointer())
-    return charRange(S, OpPC, P, N, /*Write=*/false, ToEnd, Src.R) &&
+    return charRange(S, OpPC, P, N, WriteKind::None, ToEnd, Src.R) &&
            readable(Src.R);
   const StringLiteral *Lit = P.asStringPointer().getLiteral();
   const auto *AT = S.getASTContext().getAsConstantArrayType(Lit->getType());
@@ -190,6 +196,26 @@ template <typename T> static uint64_t bits(const T &V) {
                               : ((uint64_t(1) << T::bitWidth()) - 1));
 }
 
+/// libstdc++'s char_traits (std::char_traits<C> forwards to
+/// __gnu_cxx::char_traits<C> in constant evaluation) fill and copy by
+/// std::construct_at, one character at a time: the characters written may be
+/// ones whose lifetime has not begun, as in the storage a std::string has
+/// just allocated. Other libraries write by assignment.
+static WriteKind writeKind(const FunctionDecl *FD) {
+  const DeclContext *DC = FD->getDeclContext()->getParent();
+  while (DC && DC->isInlineNamespace())
+    DC = DC->getParent();
+  if (const auto *NS = dyn_cast_or_null<NamespaceDecl>(DC);
+      NS && NS->getIdentifier() && NS->getName() == "__gnu_cxx")
+    return WriteKind::Construct;
+  ASTContext &C = FD->getASTContext();
+  for (const NamedDecl *D :
+       C.getTranslationUnitDecl()->lookup(&C.Idents.get("__gnu_cxx")))
+    if (isa<NamespaceDecl>(D))
+      return WriteKind::Construct;
+  return WriteKind::Assign;
+}
+
 bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
                                     const Function *Func) {
   using K = Function::StdCall;
@@ -225,6 +251,7 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
   if (!RetT)
     return false;
   K Kind = Func->getStdCall();
+  WriteKind Writes = writeKind(FD);
   // Which parameters are pointers (or a reference, find's character).
   const char *Shape = Kind == K::TraitsAssign   ? "pii"
                       : Kind == K::TraitsLength ? "p"
@@ -248,7 +275,7 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
     uint64_t N;
     CharRange R;
     if (*RetT != PT_Ptr || !sizeArg(1, N) ||
-        !charRange(S, OpPC, ptrArg(0), N, /*Write=*/true, false, R) ||
+        !charRange(S, OpPC, ptrArg(0), N, Writes, false, R) ||
         argType(2) != R.T)
       return false;
     unsigned Off = ArgSize - Func->getParamDescriptor(2).Offset;
@@ -275,7 +302,7 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
     CharSource Src;
     if (*RetT != PT_Ptr || !sizeArg(2, N) ||
         !charSource(S, OpPC, ptrArg(1), N, false, Src) ||
-        !charRange(S, OpPC, ptrArg(0), N, /*Write=*/true, false, D) ||
+        !charRange(S, OpPC, ptrArg(0), N, Writes, false, D) ||
         D.T != Src.type())
       return false;
     bool Numbers = false;
@@ -315,7 +342,7 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
           }
       });
     } else {
-      if (!charRange(S, OpPC, ptrArg(0), 0, /*Write=*/false, /*ToEnd=*/true,
+      if (!charRange(S, OpPC, ptrArg(0), 0, WriteKind::None, /*ToEnd=*/true,
                      R))
         return false;
       FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
@@ -390,7 +417,7 @@ bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
       return false;
     // The character searched for: a reference to one.
     if (!CP.isBlockPointer() || CP.isZero() || CP.isDummy() || !CP.isLive() ||
-        !checkAccess(S, OpPC, CP, /*Write=*/false))
+        !checkAccess(S, OpPC, CP, WriteKind::None))
       return false;
     const Descriptor *CD = CP.getFieldDesc();
     bool IsChar = CP.isArrayElement()

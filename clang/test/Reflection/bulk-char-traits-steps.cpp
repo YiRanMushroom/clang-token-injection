@@ -35,6 +35,16 @@ consteval int compares() {
 }
 static_assert(compares() == 100);
 
+// The storage a string allocates holds characters whose lifetime has not
+// begun; libstdc++ fills and copies it by std::construct_at, and so does the
+// fast path (PERF-WIRE-STRING-RETURN: a 2 MB string took seconds).
+consteval unsigned long fills() {
+  std::string a(15000, 'x');
+  std::string b = a;
+  return a.size() + b.size() + (b[14999] == 'x');
+}
+static_assert(fills() == 30001);
+
 // libstdc++ only: libc++ has no std::char_traits<unsigned char>.
 #ifdef __GLIBCXX__
 consteval unsigned long unsigned_lengths() {
