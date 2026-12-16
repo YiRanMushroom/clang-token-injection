@@ -443,6 +443,10 @@ Decl *Parser::ParseExportDeclaration() {
     if (getLangOpts().Decorators && Tok.is(tok::at))
       Diag(Tok, diag::err_ti_decorator_after_export)
           << SourceRange(ExportLoc, ExportLoc);
+    // Spec 16d: a block declares no name; it is parsed anyway.
+    if (getLangOpts().TokenInjection && Tok.is(tok::kw_static) &&
+        NextToken().is(tok::l_brace))
+      Diag(ExportLoc, diag::err_ti_static_block_exported);
     // FIXME: Factor out a ParseExternalDeclarationWithAttrs.
     ParsedAttributes DeclAttrs(AttrFactory);
     MaybeParseCXX11Attributes(DeclAttrs);
