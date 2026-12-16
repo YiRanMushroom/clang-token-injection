@@ -7644,8 +7644,44 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
   Args.AddLastArg(CmdArgs, options::OPT_malign_double);
   Args.AddLastArg(CmdArgs, options::OPT_fno_temp_file);
 
-  Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile,
-                  options::OPT_fconsteval_profile_EQ);
+  // -fconsteval-profile (recon/spec/behavior.md 19): the report goes next to
+  // the output. A compile whose object is a temporary (compile and link in
+  // one step) writes it next to the link's output: <output>.consteval-
+  // profile.txt, or with several sources <output>-<source>.consteval-
+  // profile.txt (the link's -dumpdir, as -ftime-trace and split DWARF name
+  // theirs).
+  if (const Arg *A = Args.getLastArg(options::OPT_fconsteval_profile,
+                                     options::OPT_fconsteval_profile_EQ)) {
+    const Arg *DumpDir = Args.getLastArgNoClaim(options::OPT_dumpdir);
+    bool Temporary =
+        Output.isFilename() &&
+        llvm::any_of(C.getTempFiles(), [&](const char *F) {
+          return StringRef(F) == Output.getFilename();
+        });
+    if (A->getOption().matches(options::OPT_fconsteval_profile) && Temporary &&
+        DumpDir) {
+      unsigned Sources = 0;
+      for (const Arg *I : Args.filtered(options::OPT_INPUT)) {
+        StringRef Ext = llvm::sys::path::extension(I->getValue());
+        Sources += types::isSrcFile(types::lookupTypeForExtension(
+            Ext.empty() ? Ext : Ext.drop_front()));
+      }
+      SmallString<128> Path;
+      if (Sources == 1) {
+        const Arg *FinalOutput =
+            Args.getLastArgNoClaim(options::OPT_o, options::OPT__SLASH_o);
+        Path = FinalOutput ? StringRef(FinalOutput->getValue())
+                           : llvm::sys::path::stem(D.getDefaultImageName());
+      } else {
+        Path = DumpDir->getValue();
+        Path += llvm::sys::path::stem(Output.getBaseInput());
+      }
+      Path += ".consteval-profile.txt";
+      CmdArgs.push_back(Args.MakeArgString("-fconsteval-profile=" + Path));
+    } else {
+      A->render(Args, CmdArgs);
+    }
+  }
   Args.AddLastArg(CmdArgs, options::OPT_fconsteval_profile_limit_EQ);
 
   if (const char *Name = C.getTimeTraceFile(&JA)) {
