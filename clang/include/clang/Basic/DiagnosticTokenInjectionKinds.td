@@ -276,7 +276,9 @@ def note_native_source_output : Note<
   "the native %select{compiler|linker}0 said: %1">;
 def err_native_source_store : Error<
   "cannot store %select{the object of %1|the native library}0 in '%2': %3">;
-def err_native_source_locked : Error<"%0 is locked by another compiler">;
+def err_native_source_locked : Error<
+  "%0 is still locked by another compiler after %1 minutes; if no compiler is "
+  "running, delete '%2'">;
 def remark_native_source : Remark<
   "%select{%1|native library '%1'}0: %select{found in the cache|"
   "compiling: %3|linking|built by another compiler}2">,
