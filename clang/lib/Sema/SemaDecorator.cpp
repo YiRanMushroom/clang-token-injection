@@ -510,6 +510,14 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   });
 }
 
+/// Whether \p Entity is an explicit specialization of a variable template
+/// (spec 12.5): replaced in place, as one made from the template.
+static bool isExplicitVarSpecialization(const Decl *Entity) {
+  const auto *VS = dyn_cast<VarTemplateSpecializationDecl>(Entity);
+  return VS && !isa<VarTemplatePartialSpecializationDecl>(VS) &&
+         VS->getSpecializationKind() == TSK_ExplicitSpecialization;
+}
+
 void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
                                   ArrayRef<Expr *> Items, RunContext &Ctx,
                                   ArrayRef<Operation> Inherited) {
@@ -579,7 +587,8 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
           Ops, [](const Operation &Op) { return Op.Kind == Replace; });
       if (Rep != Ops.end() &&
           (Ctx.Instantiating || Ctx.Specialization || Ctx.InPlaceClass ||
-           isExplicitClassSpecialization(Entity))) {
+           isExplicitClassSpecialization(Entity) ||
+           isExplicitVarSpecialization(Entity))) {
         if (++InPlace >= 256) {
           S.Diag(Rep->Site, diag::err_ti_replace_recursion)
               << cast<NamedDecl>(Entity) << 256;
@@ -637,7 +646,11 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
   for (Decl *X : {D, Entity}) {
     for (Decl *Prev = X->getPreviousDecl(); Prev;
          Prev = Prev->getPreviousDecl()) {
-      if (Prev->isImplicit())
+      // Written before this one: not the specialization that deduction
+      // formed to match an explicit specialization with its template.
+      if (Prev->isImplicit() ||
+          !S.getSourceManager().isBeforeInTranslationUnit(Prev->getLocation(),
+                                                          D->getBeginLoc()))
         continue;
       S.Diag(Op.Site, diag::err_ti_replace_redeclaration) << Old;
       S.Diag(Prev->getLocation(), diag::note_ti_replace_earlier) << Old;
@@ -835,12 +848,21 @@ bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
   }
   if (Type.empty())
     return BadKind();
-  const VarDecl *Pattern = VS->getTemplateInstantiationPattern();
-  if (!Pattern)
-    return BadKind();
-  MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(VS);
-  InjectionContext IC(S.TokenInjection().makeSpecializationSite(
-      Pattern, VS->getDeclContext(), Args, Op.Site));
+  // An explicit specialization (spec 12.5): its type is read where it is
+  // declared; one made from the template: with the template parameters
+  // bound to its arguments.
+  InjectionContext IC;
+  if (VS->getSpecializationKind() == TSK_ExplicitSpecialization) {
+    IC.Loc = Op.Site;
+    IC.Context = VS->getDeclContext();
+  } else {
+    const VarDecl *Pattern = VS->getTemplateInstantiationPattern();
+    if (!Pattern)
+      return BadKind();
+    MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(VS);
+    IC = InjectionContext(S.TokenInjection().makeSpecializationSite(
+        Pattern, VS->getDeclContext(), Args, Op.Site));
+  }
   IC.Owner = VS;
   S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Op.Site),
                                              SrcMgr::ExpansionKind::Injection);
@@ -1149,8 +1171,7 @@ bool SemaDecorator::replaceSpecialization(Decl *&D, Decl *&Entity,
   // Spec 12.4: a specialization of a variable template, declared again by
   // the tokens as a variable of the same name.
   if (auto *VS = dyn_cast<VarTemplateSpecializationDecl>(Entity);
-      VS && !isa<VarTemplatePartialSpecializationDecl>(VS) &&
-      VS->getSpecializationKind() != TSK_ExplicitSpecialization) {
+      VS && !isa<VarTemplatePartialSpecializationDecl>(VS)) {
     if (!replaceVarSpecialization(VS, Op, Later))
       return false;
     for (const Operation &Other : Ops)
