@@ -186,6 +186,18 @@ if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
     $script:lastOut = Test-Example "example-mingw-$($s.Name)" $s.Args
     Add-Result "cmake example ($($s.Name)) for mingw" $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
+  # mathc built elsewhere as a package gives it, a SHARED IMPORTED target: the DLL in bin, its
+  # import library in lib (4.6: the compiler finds the DLL by IMPORTED_LOCATION's directory).
+  $mbin = Join-Path $work 'mathc-bin'
+  $mlib = Join-Path $work 'mathc-lib'
+  New-Item -ItemType Directory -Force $mbin, $mlib | Out-Null
+  $cxx = (Join-Path $bin 'clang++.exe') -replace '\\', '/'
+  $dll = (Join-Path $mbin 'mathc.dll') -replace '\\', '/'
+  $imp = (Join-Path $mlib 'libmathc.dll.a') -replace '\\', '/'
+  $r = Invoke-Cmd "`"$cxx`" -shared `"$Example/mathc/mathc.cpp`" -o `"$dll`" -Wl,--out-implib,`"$imp`"" $work
+  $script:lastOut = if ($r.Code -ne 0) { $r.Out } else {
+    Test-Example 'example-mingw-mathc-shared-imported' "-DGCPP_EX_MATHC=SHARED_IMPORTED -DGCPP_EX_MATHC_FILE=`"$dll`" -DGCPP_EX_MATHC_IMPLIB=`"$imp`"" }
+  Add-Result 'cmake example (mathc SHARED IMPORTED, DLL apart from its import library) for mingw' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
 }
 
 # `import std;` with CMake (CMAKE_CXX_MODULE_STD), for mingw: the package's libc++.modules.json
