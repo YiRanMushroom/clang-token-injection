@@ -1771,13 +1771,10 @@ namespace {
 
     /// recon/spec/behavior.md 4.3: a constant that depends on no template
     /// parameter and ran a native call where the template is defined is not
-    /// evaluated again: every instantiation uses its value
-    /// (SemaNative::TemplateValues).
+    /// evaluated again: every instantiation uses its value.
     bool isNativeTemplateValue(const Expr *E) {
       auto *CE = dyn_cast_or_null<ConstantExpr>(E);
-      return CE && SemaNative::callsRun() && CE->hasAPValueResult() &&
-             !CE->isInstantiationDependent() &&
-             SemaRef.TokenInjection().native().TemplateValues.count(CE);
+      return CE && CE->isNativeTemplateValue();
     }
     ExprResult TransformConstantExpr(ConstantExpr *E) {
       if (isNativeTemplateValue(E))

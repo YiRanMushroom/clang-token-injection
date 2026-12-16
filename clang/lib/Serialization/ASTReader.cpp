@@ -4588,6 +4588,14 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       PendingDecoratorHooks.push_back({&F, Record});
       break;
 
+    case NATIVE_TEMPLATE_ENUMERATORS:
+      for (unsigned I = 0, N = Record.size(); I + 1 < N; /*in loop*/) {
+        GlobalDeclID Pattern = ReadDeclID(F, Record, I);
+        PendingNativeTemplateEnumerators.push_back(
+            {Pattern, ReadDeclID(F, Record, I)});
+      }
+      break;
+
     case TI_DECL_ORDERS:
       PendingTIDeclOrders.push_back({&F, Record});
       break;
@@ -9653,6 +9661,11 @@ void ASTReader::UpdateSema() {
   for (const PendingNativePolicy &P : Policies)
     SemaObj->TokenInjection().native().importPolicy(P.Module, P.Policy,
                                                     P.Loc);
+  // The values of enumerators of templates that ran native calls (4.3).
+  auto Enumerators = std::move(PendingNativeTemplateEnumerators);
+  PendingNativeTemplateEnumerators.clear();
+  for (auto [Pattern, Inst] : Enumerators)
+    SemaObj->TokenInjection().native().importKeptEnumerator(Pattern, Inst);
 
   // The order of the declarations of namespace scope of the AST files, for
   // lookup marks.

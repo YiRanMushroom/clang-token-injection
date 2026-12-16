@@ -5955,6 +5955,14 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
     writeDecoratorHooks(SemaRef, Ignored);
   }
 
+  // The enumerators of templates that keep values of native calls (record
+  // NATIVE_TEMPLATE_ENUMERATORS): an importer's instantiation uses them.
+  for (auto [Pattern, Inst] :
+       SemaRef.TokenInjection().native().OwnKeptEnumerators) {
+    GetDeclRef(Pattern);
+    GetDeclRef(Inst);
+  }
+
   if (GeneratingReducedBMI)
     return;
 
@@ -6284,6 +6292,17 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   // imports: importers probe operators for them.
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
+
+  // The enumerators of templates that keep values of native calls (4.3).
+  if (const auto &Own = SemaRef.TokenInjection().native().OwnKeptEnumerators;
+      !Own.empty()) {
+    RecordData Rec;
+    for (auto [Pattern, Inst] : Own) {
+      AddDeclRef(Pattern, Rec);
+      AddDeclRef(Inst, Rec);
+    }
+    Stream.EmitRecord(NATIVE_TEMPLATE_ENUMERATORS, Rec);
+  }
 
   // Where this module interface asks its native calls to run (4.1).
   if (const auto &R = SemaRef.TokenInjection().native().OwnPolicy) {

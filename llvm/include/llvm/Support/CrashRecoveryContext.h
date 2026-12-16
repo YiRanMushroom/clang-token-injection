@@ -79,15 +79,22 @@ public:
   /// an exception before any frame does, then leaves it to the frames of
   /// that code; the caller handles what they leave (a __try/__except around
   /// the call). Signals on POSIX already go to the handler installed last.
+  /// With \p Foreign false the program's own code runs again, called by that
+  /// code (a callback): a crash there is the program's, handled as without
+  /// a scope.
   class ForeignCodeScope {
     bool Prev;
 
   public:
-    LLVM_ABI ForeignCodeScope();
+    LLVM_ABI explicit ForeignCodeScope(bool Foreign = true);
     LLVM_ABI ~ForeignCodeScope();
     ForeignCodeScope(const ForeignCodeScope &) = delete;
     ForeignCodeScope &operator=(const ForeignCodeScope &) = delete;
   };
+
+  /// Whether foreign code runs on this thread (ForeignCodeScope), not code of
+  /// the program it calls back.
+  LLVM_ABI static bool isInForeignCode();
 
   /// Execute the provided callback function (with the given arguments) in
   /// a protected context.

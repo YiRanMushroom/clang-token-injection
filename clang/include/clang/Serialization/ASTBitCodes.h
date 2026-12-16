@@ -795,6 +795,11 @@ enum ASTRecordTypes {
   /// (std::meta::native::request_execution_policy, recon/spec/behavior.md
   /// 4.1): [policy (0 in_process, 1 isolated), location].
   NATIVE_EXECUTION_POLICY = 89,
+
+  /// The enumerators of templates whose values, computed by their first
+  /// instantiation here, ran a native call (recon/spec/behavior.md 4.3):
+  /// [enumerator of the template, enumerator of the instantiation]...
+  NATIVE_TEMPLATE_ENUMERATORS = 90,
 };
 
 /// Record types used within a source manager block.

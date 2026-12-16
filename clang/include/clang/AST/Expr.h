@@ -1201,6 +1201,17 @@ public:
   bool isImmediateInvocation() const {
     return ConstantExprBits.IsImmediateInvocation;
   }
+  /// recon/spec/behavior.md 4.3: a constant in a template (an immediate
+  /// invocation, a static_assert condition, a variable's initializer) that
+  /// depends on no template parameter and ran a native call where the
+  /// template is defined. Instantiation keeps it as it is: every
+  /// instantiation uses its value. Module files keep the mark.
+  bool isNativeTemplateValue() const {
+    return ConstantExprBits.IsNativeTemplateValue;
+  }
+  void setNativeTemplateValue() {
+    ConstantExprBits.IsNativeTemplateValue = true;
+  }
   bool hasAPValueResult() const {
     return ConstantExprBits.APValueKind != APValue::None;
   }
