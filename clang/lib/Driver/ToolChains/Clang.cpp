@@ -4632,10 +4632,11 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
     if (O.getKind() == Option::InputClass ||
         O.getKind() == Option::UnknownClass ||
         O.matches(options::OPT_M_Group) || O.matches(options::OPT_o) ||
-        O.matches(options::OPT_c) || O.matches(options::OPT_S) ||
-        O.matches(options::OPT_E) || O.matches(options::OPT_fsyntax_only) ||
-        O.matches(options::OPT__precompile) ||
-        O.matches(options::OPT__precompile_reduced_bmi) ||
+        // What this compilation produces (-c, -S, -emit-llvm, --precompile,
+        // ...): a native build produces its own.
+        O.matches(options::OPT_Action_Group) ||
+        O.matches(options::OPT_fsyntax_only) ||
+        O.matches(options::OPT_emit_ast) ||
         O.matches(options::OPT_x) || O.matches(options::OPT__serialize_diags) ||
         O.matches(options::OPT_target) ||
         O.matches(options::OPT_target_legacy_spelling) ||
