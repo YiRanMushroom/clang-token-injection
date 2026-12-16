@@ -67,16 +67,25 @@ endif()
 find_package(gcpp REQUIRED)
 
 # mathc as a package would give it: an imported target with usage
-# requirements (its header's directory, a definition, what it links). The
-# definition depends on a property of the target that uses it, as Qt's
-# UNICODE does ($<TARGET_PROPERTY:QT_NO_UNICODE_DEFINES>).
+# requirements (its header's directory, definitions, options, what it
+# links), written the ways Qt6::Core's are: definitions that depend on a
+# property of the target that uses them and give a list (Qt's UNICODE;
+# _UNICODE from $<TARGET_PROPERTY:QT_NO_UNICODE_DEFINES>), options in a
+# generator expression with ';' in it (Qt's -Zc:__cplusplus;-permissive-), a
+# directory that a generator expression leaves out; on Linux also a system
+# library by name (Qt6::Core links mpr). mathc.h checks what arrives.
 find_package(Threads REQUIRED)
 add_library(mathc_api INTERFACE IMPORTED)
 set_target_properties(mathc_api PROPERTIES
-  INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/mathc/include"
+  INTERFACE_INCLUDE_DIRECTORIES
+    "${CMAKE_CURRENT_SOURCE_DIR}/mathc/include;$<$<BOOL:$<TARGET_PROPERTY:MATHC_NO_API>>:/nonexistent>"
   INTERFACE_COMPILE_DEFINITIONS
-    "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:MATHC_NO_API>>>:MATHC_API=1>"
+    "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:MATHC_NO_API>>>:MATHC_API=1;MATHC_LIST=1>"
+  INTERFACE_COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:CXX>:-DMATHC_OPT_A=1;-DMATHC_OPT_B=1>"
   INTERFACE_LINK_LIBRARIES "mathc;Threads::Threads")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set_property(TARGET mathc_api APPEND PROPERTY INTERFACE_LINK_LIBRARIES m)
+endif()
 
 # What the native builds of the targets linking it use.
 add_library(native_cfg INTERFACE)

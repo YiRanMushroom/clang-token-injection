@@ -693,7 +693,9 @@ bool stringList(const llvm::json::Object &O, StringRef Key,
     std::optional<StringRef> S = V.getAsString();
     if (!S)
       return false;
-    Out.push_back(S->str());
+    // A generator expression of the build that gave nothing.
+    if (!S->empty())
+      Out.push_back(S->str());
   }
   return true;
 }
