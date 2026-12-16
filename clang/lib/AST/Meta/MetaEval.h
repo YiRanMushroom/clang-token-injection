@@ -368,6 +368,12 @@ NamedDecl *findTypeDecl(QualType T);
 QualType desugarType(QualType T, bool UnwrapAliases, bool DropCV,
                      bool DropRefs);
 
+/// The type alias that \p Written, a declaration's written type, is as a
+/// whole (typedef or using, also named through a using-declaration), or a
+/// null type: a qualified or otherwise composed type is not an alias
+/// (declared_type_of, spec 16e).
+QualType writtenAlias(QualType Written);
+
 /// Whether the function type \p T has a non-throwing exception
 /// specification (noexcept or noexcept(true)).
 bool isFunctionOrMethodNoexcept(QualType T);

@@ -24,5 +24,7 @@ def MetaIsFunctionParameter : CXXMetaBuiltin<"is_function_parameter",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaReturnTypeOf : CXXMetaBuiltin<"return_type_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;
+def MetaDeclaredReturnTypeOf : CXXMetaBuiltin<"declared_return_type_of",
+    "std::meta::info(std::meta::info)", [NoThrow]>;
 def MetaVariableOf : CXXMetaBuiltin<"variable_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;

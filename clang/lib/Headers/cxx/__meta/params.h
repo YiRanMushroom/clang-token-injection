@@ -39,6 +39,12 @@ consteval bool has_default_argument(info __r) {
 consteval info return_type_of(info __r) {
   return __builtin_meta_return_type_of(__r);
 }
+/// The return type as written in the declaration of the function \p __r: a
+/// type alias written as the whole type is kept (dealias strips it);
+/// otherwise return_type_of(__r) (spec 16e).
+consteval info declared_return_type_of(info __r) {
+  return __builtin_meta_declared_return_type_of(__r);
+}
 /// \return the reflection of the parameter variable that corresponds to the
 /// function parameter \p __r; the evaluation must happen in the body of that
 /// function.

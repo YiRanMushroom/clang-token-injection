@@ -103,6 +103,20 @@ bool evaluateReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
+/// declared_return_type_of (spec 16e): the written return type of a function
+/// when it is a type alias; otherwise return_type_of.
+bool evaluateDeclaredReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
+                                  APValue &Result) {
+  if (const FunctionDecl *FD = getFunction(R);
+      FD && !getFunctionType(R) && declarationHasType(Ctx, FD))
+    if (QualType Alias = writtenAlias(FD->getDeclaredReturnType());
+        !Alias.isNull()) {
+      Result = APValue(ReflectionValue::makeType(Alias));
+      return true;
+    }
+  return evaluateReturnTypeOf(Ctx, R, Result);
+}
+
 // Adapted from clang-p2996 variable_of.
 bool evaluateVariableOf(MetaContext &Ctx, ReflectionValue R, APValue &Result) {
   if (!R.isParameter())
@@ -181,6 +195,8 @@ bool meta::evaluateMetaParams(unsigned BuiltinID, MetaContext &Ctx,
     return true;
   case Builtin::BI__builtin_meta_return_type_of:
     return evaluateReturnTypeOf(Ctx, Args[0].getReflection(), Result);
+  case Builtin::BI__builtin_meta_declared_return_type_of:
+    return evaluateDeclaredReturnTypeOf(Ctx, Args[0].getReflection(), Result);
   case Builtin::BI__builtin_meta_variable_of:
     return evaluateVariableOf(Ctx, Args[0].getReflection(), Result);
   default:

@@ -305,6 +305,16 @@ NamedDecl *meta::findTypeDecl(QualType T) {
 // qualifiers; a class or enumeration type named with a keyword or qualifier
 // becomes the canonical tag type (what the fork's ElaboratedType removal
 // did). R2b adds splice types here.
+QualType meta::writtenAlias(QualType Written) {
+  if (Written.hasLocalQualifiers())
+    return QualType();
+  while (const auto *U = dyn_cast<UsingType>(Written.getTypePtr()))
+    Written = U->desugar();
+  return isa<TypedefType>(Written.getTypePtr()) && !Written.hasLocalQualifiers()
+             ? Written
+             : QualType();
+}
+
 QualType meta::desugarType(QualType T, bool UnwrapAliases, bool DropCV,
                            bool DropRefs) {
   bool IsConst = false, IsVolatile = false;

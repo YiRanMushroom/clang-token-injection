@@ -123,6 +123,22 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
+/// declared_type_of (spec 16e): the written type of a variable, a data member
+/// or a parameter when it is a type alias; otherwise type_of.
+static bool evaluateDeclaredTypeOf(MetaContext &Ctx, ReflectionValue R,
+                                   APValue &Result) {
+  QualType Alias;
+  if (R.isParameter())
+    Alias = writtenAlias(R.castAsParameter()->getType());
+  else if (R.getKind() == ReflectionKind::Declaration &&
+           isa<VarDecl, FieldDecl>(R.castAsDeclaration()))
+    Alias = writtenAlias(R.castAsDeclaration()->getType());
+  if (Alias.isNull())
+    return evaluateTypeOf(Ctx, R, Result);
+  Result = APValue(ReflectionValue::makeType(Alias));
+  return true;
+}
+
 /// Whether \p D has C language linkage (it then has no parent).
 static bool isExternCDecl(const Decl *D) {
   if (const auto *FD = dyn_cast<FunctionDecl>(D))
@@ -613,6 +629,8 @@ bool meta::evaluateMetaMembers(unsigned BuiltinID, MetaContext &Ctx,
   switch (BuiltinID) {
   case Builtin::BI__builtin_meta_type_of:
     return evaluateTypeOf(Ctx, Args[0].getReflection(), Result);
+  case Builtin::BI__builtin_meta_declared_type_of:
+    return evaluateDeclaredTypeOf(Ctx, Args[0].getReflection(), Result);
   case Builtin::BI__builtin_meta_parent_of:
     return evaluateParentOf(Ctx, Args[0].getReflection(), Result);
   case Builtin::BI__builtin_meta_has_parent:
