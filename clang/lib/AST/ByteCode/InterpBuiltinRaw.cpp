@@ -186,9 +186,11 @@ static std::optional<PtrView> arrayElement(const Pointer &P) {
 }
 
 /// raw_relocate: the N objects at Src move to Dst bit for bit, with nothing
-/// run; what they own is handed over, and every pointer into them, from
-/// anywhere, points to the same place at Dst. The ranges may overlap (gtl's
-/// insert and erase use that); nothing else is checked.
+/// run; what they own is handed over, and the pointers stored in them that
+/// point into them point to the same place at Dst. Pointers stored elsewhere
+/// (a container's pointer to its storage) still point to Src, which is
+/// freed as usual (17.6). The ranges may overlap (gtl's insert and erase use
+/// that); nothing else is checked.
 static bool relocate(InterpState &S, const CallExpr *Call, const Pointer &DstP,
                      const Pointer &SrcP, uint64_t N) {
   std::optional<PtrView> Dst = arrayElement(DstP), Src = arrayElement(SrcP);
@@ -279,29 +281,32 @@ static bool relocate(InterpState &S, const CallExpr *Call, const Pointer &DstP,
           Lifetime::Ended;
   }
 
-  // Every pointer into the objects at Src now points to Dst.
+  // The pointers stored in the objects that point into them now point to
+  // Dst. A pointer is into the objects if its base is (a pointer into one of
+  // them), or if it is an element pointer of the source array at them.
   uint64_t Lo = SrcStart, Hi = SrcStart + Bytes;
   int64_t Delta = int64_t(DstStart) - int64_t(SrcStart);
-  SmallVector<Pointer *, 16> Hit;
-  // A pointer is into the objects if its base is (a pointer into one of
-  // them), or if it is an element pointer of the source array at them.
   auto Inside = [&](const PtrView &V) {
     return V.Base != Src->Base && V.Base >= Lo && V.Base < Hi;
   };
-  for (Pointer *P = SB->firstPointer(); P; P = P->nextInBlock()) {
-    PtrView V = P->view();
-    if (Inside(V) || (V.Base == Src->Base && V.Offset != V.Base &&
-                      !V.isElementPastEnd() && V.Offset >= Lo && V.Offset < Hi))
-      Hit.push_back(P);
-  }
-  for (Pointer *P : Hit) {
-    PtrView V = P->view();
-    unsigned NewBase =
-        Inside(V) ? unsigned(int64_t(V.Base) + Delta) : Dst->Base;
-    uint64_t NewOffset = V.isElementPastEnd() ? V.Offset
-                                              : uint64_t(int64_t(V.Offset) + Delta);
-    P->retarget(DB, NewBase, NewOffset);
-  }
+  if (NumPtrs)
+    for (uint64_t I = 0; I != N; ++I)
+      for (const Owned &O : Per) {
+        if (O.K != Owned::Ptr)
+          continue;
+        auto *P =
+            reinterpret_cast<Pointer *>(DData + DstStart + I * ES + O.Offset);
+        if (!P->isBlockPointer() || P->block() != SB)
+          continue;
+        PtrView V = P->view();
+        bool In = Inside(V);
+        if (!In && !(V.Base == Src->Base && V.Offset != V.Base &&
+                     !V.isElementPastEnd() && V.Offset >= Lo && V.Offset < Hi))
+          continue;
+        P->retarget(DB,
+                    In ? unsigned(int64_t(V.Base) + Delta) : Dst->Base,
+                    uint64_t(int64_t(V.Offset) + Delta));
+      }
   return true;
 }
 

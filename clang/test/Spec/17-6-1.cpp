@@ -51,22 +51,24 @@ consteval bool primitives() {
   raw::free(q);
   raw::free(p);
 
-  // relocate: the objects move bit for bit, and every pointer into them
-  // follows, also one from inside (a short string's pointer to its buffer)
-  // and the caller's own; a pointer one past the storage does not.
+  // relocate: the objects move bit for bit; a pointer stored inside them that
+  // points into them follows (a short string's pointer to its buffer). The
+  // caller's own pointers still point to the old storage, which is freed as
+  // usual.
   std::allocator<std::string> a;
   std::string *src = a.allocate(2), *dst = a.allocate(2), *one = a.allocate(1);
-  std::string *src_end = src + 2, *dst_end = dst + 2;
   std::construct_at(src, "a short one");
   std::construct_at(src + 1, "a string longer than the small buffer of any library");
+  std::string *old = src;
   raw::relocate_range(dst, src, 2);
-  ok = ok && src == dst_end - 2 && dst[0] == "a short one" && dst[1].size() > 30;
+  ok = ok && src == old && dst[0] == "a short one" && dst[1].size() > 30;
   raw::relocate(one, dst);
-  ok = ok && dst == one && *one == "a short one" && dst_end[-1].size() > 30;
+  one->append("!");
+  ok = ok && *one == "a short one!" && dst[1].size() > 30;
   std::destroy_at(one);
-  std::destroy_at(dst_end - 1);
-  a.deallocate(src_end - 2, 2);
-  a.deallocate(dst_end - 2, 2);
+  std::destroy_at(dst + 1);
+  a.deallocate(src, 2);
+  a.deallocate(dst, 2);
   a.deallocate(one, 1);
   return ok && v == "hehello";
 }
