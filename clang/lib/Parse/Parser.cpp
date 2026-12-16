@@ -807,14 +807,30 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
   }
 
   // Raw-token macro calls where a declaration starts. What they leave may
-  // be the end of the file (an empty expansion, what queue_resume_at
-  // removed): no declaration.
+  // be the end of the file or of the enclosing braces (a namespace, a
+  // linkage specification, an export block), or, at the end of a header of
+  // a global module fragment, the module declaration: an empty expansion,
+  // what queue_resume_at removed; no declaration here (the caller goes on).
   bool Spliced = false;
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::Declaration))
     Spliced = true;
-  if (Spliced && Tok.is(tok::eof))
-    return nullptr;
+  if (Spliced) {
+    bool AtTop = Actions.CurContext->isTranslationUnit();
+    auto ModuleOrImport = [&] {
+      if (Tok.isOneOf(tok::kw_module, tok::kw_import))
+        return true;
+      if (Tok.is(tok::kw_export))
+        return NextToken().isOneOf(tok::kw_module, tok::kw_import) ||
+               (NextToken().is(tok::identifier) &&
+                getModuleKeywordAfterVersionWords(1) != tok::unknown);
+      return Tok.is(tok::identifier) &&
+             getModuleKeywordAfterVersionWords(0) != tok::unknown;
+    };
+    if (Tok.is(tok::eof) || (Tok.is(tok::r_brace) && !AtTop) ||
+        (AtTop && ModuleOrImport()))
+      return nullptr;
+  }
 
   // A static block (spec 16d): the declaration of its variable.
   switch (TokenInjection->tryEnterStaticBlock(
