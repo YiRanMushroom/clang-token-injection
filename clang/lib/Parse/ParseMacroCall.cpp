@@ -851,14 +851,17 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   // an operator expression waits for the instantiation. A macro call that
   // cannot be expanded where it is read (a written type meets an argument or
   // a receiver whose type depends on a template parameter, a macro template
-  // whose template arguments depend on one) is ill-formed. Only in template
-  // code read at an instantiation (-fexperimental-macro-support, 3a.2) does a
-  // typed call whose argument type is still not known (an element of a pack
-  // being expanded, a generic lambda's own parameter) wait, as one operand:
-  // it is kept as its tokens as written and parsed again when the type is
-  // known (InjectedTokensExpr). A receiver call keeps its receiver as written
-  // and the '.' or '->' in front of the call (the whole postfix-expression is
-  // replaced).
+  // whose template arguments depend on one) is ill-formed. In template code
+  // read at an instantiation (-fexperimental-macro-support, 3a.2) no call
+  // the user writes waits; two that are read there before their types are
+  // known are kept as their tokens as written and parsed again when they
+  // are (InjectedTokensExpr): the pattern of a pack expansion with no
+  // element, never expanded, and a member macro whose implementation is a
+  // member of the class whose member list is being read, in a member
+  // initializer (the read copy is instantiated as usual, where the call is
+  // expanded for the specialization). A receiver call keeps its receiver as
+  // written and the '.' or '->' in front of the call (the whole
+  // postfix-expression is replaced).
   // An error is an expression that contains errors, of no type, so that
   // what it stands in (a deduced return type) is not taken as 'void'.
   auto Failed = [&] {

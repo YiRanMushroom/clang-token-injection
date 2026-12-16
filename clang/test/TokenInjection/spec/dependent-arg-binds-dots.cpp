@@ -1,13 +1,15 @@
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -verify=def %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify=withopt -DWITH_OPTION %s
 
-// Restrictive 3a.5 (P3294 cfc54eb): without the option, a dependent argument
+// Restrictive 3a.5 (P3294 cfc54eb): in a part read at the definition, a dependent argument
 // at a position whose type is an unconstrained placeholder, in the only
 // declaration found that reaches the position and takes the call's number of
 // arguments, accepts any type: it is bound as if by '...' and the macro is
 // chosen at the definition. At any other written type, or when more than one
-// declaration reaches the position, the call is ill-formed. With the option
-// the call is read at the instantiation, with the actual types.
+// declaration reaches the position, the call is ill-formed. Without the
+// option a function body is such a part; with it a body that calls a macro
+// is read at the instantiation, with the actual types. A declaration is read
+// at the definition in both modes (R2 K2).
 #include <meta>
 using seq = std::meta::token_sequence;
 template <class T> concept Integral = __is_integral(T);
@@ -49,7 +51,11 @@ consteval pt!(const auto&) = p_impl;
 consteval pt!(Pt) = p_impl;
 template <class T> constexpr int j(T t) { return pt!(t); } // def-error {{the call of macro 'pt!' cannot be expanded here}}
 
+template <class T> constexpr auto fd(T t) -> decltype(dbg!(t));
+template <class T> constexpr auto fd(T t) -> decltype(dbg!(t)) { return t + 1; }
+static_assert(fd(2) == 3);
+template <class T> auto gd(T t) -> decltype(sq!(t)); // def-error {{the call of macro 'sq!' cannot be expanded here}} withopt-error {{the call of macro 'sq!' cannot be expanded here}}
+
 #ifdef WITH_OPTION
 static_assert(g(3) == 9 && i(1) == 0 && j(1) == 0);
 #endif
-// withopt-no-diagnostics
