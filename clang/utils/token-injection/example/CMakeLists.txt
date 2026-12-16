@@ -67,12 +67,15 @@ endif()
 find_package(gcpp REQUIRED)
 
 # mathc as a package would give it: an imported target with usage
-# requirements (its header's directory, a definition, what it links).
+# requirements (its header's directory, a definition, what it links). The
+# definition depends on a property of the target that uses it, as Qt's
+# UNICODE does ($<TARGET_PROPERTY:QT_NO_UNICODE_DEFINES>).
 find_package(Threads REQUIRED)
 add_library(mathc_api INTERFACE IMPORTED)
 set_target_properties(mathc_api PROPERTIES
   INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/mathc/include"
-  INTERFACE_COMPILE_DEFINITIONS MATHC_API=1
+  INTERFACE_COMPILE_DEFINITIONS
+    "$<$<NOT:$<BOOL:$<TARGET_PROPERTY:MATHC_NO_API>>>:MATHC_API=1>"
   INTERFACE_LINK_LIBRARIES "mathc;Threads::Threads")
 
 # What the native builds of the targets linking it use.
