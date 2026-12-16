@@ -757,9 +757,10 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
   InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression);
-  // A waiting call (T3-DEPMAC) knows its dependent names at the
-  // instantiation; a kept part says otherwise (BuildKeptTemplateExpression).
-  Placeholder->setRelaxedNames(true);
+  // A waiting call (waitingCall) is read as the template code it is in
+  // (3a.6); a kept part sets its own (BuildKeptTemplateExpression).
+  Placeholder->setRelaxedNames(isParsingTemplateCode() &&
+                               InnermostTemplateCode->RelaxedNames);
   return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
                                     Call);
 }

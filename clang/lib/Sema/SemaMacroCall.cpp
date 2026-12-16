@@ -601,9 +601,9 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     // the only declaration found that reaches it and takes the call's number
     // of arguments accepts any type: nothing about its type decides, so the
     // call is chosen now (the argument stands as plain tokens, as at '...').
-    // With the option the call waits instead.
-    if (*ChoiceDepends && !F.empty() && !ReceiverDepends &&
-        !S.getLangOpts().ExperimentalMacroSupport) {
+    // The same in both modes: the call is in a part read at the definition
+    // (with the option, a declaration part), where nothing waits.
+    if (*ChoiceDepends && !F.empty() && !ReceiverDepends) {
       bool Binds = true;
       for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
         if (!DependentArgs[I])
@@ -974,13 +974,13 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     } else if (isParsingTemplateCode()) {
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
-      // 3.7: where the template is defined. If the choice depends on a
+      // 3a.5: in a part read at the definition. If the choice depends on a
       // template parameter (a dependent argument meets a parameter that
-      // takes its type into account, or nothing is found), the macro is
-      // chosen at the instantiation, with the actual types. Otherwise the
-      // call is expanded here: a dependent argument or receiver is plain
-      // tokens, which only a parameter that accepts any type takes (an
-      // lvalue of int stands for it).
+      // takes its type into account, or nothing is found), the call is
+      // ill-formed (waitingCall). Otherwise the call is expanded here: a
+      // dependent argument or receiver is plain tokens, which only a
+      // parameter that accepts any type takes (an lvalue of int stands for
+      // it).
       SmallVector<bool, 4> DependentArgs;
       for (const Expr *E : ArgExprs)
         DependentArgs.push_back(E->isTypeDependent());
