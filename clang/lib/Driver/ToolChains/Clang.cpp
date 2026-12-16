@@ -4648,6 +4648,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
         isReportOnlyOption(O))
       continue;
+    if (tools::isSymbolExportChoice(*A))
+      continue;
     // This compilation's own native code, dumps and module files: the
     // native builds get their own.
     if (O.matches(options::OPT_gcpp_Group) ||

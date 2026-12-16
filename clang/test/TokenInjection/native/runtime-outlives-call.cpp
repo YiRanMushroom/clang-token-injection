@@ -25,20 +25,18 @@
 //--- rt.cppm
 module;
 #include <meta>
+#include <atomic>
 #include <csignal>
-#include <mutex>
-#include <string>
 #include <sys/time.h>
 #include <thread>
-#include <vector>
 export module rt;
 
 consteval std::meta::decorator_result impl(std::meta::info f) {
   return std::meta::native_consteval_implementation_as(f, "");
 }
 
-static std::vector<std::string> Log;
-static std::mutex M;
+// Trivially destroyed: the thread still runs while the process exits.
+static std::atomic<long> Spins{0};
 static void tick(int) {}
 
 export namespace rt {
@@ -49,14 +47,10 @@ export namespace rt {
   sigaction(SIGALRM, &A, nullptr);
   itimerval T = {{0, 200}, {0, 200}};
   setitimer(ITIMER_REAL, &T, nullptr);
-  // A thread that never ends, using the library's statics.
+  // A thread that never ends, running the library's code.
   std::thread([] {
-    for (;;) {
-      std::lock_guard<std::mutex> L(M);
-      Log.push_back(std::string(100, '.'));
-      if (Log.size() > 1000)
-        Log.clear();
-    }
+    for (;;)
+      ++Spins;
   }).detach();
   return 1;
 }

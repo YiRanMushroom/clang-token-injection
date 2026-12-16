@@ -63,6 +63,12 @@ bool useMachORelocatableDwarf(const llvm::Triple &T, unsigned DwarfVersion);
 /// system or its runtime. Every other option stays, -O and -g included.
 bool isNativeTargetChoice(const llvm::opt::Arg &A);
 
+/// Whether this option chooses which symbols a shared object exports
+/// (-fvisibility=hidden, ...), which no native build takes: the native code
+/// is in several shared objects (the native libraries, the code generated
+/// for the calls), which see each other as one program does.
+bool isSymbolExportChoice(const llvm::opt::Arg &A);
+
 void claimNoWarnArgs(const llvm::opt::ArgList &Args);
 
 bool addSanitizerRuntimes(const ToolChain &TC, const llvm::opt::ArgList &Args,
