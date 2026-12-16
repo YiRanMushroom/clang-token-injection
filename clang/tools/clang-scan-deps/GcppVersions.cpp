@@ -93,12 +93,6 @@ struct Unit {
 };
 
 
-/// Whether \p A is a build system's module map of a compile (CMake's
-/// `@<object>.modmap`): written per compile, after the plan.
-bool isModuleMap(StringRef A) {
-  return A.starts_with("@") && A.ends_with(".modmap");
-}
-
 /// One argument of a compile command after the compiler, as the driver's
 /// option table reads it (Clang's options): the option, and the words it was
 /// written as.
@@ -148,7 +142,8 @@ bool hasOption(const std::vector<std::string> &CommandLine, options::ID ID) {
 /// dependency files (-M..., CMake's module map), which the plan's commands
 /// give themselves.
 bool isDependencyArg(const DriverArg &D) {
-  return D.is(options::OPT_M_Group) || (D.isInput() && isModuleMap(D.value()));
+  return D.is(options::OPT_M_Group) ||
+         (D.isInput() && gcpp::isModuleMap(D.value()));
 }
 
 /// The command line of a scan of one version: no dependency file and no
@@ -567,6 +562,8 @@ std::vector<std::string> targetFlags(const CompileCommand &C) {
 /// name (-print-file-name=). Nothing on errors.
 struct DriverAnswer {
   std::string Triple, File;
+  /// The C++ standard library is libc++ (else libstdc++ or MSVC's).
+  bool Libcxx = false;
 };
 std::optional<DriverAnswer> askDriver(StringRef Compiler,
                                       const std::vector<std::string> &Args,
@@ -606,7 +603,44 @@ std::optional<DriverAnswer> askDriver(StringRef Compiler,
   A.Triple = TC.ComputeEffectiveClangTriple(C->getArgs());
   if (!FileName.empty())
     A.File = D.GetFilePath(FileName, TC);
+  A.Libcxx = TC.GetCXXStdlibType(C->getArgs()) == driver::ToolChain::CST_Libcxx;
   return A;
+}
+
+/// The source of the standard library module \p Name (std, std.compat) of
+/// the compiles with \p Compiler and \p Args: from the library's module
+/// manifest (libc++.modules.json, libstdc++.modules.json), as CMake's
+/// import std finds it. Empty, with \p Why, if there is none.
+std::string stdModuleSource(StringRef Compiler,
+                            const std::vector<std::string> &Args,
+                            StringRef Name, std::string &Why) {
+  std::optional<DriverAnswer> A =
+      askDriver(Compiler, Args, "libc++.modules.json");
+  if (A && !A->Libcxx)
+    A = askDriver(Compiler, Args, "libstdc++.modules.json");
+  if (!A || !llvm::sys::path::is_absolute(A->File)) {
+    Why = "the standard library has no module manifest";
+    return "";
+  }
+  auto Buf = llvm::MemoryBuffer::getFile(A->File);
+  if (!Buf) {
+    Why = "cannot read " + A->File;
+    return "";
+  }
+  llvm::Expected<llvm::json::Value> J = llvm::json::parse((*Buf)->getBuffer());
+  const llvm::json::Object *Root = J ? J->getAsObject() : nullptr;
+  const llvm::json::Array *Ms = Root ? Root->getArray("modules") : nullptr;
+  if (!J)
+    llvm::consumeError(J.takeError());
+  for (const llvm::json::Value &MV : Ms ? *Ms : llvm::json::Array()) {
+    const llvm::json::Object *M = MV.getAsObject();
+    auto N = M ? M->getString("logical-name") : std::nullopt;
+    auto Src = M ? M->getString("source-path") : std::nullopt;
+    if (N && Src && *N == Name)
+      return gcpp::planFile(*Src, llvm::sys::path::parent_path(A->File));
+  }
+  Why = A->File + " has no module '" + Name.str() + "'";
+  return "";
 }
 
 /// The directory of the C++ runtime this process runs with, if found: the
@@ -1159,6 +1193,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   std::vector<std::array<bool, 3>> Needed(Units.size(), {true, false, false});
   std::vector<std::pair<size_t, size_t>> Todo;
   for (size_t I = 0; I != Units.size(); ++I) {
+    // The standard library's modules are compiled by the build system's own
+    // mechanism (CMake's import std), for the program; the native machine's
+    // are compiled from the library's sources as imported modules.
+    if (gcpp::isStdModule(Units[I].Base))
+      continue;
     if (Units[I].has(NativeVersion))
       Todo.push_back({I, 1});
     if (HasCopy[TargetOf[I]])
@@ -1170,6 +1209,19 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   llvm::StringMap<size_t> ImportIndex;
   std::vector<std::pair<size_t, size_t>> ImportFrom; // requiring unit, variant
   bool OK = true;
+  // The command an imported module's compile starts with: that of the
+  // native-machine compiles of unit \p U.
+  auto BaseOf = [&](size_t U) {
+    size_t T = TargetOf[U];
+    std::string Object;
+    std::vector<std::string> B{Cmds[U].CommandLine.front(), "-fnative-machine"};
+    AddNativeTarget(B, Cmds[U]);
+    for (std::string &A : keptArgs(Cmds[U], LoadDir, true, Object))
+      B.push_back(std::move(A));
+    for (const std::string &A : Targets[T].NativeCompileOptions)
+      B.push_back(A);
+    return B;
+  };
   // Resolves a required name of a native-machine compile of unit \p U, or of
   // an imported module that compile requires, in target \p T.
   std::function<void(StringRef, size_t, size_t, size_t)> Require =
@@ -1206,12 +1258,33 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
             ImportFrom.push_back({U, V});
             return;
           }
+        // The standard library's own modules, from its sources.
+        std::string Why;
+        if (gcpp::isStdModule(Name)) {
+          std::vector<std::string> B = BaseOf(U);
+          std::string Source = stdModuleSource(
+              B.front(), std::vector<std::string>(B.begin() + 1, B.end()),
+              Name, Why);
+          if (!Source.empty()) {
+            ImportIndex[Key] = Imports.size();
+            PlannedImport P;
+            P.Name = Key;
+            P.Source = Source;
+            P.Output = In("imported/" + Name.str() + "@for-native.pcm");
+            Imports.push_back(std::move(P));
+            ImportFrom.push_back({U, V});
+            return;
+          }
+        }
         Errs << "'" << Name << "', required by the "
              << (V == 1 ? "native-version" : "native-machine")
              << " compile of " << Units[U].Source
              << ", is provided by no unit and is not an imported module of "
                 "target '"
-             << Targets[T].Name << "'\n";
+             << Targets[T].Name << "'";
+        if (!Why.empty())
+          Errs << " (" << Why << ")";
+        Errs << "\n";
         OK = false;
       };
   // The scan of compile V of unit U; the third compile's when first asked.
@@ -1247,17 +1320,6 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     return false;
   // The imported modules' scans: their own requires are followed the same
   // way (and may need more compiles).
-  auto BaseOf = [&](size_t U) {
-    size_t T = TargetOf[U];
-    std::string Object;
-    std::vector<std::string> B{Cmds[U].CommandLine.front(), "-fnative-machine"};
-    AddNativeTarget(B, Cmds[U]);
-    for (std::string &A : keptArgs(Cmds[U], LoadDir, true, Object))
-      B.push_back(std::move(A));
-    for (const std::string &A : Targets[T].NativeCompileOptions)
-      B.push_back(A);
-    return B;
-  };
   std::vector<std::vector<std::string>> ImportBase;
   for (size_t K = 0; K != Imports.size(); ++K) {
     size_t U = ImportFrom[K].first;
@@ -1266,6 +1328,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     SC.Directory = Cmds[U].Directory;
     SC.Filename = Imports[K].Source;
     SC.CommandLine = ImportBase.back();
+    // A module interface, whatever its extension (libstdc++'s std.cc).
+    SC.CommandLine.push_back("-x");
+    SC.CommandLine.push_back("c++-module");
     SC.CommandLine.push_back("-c");
     SC.CommandLine.push_back(Imports[K].Source);
     SC.CommandLine.push_back("-o");
@@ -1531,6 +1596,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     PlannedImport &M = Imports[K];
     std::vector<std::string> C = ImportBase[K];
     C.push_back("--precompile");
+    C.push_back("-x");
+    C.push_back("c++-module");
     C.push_back(M.Source);
     C.push_back("-o");
     C.push_back(M.Output);

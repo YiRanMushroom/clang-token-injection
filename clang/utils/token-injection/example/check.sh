@@ -3,7 +3,9 @@
 # taken from GCPP_DIR, by default the source tree's. GCPP_GENERATOR picks the
 # CMake generator (default Ninja; "Ninja Multi-Config" builds Release).
 # GCPP_CMAKE_ARGS: more CMake options (a shape of check-matrix.sh); with
-# GCPP_RUN=0 the program is built, not run (a cross build).
+# GCPP_RUN=0 the program is built, not run (a cross build). GCPP_UPGRADE=<the
+# compiler's VERSION file>: a package upgraded in place after the first build
+# (a new revision in VERSION), and the build made again.
 set -e
 CXX=${1:?usage: check.sh <clang++> [build dir]}
 B=${2:-$(mktemp -d)}
@@ -21,6 +23,11 @@ else
   APP="$B/app"
 fi
 cmake --build "$B" $C
+if [ -n "${GCPP_UPGRADE:-}" ]; then
+  echo "upgraded $(date +%s)" > "$GCPP_UPGRADE"
+  cmake --build "$B" $C
+  grep -q upgraded "$B/gcpp/compiler"
+fi
 # Again: the second build reads the dependencies the first one recorded. The
 # plan step wrote the load files after CMake's module scans read them, so
 # those scans may run again.
