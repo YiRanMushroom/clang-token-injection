@@ -83,9 +83,9 @@ LoadedLibraries &loadedLibraries() {
 }
 void unload(LoadedLibrarySet &Set) {
   for (auto &DL : llvm::reverse(Set.Generated))
-    llvm::sys::DynamicLibrary::closeLibrary(DL);
+    unloadNativeLibrary(DL);
   for (auto &DL : llvm::reverse(Set.Libs))
-    llvm::sys::DynamicLibrary::closeLibrary(DL);
+    unloadNativeLibrary(DL);
   Set.Generated.clear();
   Set.Libs.clear();
 }
