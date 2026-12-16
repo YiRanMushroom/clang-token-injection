@@ -8,6 +8,7 @@
 
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeHost.h"
+#include <map>
 #include <vector>
 #ifndef _WIN32
 #include <dlfcn.h>
@@ -23,6 +24,15 @@
 #include <mutex>
 #include <psapi.h>
 #include <windows.h>
+#endif
+
+#ifndef _WIN32
+/// The references loadNativeLibrary keeps, by the library's handle. Never
+/// destroyed: they outlive the process's exit.
+static std::map<void *, void *> &ownReferences() {
+  static auto *Own = new std::map<void *, void *>;
+  return *Own;
+}
 #endif
 
 llvm::sys::DynamicLibrary
@@ -55,8 +65,27 @@ clang::loadNativeLibrary(const std::string &Path,
   return llvm::sys::DynamicLibrary(H);
 #else
   (void)Dirs;
-  return llvm::sys::DynamicLibrary::getLibrary(Path.c_str(), Err);
+  llvm::sys::DynamicLibrary DL =
+      llvm::sys::DynamicLibrary::getLibrary(Path.c_str(), Err);
+  // A reference of its own, which only unloadNativeLibrary gives back: the
+  // handles of llvm::sys::DynamicLibrary are closed at exit.
+  if (DL.isValid())
+    if (void *Own = ::dlopen(Path.c_str(), RTLD_LAZY | RTLD_NOLOAD))
+      ownReferences()[DL.getOSSpecificHandle()] = Own;
+  return DL;
 #endif
+}
+
+void clang::unloadNativeLibrary(llvm::sys::DynamicLibrary &Lib) {
+#ifndef _WIN32
+  auto &Own = ownReferences();
+  auto It = Own.find(Lib.getOSSpecificHandle());
+  if (It != Own.end()) {
+    ::dlclose(It->second);
+    Own.erase(It);
+  }
+#endif
+  llvm::sys::DynamicLibrary::closeLibrary(Lib);
 }
 
 clang::native_host::Table *clang::native_host::find() {
