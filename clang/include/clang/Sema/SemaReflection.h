@@ -223,6 +223,10 @@ public:
   /// error (diagnosed).
   TemplateName BuildSpliceTemplateArgument(SpliceSpecifier *Splice);
 
+  /// Whether the non-dependent \p Splice designates a template (a template
+  /// argument made of an interpolated reflection, spec 1.3).
+  bool spliceDesignatesTemplate(SpliceSpecifier *Splice);
+
   /// A resolved splice node like \p E designating \p Semantic instead (for
   /// transformations of the semantic form, e.g. overload resolution).
   Expr *RebuildSplice(CXXSpliceBaseExpr *E, Expr *Semantic);
