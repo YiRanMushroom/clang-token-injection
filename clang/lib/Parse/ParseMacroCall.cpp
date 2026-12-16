@@ -1737,18 +1737,17 @@ void TokenInjectionParser::separateCopies(MutableArrayRef<Token> Toks,
       // 2.5: a bracket of a ^^{ } interpolated into itself is introduced at
       // each level).
       CharSourceRange Range = SM.getImmediateExpansionRange(L);
-      New = SM.createExpansionLoc(
+      New = P.PP.createInsertedExpansionLoc(
           SM.getImmediateSpellingLoc(L), Range.getBegin(), Range.getEnd(),
-          T.getLength(), Range.isTokenRange(), /*LoadedID=*/0,
-          /*LoadedOffset=*/0,
+          T.getLength(), Range.isTokenRange(),
           SM.getSLocEntry(SM.getFileID(L)).getExpansion().getKind());
     } else {
       // A token written inside the site (an argument), which keeps its
       // location: the copy is expanded at the site.
-      New = SM.createExpansionLoc(L, Site.getBegin(),
-                                  Site.getEnd().isValid() ? Site.getEnd()
-                                                          : Site.getBegin(),
-                                  T.getLength());
+      New = P.PP.createInsertedExpansionLoc(
+          L, Site.getBegin(),
+          Site.getEnd().isValid() ? Site.getEnd() : Site.getBegin(),
+          T.getLength(), /*TokenRange=*/true, SrcMgr::ExpansionKind::Macro);
     }
     Made.push_back(New);
     T.setLocation(New);

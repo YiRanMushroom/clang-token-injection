@@ -49,6 +49,21 @@ struct Run {
 };
 } // namespace
 
+SourceLocation Preprocessor::createInsertedExpansionLoc(
+    SourceLocation Spelling, SourceLocation Begin, SourceLocation End,
+    unsigned Length, bool TokenRange, SrcMgr::ExpansionKind Kind) {
+  SourceManager &SM = getSourceManager();
+  SourceLocation Loc =
+      SM.createExpansionLoc(Spelling, Begin, End, Length, TokenRange,
+                            /*LoadedID=*/0, /*LoadedOffset=*/0, Kind);
+  if (SM.isLoadedSourceLocation(Begin)) {
+    PreprocessorLexer *L = getCurrentFileLexer();
+    SM.setInsertionPoint(Loc, L ? L->getSourceLocation()
+                                : SM.getLocForEndOfFile(SM.getMainFileID()));
+  }
+  return Loc;
+}
+
 void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
                                           SourceRange Site,
                                           SrcMgr::ExpansionKind Kind) {
@@ -95,10 +110,9 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
       auto [EFID, EOff] = SM.getDecomposedLoc(SM.getExpansionLoc(Loc));
       if (InSite(EFID, EOff))
         continue;
-      Tok.setLocation(SM.createExpansionLoc(
+      Tok.setLocation(createInsertedExpansionLoc(
           SM.getSpellingLoc(Loc), Begin, End, std::max(Tok.getLength(), 1u),
-          /*ExpansionIsTokenRange=*/true, /*LoadedID=*/0, /*LoadedOffset=*/0,
-          Kind));
+          /*TokenRange=*/true, Kind));
       continue;
     }
     auto [FID, Off] = SM.getDecomposedLoc(Loc);
@@ -153,10 +167,9 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   }
 
   for (Run &R : Runs)
-    R.Base = SM.createExpansionLoc(SM.getComposedLoc(R.FID, R.Begin), Begin,
-                                   End, R.End - R.Begin,
-                                   /*ExpansionIsTokenRange=*/true,
-                                   /*LoadedID=*/0, /*LoadedOffset=*/0, Kind);
+    R.Base = createInsertedExpansionLoc(SM.getComposedLoc(R.FID, R.Begin),
+                                        Begin, End, R.End - R.Begin,
+                                        /*TokenRange=*/true, Kind);
   for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
     if (RunOf[I] < 0)
       continue;

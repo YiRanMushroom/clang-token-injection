@@ -3514,10 +3514,9 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   // pattern.
   SourceManager &SM = P.PP.getSourceManager();
   auto Fresh = [&](Token &T, SourceLocation At) {
-    T.setLocation(SM.createExpansionLoc(
+    T.setLocation(P.PP.createInsertedExpansionLoc(
         T.getLocation(), At, At, std::max(T.getLength(), 1u),
-        /*ExpansionIsTokenRange=*/true, /*LoadedID=*/0, /*LoadedOffset=*/0,
-        SrcMgr::ExpansionKind::Injection));
+        /*TokenRange=*/true, SrcMgr::ExpansionKind::Injection));
   };
   auto Copy = [&](ArrayRef<Tk> Pattern, unsigned I, SmallVectorImpl<Tk> &Out,
                   SourceLocation Site) {
