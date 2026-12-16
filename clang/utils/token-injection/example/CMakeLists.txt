@@ -14,7 +14,19 @@
 # gcpp is found with the package's bin directory on the PATH, or with
 # -DCMAKE_PREFIX_PATH=<package>.
 cmake_minimum_required(VERSION 3.28)
+option(GCPP_EX_IMPORT_STD "CMake's import std (CXX_MODULE_STD): app imports std" OFF)
+option(GCPP_EX_NATIVE_IMPORT_STD "with GCPP_EX_IMPORT_STD: geo's native code imports std" ON)
+if(GCPP_EX_IMPORT_STD AND CMAKE_VERSION VERSION_LESS 4.0)
+  set(CMAKE_EXPERIMENTAL_CXX_IMPORT_STD "0e5b6991-d74f-4b3d-a41c-cf096e0b2508") # 3.30, 3.31
+endif()
 project(native_example CXX)
+if(GCPP_EX_IMPORT_STD)
+  # CMake compiles std in a target of its own (__cmake_cxx26; CMake 4.5:
+  # synthesized), for the program; the plan step compiles it for the
+  # native machine.
+  set(CMAKE_CXX_STANDARD 26)
+  set(CMAKE_CXX_MODULE_STD ON)
+endif()
 
 # The project shapes of the path matrix (check-matrix.sh); the defaults are
 # the example.
@@ -77,6 +89,9 @@ target_link_libraries(geo PUBLIC gcpp::gtl native_cfg)
 if(GCPP_EX_IMPORT_GTL)
   target_compile_definitions(geo PRIVATE GEO_IMPORT_GTL)
 endif()
+if(GCPP_EX_IMPORT_STD AND GCPP_EX_NATIVE_IMPORT_STD)
+  target_compile_definitions(geo PRIVATE GEO_IMPORT_STD)
+endif()
 
 add_executable(app main.cpp)
 target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm rec.cppm)
@@ -84,3 +99,6 @@ target_sources(app PRIVATE FILE_SET CXX_MODULES FILES units.cppm rec.cppm)
 add_library(uses_gcpp INTERFACE)
 target_link_libraries(uses_gcpp INTERFACE gcpp::gcpp)
 target_link_libraries(app PRIVATE geo uses_gcpp)
+if(GCPP_EX_IMPORT_STD)
+  target_compile_definitions(app PRIVATE APP_IMPORT_STD)
+endif()
