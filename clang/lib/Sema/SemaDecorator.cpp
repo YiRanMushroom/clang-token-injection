@@ -2867,45 +2867,27 @@ void SemaDecorator::lexDeclaration(const Decl *D,
 static void asSpecializationTokens(ASTContext &C, const Decl *D,
                                    SmallVectorImpl<Token> &Toks) {
   APValue R;
+  // The template's declaration, whose tokens these are: its name is the
+  // token at its location.
+  const Decl *Templated;
   if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(D);
       CTS && !isa<ClassTemplatePartialSpecializationDecl>(CTS) &&
-      CTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+      CTS->getSpecializationKind() != TSK_ExplicitSpecialization) {
     R = APValue(ReflectionValue::makeType(
         C.getTypeDeclType(static_cast<const TypeDecl *>(CTS))));
-  else if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
-           VTS && !isa<VarTemplatePartialSpecializationDecl>(VTS) &&
-           VTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+    Templated = CTS->getSpecializedTemplate()->getTemplatedDecl();
+  } else if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
+             VTS && !isa<VarTemplatePartialSpecializationDecl>(VTS) &&
+             VTS->getSpecializationKind() != TSK_ExplicitSpecialization) {
     R = APValue(ReflectionValue::makeDeclaration(VTS));
-  else
+    Templated = VTS->getSpecializedTemplate()->getTemplatedDecl();
+  } else {
     return;
-  const IdentifierInfo *Name = cast<NamedDecl>(D)->getIdentifier();
-  // The name: at no bracket depth, past the template-heads.
-  size_t NameAt = Toks.size();
-  unsigned Depth = 0;
-  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
-    const Token &T = Toks[I];
-    if (!Depth && T.is(tok::kw_template) && I + 1 != N &&
-        Toks[I + 1].is(tok::less)) {
-      unsigned Angles = 0;
-      for (++I; I != N; ++I) {
-        if (Toks[I].is(tok::less))
-          ++Angles;
-        else if (Toks[I].is(tok::greater) && --Angles == 0)
-          break;
-      }
-      continue;
-    }
-    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-      ++Depth;
-    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) && Depth)
-      --Depth;
-    else if (!Depth && T.is(tok::identifier) && T.getIdentifierInfo() == Name &&
-             !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period,
-                                         tok::arrow))) {
-      NameAt = I;
-      break;
-    }
   }
+  SourceLocation NameLoc = Templated->getLocation();
+  size_t NameAt = llvm::find_if(Toks, [&](const Token &T) {
+                    return T.getLocation() == NameLoc;
+                  }) - Toks.begin();
   if (NameAt == Toks.size())
     return;
   SmallVector<Token, 32> Out;
