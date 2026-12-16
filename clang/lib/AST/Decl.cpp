@@ -3406,6 +3406,11 @@ bool FunctionDecl::isImmediateEscalating() const {
   // Destructors are not immediate escalating.
   if (isa<CXXDestructorDecl>(this))
     return false;
+  // gcpp (spec 6a): nor are virtual functions (a consteval function may not
+  // override, or be overridden by, one that is not); a consteval call in one
+  // that is not a constant expression is the usual error.
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(this); MD && MD->isVirtual())
+    return false;
 
   // - a function that results from the instantiation of a templated entity
   // defined with the constexpr specifier.
