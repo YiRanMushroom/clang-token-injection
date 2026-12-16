@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
@@ -1364,6 +1365,38 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   return H->InjectExpressionAtInstantiation(Expansion, Site, At);
 }
 
+void SemaTokenInjection::diagnoseUncapturedInExpansion(
+    SourceLocation Loc, const ValueDecl *Var, SourceLocation LambdaLoc) {
+  // The innermost macro call the expansion at Loc comes from: the called
+  // macro whose name is first within the call (an argument may hold calls).
+  SourceManager &SM = SemaRef.getSourceManager();
+  const FunctionDecl *Macro = nullptr;
+  for (SourceLocation L = Loc; L.isMacroID() && !Macro;
+       L = SM.getImmediateMacroCallerLoc(L)) {
+    if (SM.isMacroArgExpansion(L))
+      continue;
+    const SrcMgr::ExpansionInfo &Expansion =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (Expansion.getKind() != SrcMgr::ExpansionKind::MacroCall)
+      continue;
+    SourceLocation Begin = Expansion.getExpansionLocStart(),
+                   End = Expansion.getExpansionLocEnd(), First;
+    for (const auto &[Raw, M] : CalledMacros) {
+      SourceLocation Name = SourceLocation::getFromRawEncoding(Raw);
+      if (!SM.isPointWithin(Name, Begin, End) ||
+          (First.isValid() && !SM.isBeforeInTranslationUnit(Name, First)))
+        continue;
+      First = Name;
+      Macro = M;
+    }
+  }
+  // (Tokens that an implementation queued are located at the call as an
+  // injection, not as the call's expansion.)
+  Diag(Loc, diag::err_ti_uncaptured_in_expansion)
+      << (Macro ? 0 : 2) << Macro << Var;
+  Diag(LambdaLoc, diag::note_ti_uncaptured_in_expansion) << (Macro ? 0 : 2);
+}
+
 bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
     DeclarationName Name, SourceLocation Loc) {
   Sema &S = SemaRef;
@@ -1384,8 +1417,11 @@ bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
         Found = VD;
     if (!Found)
       continue;
-    Diag(Loc, diag::err_ti_operator_macro_uncaptured)
-        << Found << ExpandingOperatorMacro;
+    Diag(Loc, diag::err_ti_uncaptured_in_expansion)
+        << /*operator macro=*/1 << ExpandingOperatorMacro << Found;
+    Diag(cast<Decl>(S.CurContext->getParent())->getBeginLoc(),
+         diag::note_ti_uncaptured_in_expansion)
+        << 1;
     Diag(Found->getLocation(), diag::note_declared_at);
     return true;
   }

@@ -691,6 +691,12 @@ public:
   /// declare (added by a decorator, an on_derived hook or a consteval block),
   /// warns, unless \p Bound is virtual and the added member overrides it.
   void warnIfHiddenByAddedMember(const NamedDecl *Bound, SourceLocation Loc);
+  /// Spec 3a.2: \p Var, named at \p Loc by an expansion in the body of the
+  /// generic lambda at \p LambdaLoc read at the instantiation of its call
+  /// operator, is not captured: the error names the innermost macro call the
+  /// expansion comes from (its record, CalledMacros), or the injection.
+  void diagnoseUncapturedInExpansion(SourceLocation Loc, const ValueDecl *Var,
+                                     SourceLocation LambdaLoc);
   bool diagnoseUncapturedInOperatorExpansion(DeclarationName Name,
                                              SourceLocation Loc);
   /// Whether the base that add_base adds to \p RD depends on a template

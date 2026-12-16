@@ -120,3 +120,13 @@ int uncaptured() {
                                                    // expected-note {{in expansion of macro 'uses_z'}}
   return k(1); // expected-note {{in instantiation of function template specialization}}
 }
+// A qualified call (R2 K6): the macro is named, not the first identifier of
+// the call.
+namespace mz { consteval uses_w!(int) = uses_z_impl; }
+int uncaptured_qualified() {
+  int y = 1, z = 2;
+  auto k = [=](auto x) { return mz::uses_w!(x) + y; }; // expected-error {{the expansion of macro 'uses_w!' uses 'z', which this lambda does not capture}} \
+                                                       // expected-note {{pass it to the macro, or list it in the captures}} \
+                                                       // expected-note {{in expansion of macro 'uses_w'}}
+  return k(1); // expected-note {{in instantiation of function template specialization}}
+}
