@@ -18,6 +18,8 @@
 #                     its directory, else from the PATH, else from the newest /usr/lib/llvm-*/bin.
 #          HOST_CC/HOST_CXX   compiler for stage 1 (default clang/clang++ if found, else cc/c++)
 #          LLVM_MINGW_TARBALL=<path>   local copy of the llvm-mingw release (else it is downloaded)
+#          CCACHE=<path>   a compiler cache (ccache) for stage 1, whose compiler (HOST_CC) is the same from one
+#                     build to the next; the later steps use stage 1's own clang, new in each source tree.
 #          NATIVE_CC/NATIVE_CXX   compiler for the native tablegens of the cross build
 #                     (RUNTIMES=llvm-mingw; default HOST_CC/HOST_CXX)
 #          RUNTIMES=self only:
@@ -121,6 +123,7 @@ stage1() {
   cmake -G Ninja -S "$SRC/llvm" -B $B/stage1 \
     -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=$S1 \
     -DCMAKE_C_COMPILER=$HOST_CC -DCMAKE_CXX_COMPILER=$HOST_CXX "${LINKER[@]}" \
+    ${CCACHE:+-DCMAKE_C_COMPILER_LAUNCHER=$CCACHE -DCMAKE_CXX_COMPILER_LAUNCHER=$CCACHE} \
     -DLLVM_ENABLE_PROJECTS="clang;lld" -DLLVM_TARGETS_TO_BUILD=X86 \
     -DLLVM_ENABLE_ASSERTIONS=OFF -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
     -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_DOCS=OFF -DCLANG_INCLUDE_TESTS=OFF \

@@ -441,6 +441,7 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   Policy.Bool = true;
   Policy.FullyQualifiedName = true;
   Policy.UseEnumeratorsInValues = true;
+  Policy.CallingConvInDeclarator = true;
 
   switch (R.getKind()) {
   case ReflectionKind::Null:
