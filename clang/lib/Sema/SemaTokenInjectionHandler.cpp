@@ -34,6 +34,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
@@ -358,7 +359,10 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
   H->InjectAtInstantiation(
       Target, Seq, At, S, Access,
       [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
-  if (Access != AtBlock)
+  // An access-specifier that a consteval block of the class injects goes on
+  // to the members written after it, as in a class that is not a template;
+  // one that a decorator injects applies only to its tokens (spec 9.1).
+  if (Access != AtBlock && !TI.decorators().isRunningAny())
     InjectedAccess = Access;
   if (!Stmts)
     return;

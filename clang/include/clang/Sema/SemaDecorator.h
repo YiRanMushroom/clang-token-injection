@@ -524,6 +524,8 @@ public:
   /// Whether a decorator of the entity \p D declares is running (spec 10.2:
   /// only it may remove an annotation of the entity).
   bool isDecorating(const Decl *D) const;
+  /// Whether a decorator (or a hook) is running.
+  bool isRunningAny() const { return !Running.empty(); }
 
   /// std::meta::is_open: whether the entity \p D declares (a template: its
   /// pattern) may still be changed by its own decorators: a class being
