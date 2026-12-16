@@ -615,6 +615,11 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
     }
   };
   Export(D);
+  // A using-declaration: also the names it brings in (a using enum's
+  // enumerators), as export using would (behavior.md 5.4a).
+  if (auto *UD = dyn_cast<BaseUsingDecl>(D))
+    for (UsingShadowDecl *Shadow : UD->shadows())
+      Export(Shadow);
   // As with a written export, the namespaces around the entity are exported
   // too, so that lookup reaches it: their definitions in this module. A
   // definition still open is exported where it ends (as for a written

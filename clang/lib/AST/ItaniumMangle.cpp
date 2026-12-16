@@ -1772,12 +1772,14 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     break;
   }
   case ReflectionKind::UsingDeclaration: {
-    // A using-declaration of a namespace (behavior.md 5.4a): 'ud' + the
-    // length and the qualified name it declares, a project invention.
+    // A using-declaration of a namespace (behavior.md 5.4a): 'ud' (a using
+    // enum: 'ue') + the length and the qualified name it declares, a project
+    // invention.
     std::string Name;
     llvm::raw_string_ostream OS(Name);
     R.castAsUsingDeclaration()->printQualifiedName(OS);
-    Out << "ud" << Name.size() << Name;
+    Out << (isa<UsingEnumDecl>(R.castAsUsingDeclaration()) ? "ue" : "ud")
+        << Name.size() << Name;
     break;
   }
   case ReflectionKind::Macro:

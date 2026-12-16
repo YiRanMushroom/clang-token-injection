@@ -198,7 +198,10 @@ static std::optional<NoIdentifier> findIdentifier(const ASTContext &C,
   case ReflectionKind::Preprocessor:
     return NoIdentifier{diag::metafn_cannot_have_name};
   case ReflectionKind::UsingDeclaration: {
-    // behavior.md 5.4a: the name it introduces; an operator has none.
+    // behavior.md 5.4a: the name it introduces; an operator has none, nor
+    // a using enum (it brings in the enumerators).
+    if (isa<UsingEnumDecl>(R.castAsUsingDeclaration()))
+      return notIdentifier(8);
     DeclarationName DN = R.castAsUsingDeclaration()->getDeclName();
     if (DN.getNameKind() == DeclarationName::CXXOperatorName)
       return notIdentifier(3);
@@ -560,9 +563,17 @@ static std::string displayString(const ASTContext &C, ReflectionValue R) {
   case ReflectionKind::Macro:
     return macroDeclarationText(C, R.castAsMacro());
   // A using-declaration in its qualified form (behavior.md 5.4a):
-  // using impl::f.
+  // using impl::f, using enum impl::E.
   case ReflectionKind::UsingDeclaration: {
-    const UsingDecl *UD = R.castAsUsingDeclaration();
+    if (const auto *UED =
+            dyn_cast<UsingEnumDecl>(R.castAsUsingDeclaration())) {
+      OS << "using enum ";
+      if (NestedNameSpecifier Q = UED->getQualifier())
+        Q.print(OS, Policy);
+      OS << UED->getEnumDecl()->getName();
+      break;
+    }
+    const auto *UD = cast<UsingDecl>(R.castAsUsingDeclaration());
     OS << "using ";
     if (NestedNameSpecifier Q = UD->getQualifier())
       Q.print(OS, Policy);
