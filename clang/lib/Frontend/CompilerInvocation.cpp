@@ -5020,6 +5020,11 @@ static bool ParsePreprocessorArgs(PreprocessorOptions &Opts, ArgList &Args,
       Opts.NativeCalls != "none")
     Diags.Report(diag::err_drv_invalid_value)
         << ("-fnative-calls=" + Opts.NativeCalls) << Opts.NativeCalls;
+  if (Opts.NativeCallsOverride != "default" &&
+      Opts.NativeCallsOverride != "permissive")
+    Diags.Report(diag::err_drv_invalid_value)
+        << ("-fnative-calls-override=" + Opts.NativeCallsOverride)
+        << Opts.NativeCallsOverride;
 
   Opts.PCHWithHdrStop = Args.hasArg(OPT_pch_through_hdrstop_create) ||
                         Args.hasArg(OPT_pch_through_hdrstop_use);

@@ -1065,6 +1065,14 @@ private:
 
   /// An OPERATOR_MACROS record was read and not yet given to Sema.
   bool PendingOperatorMacros = false;
+  /// The NATIVE_EXECUTION_POLICY records read, for UpdateSema: the module,
+  /// the policy, where it was asked for.
+  struct PendingNativePolicy {
+    std::string Module;
+    unsigned Policy;
+    SourceLocation Loc;
+  };
+  SmallVector<PendingNativePolicy, 1> PendingNativePolicies;
   /// The DECORATOR_HOOKS records read, for UpdateSema.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingDecoratorHooks;
   /// TI_DECL_ORDERS records read before Sema was available.

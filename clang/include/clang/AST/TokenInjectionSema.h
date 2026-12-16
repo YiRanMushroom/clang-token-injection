@@ -295,6 +295,11 @@ public:
   /// \p Path (made absolute): it goes to the dependency output.
   virtual void nativeDependsOn(StringRef Path) = 0;
 
+  /// std::meta::native::request_execution_policy (4.1): the module
+  /// interface being compiled asks that its native calls run in-process
+  /// (\p Policy 0) or in the helper process (1). \p Loc: the evaluation.
+  virtual void nativeRequestPolicy(unsigned Policy, SourceLocation Loc) = 0;
+
   ///@}
 
   /// \name Modules (recon/spec/behavior.md 5.2, 5.3)

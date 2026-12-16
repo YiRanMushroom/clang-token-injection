@@ -730,6 +730,28 @@ public:
   const char *what() const noexcept override { return __what_.c_str(); }
   info where() const noexcept { return __where_; }
 };
+
+/// Where the calls of a native module run (4.1): in the compiler, or in the
+/// helper process.
+enum class execution_policy { in_process, isolated };
+
+/// Asks that the calls of the native functions of the module whose interface
+/// is being compiled run as __p says (4.1). Kept with the module's interface;
+/// -fnative-calls= and -fnative-calls-override= decide whether it is granted.
+consteval void request_execution_policy(execution_policy __p) {
+  (void)__builtin_ti_native(15, static_cast<int>(__p));
+}
+
+/// request_execution_policy!(p): a consteval block that calls
+/// request_execution_policy(p).
+consteval ::std::meta::token_sequence
+__request_execution_policy_macro(::std::meta::token_sequence,
+                                 ::std::meta::token_sequence __a) {
+  return ^^{ consteval {
+    ::std::meta::native::request_execution_policy(\(__a));
+  } };
+}
+consteval request_execution_policy!(...) = __request_execution_policy_macro;
 } // namespace native
 
 struct __native_wire_error {

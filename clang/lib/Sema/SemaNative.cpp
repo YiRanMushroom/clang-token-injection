@@ -54,6 +54,7 @@
 #include "llvm/Support/TimeProfiler.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/TargetParser/Host.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -109,8 +110,9 @@ void SemaNative::release() {
   Cache.reset();
   Entries.clear();
   Helper.reset();
-  if (Libs == LibState::Loaded)
-    Libs = LibState::NotLoaded;
+  for (LibState &L : Libs)
+    if (L == LibState::Loaded)
+      L = LibState::NotLoaded;
   LoadedLibs.clear();
   if (HeldLibs) {
     LoadedLibraries &L = loadedLibraries();
@@ -854,9 +856,10 @@ void SemaNative::diagnoseLoadFailure(SourceLocation Loc, StringRef Lib,
 }
 
 bool SemaNative::loadLibraries(SourceLocation Loc) {
-  if (Libs != LibState::NotLoaded)
-    return Libs == LibState::Loaded;
-  Libs = LibState::Failed;
+  LibState &State = Libs[isolated()];
+  if (State != LibState::NotLoaded)
+    return State == LibState::Loaded;
+  State = LibState::Failed;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   // What is loaded is a copy of each library in the cache (loadCopy), by
   // its absolute path in the form of the host (the Windows loader takes
@@ -923,7 +926,7 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     HeldLibs = Key;
   }
   LoadedLibs = std::move(Copies);
-  Libs = LibState::Loaded;
+  State = LibState::Loaded;
   // The compile depends on the libraries it calls: a rebuilt library reruns
   // it (written to -MD as depends_on writes a file).
   for (const std::string &L : Given)
@@ -1122,7 +1125,9 @@ SemaNative::getEntry(const std::string &Name, const std::string &Text,
                      std::function<bool(unsigned)> OnCompileError,
                      SourceLocation Loc) {
   UsedNative = true;
-  auto It = Entries.find(Text);
+  // An isolated call and one in this process have entries of their own.
+  std::string Key = (isolated() ? "isolated\n" : "\n") + Text;
+  auto It = Entries.find(Key);
   if (It != Entries.end())
     return It->second;
   // Building and loading the native code reads and writes files.
@@ -1175,7 +1180,7 @@ SemaNative::getEntry(const std::string &Name, const std::string &Text,
       return {};
     }
     E.Handle = Handle;
-    Entries[Text] = E;
+    Entries[Key] = E;
     return E;
   }
   llvm::sys::DynamicLibrary DL = loadNativeLibrary(Lib, libraryDirs(), &Err);
@@ -1199,7 +1204,7 @@ SemaNative::getEntry(const std::string &Name, const std::string &Text,
         << Lib << (E.Call ? "__tin_native_free" : "__tin_native_entry");
     return {};
   }
-  Entries[Text] = E;
+  Entries[Key] = E;
   return E;
 }
 
@@ -1260,9 +1265,33 @@ void SemaNative::diagnoseHelperFailure(const NativeHelper::Failure &F,
   }
 }
 
-bool SemaNative::isolated() const {
-  return S.getPreprocessor().getPreprocessorOpts().NativeCalls == "isolated" &&
-         Helper;
+bool SemaNative::isolated() const { return CallIsolated && Helper; }
+
+bool SemaNative::addPolicy(StringRef Owner, PolicyRequest R) {
+  auto [It, New] = Policies.try_emplace(Owner, R);
+  if (New || It->second.Policy == R.Policy)
+    return true;
+  S.Diag(R.Loc, diag::err_native_policy_conflict)
+      << Owner << It->second.Policy << R.Policy;
+  S.Diag(It->second.Loc, diag::note_native_policy_requested)
+      << It->second.Policy;
+  return false;
+}
+
+void SemaNative::requestPolicy(unsigned Policy, SourceLocation Loc) {
+  const Module *M = S.getCurrentModule();
+  if (!M || !M->isModuleInterfaceUnit()) {
+    S.Diag(Loc, diag::err_native_policy_outside_interface);
+    return;
+  }
+  if (addPolicy(M->getPrimaryModuleInterfaceName(), {Policy, Loc}) &&
+      !OwnPolicy)
+    OwnPolicy = PolicyRequest{Policy, Loc};
+}
+
+void SemaNative::importPolicy(StringRef Module, unsigned Policy,
+                              SourceLocation Loc) {
+  addPolicy(Module.split(':').first, {Policy, Loc});
 }
 
 void SemaNative::diagnoseNotRun() {
@@ -1316,6 +1345,23 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   // why. "isolated" runs the calls in the helper; without it, an error.
   const PreprocessorOptions &Opts = S.getPreprocessor().getPreprocessorOpts();
   StringRef Mode = Opts.NativeCalls;
+  // 4.1: the module of the function may ask where its calls run; from
+  // in-process to isolated always, to in-process under "isolated" with
+  // -fnative-calls-override=permissive.
+  const Module *OwnerModule = FD ? FD->getOwningModule() : nullptr;
+  if (Mode != "none" && OwnerModule && OwnerModule->isNamedModule()) {
+    StringRef Owner = OwnerModule->getPrimaryModuleInterfaceName();
+    auto It = Policies.find(Owner);
+    if (It != Policies.end()) {
+      if (It->second.Policy == 1)
+        Mode = "isolated";
+      else if (Mode == "isolated" && Opts.NativeCallsOverride == "permissive")
+        Mode = "in-process";
+      else if (Mode == "isolated" && NotGranted.insert(Owner).second)
+        S.Diag(Loc, diag::warn_native_policy_not_granted) << Owner;
+    }
+  }
+  llvm::SaveAndRestore KeepMode(CallIsolated, Mode == "isolated");
   if (Mode == "isolated" && !Helper) {
     std::string Program = NativeHelper::find();
     if (!Program.empty()) {

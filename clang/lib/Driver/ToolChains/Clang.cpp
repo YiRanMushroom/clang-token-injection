@@ -4571,6 +4571,7 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_override_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
   // The native options reach the front end once the language extensions are

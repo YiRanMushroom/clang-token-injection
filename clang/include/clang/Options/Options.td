@@ -4295,6 +4295,14 @@ def fnative_calls_EQ : Joined<["-"], "fnative-calls=">, Group<gcpp_Group>,
            "clang-native-helper next to the compiler (isolated, clangd's "
            "default) or not at all (none)">,
   MarshallingInfoString<PreprocessorOpts<"NativeCalls">, [{"in-process"}]>;
+def fnative_calls_override_EQ : Joined<["-"], "fnative-calls-override=">,
+  Group<gcpp_Group>, MetaVarName<"<mode>">, Values<"default,permissive">,
+  HelpText<"What a native module's own request of where its calls run may "
+           "change: only move them from in-process to isolated (default), or "
+           "also ask for in-process under -fnative-calls=isolated "
+           "(permissive)">,
+  MarshallingInfoString<PreprocessorOpts<"NativeCallsOverride">,
+                        [{"default"}]>;
 def fnative_helper_optional : Flag<["-"], "fnative-helper-optional">, Group<gcpp_Group>,
   Visibility<[CC1Option]>,
   HelpText<"-fnative-calls=isolated: without clang-native-helper, run no "
