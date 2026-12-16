@@ -790,6 +790,11 @@ enum ASTRecordTypes {
   /// SemaTokenInjection lookup marks): for each, [declaration, order, is the
   /// end of a class definition].
   TI_DECL_ORDERS = 88,
+
+  /// Where the native calls of this module run, as its interface asks
+  /// (std::meta::native::request_execution_policy, recon/spec/behavior.md
+  /// 4.1): [policy (0 in_process, 1 isolated), location].
+  NATIVE_EXECUTION_POLICY = 89,
 };
 
 /// Record types used within a source manager block.

@@ -82,39 +82,54 @@ consteval const _CharT *__symbol_of(operators __op) {
   return __operator_symbols<_CharT>::__s[__i];
 }
 
+// The NUL-terminated characters a builtin gives, as a view of known length:
+// string_view(__s) counts them with char_traits::length, a loop over them in
+// constant evaluation (about 800 steps for a name). A UTF-8 view has the
+// length of the same text in the ordinary literal encoding, which is UTF-8
+// in Clang.
+consteval string_view __view_of(const char *__s) {
+  return string_view(__s, __builtin_strlen(__s));
+}
+consteval u8string_view __u8view_of(const char8_t *__s, const char *__same) {
+  return u8string_view(__s, __builtin_strlen(__same));
+}
+
 // A template, so that in native code std::meta::native::symbol_of (found
 // along with this one by argument-dependent lookup on the enumeration) is
 // chosen (4.4).
 template <class = void> consteval string_view symbol_of(operators __op) {
-  return string_view(__symbol_of<char>(__op));
+  return __view_of(__symbol_of<char>(__op));
 }
 // A template, so that in native code std::meta::native::u8symbol_of (found
 // along with this one by argument-dependent lookup on the enumeration) is
 // chosen (4.4).
 template <class = void>
 consteval u8string_view u8symbol_of(operators __op) {
-  return u8string_view(__symbol_of<char8_t>(__op));
+  const char8_t *__s = __symbol_of<char8_t>(__op);
+  return __u8view_of(__s, __symbol_of<char>(__op));
 }
 
 consteval string_view identifier_of(info __r) {
-  return string_view(__builtin_meta_identifier_of(__r));
+  return __view_of(__builtin_meta_identifier_of(__r));
 }
 consteval u8string_view u8identifier_of(info __r) {
-  return u8string_view(__builtin_meta_u8identifier_of(__r));
+  const char8_t *__s = __builtin_meta_u8identifier_of(__r);
+  return __u8view_of(__s, __builtin_meta_identifier_of(__r));
 }
 
 consteval string_view display_string_of(info __r) {
-  return string_view(__builtin_meta_display_string_of(__r));
+  return __view_of(__builtin_meta_display_string_of(__r));
 }
 consteval u8string_view u8display_string_of(info __r) {
-  return u8string_view(__builtin_meta_u8display_string_of(__r));
+  const char8_t *__s = __builtin_meta_u8display_string_of(__r);
+  return __u8view_of(__s, __builtin_meta_display_string_of(__r));
 }
 
 /// The name of the entity \p __r for the linker, under the target's ABI (a
 /// class or enumeration: the name of its type_info); throws if it has none
 /// (has_linkage_name, recon/spec/behavior.md 16e).
 consteval string_view linkage_name_of(info __r) {
-  return string_view(__builtin_meta_linkage_name_of(__r));
+  return __view_of(__builtin_meta_linkage_name_of(__r));
 }
 #endif // __cpp_lib_string_view
 

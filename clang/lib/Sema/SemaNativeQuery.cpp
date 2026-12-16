@@ -50,6 +50,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/Signals.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include <cstdlib>
 #include <cstring>
@@ -221,9 +222,31 @@ int hostQuery(const char *In, unsigned long long N, char **Out,
 void hostFree(char *P) { std::free(P); }
 } // namespace
 
+/// Native code that calls exit in a call would end the compilation with its
+/// status, 0 included, and no output: an error at the call instead. Written
+/// here, not through the diagnostics engine, whose consumer may hold the
+/// diagnostics of the evaluation the call is in until it ends.
+void SemaNative::onExit() {
+  SemaNative *N = ActiveNative;
+  if (!N || !N->Running)
+    return;
+  PresumedLoc P = N->S.getSourceManager().getPresumedLoc(N->Running->Loc);
+  llvm::raw_ostream &OS = llvm::errs();
+  if (P.isValid())
+    OS << P.getFilename() << ':' << P.getLine() << ':' << P.getColumn()
+       << ": ";
+  OS << "error: the native call of '" << N->Running->Name
+     << "' ended the compiler (the native code exited)\n";
+  OS.flush();
+  // The outputs begun (a temporary object file) go, as after a signal.
+  llvm::sys::RunInterruptHandlers();
+  std::_Exit(1);
+}
+
 void SemaNative::installInProcessHost() {
   static std::once_flag Once;
   std::call_once(Once, [] {
+    std::atexit(SemaNative::onExit);
     // In the table the executable exports (NativeHost.h); a compiler
     // embedded in another program has none: native code finds no host.
     if (native_host::Table *T = native_host::find()) {
@@ -1270,6 +1293,7 @@ const llvm::StringMap<Binding> &customBindings() {
               break;
             case 'q':
             case 'k':
+            case 'h': // a reflection piece of __tokenize_at
               Args.push_back(Q.info(X.R));
               break;
             default:
@@ -1279,10 +1303,12 @@ const llvm::StringMap<Binding> &customBindings() {
           return Q.callInfo(TS, Args, R);
         };
         APValue R;
+        // __tokenize_at (21: file, line, column, pieces...) takes its
+        // reflection pieces itself.
         if (Op != 10 || llvm::none_of(A, [](const QArg &X) { return X.K == 'h'; })) {
           if (!Run(A, R))
             return Q.Error.empty() ? Bad(Q) : false;
-          Q.encInfo(R, Op == 10 ? 'q' : 'k');
+          Q.encInfo(R, Op == 10 || Op == 21 ? 'q' : 'k');
           return true;
         }
         // tokenize with reflection pieces.
@@ -1325,6 +1351,7 @@ const llvm::StringMap<Binding> &customBindings() {
     M["id"] = Pieces(8);
     M["str_lit"] = Pieces(9);
     M["tokenize"] = Pieces(10);
+    M["__tokenize_at"] = Pieces(21);
 
     // Names (names.h, tokens.h).
     auto OpSymbol = [](bool U8) {

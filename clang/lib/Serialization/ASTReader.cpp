@@ -84,6 +84,7 @@
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
@@ -4571,6 +4572,17 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
     case OPERATOR_MACROS:
       PendingOperatorMacros = true;
       break;
+
+    case NATIVE_EXECUTION_POLICY: {
+      unsigned Idx = 1;
+      if (Record.size() < 2)
+        return llvm::createStringError(std::errc::illegal_byte_sequence,
+                                       "invalid native execution policy");
+      PendingNativePolicies.push_back(
+          {F.ModuleName, unsigned(Record[0]),
+           ReadSourceLocation(F, Record, Idx)});
+      break;
+    }
 
     case DECORATOR_HOOKS:
       PendingDecoratorHooks.push_back({&F, Record});
@@ -9633,6 +9645,13 @@ void ASTReader::UpdateSema() {
   if (PendingOperatorMacros)
     SemaObj->TokenInjection().noteOperatorMacro();
   PendingOperatorMacros = false;
+
+  // Where the native calls of the modules read run, as they ask (4.1).
+  auto Policies = std::move(PendingNativePolicies);
+  PendingNativePolicies.clear();
+  for (const PendingNativePolicy &P : Policies)
+    SemaObj->TokenInjection().native().importPolicy(P.Module, P.Policy,
+                                                    P.Loc);
 
   // The order of the declarations of namespace scope of the AST files, for
   // lookup marks.

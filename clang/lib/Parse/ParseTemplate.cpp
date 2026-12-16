@@ -1399,10 +1399,21 @@ ParsedTemplateArgument Parser::ParseTemplateArgument() {
   // C++26: an unparenthesized splice is not an expression template argument
   // (as GCC; 'typename [: r :]' and '([: r :])' are), but a non-dependent one
   // designating a template is a template template argument, as in GCC.
+  //
+  // An interpolated reflection \(r) in injected tokens (spec 1.3) is the
+  // splice of a reflection whose kind is known when it is inserted: as a
+  // template argument it is what it designates, without parentheses. A type
+  // is already a type name (materializeBoundTokens); a template is the
+  // template template argument below; anything else is an expression
+  // argument, parsed as such.
   if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
+    bool Interpolated = Tok.is(tok::l_splice) && NextToken().isSpliceOperand();
     if (ParseSpliceSpecifier())
       return ParsedTemplateArgument();
-    if (NextToken().is(tok::ellipsis) || isEndOfTemplateArgument(NextToken())) {
+    if ((NextToken().is(tok::ellipsis) ||
+         isEndOfTemplateArgument(NextToken())) &&
+        !(Interpolated && !Actions.Reflection().spliceDesignatesTemplate(
+                              getSpliceAnnotation(Tok)))) {
       SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
       SourceLocation Loc = Tok.getLocation();
       bool IsPack = NextToken().is(tok::ellipsis);

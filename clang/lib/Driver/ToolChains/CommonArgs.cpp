@@ -681,6 +681,19 @@ void tools::addLinkerCompressDebugSectionsOption(
   }
 }
 
+bool tools::isSymbolExportChoice(const Arg &A) {
+  using namespace options;
+  const Option &O = A.getOption();
+  return O.matches(OPT_fvisibility_EQ) ||
+         O.matches(OPT_fvisibility_inlines_hidden) ||
+         O.matches(OPT_fno_visibility_inlines_hidden) ||
+         O.matches(OPT_fvisibility_inlines_hidden_static_local_var) ||
+         O.matches(OPT_fno_visibility_inlines_hidden_static_local_var) ||
+         O.matches(OPT_fvisibility_ms_compat) ||
+         O.matches(OPT_fvisibility_global_new_delete_hidden) ||
+         O.matches(OPT_fvisibility_global_new_delete_EQ);
+}
+
 bool tools::isNativeTargetChoice(const Arg &A) {
   using namespace options;
   const Option &O = A.getOption();

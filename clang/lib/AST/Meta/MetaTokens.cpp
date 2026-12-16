@@ -44,6 +44,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
+#include "clang/Basic/TextOrigin.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Lex/LiteralSupport.h"
@@ -328,9 +329,11 @@ static bool getOneToken(MetaContext &Ctx, const MetaArg &Arg,
 static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          unsigned First, std::string &Out,
                          bool &FirstIsString,
-                         tok::TokenKind *StrKind = nullptr) {
+                         tok::TokenKind *StrKind = nullptr,
+                         unsigned End = ~0u) {
   FirstIsString = false;
-  for (unsigned I = First; I < Args.size(); ++I) {
+  End = std::min<size_t>(End, Args.size());
+  for (unsigned I = First; I < End; ++I) {
     QualType T = Args[I].getType();
     bool IsFirst = I == First, IsString = false;
     if (T->isPointerType()) {
@@ -345,7 +348,7 @@ static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
           Ctx.failHard(diag::note_ti_bad_string_kind);
           return false;
         }
-        if (I + 1 == Args.size() || !Args[I + 1].getType()->isIntegerType())
+        if (I + 1 == End || !Args[I + 1].getType()->isIntegerType())
           return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
         if (Args[I].getValue().isNullPointer()) {
           Ctx.failHard(diag::note_ti_cannot_become_token) << T;
@@ -385,7 +388,7 @@ static bool concatPieces(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         Ctx.failHard(diag::note_ti_bad_piece);
         return false;
       }
-      if (I + 1 == Args.size() || !Args[I + 1].getType()->isIntegerType())
+      if (I + 1 == End || !Args[I + 1].getType()->isIntegerType())
         return failBadOperation(Ctx, Args[0].getInt().getSExtValue());
       if (Args[I].getValue().isNullPointer()) {
         Ctx.failHard(diag::note_ti_cannot_become_token) << T;
@@ -522,27 +525,37 @@ static bool evaluateIdentifier(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+/// A stray token in the text of tokenize (lexTokenText's OnStray).
+static bool onStrayToken(MetaContext &Ctx, StringRef Text,
+                         const StrayToken &Stray);
+
 bool meta::lexTextAtCall(MetaContext &Ctx, StringRef Text,
                          StringRef BufferName, SmallVectorImpl<Token> &Out) {
   ASTContext &C = Ctx.getASTContext();
   return lexTokenText(C, Text, BufferName, Ctx.getLoc(), Out,
                       [&](const StrayToken &Stray) {
-    // As GCC: an error at the call, and the token is dropped.
-    SourceLocation Loc;
-    switch (Ctx.getRecoverableErrorMode(Loc)) {
-    case MetaContext::RecoverableErrorMode::Report:
-      C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
-          << Stray.Unterminated << Stray.Text;
-      return true;
-    case MetaContext::RecoverableErrorMode::Silent:
-      return true;
-    case MetaContext::RecoverableErrorMode::Fail:
-      Ctx.failHard(diag::note_ti_tokenize_failed)
-          << Text << Stray.Unterminated << Stray.Text;
-      return false;
-    }
-    llvm_unreachable("unknown recoverable error mode");
-  });
+                        return onStrayToken(Ctx, Text, Stray);
+                      });
+}
+
+static bool onStrayToken(MetaContext &Ctx, StringRef Text,
+                       const StrayToken &Stray) {
+  ASTContext &C = Ctx.getASTContext();
+  // As GCC: an error at the call, and the token is dropped.
+  SourceLocation Loc;
+  switch (Ctx.getRecoverableErrorMode(Loc)) {
+  case MetaContext::RecoverableErrorMode::Report:
+    C.getDiagnostics().Report(Loc, diag::err_ti_stray_token)
+        << Stray.Unterminated << Stray.Text;
+    return true;
+  case MetaContext::RecoverableErrorMode::Silent:
+    return true;
+  case MetaContext::RecoverableErrorMode::Fail:
+    Ctx.failHard(diag::note_ti_tokenize_failed)
+        << Text << Stray.Unterminated << Stray.Text;
+    return false;
+  }
+  llvm_unreachable("unknown recoverable error mode");
 }
 
 /// 10 (pieces...): tokenize, without preprocessing.
@@ -556,6 +569,51 @@ static bool evaluateTokenize(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   if (!lexTextAtCall(Ctx, Text, "<tokenize>", Toks))
     return false;
   Result = reflect(makeSequence(Ctx.getASTContext(), Toks));
+  return true;
+}
+
+/// 21 (file, n, line, column, pieces...): tokenize with a text_origin
+/// (spec 1.3): each run of text pieces is lexed once, at the position where
+/// it starts in file[0, n) from line:column on; a reflection piece is the
+/// token \(r) inserts, at the position where it stands. The buffers are
+/// included at the call, where the note of their diagnostics goes.
+static bool evaluateTokenizeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                               APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  TextOrigin At;
+  bool FirstIsString;
+  if (!concatPieces(Ctx, Args, 1, At.File, FirstIsString, nullptr, 3))
+    return false;
+  At.Line = std::max<uint64_t>(Args[3].getInt().getZExtValue(), 1);
+  At.Column = std::max<uint64_t>(Args[4].getInt().getZExtValue(), 1);
+  SourceLocation Call = Ctx.getMetafunctionCallRange().getBegin();
+  if (Call.isInvalid())
+    Call = Ctx.getLoc();
+  SmallVector<Token, 16> Toks;
+  unsigned Begin = 5;
+  for (unsigned I = 5; I <= Args.size(); ++I) {
+    bool Reflection = I != Args.size() && Args[I].getValue().isReflection() &&
+                      Args[I].getType()->isMetaInfoType();
+    if (I != Args.size() && !Reflection)
+      continue;
+    if (I > Begin) {
+      std::string Text;
+      if (!concatPieces(Ctx, Args, Begin, Text, FirstIsString, nullptr, I))
+        return false;
+      if (!lexTokenTextAt(C, Text, At, Call, Toks,
+                          [&](const StrayToken &Stray) {
+                            return onStrayToken(Ctx, Text, Stray);
+                          }))
+        return false;
+      At = advanceTextOrigin(At, Text);
+    }
+    if (Reflection)
+      Toks.push_back(TokenSequence::makeBoundToken(
+          C, C.MetaInfoTy, Args[I].getValue(),
+          makeTextOriginLoc(C, At, Call)));
+    Begin = I + 1;
+  }
+  Result = reflect(makeSequence(C, Toks));
   return true;
 }
 
@@ -601,8 +659,9 @@ static bool evaluateDiagAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   const SourceManager &SM = C.getSourceManager();
   if (!S->empty()) {
     SourceLocation TokLoc = S->tokens().front().getLocation();
+    FileID FID = SM.getFileID(SM.getSpellingLoc(TokLoc));
     if (TokLoc.isValid() &&
-        SM.getFileEntryRefForID(SM.getFileID(SM.getSpellingLoc(TokLoc))))
+        (SM.getFileEntryRefForID(FID) || isTextOriginBuffer(SM, FID)))
       Loc = TokLoc;
   }
   DiagnosticsEngine &Diags = C.getDiagnostics();
@@ -1115,6 +1174,8 @@ static bool evaluateTokenSeq(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return evaluateInput(Ctx, Op, Args, Result);
   case 20:
     return evaluateDeclOf(Ctx, Args[1], Result);
+  case 21:
+    return evaluateTokenizeAt(Ctx, Args, Result);
   default:
     return failBadOperation(Ctx, Op);
   }

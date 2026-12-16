@@ -16,12 +16,14 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/Sema/NativeCallState.h"
 #include "clang/Sema/NativeHelperProtocol.h"
 #include "clang/Sema/NativeHost.h"
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "llvm/Support/DynamicLibrary.h"
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -50,6 +52,9 @@ bool readAll(char *P, size_t N) {
     int R = _read(ProtoIn, P, unsigned(N > (1u << 30) ? 1u << 30 : N));
 #else
     ssize_t R = ::read(ProtoIn, P, N);
+    // A signal of the native code's own (a timer) interrupts the read.
+    if (R < 0 && errno == EINTR)
+      continue;
 #endif
     if (R <= 0)
       return false;
@@ -67,6 +72,8 @@ bool writeAll(const std::string &S) {
     int R = _write(ProtoOut, P, unsigned(N > (1u << 30) ? 1u << 30 : N));
 #else
     ssize_t R = ::write(ProtoOut, P, N);
+    if (R < 0 && errno == EINTR)
+      continue;
 #endif
     if (R <= 0)
       return false;
@@ -160,7 +167,11 @@ bool serve(std::string *Answer, int *AnswerStatus) {
       char *Buf = nullptr;
       unsigned long long N = 0;
       std::string Arg = In.substr(4);
-      int Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+      int Status;
+      {
+        clang::native::CallStateScope State;
+        Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+      }
       putU32(Out, uint32_t(Status));
       if (Buf) {
         Out.append(Buf, size_t(N));

@@ -157,6 +157,8 @@ def err_ti_injected_module_decl : Error<
   "injected tokens%select{|; write the import in the source file}0">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
 // kind is SrcMgr::ExpansionKind minus one).
+// After a diagnostic on tokens of tokenize with a text_origin, at the call.
+def note_ti_text_origin : Note<"in tokens made by tokenize here">;
 def note_ti_expansion : Note<
   "%select{in expansion of macro '%1'|in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
@@ -359,6 +361,20 @@ def err_native_crashed : Error<
 def err_native_helper_missing : Error<
   "-fnative-calls=isolated runs native calls in the helper process '%0', "
   "which is not there">;
+def warn_native_policy_not_granted : Warning<
+  "module '%0' asks that its native calls run in-process, which "
+  "-fnative-calls=isolated grants only with -fnative-calls-override=permissive;"
+  " they run in the helper process">,
+  InGroup<DiagGroup<"native-policy-not-granted">>;
+def err_native_policy_outside_interface : Error<
+  "'std::meta::native::request_execution_policy' is called outside a module "
+  "interface unit">;
+def err_native_policy_conflict : Error<
+  "module '%0' asks for the execution policy "
+  "'%select{in_process|isolated}1', and also for "
+  "'%select{in_process|isolated}2'">;
+def note_native_policy_requested : Note<
+  "'%select{in_process|isolated}0' asked for here">;
 def note_ti_native_call_failed : Note<
   "the native call of '%0' failed">;
 def note_ti_native_decorate_failed : Note<"%0 failed">;

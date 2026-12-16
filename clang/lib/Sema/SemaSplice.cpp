@@ -960,6 +960,14 @@ NamespaceBaseDecl *SemaReflection::BuildSpliceNamespace(SpliceSpecifier *Splice,
 // Splices as template template arguments
 //===----------------------------------------------------------------------===//
 
+bool SemaReflection::spliceDesignatesTemplate(SpliceSpecifier *Splice) {
+  Expr *Operand = Splice->getOperand();
+  ReflectionValue R;
+  return !Operand->isTypeDependent() && !Operand->isValueDependent() &&
+         !Splice->isSpecialization() && evaluateSpliceOperand(Splice, R) &&
+         R.isTemplate() && R.castAsTemplate().getAsTemplateDecl();
+}
+
 // 'TT<[: r :]>': GCC accepts a non-dependent splice designating a template
 // and rejects every other unparenthesized splice as a template argument.
 TemplateName

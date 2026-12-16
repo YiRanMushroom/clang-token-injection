@@ -97,6 +97,10 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
     case 19:
       Shapes.assign({S::Info, S::Info});
       return true;
+    case 21: // file, n, line, column, pieces...
+      Shapes.assign({S::Any, S::Integer, S::Integer, S::Integer, S::Any});
+      Variadic = true;
+      return true;
     default:
       return false;
     }
@@ -185,6 +189,8 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
           {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
     else if (Op == 14)
       Shapes.assign({S::Info, S::Info}); // (r, t)
+    else if (Op == 15)
+      Shapes.assign({S::Integer}); // (p)
     else
       return false;
     return true;

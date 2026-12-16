@@ -75,6 +75,7 @@
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/AST/TokenRecorder.h"
@@ -6283,6 +6284,14 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   // imports: importers probe operators for them.
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
+
+  // Where this module interface asks its native calls to run (4.1).
+  if (const auto &R = SemaRef.TokenInjection().native().OwnPolicy) {
+    RecordData Rec;
+    Rec.push_back(R->Policy);
+    AddSourceLocation(R->Loc, Rec);
+    Stream.EmitRecord(NATIVE_EXECUTION_POLICY, Rec);
+  }
 
   // The order of the declarations of namespace scope, for lookup marks. Of
   // those this file declared, one that an is_well_formed trial or a

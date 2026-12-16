@@ -443,6 +443,28 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         Ctx, R.isReflection() ? declarationLoc(R.getReflection()) : SourceLocation(),
         Msg, Result);
   }
+  if (Op == 15) {
+    // (p): std::meta::native::request_execution_policy(p) (4.1), p 0
+    // (in_process) or 1 (isolated): an effect, on the module interface being
+    // compiled.
+    TokenInjectionSema *TIS = Ctx.getEffectsHost();
+    if (!TIS || (Ctx.getSemaProxy() && Ctx.getSemaProxy()->isTried())) {
+      if (Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
+        return Ctx.failUnsupported();
+      return false;
+    }
+    int64_t P = Args[1].getInt().getSExtValue();
+    if (P != 0 && P != 1) {
+      Ctx.failHard(diag::note_ti_bad_token_operation)
+          << Ctx.getBuiltinName() << "15: not an execution_policy";
+      return false;
+    }
+    TIS->nativeRequestPolicy(unsigned(P),
+                             Ctx.getMetafunctionCallRange().getBegin());
+    Result = APValue(APValue::LValueBase(), CharUnits::Zero(),
+                     APValue::NoLValuePath(), /*IsNullPtr=*/true);
+    return true;
+  }
   if (Op < 0 || Op > 4)
   {
     Ctx.failHard(diag::note_ti_bad_token_operation)

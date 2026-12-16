@@ -1,0 +1,68 @@
+# SWEEP-STUDY-BUGS: tokens that an on_instantiation hook, an on_substitution
+# hook, a macro template read for each specialization, a member's set_body
+# and on_derived through a class template base insert here, at sites in a
+# header read from the preamble: they are ordered with the main file
+# (inlay hints and the features at each token run without "Unsortable
+# locations found").
+#
+# RUN: rm -rf %t && split-file %s %t
+# RUN: clangd -enable-config=0 -log=verbose --compile-commands-dir=%t -check=%t/main.cpp 2>&1 \
+# RUN:   | FileCheck -strict-whitespace %s
+
+# CHECK: Built preamble
+# CHECK: Building inlay hints
+# CHECK: Testing features at each token
+# CHECK: All checks completed, 0 errors
+
+#--- compile_flags.txt
+-xc++
+-std=c++26
+-freflection
+-ftoken-injection
+-fdecorators
+-fexperimental-macro-support
+
+#--- hooks.h
+#pragma once
+#include <meta>
+using namespace std::meta;
+// C1: on_instantiation, from a decorator of a class template.
+consteval void inst_hook(info c) {
+  queue_injection(c, ^^{ static constexpr int from_inst = 1; });
+  queue_injection(^^::, ^^{ void f1(long); });
+}
+consteval decorator_result on_inst(info) { return on_instantiation(^^inst_hook); }
+@on_inst template <class T> struct W { T t; };
+// C2: on_substitution.
+consteval void subst_hook(info) { queue_injection(^^::, ^^{ void f2(long); }); }
+consteval decorator_result on_sub(info) { return on_substitution(^^subst_hook); }
+@on_sub template <class T> struct Sb { T t; };
+// C3: a macro template read for each specialization (option mode).
+template <class U> consteval token_sequence fld_impl(token_sequence, token_sequence) {
+  return ^^{ static constexpr \(^^U) from_macro = 3; };
+}
+template <class U> consteval fld!(...) = fld_impl<U>;
+template <class T> struct M { fld<T>!() };
+// C4: set_body by a member's decorator, in a class template.
+consteval decorator_result body(info f) { set_body(f, ^^{ { return 4; } }); return keep(); }
+template <class T> struct Sbd { @body constexpr int get() const; };
+// C5: on_derived through a class template base.
+consteval decorator_result gen(info) {
+  return add_members(^^{ static constexpr P5 origin() { return { 0, 0 }; } });
+}
+struct P5 { int x, y; };
+consteval decorator_result root(info r) { return gen(r).with_next(on_derived(^^gen)); }
+@root template <class T> struct RootT { };
+#--- main.cpp
+#include "hooks.h"
+void f1(int);
+void f2(int);
+W<int> w{1};
+Sb<int> sb{2};
+static_assert(W<int>::from_inst == 1);
+void g() { f1(0); f2(0); }   // the injected f1(long), f2(long) are candidates too
+M<int> m;
+static_assert(M<int>::from_macro == 3);
+static_assert(Sbd<int>{}.get() == 4);
+struct DD : RootT<int> { };
+static_assert(DD::origin().x == 0);

@@ -53,6 +53,7 @@
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaConstevalOnly.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenMP.h"
@@ -19085,11 +19086,23 @@ Decl *Sema::BuildStaticAssertDeclaration(SourceLocation StaticAssertLoc,
     }
 
     ConstevalProfiler::LabelScope Profile(Context, "static_assert");
-    if (!Failed && VerifyIntegerConstantExpression(
-                       BaseExpr, &Cond,
-                       diag::err_static_assert_expression_is_not_constant,
-                       FoldKind).isInvalid())
-      Failed = true;
+    if (!Failed) {
+      uint64_t NativeCalls = SemaNative::callsRun();
+      ExprResult Verified = VerifyIntegerConstantExpression(
+          BaseExpr, &Cond, diag::err_static_assert_expression_is_not_constant,
+          FoldKind);
+      if (Verified.isInvalid()) {
+        Failed = true;
+      } else if (SemaNative::callsRun() != NativeCalls &&
+                 CurContext->isDependentContext() &&
+                 !AssertExpr->isInstantiationDependent()) {
+        // In a template, a condition that ran a native call keeps its
+        // value: every instantiation uses it (4.3).
+        if (auto *CE = dyn_cast<ConstantExpr>(Verified.get());
+            CE && TokenInjection().native().TemplateValues.count(CE))
+          AssertExpr = CE;
+      }
+    }
 
     // If the static_assert passes, only verify that
     // the message is grammatically valid without evaluating it.

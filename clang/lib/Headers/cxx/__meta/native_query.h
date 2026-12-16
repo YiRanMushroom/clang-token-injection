@@ -817,6 +817,21 @@ template <class... _Ts> token str_lit(const _Ts &...__pieces) {
 template <class... _Ts> token_sequence tokenize(const _Ts &...__pieces) {
   return __result_tokens(__query("tokenize", __pieces...));
 }
+/// Where the text of tokenize comes from (spec 1.3), as in std::meta: the
+/// text starts at file:line:column (1-based). A type of its own, so that
+/// tokenize(text_origin{...}, ...) in native code finds only this tokenize.
+struct text_origin {
+  ::std::string_view file;
+  unsigned line = 1;
+  unsigned column = 1;
+};
+/// tokenize, with the text at \p __origin.
+template <class... _Ts>
+token_sequence tokenize(text_origin __origin, const _Ts &...__pieces) {
+  return __result_tokens(__query("__tokenize_at", __origin.file,
+                                 __origin.line, __origin.column,
+                                 __pieces...));
+}
 template <class _Dp = void>
 ::std::string source_text_of(const token_sequence &__s) {
   return __result_text(__lquery<_Dp>("source_text_of", __s));

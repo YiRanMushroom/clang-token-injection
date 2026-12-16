@@ -62,6 +62,32 @@ bool lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
                   SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
                   llvm::function_ref<bool(const StrayToken &)> OnStray);
 
+/// Where the text of tokenize comes from (std::meta::text_origin, spec 1.3):
+/// it starts at File:Line:Column, 1-based.
+struct TextOrigin {
+  std::string File;
+  unsigned Line = 1;
+  unsigned Column = 1;
+};
+
+/// lexTokenText, with the text at \p Origin: the buffer presumes it is that
+/// file from that line on (a line note, as #line makes) and starts with
+/// Column - 1 spaces, so that the tokens' presumed locations are where the
+/// text says it comes from. The first token's leading space is that of the
+/// text. The buffer is a text origin buffer (clang/Basic/TextOrigin.h).
+bool lexTokenTextAt(ASTContext &C, StringRef Text, const TextOrigin &Origin,
+                    SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
+                    llvm::function_ref<bool(const StrayToken &)> OnStray);
+
+/// A location at \p Origin, for a token of tokenize that has no text of its
+/// own there (a reflection piece).
+SourceLocation makeTextOriginLoc(ASTContext &C, const TextOrigin &Origin,
+                                 SourceLocation IncludeLoc);
+
+/// The position after \p Text, which starts at \p Origin: a newline goes
+/// on at the next line, column 1; any other byte one column on.
+TextOrigin advanceTextOrigin(TextOrigin Origin, StringRef Text);
+
 /// The text of \p Toks (std::meta::source_text_of) if they are one piece of source text, as the
 /// GCC implementation defines it; no bound token (nothing interpolated) is.
 /// An empty sequence is "".

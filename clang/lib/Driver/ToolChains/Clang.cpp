@@ -4571,6 +4571,7 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_override_EQ);
   Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
   Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
   // The native options reach the front end once the language extensions are
@@ -4632,10 +4633,11 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
     if (O.getKind() == Option::InputClass ||
         O.getKind() == Option::UnknownClass ||
         O.matches(options::OPT_M_Group) || O.matches(options::OPT_o) ||
-        O.matches(options::OPT_c) || O.matches(options::OPT_S) ||
-        O.matches(options::OPT_E) || O.matches(options::OPT_fsyntax_only) ||
-        O.matches(options::OPT__precompile) ||
-        O.matches(options::OPT__precompile_reduced_bmi) ||
+        // What this compilation produces (-c, -S, -emit-llvm, --precompile,
+        // ...): a native build produces its own.
+        O.matches(options::OPT_Action_Group) ||
+        O.matches(options::OPT_fsyntax_only) ||
+        O.matches(options::OPT_emit_ast) ||
         O.matches(options::OPT_x) || O.matches(options::OPT__serialize_diags) ||
         O.matches(options::OPT_target) ||
         O.matches(options::OPT_target_legacy_spelling) ||
@@ -4646,6 +4648,8 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
         // output (nor the cache keys of the native builds).
         O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
         isReportOnlyOption(O))
+      continue;
+    if (tools::isSymbolExportChoice(*A))
       continue;
     // This compilation's own native code, dumps and module files: the
     // native builds get their own.

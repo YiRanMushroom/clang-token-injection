@@ -31,3 +31,28 @@
 // Without the language extensions, nothing for native builds.
 // RUN: %clang -### -c -O2 %s -o %t.o 2>&1 | FileCheck %s --check-prefix=PLAIN
 // PLAIN-NOT: -fnative-
+
+// What this compilation produces is its own: no action option (-S,
+// -emit-llvm, -emit-ast, ...) reaches a native build, whose link
+// -emit-llvm broke (SWEEP-NATIVE-BUGS).
+// RUN: %clang -### -S -emit-llvm -freflection %s -o %t.ll 2>&1 | FileCheck %s --check-prefix=ACTION
+// RUN: %clang -### -emit-ast -freflection %s -o %t.ast 2>&1 | FileCheck %s --check-prefix=ACTION
+// RUN: %clang -### -c -emit-llvm -freflection %s -o %t.bc 2>&1 | FileCheck %s --check-prefix=ACTION
+// ACTION:     "-cc1"
+// ACTION-NOT: "-fnative-{{[a-z]+}}-arg=-emit-
+// ACTION-NOT: "-fnative-{{[a-z]+}}-arg=-S"
+// ACTION-NOT: "-fnative-{{[a-z]+}}-arg=-c"
+
+// Which symbols a shared object exports is not a native build's: the native
+// code is in several shared objects, which see each other as one program.
+// RUN: %clang -### -c -freflection -fvisibility=hidden -fvisibility-inlines-hidden \
+// RUN:   -fvisibility-global-new-delete=force-hidden %s -o %t.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=VISIBILITY
+// VISIBILITY:     "-cc1"
+// VISIBILITY-NOT: "-fnative-{{[a-z]+}}-arg=-fvisibility
+// The native version of a module, compiled for the native machine, too.
+// RUN: %clang -### -c -freflection -fmodule-version=native -fnative-machine \
+// RUN:   -fvisibility=hidden -fvisibility-inlines-hidden %s -o %t.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=VISIBILITY-NATIVE
+// VISIBILITY-NATIVE:     "-cc1"
+// VISIBILITY-NATIVE-NOT: "-fvisibility

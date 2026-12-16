@@ -250,6 +250,26 @@ consteval token_sequence tokenize(const _Ts &...__pieces) {
     return token_sequence(__token_tag(), __token_from_pieces<10>(__pieces...));
 }
 
+#if __has_include(<string_view>)
+/// Where the text of tokenize comes from (spec 1.3): it starts at
+/// file:line:column (1-based), and positions go on from there, a newline
+/// starting the next line at column 1. Diagnostics on the tokens use them.
+struct text_origin {
+  ::std::string_view file;
+  unsigned line = 1;
+  unsigned column = 1;
+};
+
+/// tokenize, with the text at \p __origin.
+template <class... _Ts>
+consteval token_sequence tokenize(text_origin __origin,
+                                  const _Ts &...__pieces) {
+  return token_sequence(
+      __token_tag(), __token_from_pieces<21>(__origin.file, __origin.line,
+                                             __origin.column, __pieces...));
+}
+#endif
+
 //===--------------------------------------------------------------------===//
 // Text
 //===--------------------------------------------------------------------===//

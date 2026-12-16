@@ -29,6 +29,7 @@
 #include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/Ownership.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/FoldingSet.h"
 #include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringSet.h"
@@ -39,8 +40,11 @@
 namespace clang {
 
 class CallExpr;
+class ConstantExpr;
 class Decl;
+class EnumConstantDecl;
 class Expr;
+class VarDecl;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
@@ -132,6 +136,40 @@ private:
   std::optional<std::string> HeldLibs;
 
 public:
+
+  /// \name A module's own policy (recon/spec/behavior.md 4.1)
+  ///@{
+  struct PolicyRequest {
+    /// 0: in_process, 1: isolated.
+    unsigned Policy;
+    SourceLocation Loc;
+  };
+  /// request_execution_policy in the module interface being compiled.
+  void requestPolicy(unsigned Policy, SourceLocation Loc);
+  /// The request in the module file of \p Module (a.b or a.b:p), read.
+  void importPolicy(StringRef Module, unsigned Policy, SourceLocation Loc);
+  /// This module interface's own request: written to its module file.
+  std::optional<PolicyRequest> OwnPolicy;
+  ///@}
+
+  /// recon/spec/behavior.md 4.3: a native call in a template that depends on
+  /// no template parameter runs where the template is defined, and every
+  /// instantiation uses its value. callsRun() is the number of native calls
+  /// run in this thread so far, by which an evaluation tells it ran one; the
+  /// values of such evaluations in templates are kept here.
+  static uint64_t callsRun();
+  /// Keeps \p CE's value if the evaluation that gave it, begun when
+  /// callsRun() was \p CallsBefore, ran a native call in a template.
+  static void noteTemplateValue(Sema &S, ConstantExpr *CE,
+                                uint64_t CallsBefore);
+  /// A constant (an immediate invocation, a static_assert condition, an
+  /// instantiation's initializer) that instantiation keeps as it is.
+  llvm::DenseSet<const ConstantExpr *> TemplateValues;
+  /// A templated variable whose constant initializer ran a native call.
+  llvm::DenseSet<const VarDecl *> TemplateInitializers;
+  /// An enumerator of a template whose value, computed by its first
+  /// instantiation, ran a native call.
+  llvm::DenseMap<const EnumConstantDecl *, ConstantExpr *> TemplateEnumerators;
 
   /// A call of __builtin_ti_native_ref: what replaces it.
   ExprResult checkRef(CallExpr *Call);
@@ -244,6 +282,15 @@ private:
   static void installInProcessHost();
   /// The SemaNative answering this thread's queries; returns the previous.
   static SemaNative *exchangeActive(SemaNative *N);
+  /// The in-process call running in this thread, if any: native code that
+  /// ends the process (exit) ends the compilation with an error there.
+  struct RunningCall {
+    std::string Name;
+    SourceLocation Loc;
+  };
+  std::optional<RunningCall> Running;
+  /// Registered with atexit by installInProcessHost.
+  static void onExit();
   ///@}
 
   Sema &S;
@@ -262,7 +309,17 @@ private:
   void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
   /// What noteOutOfDate said (files; ":" and a module name).
   llvm::StringSet<> NotedOutOfDate;
-  enum class LibState { NotLoaded, Loaded, Failed } Libs = LibState::NotLoaded;
+  /// The libraries, in this process ([0]) and in the helper ([1]).
+  enum class LibState { NotLoaded, Loaded, Failed };
+  LibState Libs[2] = {LibState::NotLoaded, LibState::NotLoaded};
+  /// The requests known, by the module's primary interface name; false
+  /// after a diagnostic of two different ones.
+  llvm::StringMap<PolicyRequest> Policies;
+  bool addPolicy(StringRef Owner, PolicyRequest R);
+  /// The modules warn_native_policy_not_granted was given for.
+  llvm::StringSet<> NotGranted;
+  /// The call being run runs in the helper (isolated()).
+  bool CallIsolated = false;
   /// The entry of each generated translation unit loaded (by its text).
   llvm::StringMap<Entry> Entries;
 };

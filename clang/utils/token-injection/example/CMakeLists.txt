@@ -40,6 +40,11 @@ elseif(GCPP_EX_MATHC STREQUAL "SHARED_IMPORTED")
   set_target_properties(mathc PROPERTIES IMPORTED_LOCATION "${GCPP_EX_MATHC_FILE}")
   if(GCPP_EX_MATHC_IMPLIB)
     set_target_properties(mathc PROPERTIES IMPORTED_IMPLIB "${GCPP_EX_MATHC_IMPLIB}")
+  elseif(WIN32)
+    # A cross build for Windows from another system: mathc is for the native
+    # machine (4.6) and has no import library, which CMake asks for of a
+    # shared library on Windows; the file itself is the one to link.
+    set_target_properties(mathc PROPERTIES IMPORTED_IMPLIB "${GCPP_EX_MATHC_FILE}")
   endif()
 else()
   add_library(mathc ${GCPP_EX_MATHC} mathc/mathc.cpp)
