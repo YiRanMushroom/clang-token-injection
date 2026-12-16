@@ -78,6 +78,8 @@ export namespace gen {
 // extract<T> for a T that crosses; lookup as at the call.
 @impl int value_of(info v) { return extract<int>(v); }
 @impl info find(info scope, std::string name) { return lookup(scope, name); }
+// depends_on returns the path it recorded, made absolute (4.4).
+@impl std::string dep(std::string p) { return depends_on(p); }
 } // namespace gen
 
 //--- main.cpp
@@ -103,6 +105,7 @@ namespace gen {
 @nc consteval std::meta::info substituted(std::meta::info, std::meta::info);
 @nc consteval int value_of(std::meta::info);
 @nc consteval std::meta::info find(std::meta::info, std::string);
+@nc consteval std::string dep(std::string);
 } // namespace gen
 
 double area(int);
@@ -124,6 +127,9 @@ constexpr int answer = 42;
 static_assert(gen::value_of(^^answer) == 42);
 static_assert(gen::find(^^::, "Row") == ^^Row);
 static_assert(gen::find(^^::, "Nope") == std::meta::info{});
+static_assert(gen::dep("sub/../d.txt").ends_with("/d.txt") &&
+              gen::dep("sub/../d.txt").starts_with("/") &&
+              gen::dep("sub/../d.txt") == std::meta::depends_on("d.txt"));
 
 consteval bool refused() {
   try {

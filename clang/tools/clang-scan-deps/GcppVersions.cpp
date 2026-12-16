@@ -735,9 +735,11 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
     if (!NL)
       return Bad("target '" + D.Name + "': no \"native-link\"");
     for (const llvm::json::Value &IV : *NL) {
-      if (auto S = IV.getAsString())
-        D.NativeLink.push_back({S->str(), ""});
-      else if (auto *O = IV.getAsObject(); O && O->getString("target"))
+      if (auto S = IV.getAsString()) {
+        // A generator expression of the build that gave nothing.
+        if (!S->empty())
+          D.NativeLink.push_back({S->str(), ""});
+      } else if (auto *O = IV.getAsObject(); O && O->getString("target"))
         D.NativeLink.push_back({"", O->getString("target")->str()});
       else
         return Bad("target '" + D.Name + "': a \"native-link\" item is neither "
@@ -1066,6 +1068,13 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     }
   }
   bool Windows = NativeTriple.isOSWindows();
+  // A DLL named in native-link (a shared library's runtime location, 4.1:
+  // the CMake package gives an imported target's beside its import library)
+  // is not linked: its directory is where the compiler finds it
+  // (-fnative-library-dir=, DllDirs).
+  auto RuntimeOnly = [&](StringRef S) {
+    return Windows && S.size() > 4 && S.take_back(4).equals_insensitive(".dll");
+  };
 
   // The native-machine compiles are scanned for the native machine (4.6):
   // -fnative-machine, the native target, the target's native compile
@@ -1676,7 +1685,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
       }
       for (const TargetDesc::Item &I : D.NativeLink) {
         if (I.Target.empty()) {
-          Items.push_back(I.Str);
+          if (!RuntimeOnly(I.Str))
+            Items.push_back(I.Str);
           continue;
         }
         size_t R = TargetIndex[I.Target];

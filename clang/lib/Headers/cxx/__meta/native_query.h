@@ -159,9 +159,9 @@ consteval info lookup(info __scope, const token_sequence &__tokens) {
 }
 /// This compilation read the file \p __path: it goes to the dependency
 /// output (-MD). A relative path is relative to the directory of the source
-/// file of the call.
-consteval void depends_on(string_view __path) {
-  (void)__builtin_ti_native(11, __path.data(), __path.size());
+/// file of the call. Returns the path recorded, made absolute.
+consteval string_view depends_on(string_view __path) {
+  return __builtin_ti_native(11, __path.data(), __path.size());
 }
 /// An error located in the file \p __path at \p __line and \p __column
 /// (1-based; a relative path as for depends_on): the program is ill-formed,

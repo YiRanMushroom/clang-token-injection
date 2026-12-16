@@ -1071,8 +1071,12 @@ bool SemaNative::makeCache(SourceLocation Loc, bool Quiet) {
 }
 
 /// The headers every generated translation unit includes first: the library
-/// types that cross (4.2) can be named there.
+/// types that cross (4.2) can be named there. The unit's text has it, and
+/// its precompiled header is made of it: the guard keeps a unit compiled
+/// with that header from defining __tin_type again (which failed every such
+/// compile, and the unit was compiled again without the header).
 static const char NativeUnitPrelude[] =
+    "#ifndef __TIN_NATIVE_UNIT_PRELUDE\n#define __TIN_NATIVE_UNIT_PRELUDE\n"
     "#include <array>\n#include <deque>\n#include <expected>\n"
     "#include <forward_list>\n#include <list>\n#include <map>\n"
     "#include <optional>\n#include <set>\n#include <string>\n"
@@ -1080,7 +1084,7 @@ static const char NativeUnitPrelude[] =
     "#include <unordered_set>\n#include <utility>\n#include <vector>\n"
     "#include <meta>\n"
     // How a type template argument is written in __builtin_ti_native_ref(2).
-    "template <class> struct __tin_type {};\n";
+    "template <class> struct __tin_type {};\n#endif\n";
 
 /// After the imports of a generated unit: the crossing types every unit
 /// with these imports has (crossingTypes).

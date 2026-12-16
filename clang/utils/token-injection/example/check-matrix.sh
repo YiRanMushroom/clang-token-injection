@@ -7,7 +7,7 @@
 #
 # Routes: geo (a target with native code) static, shared or an object library;
 # mathc (ordinary C++ its native code links) shared, static or imported (built
-# elsewhere); native code importing a module of an imported library
+# elsewhere: a file, or a SHARED IMPORTED target in a directory of its own); native code importing a module of an imported library
 # (gcpp::gtl's gtl.tokens); and each again for a cross build when
 # GCPP_MINGW_SYSROOT names the Windows package (the program for
 # x86_64-w64-mingw32, native code for this machine: built, not run). Windows
@@ -22,12 +22,15 @@ mkdir -p "$W"
 # cross build too (4.6: imported libraries in native link requirements are
 # built for the native machine).
 "$CXX" -fPIC -shared "$HERE/mathc/mathc.cpp" -o "$W/libmathc.so"
+mkdir -p "$W/mathc-lib"
+"$CXX" -fPIC -shared "$HERE/mathc/mathc.cpp" -o "$W/mathc-lib/libmathc.so"
 
 SHAPES="default:
 geo-shared:-DGCPP_EX_GEO=SHARED
 geo-object:-DGCPP_EX_GEO=OBJECT
 mathc-static:-DGCPP_EX_MATHC=STATIC
 mathc-imported:-DGCPP_EX_MATHC=IMPORTED -DGCPP_EX_MATHC_FILE=$W/libmathc.so
+mathc-shared-imported:-DGCPP_EX_MATHC=SHARED_IMPORTED -DGCPP_EX_MATHC_FILE=$W/mathc-lib/libmathc.so
 import-gtl:-DGCPP_EX_IMPORT_GTL=ON"
 
 CROSS=""
