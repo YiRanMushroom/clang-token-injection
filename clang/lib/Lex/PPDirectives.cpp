@@ -1114,8 +1114,10 @@ OptionalFileEntryRef Preprocessor::LookupFile(
         BuildSystemModule = getCurrentModule()->IsSystem;
       } else if ((FileEnt = SourceMgr.getFileEntryRefForID(
                       SourceMgr.getMainFileID()))) {
-        auto CWD = FileMgr.getOptionalDirectoryRef(".");
-        Includers.push_back(std::make_pair(*FileEnt, *CWD));
+        // gcpp: "." may not be found (a relative -working-directory); an
+        // absolute path needs no includer (the token sequence header).
+        if (auto CWD = FileMgr.getOptionalDirectoryRef("."))
+          Includers.push_back(std::make_pair(*FileEnt, *CWD));
       }
     } else {
       Includers.push_back(std::make_pair(*FileEnt, FileEnt->getDir()));
