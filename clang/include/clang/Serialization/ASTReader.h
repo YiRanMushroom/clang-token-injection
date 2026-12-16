@@ -128,6 +128,9 @@ public:
 
   virtual void ReadModuleName(StringRef ModuleName) {}
   virtual void ReadModuleMapFile(StringRef ModuleMapPath) {}
+  /// The names the module's native implementations are known under (gcpp),
+  /// each ended by a NUL.
+  virtual void ReadNativeImplementations(StringRef Names) {}
 
   /// Receives the language options.
   ///

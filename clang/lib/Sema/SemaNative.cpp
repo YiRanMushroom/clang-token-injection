@@ -220,7 +220,9 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
-  if (!Implementation)
+  if (Implementation)
+    OwnImplementations.push_back(FD);
+  else
     DeclaresNativeCalls = true;
   return true;
 }
@@ -1468,6 +1470,20 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
   if (const Module *M = FD->getOwningModule())
     if (M->isNamedModule())
       Owner = M->getPrimaryModuleInterfaceName().str();
+  // Declared outside any module: the module whose native version has a
+  // native implementation known under the name. The native versions of
+  // other modules may import the target version of that module.
+  if (Owner.empty()) {
+    StringRef Wanted = StringRef(Name).ltrim(':');
+    for (size_t I = 0; I != PPOpts.NativeModuleBuilds.size() &&
+                       I != PPOpts.NativeModuleNames.size() && Owner.empty();
+         ++I)
+      for (const std::string &N : PPOpts.NativeModuleBuilds[I].Implementations)
+        if (StringRef(N).ltrim(':') == Wanted) {
+          Owner = StringRef(PPOpts.NativeModuleNames[I]).split(':').first.str();
+          break;
+        }
+  }
   auto OwnedBy = [&](StringRef N) {
     return N == Owner || N.starts_with(Owner + ":");
   };

@@ -490,6 +490,13 @@ public:
     return true;
   }
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
+  void ReadNativeImplementations(StringRef Names) override {
+    while (!Names.empty()) {
+      auto [N, Rest] = Names.split('\0');
+      Build.Implementations.push_back(N.str());
+      Names = Rest;
+    }
+  }
   bool ReadFullVersionInformation(StringRef FullVersion) override {
     Build.CompilerVersion = FullVersion.str();
     // A file of another compiler cannot be imported (the compiler's

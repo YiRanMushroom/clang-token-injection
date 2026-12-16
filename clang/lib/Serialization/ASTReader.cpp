@@ -3765,6 +3765,10 @@ ASTReader::ReadControlBlock(ModuleFile &F,
       ReadDirectoryDependencies(Record, F);
       break;
 
+    case NATIVE_IMPLEMENTATIONS:
+      // For the compiles that call native code (readASTFileControlBlock).
+      break;
+
     case INPUT_FILE_OFFSETS:
       NumInputs = Record[0];
       NumUserInputs = Record[1];
@@ -6371,6 +6375,9 @@ bool ASTReader::readASTFileControlBlock(
       break;
     case MODULE_NAME:
       Listener.ReadModuleName(Blob);
+      break;
+    case NATIVE_IMPLEMENTATIONS:
+      Listener.ReadNativeImplementations(Blob);
       break;
     case MODULE_DIRECTORY:
       ModuleDir = std::string(Blob);
