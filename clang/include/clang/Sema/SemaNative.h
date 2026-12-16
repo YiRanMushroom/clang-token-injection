@@ -244,6 +244,15 @@ private:
   static void installInProcessHost();
   /// The SemaNative answering this thread's queries; returns the previous.
   static SemaNative *exchangeActive(SemaNative *N);
+  /// The in-process call running in this thread, if any: native code that
+  /// ends the process (exit) ends the compilation with an error there.
+  struct RunningCall {
+    std::string Name;
+    SourceLocation Loc;
+  };
+  std::optional<RunningCall> Running;
+  /// Registered with atexit by installInProcessHost.
+  static void onExit();
   ///@}
 
   Sema &S;

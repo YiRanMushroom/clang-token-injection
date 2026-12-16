@@ -50,6 +50,7 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/Signals.h"
 #include "llvm/Support/SaveAndRestore.h"
 #include <cstdlib>
 #include <cstring>
@@ -221,9 +222,31 @@ int hostQuery(const char *In, unsigned long long N, char **Out,
 void hostFree(char *P) { std::free(P); }
 } // namespace
 
+/// Native code that calls exit in a call would end the compilation with its
+/// status, 0 included, and no output: an error at the call instead. Written
+/// here, not through the diagnostics engine, whose consumer may hold the
+/// diagnostics of the evaluation the call is in until it ends.
+void SemaNative::onExit() {
+  SemaNative *N = ActiveNative;
+  if (!N || !N->Running)
+    return;
+  PresumedLoc P = N->S.getSourceManager().getPresumedLoc(N->Running->Loc);
+  llvm::raw_ostream &OS = llvm::errs();
+  if (P.isValid())
+    OS << P.getFilename() << ':' << P.getLine() << ':' << P.getColumn()
+       << ": ";
+  OS << "error: the native call of '" << N->Running->Name
+     << "' ended the compiler (the native code exited)\n";
+  OS.flush();
+  // The outputs begun (a temporary object file) go, as after a signal.
+  llvm::sys::RunInterruptHandlers();
+  std::_Exit(1);
+}
+
 void SemaNative::installInProcessHost() {
   static std::once_flag Once;
   std::call_once(Once, [] {
+    std::atexit(SemaNative::onExit);
     // In the table the executable exports (NativeHost.h); a compiler
     // embedded in another program has none: native code finds no host.
     if (native_host::Table *T = native_host::find()) {
