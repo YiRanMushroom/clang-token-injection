@@ -2786,9 +2786,11 @@ bool TokenInjectionParser::keepInjectedBody(FunctionDecl *FD,
   // Members of a class template specialization (an instantiated local class
   // is read with its function). A member template's body is a template's; a
   // member of a nested class is read with its class.
+  // One used already (by a member read before the bodies, the initializer of
+  // a static block's variable) is read now.
   if (!KeepBodiesOf || !isa<ClassTemplateSpecializationDecl>(KeepBodiesOf) ||
       FD->getDeclContext() != KeepBodiesOf || FD->isTemplated() ||
-      Toks.empty())
+      Toks.empty() || FD->isUsed(/*CheckUsedAttr=*/false))
     return false;
   FD->setBody(
       P.Actions.TokenInjection().BuildKeptTemplateBody(*KeepBodiesSite, Toks));
