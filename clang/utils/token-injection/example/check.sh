@@ -12,8 +12,9 @@ B=${2:-$(mktemp -d)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 GCPP_DIR=${GCPP_DIR:-$HERE/../cmake/gcpp}
 G=${GCPP_GENERATOR:-Ninja}
+CMAKE=${GCPP_CMAKE:-cmake} # GCPP_CMAKE: another CMake
 # shellcheck disable=SC2086 # GCPP_CMAKE_ARGS is a list of options
-cmake -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" ${GCPP_CMAKE_ARGS:-} \
+"$CMAKE" -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" ${GCPP_CMAKE_ARGS:-} \
   -S "$HERE" -B "$B" >/dev/null
 if [ "$G" = "Ninja Multi-Config" ]; then
   C="--config Release"
@@ -22,19 +23,19 @@ else
   C=""
   APP="$B/app"
 fi
-cmake --build "$B" $C
+"$CMAKE" --build "$B" $C
 if [ -n "${GCPP_UPGRADE:-}" ]; then
   echo "upgraded $(date +%s)" > "$GCPP_UPGRADE"
-  cmake --build "$B" $C
+  "$CMAKE" --build "$B" $C
   grep -q upgraded "$B/gcpp/compiler"
 fi
 # Again: the second build reads the dependencies the first one recorded. The
 # plan step wrote the load files after CMake's module scans read them, so
 # those scans may run again.
-cmake --build "$B" $C
+"$CMAKE" --build "$B" $C
 # Nothing changed: no compile, scan or link runs (only the compiler stamp and
 # the native step, which always run).
-! cmake --build "$B" $C | grep -E "Building|Scanning|Linking"
+! "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"
 if [ "${GCPP_RUN:-1}" != 0 ]; then
   test "$("$APP")" = 12
 fi
