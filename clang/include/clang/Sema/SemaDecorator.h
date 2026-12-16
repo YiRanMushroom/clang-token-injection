@@ -631,9 +631,9 @@ private:
   /// specialization, as a kept member list is).
   llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
       SpecializationMembers;
-  /// The on_instantiation metafunctions of each class template (its
-  /// pattern, canonical), in the order they were attached.
-  llvm::DenseMap<const CXXRecordDecl *,
+  /// The on_instantiation metafunctions of each template (its pattern,
+  /// canonical), in the order they were attached.
+  llvm::DenseMap<const Decl *,
                  SmallVector<std::pair<const Decl *, SourceLocation>, 1>>
       InstantiationHooks;
   /// Attaches the on_instantiation metafunction \p Metafn to the class
@@ -691,8 +691,12 @@ public:
   SmallVector<GlobalDeclID, 0> ImportedClassesWithBases;
   /// The on_instantiation metafunctions attached then: they run on the
   /// complete specialization.
-  llvm::DenseSet<std::pair<const CXXRecordDecl *, const Decl *>>
+  llvm::DenseSet<std::pair<const Decl *, const Decl *>>
       LimitedInstantiationHooks;
+  /// The on_instantiation metafunctions of the template whose pattern is
+  /// \p Pattern, named for a run on \p D (as hooks, spec 9).
+  void instantiationHookCallees(const Decl *Pattern, Decl *D,
+                                SmallVectorImpl<Expr *> &Out);
 
 private:
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,

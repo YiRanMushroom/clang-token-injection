@@ -256,17 +256,20 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 1;
     return false;
   }
-  auto *CT = dyn_cast<ClassTemplateDecl>(Entity);
-  if (!CT) {
+  // Every kind of template (spec 12.1): it runs where and when a decorator
+  // after the head runs for that kind.
+  auto *TD = dyn_cast<TemplateDecl>(Entity);
+  if (!TD || !isa<ClassTemplateDecl, FunctionTemplateDecl, VarTemplateDecl,
+                  TypeAliasTemplateDecl>(TD)) {
     S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 0;
     return false;
   }
-  const CXXRecordDecl *Pattern = CT->getTemplatedDecl()->getCanonicalDecl();
+  const Decl *Pattern = TD->getTemplatedDecl()->getCanonicalDecl();
   InstantiationHooks[Pattern].push_back({Metafn, Loc});
   // Spec 15.3: attached by a metafunction applied later, it may not change
   // the layout of a specialization: it runs on the complete one. Those
   // instantiated before run when this step has finished.
-  if (MetaFunctionDepth) {
+  if (auto *CT = dyn_cast<ClassTemplateDecl>(TD); CT && MetaFunctionDepth) {
     LimitedInstantiationHooks.insert({Pattern, Metafn});
     Operation Op;
     Op.Kind = OnFinalize;
@@ -314,7 +317,12 @@ static bool isDecoratorResult(const CXXRecordDecl *RD) {
 
 void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
                         ArrayRef<Operation> Before) {
-  auto *A = D->getAttr<TIDecoratorsAttr>();
+  // The decorators that run here, once: not those after a template-head,
+  // which the declaration may have too (they run on each specialization).
+  const TIDecoratorsAttr *A = nullptr;
+  for (const auto *Each : D->specific_attrs<TIDecoratorsAttr>())
+    if (!Each->getPerSpecialization())
+      A = Each;
   SmallVector<Expr *, 4> Items;
   if (A)
     Items.append(A->decorators_begin(), A->decorators_begin() + A->decorators_size());
@@ -1945,24 +1953,49 @@ void SemaDecorator::specializationUsed(Decl *D) {
   }
   // The decorators stand on the declaration that has them, which need not
   // be the one the pattern is (a decorated declaration, defined later).
+  // Those after the head (a declaration may have both kinds).
   const TIDecoratorsAttr *A = nullptr;
   if (Pattern)
-    for (const Decl *R : Pattern->redecls())
-      if ((A = R->getAttr<TIDecoratorsAttr>())) {
+    for (const Decl *R : Pattern->redecls()) {
+      for (const auto *Each : R->specific_attrs<TIDecoratorsAttr>())
+        if (Each->getAfterTemplateHead())
+          A = Each;
+      if (A) {
         Pattern = R;
         break;
       }
-  if (!A || !A->getAfterTemplateHead() ||
+    }
+  // The on_instantiation hooks of the template (spec 12.1), after them.
+  const Decl *HookKey = nullptr;
+  if (auto *FD = dyn_cast<FunctionDecl>(D)) {
+    FunctionTemplateDecl *FT = FD->getPrimaryTemplate();
+    while (FunctionTemplateDecl *From = FT->getInstantiatedFromMemberTemplate())
+      FT = From;
+    HookKey = FT->getTemplatedDecl()->getCanonicalDecl();
+  } else {
+    VarTemplateDecl *VT = cast<VarTemplateSpecializationDecl>(D)
+                              ->getSpecializedTemplate();
+    while (VarTemplateDecl *From = VT->getInstantiatedFromMemberTemplate())
+      VT = From;
+    HookKey = VT->getTemplatedDecl()->getCanonicalDecl();
+  }
+  bool Hooked = InstantiationHooks.count(HookKey);
+  if ((!A && !Hooked) ||
       !SpecializationsRun.insert(D->getCanonicalDecl()).second)
     return;
+  SmallVector<Expr *, 4> Decorators;
   auto *FD = dyn_cast<FunctionDecl>(D);
+  if (A) {
   MultiLevelTemplateArgumentList Args =
       FD ? S.getTemplateInstantiationArgs(
                FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
                /*RelativeToPrimary=*/false, cast<FunctionDecl>(Pattern))
          : S.getTemplateInstantiationArgs(cast<NamedDecl>(D));
-  SmallVector<Expr *, 4> Decorators;
   if (!substitute(A, D, Args, Decorators))
+    return;
+  }
+  instantiationHookCallees(HookKey, D, Decorators);
+  if (Decorators.empty())
     return;
   RunContext Ctx;
   // A variable's initializer is instantiated after its decorators.
@@ -1970,6 +2003,20 @@ void SemaDecorator::specializationUsed(Decl *D) {
   Ctx.Specialization = true;
   runDecorators(D, D, Decorators, Ctx);
   flushFinal();
+}
+
+void SemaDecorator::instantiationHookCallees(const Decl *Pattern, Decl *D,
+                                            SmallVectorImpl<Expr *> &Out) {
+  auto It = InstantiationHooks.find(Pattern);
+  if (It == InstantiationHooks.end())
+    return;
+  auto Hooks = It->second;
+  for (auto [Metafn, Loc] : Hooks)
+    if (Expr *Callee = nameMetafunction(D, Metafn, Loc)) {
+      // A function run by a result may return void (spec 9).
+      HookCallees.try_emplace(Callee, OnInstantiation);
+      Out.push_back(Callee);
+    }
 }
 
 bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
@@ -3174,10 +3221,10 @@ void SemaDecorator::addSaved(const Saved &E) {
     return;
   case SavedKind::LimitedInstantiation:
     LimitedInstantiationHooks.insert(
-        {cast<CXXRecordDecl>(E.Entity->getCanonicalDecl()), E.Metafn});
+        {E.Entity->getCanonicalDecl(), E.Metafn});
     [[fallthrough]];
   case SavedKind::Instantiation:
-    Hook(InstantiationHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
+    Hook(InstantiationHooks[E.Entity->getCanonicalDecl()]);
     return;
   case SavedKind::Derived:
     Hook(DerivedHooks[cast<CXXRecordDecl>(E.Entity->getCanonicalDecl())]);
@@ -3353,8 +3400,13 @@ QualType SemaDecorator::aliasSpecializationFormed(
     TypeAliasTemplateDecl *TD, ArrayRef<TemplateArgument> Converted,
     QualType Sugared, QualType Aliased, SourceLocation Loc) {
   TypeAliasDecl *Pattern = TD->getTemplatedDecl();
-  const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
-  if (!A || !A->getAfterTemplateHead())
+  // Those after the head (a declaration may have both kinds).
+  const TIDecoratorsAttr *A = nullptr;
+  for (const auto *Each : Pattern->specific_attrs<TIDecoratorsAttr>())
+    if (Each->getAfterTemplateHead())
+      A = Each;
+  const Decl *HookKey = Pattern->getCanonicalDecl();
+  if (!A && !InstantiationHooks.count(HookKey))
     return Aliased;
   const void *Key = aliasSpecializationKey(TD, Converted);
   auto [It, First] = AliasSpecializations.try_emplace(Key, QualType());
@@ -3362,8 +3414,10 @@ QualType SemaDecorator::aliasSpecializationFormed(
     return It->second.isNull() ? Aliased : It->second;
   MultiLevelTemplateArgumentList Args(TD, Converted, /*Final=*/false);
   SmallVector<Expr *, 4> Decorators;
-  if (!substitute(A, Pattern, Args, Decorators))
+  if (A && !substitute(A, Pattern, Args, Decorators))
     return Aliased;
+  // The on_instantiation hooks of the template (spec 12.1), after them.
+  instantiationHookCallees(HookKey, Pattern, Decorators);
   QualType Result = Aliased;
   for (Expr *E : Decorators) {
     SmallVector<Operation, 4> Ops;
