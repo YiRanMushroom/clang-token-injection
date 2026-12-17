@@ -117,3 +117,12 @@ static_assert(preprocess(legacy_macros, ltu, {}, tokenize("NEXT")) == tokenize("
 // This translation unit's counter is its own.
 static_assert(__COUNTER__ == 0);
 // expected-no-diagnostics
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify legacy.cppm -o legacy.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify plain.cppm -o plain.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify -fmodule-file=legacy=legacy.pcm user.cppm -o user.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=legacy=legacy.pcm -fmodule-file=plain=plain.pcm -fmodule-file=user=user.pcm use.cpp
+// RUN: not grep -q LEGACY_ONLY plain.pcm
+// RUN: grep -q LEGACY_ONLY legacy.pcm

@@ -110,3 +110,26 @@ std::string g() {
 struct S {
   @gtl::native_eval int f() { return 1; } // expected-error {{only a function or function template at namespace scope can be evaluated natively}}
 };
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile upper.cppm -o upper-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c upper-native.pcm -o upper-native.o
+// RUN: %clangxx %{cxx-stdlib} -shared upper-native.o -o libupper%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile upper.cppm -o upper.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=upper=upper.pcm -fnative-module-file=upper-native.pcm \
+// RUN:   -fnative-macro-lib=./libupper%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -fmodule-file=upper=upper-native.pcm \
+// RUN:   -fsyntax-only -Xclang -verify upper-impl.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -Xclang -ftarget-import-file=upper=upper.pcm \
+// RUN:   -fnative-module-file=upper-native.pcm -fnative-macro-lib=./libupper%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify gen.cppm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify member.cpp

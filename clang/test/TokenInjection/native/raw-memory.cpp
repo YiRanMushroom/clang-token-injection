@@ -278,3 +278,22 @@ static_assert(bad([] { return wire_data((_BitInt(37))(1LL << 35)).as<_BitInt(36)
 static_assert(bad([] { return wire_data(L<double>::infinity()).as<long long>(); }));
 static_assert(bad([] { return wire_data(2.5).as<int>(); }));
 static_assert(bad([] { return wire_data(2.0).as<bool>(); }));
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t && mkdir gnu
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile nat.cppm -o nat.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c nat.pcm -o nat.o
+// RUN: %clangxx %{cxx-stdlib} -shared nat.o -o libnat%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=nat.pcm -fnative-macro-lib=./libnat%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile nat.cppm -o gnu/nat.pcm
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gnu/nat.pcm -o gnu/nat.o
+// RUN: %clangxx %{cxx-stdlib} -shared gnu/nat.o -o gnu/libnat%pluginext
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=gnu/nat.pcm -fnative-macro-lib=./gnu/libnat%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

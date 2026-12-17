@@ -15,3 +15,6 @@ export int use() { F a{1}; return a.g(); }
 
 // CHECK: define {{.*}} @_ZNW1m1F1gEv(
 // CHECK-NOT: inj
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -S -emit-llvm -o - %s | FileCheck %s

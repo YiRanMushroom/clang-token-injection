@@ -61,3 +61,19 @@ static_assert(f == 103 && g == 104);
 // A constexpr function escalates too (6a).
 constexpr int h() { return ct::nextv()[0] + ct::next(); }
 static_assert(h() == 105 + 4);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile ct.cppm -o ct.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c ct.pcm -o ct.o
+// RUN: %clangxx %{cxx-stdlib} -shared ct.o -o libct%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=ct.pcm \
+// RUN:   -fnative-macro-lib=./libct%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=ct.pcm \
+// RUN:   -fnative-macro-lib=./libct%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp

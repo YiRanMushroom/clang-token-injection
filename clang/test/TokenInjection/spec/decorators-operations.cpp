@@ -151,3 +151,6 @@ template <class T> void local_define_outside_t() {
 }
 template void local_define_outside_t<int>();
 template void local_define_outside_t<char>();
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

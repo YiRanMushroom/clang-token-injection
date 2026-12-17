@@ -208,3 +208,14 @@ static_assert(gen::no_function() == "current scope does not represent a function
 static_assert(gen::no_class() ==
               "current scope does not represent a class nor a member function");
 } // namespace ns
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=gen.pcm -fnative-macro-lib=./libgen%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

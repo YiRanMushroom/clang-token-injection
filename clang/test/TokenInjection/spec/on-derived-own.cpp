@@ -26,3 +26,6 @@ consteval decorator_result root2(info) { return on_derived(^^reg); }
 struct E : B2 { };
 struct F : E { };
 static_assert(E::registered && F::registered);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

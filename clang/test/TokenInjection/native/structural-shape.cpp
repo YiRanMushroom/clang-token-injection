@@ -36,3 +36,6 @@ static_assert(!SHAPE(int));
 
 template <class T> constexpr bool shape = SHAPE(T);
 static_assert(shape<Plain> && !shape<Mutable>);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify %s

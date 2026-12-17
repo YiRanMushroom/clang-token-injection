@@ -36,3 +36,16 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 }
 namespace ct { @nc consteval int answer(); }
 static_assert(ct::answer() == 42);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile ct.cppm -o ct.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c ct.pcm -o ct.o
+// RUN: %clangxx %{cxx-stdlib} -shared ct.o -o libct%pluginext
+// RUN: mkdir cache && touch cache/lock
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=ct.pcm \
+// RUN:   -fnative-macro-lib=./libct%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp

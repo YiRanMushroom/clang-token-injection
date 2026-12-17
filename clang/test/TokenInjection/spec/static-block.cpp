@@ -133,3 +133,8 @@ int main() {
 // CHECK-DAG: registered Box<char>
 // CHECK-NOT: Box<long>
 // CHECK: secret 7 calls 1 tries 2
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Wall -Wextra -Werror %s -o %t
+// RUN: %t | FileCheck %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -DERRORS %s

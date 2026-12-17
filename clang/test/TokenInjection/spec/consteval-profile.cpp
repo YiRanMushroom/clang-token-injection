@@ -84,3 +84,13 @@ constexpr unsigned l = len("abc");
 
 // LIMIT0: Evaluations, by steps
 // LIMIT0: initializer of x
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && mkdir -p %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fconsteval-profile=%t/p.txt -fconsteval-profile-limit=0 %s
+// RUN: FileCheck %s --input-file=%t/p.txt
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fconsteval-profile -fconsteval-profile-limit=1 %s
+// RUN: FileCheck %s --check-prefix=LIMIT --input-file=%t/consteval-profile.cpp.consteval-profile.txt
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -c -o %t/x.o -fconsteval-profile %s
+// RUN: FileCheck %s --check-prefix=LIMIT0 --input-file=%t/x.o.consteval-profile.txt
+// RUN: %clang -### -fconsteval-profile -fconsteval-profile-limit=3 -fsyntax-only %s 2>&1 | FileCheck %s --check-prefix=DRIVER

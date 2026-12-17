@@ -62,3 +62,6 @@ consteval seq ident(seq, seq a) { return a; } consteval ident!(...) = ident;
 ident!(
 import other;                                               // expected-error {{an import-declaration cannot}}
 )
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note -x c++-module %s

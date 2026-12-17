@@ -59,3 +59,7 @@ consteval int defined(int) { return 0; } // expected-error {{redefinition}}
 @nci int impl_ref(int &x) { return x; } // expected-error@20 {{the parameter type 'int &' is a reference}}
 @nci int impl_ptr(int *x) { return *x; } // expected-error@20 {{the parameter type 'int *' is a pointer: the native function has the type the program's argument is read as (std::meta::translate_wire<int *>::type)}}
 @nci int *impl_rptr(int x) { return nullptr; } // expected-error@20 {{the return type 'int *' is a pointer: a pointer cannot be returned}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -ferror-limit=0 -Xclang -verify %s

@@ -100,3 +100,6 @@ consteval bool throws(info r) {
 }
 static_assert(throws(^^Plain) && throws(^^int) && throws(^^throws));
 static_assert(!throws(^^S) && !throws(^^f) && !throws(^^Alias));
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

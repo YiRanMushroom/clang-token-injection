@@ -109,3 +109,7 @@ static_assert(__is_same(decltype(from_entity), int));
 consteval seq self(seq, seq) { return ^^{ self!() }; } consteval self!(...) = self;
 int e9 = self!(); // expected-error {{macro expansions and injections nested more than 256 deep (use '-fexpansion-depth=' to increase the maximum)}} \
                   // expected-note-re 256 {{in expansion of macro 'self'{{.*}}}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify -fti-splice-stress %s

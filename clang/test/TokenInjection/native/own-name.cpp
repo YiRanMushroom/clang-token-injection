@@ -71,3 +71,14 @@ namespace app {
 static_assert(app::c(3) == 27);
 static_assert(app::sq(7) == 49);
 static_assert(app::th(4) == 12);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile geo.cppm -o geo.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c geo.pcm -o geo.o
+// RUN: %clangxx %{cxx-stdlib} -shared geo.o -o libgeo%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

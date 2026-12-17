@@ -48,3 +48,29 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 // missing-error@+1 {{static assertion expression is not an integral constant expression}} optional-error@+1 {{static assertion expression is not an integral constant expression}}
 static_assert(twice(2) == 4);
 static_assert(twice(3) == 6); // missing-error {{static assertion}} optional-error {{static assertion}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && mkdir -p %t/bin && cd %t
+// RUN: ln -L %clang %t/bin/clang || cp -L %clang %t/bin/clang
+// RUN: %t/bin/clang -resource-dir=%resource_dir/.. %{cxx-stdlib} -std=c++26 \
+// RUN:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fnative-calls=isolated \
+// RUN:   -fnative-macro-lib=./does-not-exist.so -fsyntax-only \
+// RUN:   -Xclang -verify=missing -Xclang -verify-ignore-unexpected=note %s
+// RUN: not %t/bin/clang -resource-dir=%resource_dir/.. %{cxx-stdlib} -std=c++26 \
+// RUN:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fnative-calls=isolated \
+// RUN:   -fnative-macro-lib=./does-not-exist.so -fsyntax-only %s 2>&1 \
+// RUN:   | FileCheck --check-prefix=PATH -DDIR=%t %s
+// RUN: %t/bin/clang -resource-dir=%resource_dir/.. %{cxx-stdlib} -std=c++26 \
+// RUN:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fnative-calls=isolated \
+// RUN:   -Xclang -fnative-helper-optional -Rnative-calls \
+// RUN:   -fnative-macro-lib=./does-not-exist.so -fsyntax-only \
+// RUN:   -Xclang -verify=optional -Xclang -verify-ignore-unexpected=note %s
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdecorators -fnative-macro-lib=./does-not-exist.so -fsyntax-only %s \
+// RUN:   2>&1 | grep "cannot load" > in-process.txt
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdecorators -fnative-calls=isolated \
+// RUN:   -fnative-macro-lib=./does-not-exist.so -fsyntax-only %s \
+// RUN:   2>&1 | grep "cannot load" > isolated.txt
+// RUN: FileCheck --check-prefix=LOAD --input-file=in-process.txt %s
+// RUN: diff in-process.txt isolated.txt

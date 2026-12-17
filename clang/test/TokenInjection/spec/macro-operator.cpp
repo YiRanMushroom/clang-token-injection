@@ -85,3 +85,6 @@ consteval seq twice_w(seq l, seq r) { return ^^{ (\(l)) + (\(l)) }; }
 struct D { W w; };
 consteval operator*(W, D) = twice_w;
 static_assert((cw1 * D{}).v == 2);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

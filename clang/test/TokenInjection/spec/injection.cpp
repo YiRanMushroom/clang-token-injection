@@ -115,3 +115,6 @@ static_assert(TBox<int>::v == 2 * sizeof(int));
 
 // immediate_injection is not part of the design.
 consteval { immediate_injection(^^{ int i; }); } // expected-error {{use of undeclared identifier 'immediate_injection'}} // expected-error {{could not evaluate consteval block}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

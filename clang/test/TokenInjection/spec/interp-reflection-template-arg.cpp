@@ -33,3 +33,6 @@ constexpr auto rc = std::meta::reflect_constant(4);
 consteval { std::meta::queue_injection(^^{   // expected-error {{unparenthesized splice expression cannot be used as a template argument}} expected-note {{in token sequence injected here}}
   constexpr int z = A<[: rc :]>::v;
 }); }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

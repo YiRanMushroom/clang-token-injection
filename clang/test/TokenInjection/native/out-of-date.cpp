@@ -71,3 +71,33 @@ static_assert(cnt::add(1, 2) == 3);
 // none-error@-6 {{static assertion expression is not an integral constant expression}}
 // mode-error@-7 {{the native module file 'cnt2-native.pcm' (-fnative-module-file=) was built with -std=c++2c, and this compilation uses -std=gnu++2c; build it with -std=gnu++2c}}
 // mode-error@-8 {{static assertion expression is not an integral constant expression}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: cp cnt-v1.cppm cnt.cppm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c cnt-native.pcm -o cnt-native.o
+// RUN: %clangxx %{cxx-stdlib} -shared cnt-native.o -o libcnt%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile other.cppm -o other-native.pcm
+// RUN: cp cnt-v2.cppm cnt.cppm && touch -d "+1 hour" cnt.cppm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile cnt.cppm -o cnt.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=cnt=cnt.pcm -fnative-module-file=cnt-native.pcm \
+// RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify=stale -Xclang -verify-ignore-unexpected=note main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=cnt=cnt.pcm -fnative-module-file=other-native.pcm \
+// RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify=none -Xclang -verify-ignore-unexpected=note main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt2-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile cnt.cppm -o cnt-gnu.pcm
+// RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=cnt=cnt-gnu.pcm -fnative-module-file=cnt2-native.pcm \
+// RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify=mode -Xclang -verify-ignore-unexpected=note main.cpp

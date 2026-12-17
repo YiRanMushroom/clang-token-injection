@@ -41,3 +41,11 @@ consteval mk!(...) = impl;
 static_assert(direct() == sizeof(int));
 mk!()
 static_assert(from_macro == sizeof(long long));
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter \
+// RUN:   -x c++-header %t/h.h -emit-pch -o %t/h.pch
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter \
+// RUN:   -fsyntax-only -include-pch %t/h.pch -verify %t/main.cpp
