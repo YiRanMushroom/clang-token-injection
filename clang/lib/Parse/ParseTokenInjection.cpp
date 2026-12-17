@@ -621,6 +621,12 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
     auto Next = [&](size_t K) {
       return I + K < N ? Toks[I + K].getKind() : tok::eof;
     };
+    // '!' and a bracket of a call: the three forms are the same (spec 3.3).
+    auto CallBracket = [&] {
+      return Next(1) == tok::exclaim &&
+             (Next(2) == tok::l_paren || Next(2) == tok::l_square ||
+              Next(2) == tok::l_brace);
+    };
     switch (T.getKind()) {
     case tok::caretcaret:
       // A token sequence literal: its tokens are not calls.
@@ -637,15 +643,14 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
       }
       break;
     case tok::identifier:
-      if (T.getIdentifierInfo()->isTIPlainMacro() ||
-          (Next(1) == tok::exclaim && Next(2) == tok::l_paren))
+      if (T.getIdentifierInfo()->isTIPlainMacro() || CallBracket())
         return true;
       break;
     case tok::greater:
     case tok::greatergreater:
       // The end of the template arguments of a macro template (name<T>!(...));
       // also a comparison with a negation, which is read the same when kept.
-      if (Next(1) == tok::exclaim && Next(2) == tok::l_paren)
+      if (CallBracket())
         return true;
       break;
     case tok::kw_consteval:

@@ -888,6 +888,10 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// Whether a kept member list of a class template, or a kept out-of-class
+  /// definition of one of its members, is being read for a specialization
+  /// (spec 3a.2, -fexperimental-macro-support).
+  bool isReadingKeptClassCode() const { return !ClassMemberReads.empty(); }
   /// Spec 3a.2, packs: in template code parsed at an instantiation, the
   /// number of elements of the pack \p Pack (a template parameter pack or a
   /// function parameter pack), if it is known.
