@@ -3992,6 +3992,8 @@ void TokenInjectionParser::expandPacksOfStatement() {
 
 void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
     FunctionDecl *FD, ArrayRef<Token> Toks, const InjectionSite &At) {
+  // (As ReadClassMembersAtInstantiation.)
+  HideDecorators Hidden(*this);
   // Modelled on parseFunctionBody (set_body) and ParseLateTemplatedFuncDef.
   InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
   DeclContext *LexicalParent = FD->getLexicalParent();
@@ -4038,6 +4040,9 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
 void TokenInjectionParser::ReadClassMembersAtInstantiation(
     CXXRecordDecl *Copy, ArrayRef<Token> Bases, ArrayRef<Token> Toks,
     const InjectionSite &At, SourceRange Braces) {
+  // (A declaration being parsed, whose name needed the specialization, does
+  // not take what the members are decorated with.)
+  HideDecorators Hidden(*this);
   // As ParseClassSpecifier parses a class body, in the scopes of the
   // template.
   InjectedParseScope IPS(*this, At.TemplateDepth, At.Loc);
