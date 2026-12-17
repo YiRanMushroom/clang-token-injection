@@ -1529,18 +1529,27 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   // step library: the module's native-machine objects, linked before the
   // compile with the step libraries of the modules of the target it imports.
   // So a call of a native_eval function of the same target runs while the
-  // target's own native library is not linked yet.
+  // target's own native library is not linked yet. A module's own units (its
+  // implementation units and partitions) need none of it: they see its
+  // native version directly.
   llvm::StringMap<size_t> ProvidedBy;
   for (size_t I = 0; I != Cmds.size(); ++I)
     for (size_t V = 1; V != 3; ++V)
       if (const PlannedCompile &P = Plan[3 * I + V]; P.Needed && P.Provides)
         ProvidedBy[*P.Provides] = I;
+  auto PrimaryOf = [&](size_t I) {
+    return StringRef(Units[I].K == Unit::Implementation ? Units[I].Base
+                                                        : Units[I].Module)
+        .split(':')
+        .first;
+  };
   auto SameTargetImports = [&](size_t I, size_t V) {
     std::vector<size_t> Out;
     for (const std::string &R : Plan[3 * I + V].Requires)
       if (auto It = ProvidedBy.find(R);
           It != ProvidedBy.end() && It->second != I &&
           TargetOf[It->second] == TargetOf[I] &&
+          PrimaryOf(It->second) != PrimaryOf(I) &&
           llvm::find(Out, It->second) == Out.end())
         Out.push_back(It->second);
     return Out;
