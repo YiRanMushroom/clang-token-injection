@@ -34,7 +34,9 @@
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/Mangle.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/xxhash.h"
 #include "llvm/Support/TimeProfiler.h"
 #include <optional>
 
@@ -231,7 +233,27 @@ bool TokenInjectionParser::emitAtRuntime() {
         Site = E.Source.Decorated->getLocation();
       else if (E.Source.Block && E.Source.Block->getLocation().isValid())
         Site = E.Source.Block->getLocation();
-      emitAtRuntime(E.Target, E.Seq, Site);
+      // Spec 14: queued in a template specialization (the decorated one, or
+      // one that encloses the block or the decorated declaration).
+      const Decl *Spec = nullptr;
+      const Decl *D = E.Source.Decorated;
+      if (!D && E.Source.Block)
+        D = Decl::castFromDeclContext(E.Source.Block->getDeclContext());
+      while (D && !Spec && !isa<TranslationUnitDecl, NamespaceDecl>(D)) {
+        if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(D);
+            CTS && CTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+          Spec = CTS;
+        else if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
+                 VTS &&
+                 VTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+          Spec = VTS;
+        else if (const auto *FD = dyn_cast<FunctionDecl>(D);
+                 FD && FD->isTemplateInstantiation())
+          Spec = FD;
+        const DeclContext *DC = D->getDeclContext();
+        D = DC ? Decl::castFromDeclContext(DC) : nullptr;
+      }
+      emitAtRuntime(E.Target, E.Seq, Site, Spec);
       Any = true;
     }
   return Any;
@@ -239,7 +261,8 @@ bool TokenInjectionParser::emitAtRuntime() {
 
 void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
                                          const TokenSequence *Stmts,
-                                         SourceRange Site) {
+                                         SourceRange Site,
+                                         const Decl *Specialization) {
   // As GCC (cp_emit_at_runtime), at the end of the translation unit, in the
   // namespace of the code that queued them:
   //   [[maybe_unused]] static const bool __at_runtime.N
@@ -247,6 +270,33 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   // The name cannot be written; the variable is implicit (onInitializerStart),
   // so members_of leaves it out.
   std::string Name = ("__at_runtime." + Twine(AtRuntimeCount++)).str();
+  // An entry of a template specialization runs once in the program, as a
+  // static block of a class template (spec 14, 16d): an inline variable
+  // whose name every translation unit that forms the specialization gives
+  // it, from the specialization, the tokens and their occurrence there.
+  if (Specialization) {
+    ASTContext &C = P.Actions.Context;
+    std::unique_ptr<MangleContext> MC(C.createMangleContext());
+    std::string Key;
+    llvm::raw_string_ostream OS(Key);
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(Specialization))
+      MC->mangleCanonicalTypeName(C.getCanonicalTagType(RD), OS);
+    else if (const auto *CD = dyn_cast<CXXConstructorDecl>(Specialization))
+      MC->mangleName(GlobalDecl(CD, Ctor_Complete), OS);
+    else if (const auto *DD = dyn_cast<CXXDestructorDecl>(Specialization))
+      MC->mangleName(GlobalDecl(DD, Dtor_Complete), OS);
+    else
+      MC->mangleName(GlobalDecl(cast<NamedDecl>(Specialization)), OS);
+    std::string Text;
+    for (const Token &T : Stmts->tokens()) {
+      Text += TokenSequence::printToken(T, C);
+      Text += ' ';
+    }
+    Key += '.';
+    Key += llvm::utohexstr(llvm::xxh3_64bits(Text));
+    unsigned N = AtRuntimeSpecializationEntries[Key]++;
+    Name = ("__at_runtime." + Key + "." + Twine(N)).str();
+  }
   IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
   SmallVector<Token, 16> Before, After;
   SmallVector<StringRef, 16> BeforeSpellings, AfterSpellings;
@@ -272,7 +322,10 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   B(tok::identifier, "maybe_unused");
   B(tok::r_square, "]");
   B(tok::r_square, "]");
-  B(tok::kw_static, "static");
+  if (Specialization)
+    B(tok::kw_inline, "inline");
+  else
+    B(tok::kw_static, "static");
   B(tok::kw_const, "const");
   B(tok::kw_bool, "bool");
   B(tok::identifier, Var->getName());

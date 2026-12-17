@@ -2511,6 +2511,11 @@ Decl *TemplateDeclInstantiator::VisitCXXExpansionStmtDecl(
 }
 
 Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
+  // Token injection: a block of a body read at the instantiation whose call
+  // was known there ran then, in the specialization (spec 3a.2); it does not
+  // run again.
+  if (D->getDeclContext() == Owner)
+    return D;
   EnterExpressionEvaluationContext Unevaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
 
