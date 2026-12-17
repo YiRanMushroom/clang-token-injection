@@ -4356,7 +4356,11 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   // a decorator of a local class (in its block, spec 9.2); elsewhere (a
   // decorator in a namespace, a block of a template instantiation) the site
   // is rebuilt.
-  if ((Source.Block || Place->isFunctionOrMethod()) && S.CurContext == Place)
+  // (In a kept body read at an instantiation, Sema's context while the
+  // block runs is the specialization; the body is read into the pattern.)
+  if ((Source.Block || Place->isFunctionOrMethod()) &&
+      (S.CurContext == Place ||
+       S.TokenInjection().templateBodyBeingRead(S.CurContext) == Place))
     for (Scope *Sc = P.getCurScope(); Sc && !T->InPlace; Sc = Sc->getParent())
       T->InPlace = Sc->getEntity() == Place;
   // At a template instantiation: the site of the consteval block, whose
@@ -4438,6 +4442,10 @@ TokenInjectionParser::RunWellFormedTrial(
   Ctx.Owner = cast<Decl>(T.Place);
   Ctx.InPlace = T.InPlace;
   Ctx.TemplateDepth = T.InPlace ? P.TemplateParameterDepth : 0;
+  // In place, parsed in the context the tokens would be parsed in.
+  std::optional<Sema::ContextRAII> InContext;
+  if (T.InPlace && S.CurContext != T.Place)
+    InContext.emplace(S, T.Place, /*NewThisContext=*/false);
   if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
     // Members of the class being defined, at the access of the block.
     if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
@@ -4456,6 +4464,10 @@ TokenInjectionParser::RunWellFormedTrial(
                       ? InjectedPosition::StatementSeq
                       : InjectedPosition::DeclarationSeq,
                   Toks, Ctx, Result);
+    // Into a kept body read at an instantiation: checked as at it too.
+    if (InContext && !T.Diagnostics.Error && !Result.Stmts.empty() &&
+        !S.TokenInjection().checkWithKnownArguments(Result.Stmts))
+      T.Diagnostics.Error = true;
   }
   PendingCutOff = false;
   bool Open = !CutOffAtBoundary || S.CurContext != T.SavedContext ||

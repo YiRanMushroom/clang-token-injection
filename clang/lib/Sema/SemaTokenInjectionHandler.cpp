@@ -1700,6 +1700,15 @@ SemaTokenInjection::classMembersRead(const CXXRecordDecl *Instantiation) const {
   return ClassMemberCopies.lookup(Instantiation);
 }
 
+FunctionDecl *SemaTokenInjection::templateBodyBeingRead(
+    const DeclContext *Instantiation) const {
+  if (TemplateBodyReads.empty() || !InnermostTemplateCode ||
+      InnermostTemplateCode->Instantiation != Instantiation ||
+      InnermostTemplateCode->Pattern != TemplateBodyReads.back().FD)
+    return nullptr;
+  return const_cast<FunctionDecl *>(TemplateBodyReads.back().FD);
+}
+
 CXXRecordDecl *
 SemaTokenInjection::classMembersBeingRead(const CXXRecordDecl *Instantiation,
                                           const InjectionSite *&Bound) const {
@@ -1811,6 +1820,39 @@ bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst,
   bool Done = Subst() && !Trap.hasErrorOccurred();
   SR.CXXThisTypeOverride = SavedThis;
   return Done;
+}
+
+bool SemaTokenInjection::checkWithKnownArguments(ArrayRef<Stmt *> Stmts) {
+  if (!isParsingTemplateCode())
+    return true;
+  TemplateCodeParse *T = InnermostTemplateCode;
+  DeclContext *DC = T->Instantiation;
+  Decl *LastBefore = nullptr;
+  for (Decl *D : DC->noload_decls())
+    LastBefore = D;
+  bool OK = true;
+  for (Stmt *St : Stmts) {
+    KnownChecker C(T->Locals);
+    C.TraverseStmt(St);
+    if (!C.Known)
+      continue;
+    OK &= withKnownArguments(
+        [&] {
+          LocalInstantiationScope Scope(SemaRef, /*CombineWithOuterScope=*/true);
+          return SemaRef.SubstStmt(St, *T->Args).isUsable();
+        },
+        /*Evaluated=*/true);
+  }
+  SmallVector<Decl *, 4> Added;
+  for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                            : *DC->noload_decls().begin();
+       D; D = D->getNextDeclInContext())
+    Added.push_back(D);
+  for (Decl *D : llvm::reverse(Added)) {
+    D->setInvalidDecl();
+    DC->removeDecl(D);
+  }
+  return OK;
 }
 
 Expr *SemaTokenInjection::substituteKnown(Expr *E) {

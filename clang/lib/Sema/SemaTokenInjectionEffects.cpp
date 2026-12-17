@@ -994,6 +994,10 @@ EffectJournal::injectionPlace(InjectionSource Source,
     if (CXXRecordDecl *Copy =
             S.TokenInjection().classMembersBeingRead(RD, Bound))
       Place = Copy;
+  // One of a specialization whose kept body is being read: the tokens go
+  // into the body read, which is its pattern's.
+  if (FunctionDecl *Pattern = S.TokenInjection().templateBodyBeingRead(Place))
+    Place = Pattern;
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==

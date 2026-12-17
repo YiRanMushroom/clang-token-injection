@@ -868,6 +868,15 @@ public:
   /// (what is checked there is checked as at the instantiation); else null.
   CXXRecordDecl *classMembersBeingRead(const CXXRecordDecl *Instantiation,
                                        const InjectionSite *&Bound) const;
+  /// Spec 2.7: while the kept body of the specialization \p Instantiation
+  /// is read (into its pattern), the pattern; else null.
+  FunctionDecl *templateBodyBeingRead(const DeclContext *Instantiation) const;
+  /// Spec 2.7: the statements \p Stmts a trial parsed into a kept body read
+  /// at an instantiation (template code) are checked as at the
+  /// instantiation: each that names only what is known is substituted with
+  /// the arguments, and what that declares is taken out again. False if a
+  /// substitution fails.
+  bool checkWithKnownArguments(ArrayRef<Stmt *> Stmts);
   /// Reads the kept body of \p FD for the instantiation with \p Args, in
   /// its context (the parameters of the specialization are in the current
   /// instantiation scope). \p FD has it, and the declarations it made, until
