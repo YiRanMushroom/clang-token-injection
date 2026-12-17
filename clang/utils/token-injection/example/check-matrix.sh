@@ -35,7 +35,13 @@
 # -fexperimental-macro-support (a module file of the other mode is an error).
 # print-generated: GCPP_PRINT_GENERATED=ON writes the view of each program
 # unit (module units too) to gcpp/generated/<source>.gen.cpp, the .clangd
-# beside them; the native compiles write none.
+# beside them; the native compiles write none. emscripten-wrapper: the program
+# compiled by a compiler driver that runs the package's clang with flags of
+# its own, as Emscripten's em++ (EM_LLVM_ROOT=<package>/bin) and emscan-deps
+# (adds them to clang-scan-deps' command line): an em++-shaped script
+# (em++ --cflags) and toolchain file, without emsdk. The plan step runs the
+# package's clang-scan-deps and the native compiles the package's clang++,
+# with the wrapper's options as the program's own (4.5).
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
 W=${2:-$(mktemp -d)}
@@ -198,6 +204,45 @@ if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
 else
   echo "SKIP import-std-toolchain (GCPP_OLD_CMAKE)"
   echo "SKIP toolchain-msvc-configure (GCPP_OLD_CMAKE)"
+fi
+# emscripten-wrapper: a package of CXX with its CMake files, an em++-shaped
+# driver and emscan-deps, and a toolchain file as Emscripten's sets them.
+E="$W/ems"
+rm -rf "$E" && mkdir -p "$E/pkg/lib/cmake" "$E/bin"
+for e in "$(cd "$(dirname "$CXX")/.." && pwd)"/*; do
+  case $(basename "$e") in lib|VERSION) ;; *) ln -sfn "$e" "$E/pkg/$(basename "$e")" ;; esac
+done
+for e in "$(cd "$(dirname "$CXX")/../lib" && pwd)"/*; do
+  [ "$(basename "$e")" = cmake ] || ln -sfn "$e" "$E/pkg/lib/$(basename "$e")"
+done
+cp -r "$HERE/../cmake/gcpp" "$E/pkg/lib/cmake/gcpp"
+echo "--target=$("$CXX" -print-target-triple) -mllvm -disable-lsr -DGCPP_EX_WRAPPED=1" > "$E/bin/cflags"
+cat > "$E/bin/em++" <<EOF
+#!/bin/sh
+[ "\$1" = --cflags ] && exec cat "$E/bin/cflags"
+exec "$E/pkg/bin/clang++" \$(cat "$E/bin/cflags") "\$@"
+EOF
+cat > "$E/bin/emscan-deps" <<EOF
+#!/bin/sh
+exec "$E/pkg/bin/clang-scan-deps" "\$@" \$(cat "$E/bin/cflags")
+EOF
+chmod +x "$E/bin/em++" "$E/bin/emscan-deps"
+cat > "$E/toolchain.cmake" <<EOF
+set(CMAKE_CXX_COMPILER "$E/bin/em++")
+set(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS "$E/bin/emscan-deps")
+set(EMSCRIPTEN 1 CACHE INTERNAL "")
+EOF
+RUN_GCPP_DIR="$E/pkg/lib/cmake/gcpp"
+run emscripten-wrapper "-DCMAKE_TOOLCHAIN_FILE=$E/toolchain.cmake -DGCPP_EX_IMPORT_GTL=ON" 1 "$E/bin/em++"
+RUN_GCPP_DIR=
+N="$W/emscripten-wrapper/gcpp/native.ninja"
+if [ -f "$N" ] && grep -q -- "$E/pkg/bin/clang++" "$N" &&
+   grep -q -- "-DGCPP_EX_WRAPPED=1" "$N" && ! grep -q -- "em++" "$N" &&
+   grep -q "$E/pkg/bin/clang-scan-deps" "$W/emscripten-wrapper/build.ninja"; then
+  echo "PASS emscripten-wrapper-native"
+else
+  echo "FAIL emscripten-wrapper-native ($N)"
+  failed=1
 fi
 if [ -n "$CROSS" ]; then
   upgrade cross-upgrade "$CROSS -DGCPP_EX_IMPORT_GTL=ON" 0

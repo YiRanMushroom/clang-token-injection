@@ -160,6 +160,15 @@ sysroot and code-generation options and compile for this machine (or for `GCPP_N
 The project's targets named in the native link requirements are compiled again for the native
 machine. Imported libraries named there must be built for the native machine.
 
+Emscripten (WebAssembly) builds go through `emcmake`, with emsdk's clang replaced by the
+package's: set `EM_LLVM_ROOT=<package>/bin`, then
+
+    emcmake cmake -G Ninja -S <src> -B <build> -Dgcpp_DIR=<package>/lib/cmake/gcpp
+
+The program is compiled by `em++`. The plan step and the native builds run the package's own
+`clang-scan-deps` and `clang++` with the options `em++` adds (`em++ --cflags`), and native code is
+compiled for this machine as in any cross build.
+
 The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
 compiles there, and clangd uses them.
 
