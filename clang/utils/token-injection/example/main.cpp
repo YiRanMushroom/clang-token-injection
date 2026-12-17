@@ -23,6 +23,9 @@ static_assert(twice_perimeter_2_4() == 24);
 // units' target version, compiled for the native machine, called from native
 // code (rec).
 static_assert(units_version() == 1);
+// units' native version, run while rec's native version compiled (same
+// target).
+static_assert(rec_units_four() == 4);
 
 
 // Getters made by geo's native version (4.4).

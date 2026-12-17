@@ -1523,11 +1523,79 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     }
   };
 
+  // Step libraries (4.6: the plan step builds native versions in import
+  // order). A native-machine compile that imports a module of its own target
+  // which has a native version, or imports one that has, loads that module's
+  // step library: the module's native-machine objects, linked before the
+  // compile with the step libraries of the modules of the target it imports.
+  // So a call of a native_eval function of the same target runs while the
+  // target's own native library is not linked yet.
+  llvm::StringMap<size_t> ProvidedBy;
+  for (size_t I = 0; I != Cmds.size(); ++I)
+    for (size_t V = 1; V != 3; ++V)
+      if (const PlannedCompile &P = Plan[3 * I + V]; P.Needed && P.Provides)
+        ProvidedBy[*P.Provides] = I;
+  auto SameTargetImports = [&](size_t I, size_t V) {
+    std::vector<size_t> Out;
+    for (const std::string &R : Plan[3 * I + V].Requires)
+      if (auto It = ProvidedBy.find(R);
+          It != ProvidedBy.end() && It->second != I &&
+          TargetOf[It->second] == TargetOf[I] &&
+          llvm::find(Out, It->second) == Out.end())
+        Out.push_back(It->second);
+    return Out;
+  };
+  auto StepImports = [&](size_t I) {
+    std::vector<size_t> Out;
+    for (size_t V = 1; V != 3; ++V)
+      if (Plan[3 * I + V].Needed)
+        for (size_t J : SameTargetImports(I, V))
+          if (llvm::find(Out, J) == Out.end())
+            Out.push_back(J);
+    return Out;
+  };
+  std::vector<signed char> HasNativeMemo(Cmds.size(), -1);
+  std::function<bool(size_t)> HasNative = [&](size_t J) -> bool {
+    if (HasNativeMemo[J] >= 0)
+      return HasNativeMemo[J];
+    HasNativeMemo[J] = 0;
+    bool R = Plan[3 * J + 1].Needed;
+    for (size_t K : StepImports(J))
+      R |= HasNative(K);
+    HasNativeMemo[J] = R;
+    return R;
+  };
+  std::vector<char> HasStep(Cmds.size(), 0);
+  std::function<void(size_t)> MarkStep = [&](size_t J) {
+    if (HasStep[J])
+      return;
+    HasStep[J] = 1;
+    for (size_t K : StepImports(J))
+      MarkStep(K);
+  };
+  for (size_t I = 0; I != Cmds.size(); ++I)
+    for (size_t V = 1; V != 3; ++V)
+      if (Plan[3 * I + V].Needed)
+        for (size_t J : SameTargetImports(I, V))
+          if (HasNative(J))
+            MarkStep(J);
+  std::vector<std::string> StepFile(Cmds.size()), StepLinkInput(Cmds.size());
+  for (size_t J = 0; J != Cmds.size(); ++J) {
+    if (!HasStep[J])
+      continue;
+    std::string N = Targets[TargetOf[J]].Name + "." + Units[J].Module + ".step";
+    std::replace(N.begin(), N.end(), ':', '-');
+    StepFile[J] = Windows ? In("native/" + N + ".dll")
+                          : In("native/lib" + N +
+                               (NativeTriple.isOSDarwin() ? ".dylib" : ".so"));
+    StepLinkInput[J] = Windows ? In("native/" + N + ".lib") : StepFile[J];
+  }
+
   // The commands of the needed native-machine compiles.
   for (size_t I = 0; I != Cmds.size(); ++I) {
     size_t T = TargetOf[I];
-    std::vector<std::string> Libs, Dirs;
-    NativeLoads(T, Libs, Dirs);
+    std::vector<std::string> TargetLibs, TargetDirs;
+    NativeLoads(T, TargetLibs, TargetDirs);
     for (size_t V = 0; V != 3; ++V) {
       PlannedCompile &P = Plan[3 * I + V];
       if (V == 0) {
@@ -1536,6 +1604,13 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
       }
       if (!P.Needed)
         continue;
+      std::vector<std::string> Libs = TargetLibs, Dirs = TargetDirs;
+      for (size_t J : SameTargetImports(I, V))
+        if (HasStep[J] && HasNative(J)) {
+          appendUnique(Libs, StepFile[J]);
+          if (Windows)
+            appendUnique(Dirs, In("native"));
+        }
       std::string Object;
       std::vector<std::string> C{Cmds[I].CommandLine.front()};
       if (P.V->NV)
@@ -1772,6 +1847,37 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
       }
       std::set<size_t> Seen{T};
       LibsOfLinks(T, Items, Seen);
+      for (size_t J = 0; J != Cmds.size(); ++J) {
+        if (!HasStep[J] || TargetOf[J] != T)
+          continue;
+        PlannedLink SL;
+        SL.Target = D.Name;
+        SL.Kind = "step";
+        std::vector<std::string> SC = Head;
+        SC.push_back("-shared");
+        for (size_t V = 1; V != 3; ++V)
+          if (const PlannedCompile &P = Plan[3 * J + V]; P.Needed) {
+            SC.push_back(P.A.Outputs.front());
+            SL.A.Inputs.push_back(P.A.Outputs.front());
+          }
+        std::vector<std::string> SItems;
+        for (size_t K : StepImports(J))
+          SItems.push_back(StepLinkInput[K]);
+        SItems.insert(SItems.end(), Items.begin(), Items.end());
+        FilesOf(SItems, SL.A.Inputs);
+        SC.insert(SC.end(), SItems.begin(), SItems.end());
+        for (const std::string &O : D.NativeLinkOptions)
+          SC.push_back(O);
+        Rpath(SC, SItems);
+        WindowsDll(SC, StepLinkInput[J]);
+        SC.push_back("-o");
+        SC.push_back(StepFile[J]);
+        SL.A.Outputs.push_back(StepFile[J]);
+        if (StepLinkInput[J] != StepFile[J])
+          SL.A.Outputs.push_back(StepLinkInput[J]);
+        SL.A.Command = std::move(SC);
+        Links.push_back(std::move(SL));
+      }
       FilesOf(Items, L.A.Inputs);
       C.insert(C.end(), Items.begin(), Items.end());
       for (const std::string &O : D.NativeLinkOptions)
@@ -1807,7 +1913,9 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
       Nodes.push_back({&M.A, "the compile of imported module " + M.Name});
     for (const PlannedLink &L : Links)
       Nodes.push_back({&L.A, (L.Kind == "native" ? "the native library of '"
-                                                 : "the native copy of '") +
+                              : L.Kind == "step"
+                                  ? "a step library of '"
+                                  : "the native copy of '") +
                                  L.Target + "'"});
     llvm::StringMap<size_t> Producer;
     for (size_t N = 0; N != Nodes.size(); ++N)
