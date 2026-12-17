@@ -873,6 +873,39 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
       R.isAmbiguous())
     return {};
+  // 3.2, 12.4: a macro that a member's decorator declares in a class
+  // template (@std::meta::macro on a static member function) is declared in
+  // each specialization, not in the template. In template code read with
+  // the arguments known, a name the template's class does not have is
+  // looked up in the specialization, the qualifier's or, unqualified, that
+  // of each enclosing class.
+  if (R.empty() && isParsingTemplateCode()) {
+    auto InSpecialization = [&](DeclContext *DC) {
+      auto *RD = dyn_cast_or_null<CXXRecordDecl>(DC);
+      if (!RD || !RD->isDependentContext())
+        return false;
+      CXXRecordDecl *Spec = nullptr;
+      withKnownArguments([&] {
+        QualType T = S.SubstType(S.Context.getCanonicalTagType(RD),
+                                 *InnermostTemplateCode->Args, NameLoc,
+                                 DeclarationName());
+        Spec = T.isNull() || T->isDependentType() ? nullptr
+                                                   : T->getAsCXXRecordDecl();
+        return Spec != nullptr;
+      });
+      if (!Spec || !Spec->isCompleteDefinition())
+        return false;
+      S.LookupQualifiedName(R, Spec);
+      return !R.empty();
+    };
+    if (SS.isNotEmpty()) {
+      InSpecialization(S.computeDeclContext(SS, /*EnteringContext=*/false));
+    } else {
+      for (Scope *X = Sc; X && R.empty(); X = X->getParent())
+        if (auto *DC = X->getEntity(); DC && DC->isRecord())
+          InSpecialization(DC);
+    }
+  }
 
   // 3.10: name!(args) of a macro declared without '!' passes '( args )'.
   if (R.empty() && !Receiver && !TemplateArgs)
