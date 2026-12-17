@@ -220,10 +220,14 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
-  if (Implementation)
+  if (Implementation) {
     OwnImplementations.push_back(FD);
-  else
+  } else {
     DeclaresNativeCalls = true;
+    // Spec 3a.2: a part of a template that names it is read late.
+    if (IdentifierInfo *II = FD->getIdentifier())
+      II->setIsTINativeFunction();
+  }
   return true;
 }
 
