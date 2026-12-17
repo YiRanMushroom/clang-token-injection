@@ -64,10 +64,12 @@ consteval std::meta::token_sequence __qualify_result(std::meta::token_sequence _
 /// declared, each qualified name of another macro (c::CM_ONE, ::c::CM_ONE)
 /// whose last name is an object-like preprocessor macro of __defs written as
 /// that plain name (CM_ONE), so that it expands as in C (else the preprocessor
-/// would give c::1). The qualified name is looked up from the global
-/// namespace; one after '.' or '->' stays.
+/// would give c::1). The qualified name is looked up as written at __scope,
+/// the scope of the macro's call (relative c::CM_ONE in a namespace that has
+/// c); one after '.' or '->' stays.
 consteval std::meta::token_sequence
-__plain_names(std::meta::info __defs, std::meta::token_sequence __a) {
+__plain_names(std::meta::info __defs, std::meta::token_sequence __a,
+              std::meta::info __scope) {
   using namespace std::meta;
   auto __s = [&](std::size_t __i) { return display_string_of(__a[__i]); };
   auto __id = [&](std::size_t __i) {
@@ -100,7 +102,7 @@ __plain_names(std::meta::info __defs, std::meta::token_sequence __a) {
     token_sequence __v = preprocess(__defs, {}, {}, tokenize(__x));
     if (!(__v.size() == 1 && display_string_of(__v[0]) == __x)) {
       try {
-        info __r = lookup(^^::, __full);
+        info __r = lookup(__scope, __full);
         __plain = __r != info() && is_macro(__r);
       } catch (...) {
       }
@@ -128,15 +130,17 @@ consteval std::meta::token_sequence __qualify_arg(std::string_view __q) {
 /// __defs followed by (__args) for a function-like macro, or by the argument
 /// tokens as they are for an object-like one, preprocessed with the
 /// translation unit and the place of the context __user. With __c (a macro
-/// import_c_macros declared), qualified names of its other macros in the
+/// import_c_macros declared, called in the scope __scope), qualified names of
+/// its other macros in the
 /// arguments as plain ones (__plain_names).
 consteval std::meta::token_sequence
 __import_macro_call(std::meta::info __defs, std::meta::info __user,
                     std::string_view __name, bool __function_like,
                     std::meta::token_sequence __args,
-                    const char *__qualify = nullptr, bool __c = false) {
+                    const char *__qualify = nullptr, bool __c = false,
+                    std::meta::info __scope = ^^::) {
   if (__c)
-    __args = __plain_names(__defs, __args);
+    __args = __plain_names(__defs, __args, __scope);
   std::meta::token_sequence __t = std::meta::tokenize(__name);
   __t = __function_like ? __t + ^^{ (\(__args)) } : __t + __args;
   return __qualify_result(
@@ -157,13 +161,17 @@ consteval std::meta::token_sequence __import_macro(std::meta::info __defs,
                                                    bool __c = false) {
   return std::meta::tokenize(
              "consteval ::std::meta::token_sequence __gtl_import_", __new_name,
-             "(::std::meta::token_sequence, ::std::meta::token_sequence __a) "
-             "{ return ::gtl::__import_macro_call(") +
+             "(::std::meta::token_sequence, ::std::meta::token_sequence __a",
+             __c ? ", ::std::meta::access_context __ctx = "
+                   "::std::meta::access_context::current()"
+                 : "",
+             ") { return ::gtl::__import_macro_call(") +
          ^^{ \(::std::meta::reflect_constant(__defs)) } +
          std::meta::tokenize(
              ", ::std::meta::current_preprocessor_context(), \"", __pp_name,
              "\", ", __function_like ? "true" : "false", ", __a") +
-         (__c ? std::meta::tokenize(", \"", __qualify, "\", true")
+         (__c ? std::meta::tokenize(", \"", __qualify,
+                                    "\", true, __ctx.scope()")
               : __qualify_arg(__qualify)) +
          std::meta::tokenize("); } ", __exported ? "export " : "", "consteval ",
                              __new_name, "!(...) = __gtl_import_", __new_name,
