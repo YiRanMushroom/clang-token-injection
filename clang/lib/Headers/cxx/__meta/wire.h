@@ -975,10 +975,10 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
           __fail(__no);
         __u = static_cast<_Up>(__n.__m) << __n.__e;
       }
-      constexpr _Up __max = __is_signed(_Tp) ? ~_Up(0) >> 1 : ~_Up(0);
+      constexpr _Up __lim = __is_signed(_Tp) ? ~_Up(0) >> 1 : ~_Up(0);
       if (__u == 0)
         return _Tp(0);
-      if (__neg ? !__is_signed(_Tp) || __u > __max + 1 : __u > __max)
+      if (__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
         __fail(__no);
       return __neg ? static_cast<_Tp>(-__u) : static_cast<_Tp>(__u);
     } else {
@@ -996,8 +996,8 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
           __fail(__no);
         return true;
       } else {
-        constexpr unsigned __int128 __max = __wire_max<_Tp>;
-        if (__n.__neg ? !__is_signed(_Tp) || __u > __max + 1 : __u > __max)
+        constexpr unsigned __int128 __lim = __wire_max<_Tp>;
+        if (__n.__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
           __fail(__no);
         if (!__n.__neg)
           return static_cast<_Tp>(__u);

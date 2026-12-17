@@ -27,16 +27,16 @@ namespace gtl::__detail {
 
 /// Room for \p __need elements of \p __size bytes in the raw block \p __p of
 /// \p __cap elements, \p __n of them in use: when it is too small, a new block
-/// of twice the capacity (at least \p __need and \p __min), the elements
+/// of twice the capacity (at least \p __need and \p __least), the elements
 /// copied, the old block freed.
 consteval void __raw_grow(std::meta::raw::address &__p, std::size_t &__cap,
                           std::size_t __n, std::size_t __need,
-                          std::size_t __size, std::size_t __min) {
+                          std::size_t __size, std::size_t __least) {
   if (__need <= __cap)
     return;
   std::size_t __c = __cap * 2 > __need ? __cap * 2 : __need;
-  if (__c < __min)
-    __c = __min;
+  if (__c < __least)
+    __c = __least;
   std::meta::raw::address __q = std::meta::raw::alloc(__c * __size);
   if (__n)
     std::meta::raw::copy(__q, __p, __n * __size);
