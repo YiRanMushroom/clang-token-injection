@@ -2455,6 +2455,15 @@ void TokenInjectionParser::prepareInjectedTokens(
   }
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
+  // Spec 3.1: a keyword that names a macro, in the tokens (as the lexer
+  // decides it for a file).
+  for (size_t I = 0, N = Mat.size(); I + 2 < N; ++I)
+    if (const IdentifierInfo *II =
+            Mat[I].isAnnotation() ? nullptr : Mat[I].getIdentifierInfo();
+        II && Mat[I].isNot(tok::identifier) && II->isTIKeywordMacroName() &&
+        Mat[I + 1].is(tok::exclaim) &&
+        Mat[I + 2].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      Mat[I].setKind(tok::identifier);
   P.PP.dropInjectedModuleDeclarations(Mat);
   P.PP.runInjectedPragmas(Mat);
   Toks.assign(Mat.begin(), Mat.end());

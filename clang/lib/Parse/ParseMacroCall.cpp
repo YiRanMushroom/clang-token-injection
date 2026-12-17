@@ -2444,6 +2444,13 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   return true;
 }
 
+void TokenInjectionParser::convertKeywordMacroName() {
+  if (P.NextToken().is(tok::exclaim) &&
+      P.GetLookAheadToken(2).isOneOf(tok::l_paren, tok::l_square,
+                                     tok::l_brace))
+    P.Tok.setKind(tok::identifier);
+}
+
 bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   const LangOptions &LangOpts = P.getLangOpts();
   if (P.Tok.is(tok::l_paren)) {
