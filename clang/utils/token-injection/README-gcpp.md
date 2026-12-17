@@ -93,7 +93,12 @@ those yourself:
   `target_native_compile_definitions` and `target_native_include_directories`
   (`PRIVATE|PUBLIC|INTERFACE`): usage requirements of the native code only;
 - the target property `GCPP_NATIVE_TARGET` (from the variable of the same name): the target of
-  native code (`-fnative-target=`).
+  native code (`-fnative-target=`);
+- the cache variable `GCPP_EXPERIMENTAL_MACRO_SUPPORT` (`OFF` by default): `ON`, given on the command
+  line (`-DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON`) or set before `find_package(gcpp)`, adds
+  `-fexperimental-macro-support` (the permissive version of the language) to `gcpp::gcpp`, so every
+  gcpp target, `gcpp::gtl`, `gcpp::std_all` and the native code get it. It is for the whole build: a
+  module file built in one mode cannot be imported in the other, so there is no per-target setting.
 
 A gcpp project is built with a Ninja generator (Ninja or Ninja Multi-Config): CMake builds C++
 modules with Clang only there. Another generator is a configuration error.
