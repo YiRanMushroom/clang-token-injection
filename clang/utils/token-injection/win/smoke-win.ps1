@@ -183,6 +183,10 @@ if (Test-Path (Join-Path $Example 'CMakeLists.txt')) {
       $script:lastOut = Test-Example "example-msvc-$($s.Name)" "-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc $($s.Args)"
       Add-Result "cmake example ($($s.Name)) for x86_64-pc-windows-msvc" $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
     }
+    # geo's native code imports std: the MSVC STL's std.ixx, compiled for the native machine by
+    # the plan step (the program does not import std: CMake's import std is libc++ only).
+    $script:lastOut = Test-Example 'example-msvc-native-std' '-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc -DCMAKE_CXX_FLAGS=-DGEO_IMPORT_STD'
+    Add-Result 'cmake example: native code imports std for x86_64-pc-windows-msvc' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })
   }
   $script:lastOut = Test-Example 'example-mingw' ''
   Add-Result 'cmake example: program and native code for mingw' $(if ($script:lastOut) { 'FAIL' } else { 'PASS' })

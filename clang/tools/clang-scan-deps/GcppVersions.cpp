@@ -566,6 +566,8 @@ struct DriverAnswer {
   std::string Triple, File;
   /// The C++ standard library is libc++ (else libstdc++ or MSVC's).
   bool Libcxx = false;
+  /// The system include directories of the compile (-internal-isystem).
+  std::vector<std::string> SystemIncludes;
 };
 std::optional<DriverAnswer> askDriver(StringRef Compiler,
                                       const std::vector<std::string> &Args,
@@ -606,20 +608,69 @@ std::optional<DriverAnswer> askDriver(StringRef Compiler,
   if (!FileName.empty())
     A.File = D.GetFilePath(FileName, TC);
   A.Libcxx = TC.GetCXXStdlibType(C->getArgs()) == driver::ToolChain::CST_Libcxx;
+  for (const driver::Command &J : C->getJobs()) {
+    const llvm::opt::ArgStringList &JA = J.getArguments();
+    for (size_t I = 0; I + 1 < JA.size(); ++I)
+      if (StringRef(JA[I]) == "-internal-isystem")
+        A.SystemIncludes.push_back(JA[I + 1]);
+  }
   return A;
+}
+
+/// The MSVC STL's module manifest: modules/modules.json beside its include
+/// directory, one of \p A's system include directories, whose library is
+/// microsoft/STL; its "module-sources" are the interfaces (std.ixx,
+/// std.compat.ixx), named by the module. Empty if there is none.
+std::string msvcStdModuleSource(const DriverAnswer &A, StringRef Name) {
+  for (const std::string &Inc : A.SystemIncludes) {
+    SmallString<256> Json(llvm::sys::path::parent_path(Inc));
+    llvm::sys::path::append(Json, "modules", "modules.json");
+    auto Buf = llvm::MemoryBuffer::getFile(Json);
+    if (!Buf)
+      continue;
+    llvm::Expected<llvm::json::Value> J =
+        llvm::json::parse((*Buf)->getBuffer());
+    if (!J) {
+      llvm::consumeError(J.takeError());
+      continue;
+    }
+    const llvm::json::Object *Root = J->getAsObject();
+    if (!Root || Root->getString("library") != "microsoft/STL")
+      continue;
+    if (const llvm::json::Array *Ss = Root->getArray("module-sources"))
+      for (const llvm::json::Value &SV : *Ss)
+        if (auto S = SV.getAsString();
+            S && llvm::sys::path::stem(*S) == Name)
+          return gcpp::planFile(*S, llvm::sys::path::parent_path(Json));
+  }
+  return "";
 }
 
 /// The source of the standard library module \p Name (std, std.compat) of
 /// the compiles with \p Compiler and \p Args: from the library's module
-/// manifest (libc++.modules.json, libstdc++.modules.json), as CMake's
-/// import std finds it. Empty, with \p Why, if there is none.
+/// manifest (libc++.modules.json, libstdc++.modules.json, the MSVC STL's
+/// modules.json), as CMake's import std finds it. Empty, with \p Why, if
+/// there is none. \p Flags: options its compile needs (the MSVC STL's
+/// interfaces are not in a system directory, so the warnings Clang gives
+/// for a module named std and for its #includes are not suppressed).
 std::string stdModuleSource(StringRef Compiler,
                             const std::vector<std::string> &Args,
-                            StringRef Name, std::string &Why) {
+                            StringRef Name, std::string &Why,
+                            std::vector<std::string> &Flags) {
   std::optional<DriverAnswer> A =
       askDriver(Compiler, Args, "libc++.modules.json");
   if (A && !A->Libcxx)
     A = askDriver(Compiler, Args, "libstdc++.modules.json");
+  // No manifest of libc++ or libstdc++ (the driver says libc++ for an MSVC
+  // target too, when that is its default): the MSVC STL's.
+  if (A && !llvm::sys::path::is_absolute(A->File)) {
+    std::string Source = msvcStdModuleSource(*A, Name);
+    if (!Source.empty()) {
+      Flags = {"-Wno-reserved-module-identifier",
+               "-Wno-include-angled-in-module-purview"};
+      return Source;
+    }
+  }
   if (!A || !llvm::sys::path::is_absolute(A->File)) {
     Why = "the standard library has no module manifest";
     return "";
@@ -853,6 +904,8 @@ struct PlannedCompile {
 struct PlannedImport {
   std::string Name, Source, Output;
   std::vector<std::string> Requires;
+  /// Options of its compiles (stdModuleSource).
+  std::vector<std::string> Flags;
   Action A;
 };
 
@@ -1299,14 +1352,16 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         std::string Why;
         if (gcpp::isStdModule(Name)) {
           std::vector<std::string> B = BaseOf(U);
+          std::vector<std::string> Flags;
           std::string Source = stdModuleSource(
               B.front(), std::vector<std::string>(B.begin() + 1, B.end()),
-              Name, Why);
+              Name, Why, Flags);
           if (!Source.empty()) {
             ImportIndex[Key] = Imports.size();
             PlannedImport P;
             P.Name = Key;
             P.Source = Source;
+            P.Flags = std::move(Flags);
             P.Output = In("imported/" + Name.str() + "@for-native.pcm");
             Imports.push_back(std::move(P));
             ImportFrom.push_back({U, V});
@@ -1365,6 +1420,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     SC.Directory = Cmds[U].Directory;
     SC.Filename = Imports[K].Source;
     SC.CommandLine = ImportBase.back();
+    llvm::append_range(SC.CommandLine, Imports[K].Flags);
     // A module interface, whatever its extension (libstdc++'s std.cc).
     SC.CommandLine.push_back("-x");
     SC.CommandLine.push_back("c++-module");
@@ -1716,6 +1772,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   for (size_t K = 0; K != Imports.size(); ++K) {
     PlannedImport &M = Imports[K];
     std::vector<std::string> C = ImportBase[K];
+    llvm::append_range(C, M.Flags);
     C.push_back("--precompile");
     C.push_back("-x");
     C.push_back("c++-module");

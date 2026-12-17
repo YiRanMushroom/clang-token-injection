@@ -74,6 +74,10 @@ those yourself:
 
     -DCMAKE_CXX_FLAGS="-std=c++26 -freflection -ftoken-injection -fdecorators" -DCMAKE_CXX_STANDARD=26 -DCMAKE_CXX_EXTENSIONS=OFF
 
+Native code can `import std;` with any of the three standard libraries, whether or not the program does: the build
+compiles `std` for the native machine from the library's module sources (libc++'s or libstdc++'s module manifest,
+or the `modules` directory of Visual Studio's MSVC tools for `x86_64-pc-windows-msvc`).
+
 `find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` with the toolchain file, when the package's
 `bin` directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 `-Dgcpp_DIR=<package>/lib/cmake/gcpp`). It provides:
