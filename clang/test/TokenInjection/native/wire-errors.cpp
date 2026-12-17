@@ -94,3 +94,17 @@ using namespace std::meta;
 @native_consteval consteval int twice(int);
 static_assert(twice(1) == 2); // expected-error {{not an integral constant expression}} \
   // expected-error {{no native code was given on the command line (-fnative-module-file=, -fnative-macro-lib=) for the native function 'twice'}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note nocode.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile geo.cppm -o geo.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c geo.pcm -o geo.o
+// RUN: %clangxx %{cxx-stdlib} -shared geo.o -o libgeo%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify \
+// RUN:   -Xclang -verify-ignore-unexpected=note main.cpp

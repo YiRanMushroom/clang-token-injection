@@ -57,3 +57,11 @@ static_assert(body() == 10);
 static_assert([:constant_of(annotations_of(^^Tagged)[0]):] == 11);
 static_assert(T::tok == 12 && T::base == 0);
 static_assert(Tmpl<int>::added == 9);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include body.h use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header body.h -o body.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include-pch body.pch use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=m=m.pcm -DMOD use.cpp

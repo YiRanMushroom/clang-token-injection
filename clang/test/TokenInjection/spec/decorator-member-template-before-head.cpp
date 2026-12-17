@@ -85,3 +85,7 @@ template <class T> struct CT { @mark{} template <class U> struct MT { }; };
 static_assert(recs(^^CT<int>) == 1);
 CT<int>::MT<long> ctm;
 static_assert(recs(^^CT<int>) == 1);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

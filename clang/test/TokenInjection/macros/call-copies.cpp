@@ -35,3 +35,6 @@ static_assert(g<int>() == 11);
 // expanded, so the copies made of the expansion are plain tokens.
 constexpr int x = tw!(id!(peek!()));
 static_assert(x == 20);   // peek! ran inside id!'s argument: ')' follows it
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

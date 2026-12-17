@@ -44,3 +44,6 @@ constexpr info de = class_definition_of(^^E);
 int s1 = [: bk :];           // expected-error {{cannot splice a reflection of a function body}}
 typename [: de :] s2;        // expected-error {{cannot splice a reflection of a class definition}}
 [: de :]::type s3;           // expected-error {{cannot splice a reflection of a class definition}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

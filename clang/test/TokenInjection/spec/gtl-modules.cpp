@@ -94,3 +94,25 @@ consteval {
 }
 }
 static_assert(c::ANSWER == 42);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.tokens.cppm -o gtl.tokens.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.reflect.cppm -o gtl.reflect.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.text.cppm -o gtl.text.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.string.cppm -o gtl.string.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.vector.cppm -o gtl.vector.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.map.cppm -o gtl.map.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.hash_map.cppm -o gtl.hash_map.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.wire.cppm -o gtl.wire.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.preprocessor.cppm -o gtl.preprocessor.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.macros.cppm -o gtl.macros.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.syntax.cppm -o gtl.syntax.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.native.cppm -o gtl.native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.cppm -o gtl.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -fsyntax-only -Xclang -verify syntax.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -fsyntax-only -Xclang -verify all.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fprebuilt-module-path=. -fsyntax-only -Xclang -verify native.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fprebuilt-module-path=. -fsyntax-only -Xclang -verify native.cpp -DALL
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -fsyntax-only -Xclang -verify include-first.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -fsyntax-only -Xclang -verify import-first.cpp

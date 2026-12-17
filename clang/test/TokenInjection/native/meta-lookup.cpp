@@ -66,3 +66,9 @@ consteval {
 
 struct Bad {}; // expected-error {{Bad is bad}}
 consteval { std::meta::error_at(^^Bad, "Bad is bad"); }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fsyntax-only -Xclang -verify -MD -MF main.d main.cpp
+// RUN: FileCheck %s --check-prefix=DEP < main.d

@@ -123,3 +123,6 @@ consteval token_sequence eof_impl(token_sequence args) {
 }
 consteval { (void)bad_impl(^^{ k : v }); }       // expected-error {{pair!: expected '=>'}}
 consteval { (void)eof_impl(^^{ k v }); }         // expected-error {{at the end}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

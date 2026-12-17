@@ -33,3 +33,6 @@ consteval decorator_result managed(info c) {
 // CHECK-NEXT:    22 |   check(c);
 // CHECK-NEXT:       |   ^{{$}}
 // CHECK-NEXT: meta-exception-notes.cpp:25:2: note: in call to 'managed(^^S)'
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fno-color-diagnostics %s 2>&1 | FileCheck %s --strict-whitespace

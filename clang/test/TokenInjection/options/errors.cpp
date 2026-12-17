@@ -10,3 +10,8 @@
 // RUN: not %clang_cc1 -std=c++26 -x objective-c++ -fdecorators -fsyntax-only %s 2>&1 | FileCheck --check-prefix=OBJC %s
 // OBJC: error: '-fdecorators' is not supported in Objective-C or Objective-C++
 
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: not %clang_cc1 -std=c++23 -ftoken-injection -fexperimental-macro-support -fsyntax-only %s 2>&1 | FileCheck --check-prefix=CXX23 %s
+// RUN: not %clang_cc1 -std=c++23 -fmetaclass -fsyntax-only %s 2>&1 | FileCheck --check-prefix=CXX23-DEC %s
+// RUN: not %clang_cc1 -std=c++26 -x objective-c++ -fdecorators -fsyntax-only %s 2>&1 | FileCheck --check-prefix=OBJC %s

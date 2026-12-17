@@ -45,3 +45,7 @@ static_assert(fails(^^int &));
 static_assert(fails(^^app::no_wire));
 static_assert(fails(^^app::tm<int *>));
 static_assert(fails(^^app::plain::a));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify %s

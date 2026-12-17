@@ -155,3 +155,6 @@ template <class T> struct X13 {
   @mc int a;
 };
 static_assert(count(^^X13<int>) == 1 && at(^^X13<int>, 0) == 12);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

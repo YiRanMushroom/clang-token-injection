@@ -101,3 +101,7 @@ consteval decorator_result rebuild(info c) {
 consteval decorator_result add_c(info) { return add_members(^^{ int c; }); }
 @hook @rebuild @add_c struct T { int x; };
 static_assert(T_fields == 3);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -S -emit-llvm -o - %s | FileCheck %s --implicit-check-not=counted_too --implicit-check-not=_ZN1S1fEv '--implicit-check-not=call {{.*}}@_Z7countedv'

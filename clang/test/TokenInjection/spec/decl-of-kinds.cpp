@@ -79,3 +79,6 @@ template <class T> T vt = T();
 static_assert(shown(^^vt) == "template <class T>T vt");
 template <class T> void ft(T, const T &);
 static_assert(shown(^^ft) == "template <class T>^^void ft(T,const T &)");
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

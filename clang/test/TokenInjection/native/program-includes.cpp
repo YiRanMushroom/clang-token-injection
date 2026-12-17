@@ -39,3 +39,15 @@ export namespace geo {
 using namespace std::meta;
 namespace geo { @native_consteval consteval int sides(int); }
 static_assert(geo::sides(4) == 4);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile geo.cppm -o geo.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c geo.pcm -o geo.o
+// RUN: %clangxx %{cxx-stdlib} -shared geo.o -o libgeo%pluginext
+// RUN: %clang %{cxx-stdlib} -isystem %t/program -std=c++26 -freflection \
+// RUN:   -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=geo.pcm -fnative-macro-lib=./libgeo%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

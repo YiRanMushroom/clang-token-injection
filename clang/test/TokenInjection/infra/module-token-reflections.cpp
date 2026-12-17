@@ -42,3 +42,11 @@ import g;
 using namespace std::meta;
 static_assert(default_argument_of(parameters_of(^^twice)[1]) == ^^{ 2 });
 static_assert(body_tokens_of(function_body_of(^^twice)) == ^^{ { return x * by; } });
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections --precompile %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections -fsyntax-only -fmodule-file=m=%t/m.pcm -Xclang -verify %t/main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections --precompile %t/g.cppm -o %t/g.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections -fsyntax-only -fmodule-file=g=%t/g.pcm -Xclang -verify %t/gmain.cpp

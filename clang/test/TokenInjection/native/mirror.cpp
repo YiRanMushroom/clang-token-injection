@@ -152,3 +152,15 @@ auto undeduced();
 decltype(auto) undeduced_d();
 int plain_int();
 static_assert(gen::placeholders(^^undeduced, ^^undeduced_d, ^^plain_int) == "PD-");
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -ftoken-reflections --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -ftoken-reflections -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -ftoken-reflections -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp

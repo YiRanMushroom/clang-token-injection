@@ -72,3 +72,36 @@ namespace m {
 
 static_assert(m::f() == V);
 static_assert(m::g(1) == 4 * V + 1);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -DV=1 --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp
+// RUN: ls %t/cache/lib | count 2
+// RUN: ls %t/cache/obj/*.pch | count 1
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp
+// RUN: ls %t/cache/lib | count 2
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=1 main.cpp \
+// RUN:   -ftime-trace=%t/trace.json -fconsteval-profile -fno-color-diagnostics \
+// RUN:   -Wno-unused-value -ferror-limit=5
+// RUN: ls %t/cache/lib | count 2
+// RUN: ls %t/cache/obj/*.pch | count 1
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -DV=2 --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify -DV=2 main.cpp
+// RUN: ls %t/cache/obj/*.pch | count 1

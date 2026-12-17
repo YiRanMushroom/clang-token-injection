@@ -44,3 +44,11 @@ constexpr W a{1}, b{2};
 static_assert((a + b).v == 103);
 template <class T> constexpr int sum(T x, T y) { return (x + y).v; }
 static_assert(sum(a, b) == 103);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header %t/h.h -Xclang -emit-pch -o %t/h.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include-pch %t/h.pch %t/main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -x c++-module %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=m=%t/m.pcm %t/use.cpp

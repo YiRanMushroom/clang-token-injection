@@ -73,3 +73,19 @@ static_assert(rt::start() == 1);
 static_assert(rt::again() == 2);
 static_assert(rt::again() == 2);
 // expected-no-diagnostics
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile rt.cppm -o rt.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c rt.pcm -o rt.o
+// RUN: %clangxx %{cxx-stdlib} -shared rt.o -o librt%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=rt.pcm \
+// RUN:   -fnative-macro-lib=./librt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=rt.pcm \
+// RUN:   -fnative-macro-lib=./librt%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp

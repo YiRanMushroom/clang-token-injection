@@ -35,3 +35,8 @@ static_assert(one!() == 1);
 // Still an error in the same translation unit.
 consteval one!(...) = one_impl; // expected-error {{macro 'one!' is already declared with the same parameters}}
 // expected-note@mac.h:8 {{previous declaration is here}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=m=m.pcm t.cpp

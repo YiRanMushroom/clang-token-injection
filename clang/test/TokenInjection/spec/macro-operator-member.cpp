@@ -42,3 +42,6 @@ struct S {
   consteval make!(int) = twice;
 };
 static_assert(S::make!(21) == 42);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

@@ -92,3 +92,16 @@ int main(int argc, char **argv) {
   }
   return 0;
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang -I%S/../../../include host.c -ldl -o host
+// RUN: ./host %llvmshlibdir/libclang%pluginext main.cpp -resource-dir %clang-resource-dir %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdecorators -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   | FileCheck %s

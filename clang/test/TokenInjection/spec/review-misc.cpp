@@ -108,3 +108,6 @@ consteval seq spell_impl(seq, seq args) {
 consteval spell!(...) = spell_impl;
 template <class T> constexpr const char *spelled() { return spell!(3.5 +  1); }
 static_assert(std::string_view(spelled<int>()) == "3.5 +  1");
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdeclspec -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

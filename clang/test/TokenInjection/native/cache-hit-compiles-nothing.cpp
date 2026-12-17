@@ -49,3 +49,23 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 }
 namespace ct { @nc consteval int answer(); }
 static_assert(ct::answer() == 42);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile ct.cppm -o ct.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c ct.pcm -o ct.o
+// RUN: %clangxx %{cxx-stdlib} -shared ct.o -o libct%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=ct.pcm \
+// RUN:   -fnative-macro-lib=./libct%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -ftime-trace=%t/first.json \
+// RUN:   -Xclang -ftime-trace-granularity=0 main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=ct.pcm \
+// RUN:   -fnative-macro-lib=./libct%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -ftime-trace=%t/second.json \
+// RUN:   -Xclang -ftime-trace-granularity=0 main.cpp
+// RUN: FileCheck %s --check-prefix=FIRST < %t/first.json
+// RUN: FileCheck %s --check-prefix=SECOND < %t/second.json

@@ -68,3 +68,25 @@ namespace m {
 } // namespace m
 
 static_assert(m::f() == 7);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only nocall.cpp
+// RUN: not ls %t/cache
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify declonly.cpp
+// RUN: ls %t/cache/obj/*.pch | count 1
+// RUN: ls %t/cache/lock | count 0
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=m.pcm -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+// RUN: ls %t/cache/obj/*.pch | count 1
+// RUN: ls %t/cache/lock | count 0

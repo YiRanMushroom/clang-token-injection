@@ -64,3 +64,17 @@ int main() {
   touch();
   std::printf("t main\n");
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   --precompile m.cppm -o m.pcm
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fmodule-file=m=m.pcm main.cpp m.o -o prog
+// RUN: ./prog | FileCheck %s --check-prefix=MAIN
+// RUN: ./prog | FileCheck %s --check-prefix=MOD
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -O2 -fmodule-file=m=m.pcm main.cpp m.o -o prog2
+// RUN: ./prog2 | FileCheck %s --check-prefix=MAIN

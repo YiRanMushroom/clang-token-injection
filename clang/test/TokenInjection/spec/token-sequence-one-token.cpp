@@ -17,3 +17,6 @@ consteval int f() {
 static_assert(f() == 5);
 static_assert(!__is_convertible(token, token_sequence));
 static_assert(__is_constructible(token_sequence, token));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify %s

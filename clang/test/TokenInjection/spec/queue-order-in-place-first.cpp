@@ -37,3 +37,6 @@ consteval {
   queue_injection(^^C, ^^{ constexpr int n = top + 1; });
 }
 static_assert(C::n == 7);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

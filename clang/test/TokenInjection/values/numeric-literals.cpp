@@ -63,3 +63,6 @@ static_assert(^^{ 1.5 } != ^^{ 1.5f });
 static_assert(^^{ 0x10_y } == ^^{ 16_y });
 static_assert(^^{ 12_km } != ^^{ 12_m });
 static_assert(tokenize("0x10 1.50") == ^^{ 16 1.5 });
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -triple x86_64-unknown-linux-gnu -fsyntax-only -verify %s

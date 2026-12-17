@@ -148,3 +148,60 @@
 // RUN:   | FileCheck %s --check-prefix=COPY -DDIR=%/t
 
 int x;
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && mkdir -p %t/nm && touch %t/nm/b@native.pcm %t/nm/a@native.pcm %t/x.obj %t/x.cpp
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=VERSION
+// RUN: %clang -### -c -std=c++26 -fmodule-version=target %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=TARGET
+// RUN: not %clang -### -c -std=c++26 -fmodule-version=both %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=BAD
+// RUN: %clang -### -c -std=c++26 --target=aarch64-linux-gnu --sysroot=/sdk -O2 \
+// RUN:   -march=armv8.2-a -DX=1 -fnative-target=x86_64-unknown-linux-gnu \
+// RUN:   -Xnative -DNAT=1 -fnative-machine %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=CROSS
+// RUN: %clang -### -c -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-file=g.n.pcm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=LOADS
+// RUN: %clang -### --target=x86_64-w64-windows-gnu --rtlib=compiler-rt \
+// RUN:   -fnative-target=x86_64-pc-windows-msvc -fnative-machine -shared \
+// RUN:   %t/x.obj -o %t/x.dll 2>&1 | FileCheck %s --check-prefix=RTLIB
+// RUN: %clang -### --target=x86_64-pc-windows-msvc \
+// RUN:   -fnative-target=x86_64-w64-windows-gnu -fnative-machine \
+// RUN:   -Xclang --dependent-lib=msvcrtd -Xclang -fno-pch-timestamp -c %t/x.cpp \
+// RUN:   -o %t/y.o 2>&1 | FileCheck %s --check-prefix=DEPLIB
+// RUN: %clang -### -c -std=c++26 --target=aarch64-linux-gnu -O2 -flto=thin \
+// RUN:   -fsanitize=address -fstack-protector-strong -fprofile-instr-generate -g \
+// RUN:   -mllvm -inline-threshold=1 -fno-rtti -fno-exceptions -I/inc \
+// RUN:   -fnative-target=x86_64-unknown-linux-gnu -fnative-machine %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=CODEGEN
+// RUN: %clang -### -c --target=x86_64-pc-windows-msvc -fms-runtime-lib=static_dbg \
+// RUN:   -fnative-target=x86_64-pc-windows-msvc -fnative-machine %t/x.cpp -o %t/y.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=MSRT
+// RUN: %clang -### -c --target=x86_64-pc-windows-msvc -D_MT \
+// RUN:   -Xclang --dependent-lib=libcmt -fnative-target=x86_64-pc-windows-msvc \
+// RUN:   -fnative-machine %t/x.cpp -o %t/y.o 2>&1 | FileCheck %s --check-prefix=MSRT2
+// RUN: %clang -### -c -std=c++26 --target=x86_64-unknown-linux-gnu -O2 \
+// RUN:   -fnative-machine %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=SAME
+// RUN: %clang -### -c --target=arm64-apple-macos14 -mcpu=apple-a14 \
+// RUN:   -fnative-target=arm64-apple-darwin -fnative-machine %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=DARWIN
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fmodule-file=util@for-native=u.pcm -fmodule-file=cfg@native=c.pcm \
+// RUN:   -fmodule-file=geo=g.pcm -fmodule-file=std=std.pcm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=NAMES
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=COPY -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=USE -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -fnative-machine -fnative-module-dir=%t/nm \
+// RUN:   %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=NONE
+// RUN: %clang -### -c -std=c++26 -fnative-machine -fnative-macro-lib=libg.so \
+// RUN:   -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 | FileCheck %s --check-prefix=USE -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=USE -DDIR=%/t
+// RUN: %clang -### -c -std=c++26 -fmodule-version=native -fnative-machine \
+// RUN:   -fnative-macro-lib=libg.so -fnative-module-dir=%t/nm %s -o %t/x.o 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=COPY -DDIR=%/t

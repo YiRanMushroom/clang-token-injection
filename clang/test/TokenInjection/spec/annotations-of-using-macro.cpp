@@ -21,3 +21,6 @@ consteval int count_annotations(info ns) {
   return n;
 }
 static_assert(count_annotations(^^n) == 1);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

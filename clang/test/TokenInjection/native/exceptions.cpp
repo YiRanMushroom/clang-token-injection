@@ -131,3 +131,14 @@ static_assert(chk::derived(1) == 0); // expected-error {{not an integral constan
   // expected-error {{an exception that cannot cross left the native function 'chk::derived'}}
 
 // expected-note@*:* 0+ {{}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile chk.cppm -o chk.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c chk.pcm -o chk.o
+// RUN: %clangxx %{cxx-stdlib} -shared chk.o -o libchk%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=chk.pcm -fnative-macro-lib=./libchk%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

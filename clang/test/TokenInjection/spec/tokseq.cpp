@@ -121,3 +121,6 @@ static_assert(display_string_of(^^{ a + b }).size() > 0);
 
 // 1.2: a token sequence in a function that is not an immediate function.
 void use_seq() { auto t = ^^{ a }; }         // expected-error {{}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

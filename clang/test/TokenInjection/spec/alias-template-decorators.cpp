@@ -44,3 +44,6 @@ static_assert(std::is_same_v<decltype(User<int>::m), long>);
 consteval decorator_result wrong(info) { return replace(^^{ using Other = long; }); }
 template <class T> @wrong using W = T;   // expected-error {{same kind}}
 W<int> w;
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

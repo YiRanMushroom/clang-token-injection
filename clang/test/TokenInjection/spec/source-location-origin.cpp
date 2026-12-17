@@ -103,3 +103,6 @@ consteval decorator_result sub_hook(info) { return on_substitution(^^sub_mk); }
 @sub_hook template <class T> struct SubBox { T v; };
 SubBox<int> sub_formed;                                   // line 104
 static_assert(from_substitution == 104);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

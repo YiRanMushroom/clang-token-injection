@@ -56,3 +56,8 @@ consteval { queue_injection(tokenize("int c = w;")); }
 
 // The tokens are those of the text: an origin changes no spelling or spacing.
 static_assert(tokenize(text_origin{"f", 9, 9}, " a + ", ^^x, "b") == tokenize(" a + ", ^^x, "b"));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -fno-color-diagnostics main.cpp 2>&1 | FileCheck %s --strict-whitespace

@@ -76,3 +76,6 @@ void id_arguments() {
   consteval { auto q = ^^{ \(id(sv, 1)) }; } // expected-error {{cannot capture variable 'sv' in consteval block}} \
                                            // expected-note {{consteval block begins here}}
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

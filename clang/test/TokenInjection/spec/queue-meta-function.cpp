@@ -97,3 +97,6 @@ static_assert(T2<long>::s == 1 && T2<int>::s == 1);
 consteval decorator_result dis(info) { return discard(); }
 namespace third { struct D { }; }
 consteval { queue_meta_function(^^third::D, ^^dis); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'discard': the entity is settled}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

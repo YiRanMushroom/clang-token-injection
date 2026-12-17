@@ -69,3 +69,22 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 }
 namespace ct { @nc consteval int answer(); }
 static_assert(ct::answer() == 42);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile ct.cppm -o ct.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c ct.pcm -o ct.o
+// RUN: %clangxx %{cxx-stdlib} -shared ct.o -o libct%pluginext
+// RUN: %python par.py 8 %clang %{cxx-stdlib} -std=c++26 -freflection \
+// RUN:   -ftoken-injection -fexperimental-macro-support -fdecorators -fnative-calls=in-process \
+// RUN:   -fnative-module-file=ct.pcm -fnative-macro-lib=./libct%pluginext \
+// RUN:   -fnative-cache-path=%t/cache-ok -fsyntax-only main.cpp \
+// RUN:   | FileCheck %s --check-prefix=OK
+// RUN: %python par.py 8 %clang %{cxx-stdlib} -std=c++26 -freflection \
+// RUN:   -ftoken-injection -fexperimental-macro-support -fdecorators -fnative-calls=in-process \
+// RUN:   -fnative-module-file=ct.pcm -fnative-macro-lib=./libct%pluginext \
+// RUN:   -fnative-cache-path=%t/cache-bad -fsyntax-only \
+// RUN:   -Xnative -include -Xnative no-such-header.h main.cpp \
+// RUN:   | FileCheck %s --check-prefix=BAD

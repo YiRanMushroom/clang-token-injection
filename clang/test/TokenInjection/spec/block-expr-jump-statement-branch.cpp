@@ -32,3 +32,7 @@ static_assert(nested(0) == 9 && nested(1) == 1);
 static_assert(brk(2) == 1 && cont(2) == 4);
 static_assert(tmpl(3) == 3 && tmpl(0) == 5);
 int use(int c) { return r(c) + ts(c) + nested(c); }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexceptions -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexceptions -emit-llvm -o /dev/null %s

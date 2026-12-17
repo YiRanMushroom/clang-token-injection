@@ -32,3 +32,11 @@ static_assert(mk() == ^^{ SEVEN + \(std::meta::reflect_constant(3)) });
 static_assert(mk() != ^^{ 7 + \(std::meta::reflect_constant(4)) });
 struct S { int m = SEVEN; };
 static_assert(std::meta::default_initializer_of(^^S::m) == ^^{ 7 });
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -x c++-header %t/h.h -o %t/h.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -fsyntax-only -include-pch %t/h.pch -Xclang -verify %t/main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -Xclang -skip-function-bodies -x c++-header %t/h.h -o %t/h2.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -fsyntax-only -include-pch %t/h2.pch -Xclang -verify %t/main.cpp

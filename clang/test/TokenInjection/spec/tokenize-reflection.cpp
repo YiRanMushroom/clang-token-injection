@@ -34,3 +34,6 @@ static_assert(tokenize("a + ", 3, "ull") == ^^{ a + 3ull });
 static_assert(tokenize("f(", 1, ")") == ^^{ f(1) });
 
 // expected-no-diagnostics
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

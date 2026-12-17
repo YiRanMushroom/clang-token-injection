@@ -57,3 +57,24 @@ namespace m {
 } // namespace m
 
 static_assert(m::g(1) == 1);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && mkdir -p "%t/d=1" && split-file %s "%t/d=1" && cd "%t/d=1"
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -DV=1 --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file="%t/d=1/m.pcm" -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path="%t/d=1/cache" -fsyntax-only main.cpp 2>&1 \
+// RUN:   | FileCheck %s --check-prefix=FAIL
+// RUN: head -n 1 cache/failed/* | tr '\t' '\n' | grep -Fx "%t/d=1/m.pcm"
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -DV=2 --precompile m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c m.pcm -o m.o
+// RUN: %clangxx %{cxx-stdlib} -shared m.o -o libm%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file="%t/d=1/m.pcm" -fnative-macro-lib=./libm%pluginext \
+// RUN:   -fnative-cache-path="%t/d=1/cache" -fsyntax-only -Xclang -verify main.cpp

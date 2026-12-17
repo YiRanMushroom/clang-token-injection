@@ -26,3 +26,13 @@ int f(P p) {
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only \
 // RUN:   -code-completion-at=%s:13:17 %s | FileCheck -check-prefix=CC4 %s
 // CC4-NOT: OVERLOAD
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \
+// RUN:   -code-completion-at=%s:13:17 %s | FileCheck -check-prefix=CC1 %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \
+// RUN:   -code-completion-at=%s:13:27 %s | FileCheck -check-prefix=CC2 %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \
+// RUN:   -code-completion-at=%s:13:31 %s | FileCheck -check-prefix=CC3 %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \
+// RUN:   -code-completion-at=%s:13:17 %s | FileCheck -check-prefix=CC4 %s

@@ -51,3 +51,6 @@ consteval decorator_result only_enums(info r) {
 // CHECK:      meta-exception-where.cpp:[[@LINE-4]]:7: error: reflection does not represent a type
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-5]]:7: note: in call to 'is_enum_type(^^f)'
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-3]]:2: note: in call to 'only_enums(^^f)'
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fno-color-diagnostics -fno-caret-diagnostics %s 2>&1 | FileCheck %s --implicit-check-not=__throw_meta_exception --implicit-check-not=__trait

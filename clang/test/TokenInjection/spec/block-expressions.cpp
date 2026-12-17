@@ -166,3 +166,8 @@ int code(Color c) {
 // CHECK-LABEL: define {{.*}}@_Z4code5Color(
 // CHECK: unreachable
 #endif
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify=expected,bc %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fno-experimental-new-constant-interpreter -verify=expected,classic %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-llvm -o - %s -DCODEGEN | FileCheck %s

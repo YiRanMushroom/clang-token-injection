@@ -82,3 +82,6 @@ static_assert(prints(vt(1) + ^^{.x}, "1.x") ||
               prints(vt(1) + ^^{.x}, "1 .x"));
 static_assert(prints(tokenize("[") + tokenize(":"), "[:") ||
               prints(tokenize("[") + tokenize(":"), "[ :"));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -triple x86_64-unknown-linux-gnu -fsyntax-only -verify %s

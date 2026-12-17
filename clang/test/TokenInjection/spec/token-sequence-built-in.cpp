@@ -112,3 +112,14 @@ static_assert(__is_same(std::meta::decorator_result, decltype(std::meta::keep())
 constexpr std::meta::token_sequence il = {^^{ a }[0], ^^{ b }[0]};   // OK: tokens in braces
 static_assert(il == ^^{ a b });
 constexpr auto t = ^^{ a }[5]; // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'token_sequence index out of range'}} expected-note@*:* 3 {{in call to}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %t/no-include.cpp
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %t/implicit.cpp
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %t/errors.cpp
+// RUN: %clang -nostdinc -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %t/implicit.cpp
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -E %t/no-include.cpp -o %t/no-include.ii
+// RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only %t/no-include.ii
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %t/with-meta.cpp

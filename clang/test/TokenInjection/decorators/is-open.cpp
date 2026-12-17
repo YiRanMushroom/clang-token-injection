@@ -50,3 +50,6 @@ consteval decorator_result must_be_open(info r) {
 @must_be_open int v = 1;
 @must_be_open struct S { @must_be_open int m = 2; @must_be_open void g() {} };
 static_assert(!is_open(^^f) && !is_open(^^v) && !is_open(^^S::m));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

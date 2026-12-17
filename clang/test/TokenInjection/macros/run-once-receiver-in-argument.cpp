@@ -46,3 +46,7 @@ consteval seq plus_impl(seq w, seq n) { return ^^{ (\(w)).v + (\(n)) }; }
 consteval operator+(W, int) = plus_impl;
 constexpr W w{1};
 static_assert(w + f<int>(6).len3!() == 7);
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fsyntax-only -Xclang -verify %s

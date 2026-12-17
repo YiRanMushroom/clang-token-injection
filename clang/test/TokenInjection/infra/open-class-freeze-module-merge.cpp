@@ -22,3 +22,9 @@ export int g();
 // expected-no-diagnostics
 #include <meta>
 import m;
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter --precompile %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fno-experimental-new-constant-interpreter -fsyntax-only -fmodule-file=m=%t/m.pcm -Xclang -verify %t/main.cpp

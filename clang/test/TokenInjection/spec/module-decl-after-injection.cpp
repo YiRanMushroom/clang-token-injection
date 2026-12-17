@@ -44,3 +44,10 @@ int api() { return 1; }
 import geo;
 import geo2;
 int use = api() + api2();
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile block.cppm -o geo.pcm -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile macro.cppm -o geo2.pcm -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only impl.cpp -fmodule-file=geo=geo.pcm -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only user.cpp -fmodule-file=geo=geo.pcm -fmodule-file=geo2=geo2.pcm -Xclang -verify

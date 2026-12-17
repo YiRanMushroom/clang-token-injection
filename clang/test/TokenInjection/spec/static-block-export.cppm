@@ -17,3 +17,8 @@ export {
 // Both blocks run.
 // CHECK-DAG: store i8 1, ptr @_ZL16__static_block.0
 // CHECK-DAG: store i8 1, ptr @_ZL16__static_block.1
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-module-interface -verify -o %t.pcm %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-module-interface -DOK -o %t2.pcm %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-llvm -o - %t2.pcm | FileCheck %s

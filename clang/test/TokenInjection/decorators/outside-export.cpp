@@ -36,3 +36,9 @@ import m;
 int a = make_A() + make_In();
 int b = make_B(); // expected-error {{undeclared identifier}}
 int c = make_C(); // expected-error {{must be imported from module}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=m=%t/m.pcm -Xclang -verify -Xclang -verify-ignore-unexpected=note %t/main.cpp

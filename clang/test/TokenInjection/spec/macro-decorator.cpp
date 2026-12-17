@@ -103,3 +103,6 @@ consteval decorator_result twin(info) { return keep(); }
 @std::meta::macro consteval seq twin_m(seq, seq) { return ^^{ @twin }; }
 @twin int fe();
 @twin_m int ff();
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

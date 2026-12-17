@@ -201,3 +201,6 @@ void queued_then_returned_local() {
   @queued_then_returned struct L { };
   static_assert(qr4 == 4);
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

@@ -53,3 +53,6 @@ consteval info member_named(info c, std::string_view n) {
 }
 static_assert(is_private(member_named(^^C10b, "hidden")));
 static_assert(is_public(member_named(^^C10b, "after")));
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

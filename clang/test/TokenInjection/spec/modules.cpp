@@ -150,3 +150,15 @@ using namespace std::meta;
 static_assert(display_string_of(current_module()) == "lib2:p");
 constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}
 // expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection with has_identifier false'}}
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile other.cppm -o other.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile -fmodule-file=other=other.pcm lib.cppm -o lib.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile -fmodule-file=other=other.pcm m.cppm -o m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile -fmodule-file=other=other.pcm rx.cppm -o rx.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=other=other.pcm errors.cppm -Xclang -verify -Xclang -verify-ignore-unexpected=note
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=lib=lib.pcm -fmodule-file=m=m.pcm -fmodule-file=rx=rx.pcm user.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=other=other.pcm -fmodule-file=rx=rx.pcm user2.cpp -Xclang -verify
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only plain.cpp -Xclang -verify -Xclang -verify-ignore-unexpected=note
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only part.cppm -Xclang -verify -Xclang -verify-ignore-unexpected=note

@@ -15,3 +15,7 @@ export {
   @std::meta::native_consteval consteval int area(int w, int h);
 }
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdecorators --precompile %s -o %t.pcm

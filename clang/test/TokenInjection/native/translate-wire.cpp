@@ -107,3 +107,16 @@ namespace text {
   @nc consteval std::string_view name();       // expected-error@*:* {{the return type 'std::basic_string_view<char>' cannot be returned: std::meta::wire<std::basic_string_view<char>> has no from}}
   @impl int bad(std::string_view s) { return 0; }   // expected-error@*:* {{the parameter type 'std::basic_string_view<char>' cannot be read: std::meta::wire<std::basic_string_view<char>> has no from}}
 }
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile text.cppm -o text.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c text.pcm -o text.o
+// RUN: %clangxx %{cxx-stdlib} -shared text.o -o libtext%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note errors.cpp

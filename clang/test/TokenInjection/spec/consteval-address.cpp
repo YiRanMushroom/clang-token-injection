@@ -47,3 +47,7 @@ void g() {
   auto p = &b;                       // expected-error {{'p' is initialized with a consteval-only value but is not declared constexpr}}
 }
 #endif
+// The same with -fexperimental-macro-support:
+// RUN: cd %S
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify -verify-ignore-unexpected=note %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-llvm -o - %s -DNO_ERRORS | FileCheck %s
