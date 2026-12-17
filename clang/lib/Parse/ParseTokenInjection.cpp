@@ -981,8 +981,8 @@ void TokenInjectionParser::checkOmittedTypename() {
   if (AsIfBodies.empty() || AsIfBodies.back()->Dropped ||
       AsIfBodies.back()->Parse != InnermostParse || P.Tok.isNot(tok::identifier))
     return;
-  // T :: name (:: name)* followed by a declarator: '*', '&' or '&&' and a
-  // name, or a name.
+  // T :: name (:: name)* [<...>] followed by a declarator: '*', '&' or '&&'
+  // and a name, or a name.
   unsigned K = 0;
   if (P.GetLookAheadToken(1).isNot(tok::coloncolon))
     return;
@@ -991,6 +991,34 @@ void TokenInjectionParser::checkOmittedTypename() {
     K += 2;
   if (!K)
     return;
+  // A template argument list: to its '>', by brackets (a '>' in parentheses
+  // does not close it; '>>' closes two).
+  if (P.GetLookAheadToken(K + 1).is(tok::less)) {
+    unsigned Angles = 0, Parens = 0;
+    for (unsigned I = K + 1;; ++I) {
+      const Token &T = P.GetLookAheadToken(I);
+      if (T.isOneOf(tok::eof, tok::semi, tok::l_brace, tok::r_brace))
+        return;
+      if (T.isOneOf(tok::l_paren, tok::l_square))
+        ++Parens;
+      else if (T.isOneOf(tok::r_paren, tok::r_square) && Parens)
+        --Parens;
+      else if (Parens)
+        continue;
+      else if (T.is(tok::less))
+        ++Angles;
+      else if (T.is(tok::greater) || T.is(tok::greatergreater)) {
+        unsigned Closed = T.is(tok::greater) ? 1 : 2;
+        if (Closed >= Angles) {
+          if (Closed > Angles)
+            return;
+          K = I;
+          break;
+        }
+        Angles -= Closed;
+      }
+    }
+  }
   const Token &After = P.GetLookAheadToken(K + 1);
   bool Declarator =
       After.is(tok::identifier) ||
@@ -1317,6 +1345,23 @@ void TokenInjectionParser::readKeptConstructors(
                                                           D->getLocation()));
     }
   }
+}
+
+bool TokenInjectionParser::beginAsIfMemberBody(FunctionDecl *FD,
+                                               CachedTokens &Toks) {
+  if (!P.getLangOpts().RelaxedDependentNames ||
+      P.getLangOpts().DelayedTemplateParsing || !FD->isTemplated() ||
+      Toks.empty())
+    return false;
+  auto E = std::make_unique<AsIfBody>();
+  E->Toks = Toks;
+  E->Site = P.Actions.TokenInjection().captureWaitingSite(
+      P.getCurScope(), FD, P.TemplateParameterDepth,
+      Toks.front().getLocation());
+  E->Parse = InnermostParse;
+  Toks.push_back(Token::createEof(Toks.back().getEndLoc(), E.get()));
+  AsIfBodies.push_back(std::move(E));
+  return true;
 }
 
 bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,

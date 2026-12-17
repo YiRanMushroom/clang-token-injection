@@ -112,6 +112,11 @@ public:
   /// After the body of \p FD that storeTemplateBody put back (AsIf): goes
   /// past its marker; if the read was dropped, \p FD's body is kept.
   void finishAsIfBody(Decl *FD);
+  /// Spec 3a.6 (-frelaxed-dependent-names): the body \p Toks of the
+  /// templated member function \p FD, about to be parsed in the class, is
+  /// read as if at the instantiation: its marker is appended to \p Toks;
+  /// finishAsIfBody after it. False if it is read as usual.
+  bool beginAsIfMemberBody(FunctionDecl *FD, CachedTokens &Toks);
   /// The body of the lambda being parsed, at its '{': a generic lambda
   /// without a capture-default keeps it if it uses macros or blocks, or if
   /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
