@@ -57,7 +57,7 @@ struct HasName {
 template <class T>
 constexpr int nd(int i) { return T::name!(i); }      // expected-error {{the name of macro 'name!' depends on a template parameter}}
 template <class T> constexpr int vt = T::twice!(5);  // expected-error {{the name of macro 'twice!' depends on a template parameter}}
-template <class T> T::make!() kmake(T);              // expected-error {{the name of macro 'make!' depends on a template parameter}} expected-error {{expected unqualified-id}}
+template <class T> T::make!() kmake(T);              // expected-error {{the name of macro 'make!' depends on a template parameter}}
 template <class T> struct NDBase { consteval name!(int) = name_impl; };
 consteval seq m_impl(seq, seq a) { return ^^{ (\(a)) + 1 }; }
 template <class T>
@@ -124,7 +124,7 @@ consteval seq pick_long(seq, seq) { return ^^{ long }; }
 consteval pick!(int) = pick_int;
 consteval pick!(long) = pick_long;
 template <class T> decltype(pick!(T{})) gpick(T);  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
-template <class T> pick!(T{}) hpick(T);    // expected-error {{choosing the macro needs a type that depends on a template parameter}} expected-error {{expected unqualified-id}}
+template <class T> pick!(T{}) hpick(T);    // expected-error {{choosing the macro needs a type that depends on a template parameter}}
 consteval seq pick_any(seq, seq) { return ^^{ char }; }
 consteval raw!(...) = pick_any;
 template <class T> raw!(T{}) kpick(T);
@@ -241,5 +241,5 @@ template <class T> constexpr int vt = size_of<T>!();  // expected-error {{its te
 template <class U> struct S {
   static constexpr decltype(size_of<U>!()) h() { return 0; }  // expected-error {{its template arguments depend on a template parameter}}
 };
-template <class T> size_of<T>!() bad(T);   // expected-error {{cannot be expanded here}} expected-error {{expected unqualified-id}}
+template <class T> size_of<T>!() bad(T);   // expected-error {{cannot be expanded here}}
 }
