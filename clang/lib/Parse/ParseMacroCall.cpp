@@ -1221,6 +1221,19 @@ void TokenInjectionParser::MacroCallParser::splice(
     // The stream goes on after the last replaced token (receiver tokens).
     if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
       TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
+  } else if (Site == MacroCallSite::DeclSpecifier ||
+             Site == MacroCallSite::DeclSpecifierScan) {
+    // Where a type is read, an erroneous call is 'int', as for an invalid
+    // type specifier, so that the error does not cascade (an expression
+    // there would make a declarator of a function a variable).
+    Token Placeholder;
+    Placeholder.startToken();
+    Placeholder.setKind(tok::annot_typename);
+    Placeholder.setLocation(NameLoc);
+    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
+    Parser::setTypeAnnotation(Placeholder,
+                              ParsedType::make(P.Actions.Context.IntTy));
+    Expansion.push_back(Placeholder);
   } else if (Site != MacroCallSite::Declaration &&
              Site != MacroCallSite::MemberDeclaration) {
     // Where an expression can stand, an erroneous call is an invalid one, so
