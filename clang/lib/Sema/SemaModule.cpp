@@ -1081,7 +1081,7 @@ static bool checkExportedDecl(Sema &S, Decl *D, SourceLocation BlockStart) {
   // gcpp (spec 16d): the variable of a static block, the one implicit
   // declaration an export block holds, runs as it would outside; 'export
   // static { }' was diagnosed by the parser.
-  if (S.getLangOpts().TokenInjection && isa<VarDecl>(D) && D->isImplicit())
+  if (S.getLangOpts().TokenInjection && D->hasAttr<TIStaticBlockAttr>())
     return true;
 
   //  C++20 [module.interface]p3:

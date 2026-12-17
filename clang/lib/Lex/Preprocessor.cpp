@@ -1038,7 +1038,7 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
   // Spec 3.1: a keyword that names a macro, read from a file (in tokens,
   // TokenLexer::Lex).
   if (II.isTIKeywordMacroName() && CurLexer)
-    convertTIKeywordMacroName(Identifier, CurLexer->isBangParenNext());
+    convertTIKeywordMacroName(Identifier, CurLexer->isBangBracketNext());
 
   // recon/spec/behavior.md 3.10: a macro declared without '!' (a
   // preprocessor macro of the name comes first).

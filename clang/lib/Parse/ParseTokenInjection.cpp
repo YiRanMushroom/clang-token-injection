@@ -496,15 +496,20 @@ void TokenInjectionParser::finishStaticBlock(Decl *D) {
   auto *VD = dyn_cast_or_null<VarDecl>(D);
   if (!VD)
     return;
+  ASTContext &C = P.Actions.Context;
   VD->setImplicit();
-  VD->addAttr(UnusedAttr::CreateImplicit(P.Actions.Context));
+  VD->addAttr(UnusedAttr::CreateImplicit(C));
+  VD->addAttr(TIStaticBlockAttr::CreateImplicit(
+      C, /*Runner=*/VD->isStaticDataMember()));
   if (!VD->isStaticDataMember())
     return;
-  VD->addAttr(UsedAttr::CreateImplicit(P.Actions.Context));
+  VD->addAttr(UsedAttr::CreateImplicit(C));
   // Its function, declared just before it.
   for (NamedDecl *Fn :
-       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr)))
+       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr))) {
     Fn->setImplicit();
+    Fn->addAttr(TIStaticBlockAttr::CreateImplicit(C, /*Runner=*/false));
+  }
 }
 
 void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,

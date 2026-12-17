@@ -309,9 +309,10 @@ public:
   /// Return the current location in the buffer.
   const char *getBufferLocation() const { return BufferPtr; }
 
-  /// Whether the next tokens are '!' '(' (white space between them), by the
-  /// characters: Preprocessor::convertTIKeywordMacroName.
-  bool isBangParenNext() const;
+  /// Whether the next tokens are '!' and an opening bracket ('(', '[' or
+  /// '{'), white space and comments between them, by the characters of the
+  /// buffer: Preprocessor::convertTIKeywordMacroName.
+  bool isBangBracketNext() const;
 
   /// Returns the current lexing offset.
   unsigned getCurrentBufferOffset() {

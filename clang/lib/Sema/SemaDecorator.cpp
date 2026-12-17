@@ -2669,8 +2669,8 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
       // The template's own members name what each specialization gets as
       // members of a class that gains members when it is instantiated
       // (CXXRecordDecl::hasUnknownMembers): this->name is looked up there.
-      if (!RD->hasAttr<TIDependentBaseAttr>())
-        RD->addAttr(TIDependentBaseAttr::CreateImplicit(S.Context));
+      if (!RD->hasAttr<TIGainsMembersAttr>())
+        RD->addAttr(TIGainsMembersAttr::CreateImplicit(S.Context));
       return true;
     }
     SmallVector<Token, 32> Toks(Op.Tokens->tokens());

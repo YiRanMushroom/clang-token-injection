@@ -825,13 +825,14 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
   // also in the copy read for one (SemaTokenInjection::readClassMembersAt:
   // described by a template whose pattern is another class).
   // Its decorators (spec 3a.3, 12.2: after the head they run for each
-  // specialization; before it they may attach on_instantiation), or the
-  // on_derived hooks of a base (TIDependentBaseAttr on the class, from
-  // Sema::ActOnBaseSpecifiers), may add members likewise.
+  // specialization; before it they may attach on_instantiation), the
+  // on_derived hooks of a base (Sema::ActOnBaseSpecifiers), or a decorator's
+  // members read for each specialization (TIGainsMembersAttr), may add
+  // members likewise.
   if (!getLangOpts().TokenInjection)
     return false;
   if (hasAttr<TIKeptMembersAttr>() || hasAttr<TIDecoratorsAttr>() ||
-      hasAttr<TIDependentBaseAttr>())
+      hasAttr<TIGainsMembersAttr>())
     return true;
   if (const ClassTemplateDecl *CT = getDescribedClassTemplate();
       CT && CT->getTemplatedDecl() != this)
