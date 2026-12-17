@@ -497,7 +497,8 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     SemaProxy *SP = Ctx.getSemaProxy();
     if (!FD || !TIS->nativeCall(FD, In, Out, Call.getBegin(),
                                 SP ? SP->getInjectionSource()
-                                   : InjectionSource())) {
+                                   : InjectionSource(),
+                                Ctx.getCallerOfCallingFunction())) {
       Ctx.failHard(diag::note_ti_native_call_failed)
           << (FD ? FD->getQualifiedNameAsString() : std::string("?"));
       return false;

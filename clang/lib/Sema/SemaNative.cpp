@@ -1373,8 +1373,10 @@ void SemaNative::diagnoseNotRun() {
 }
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
-                      SourceLocation Loc, InjectionSource Source) {
+                      SourceLocation Loc, InjectionSource Source,
+                      const FunctionDecl *Caller) {
   unsigned Errors = S.getDiagnostics().getNumErrors();
+  llvm::SaveAndRestore SaveCaller(CallCaller, Caller);
   if (runCall(FD, In, Out, Loc, Source))
     return true;
   if (S.getDiagnostics().getNumErrors() != Errors)

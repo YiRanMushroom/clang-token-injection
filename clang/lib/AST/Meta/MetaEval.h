@@ -245,6 +245,14 @@ public:
   /// base implementation does not know it.
   virtual SourceRange getCallingFunctionCallRange() const { return {}; }
 
+  /// The function that called getCallingFunction() (a native call's
+  /// caller, whose scope the native code's access_context::current() is,
+  /// 4.4), or null if the expression being evaluated called it. The base
+  /// implementation returns null.
+  virtual const FunctionDecl *getCallerOfCallingFunction() const {
+    return nullptr;
+  }
+
   /// The services through which this evaluation may request token injection
   /// effects (clang/AST/TokenInjectionSema.h), or null if effects are refused
   /// in it (not language-mandated, a check for a potential constant

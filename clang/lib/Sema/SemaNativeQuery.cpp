@@ -2330,10 +2330,28 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
     LookupResult R(S, &C.Idents.get(Parts[I]), Loc, Sema::LookupOrdinaryName);
     R.suppressDiagnostics();
     if (I == 0 && !Global) {
-      // As written in the scope: the scope, then the enclosing ones.
-      for (DeclContext *Ctx = DC; Ctx && R.empty(); Ctx = Ctx->getParent())
-        if (!isa<LinkageSpecDecl, ExportDecl>(Ctx))
+      // As written in the scope: the scope, then the enclosing ones. In a
+      // function, its own declarations (a local class) declared before the
+      // call, the last one (4.4, FIX-NATIVE-4-ACCESS-SCOPE).
+      for (DeclContext *Ctx = DC; Ctx && R.empty(); Ctx = Ctx->getParent()) {
+        if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
+          continue;
+        if (!Ctx->isFunctionOrMethod()) {
           S.LookupQualifiedName(R, Ctx);
+          continue;
+        }
+        NamedDecl *Last = nullptr;
+        for (Decl *D : Ctx->decls())
+          if (auto *ND = dyn_cast<NamedDecl>(D);
+              ND && ND->getDeclName() == R.getLookupName() &&
+              (Loc.isInvalid() || S.getSourceManager().isBeforeInTranslationUnit(
+                                      ND->getLocation(), Loc)))
+            Last = ND;
+        if (Last) {
+          R.addDecl(Last);
+          R.resolveKind();
+        }
+      }
     } else {
       DeclContext *In = I == 0 ? C.getTranslationUnitDecl()
                                : dyn_cast<DeclContext>(Found);
