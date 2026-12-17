@@ -1551,21 +1551,8 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   // on_derived of its bases), before its completion.
   if (Took && Took->hasWork()) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
-    // Spec 3a.2, 11.3 (DECO-15): a decorated local class in a body read for
-    // a specialization runs where it is read, with the arguments known.
-    SmallVector<Expr *, 2> Known;
-    if (Took->PerSpecialization &&
-        Took->Site != DecoratorSite::AfterTemplateHead &&
-        TagDecl->getDeclContext()->isFunctionOrMethod() && [&] {
-          EnterExpressionEvaluationContext Eval(
-              P.Actions,
-              Sema::ExpressionEvaluationContext::ConstantEvaluated);
-          return P.Actions.TokenInjection().substituteKnown(
-              Took->Decorators, Known, /*Evaluated=*/true);
-        }()) {
-      Took->Decorators.assign(Known.begin(), Known.end());
-      Took->PerSpecialization = false;
-    }
+    // (A local class in a body read for a specialization is instantiated
+    // where it is read: SemaTokenInjection::instantiateDecoratedLocalInRead.)
     // (Those of a partial specialization run once, here: review [3.11].)
     if (Took->PerSpecialization &&
         !isa<ClassTemplatePartialSpecializationDecl>(TagDecl)) {
