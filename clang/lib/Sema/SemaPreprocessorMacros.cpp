@@ -191,10 +191,13 @@ SourceLocation
 SemaTokenInjection::getPreprocessorPoint(SourceLocation EvalLoc) {
   // A live context asks the definitions source for its macros.
   (void)preprocessorMacros();
-  // In a template, the point of instantiation (of the outermost
-  // instantiation, which is where the program asked for it).
+  // In a template, where the construct is written in it, also when it runs
+  // at an instantiation; without -fexperimental-macro-support, the point of
+  // instantiation (of the outermost instantiation, which is where the
+  // program asked for it).
   SourceLocation Loc = EvalLoc;
-  if (!SemaRef.CodeSynthesisContexts.empty() &&
+  if (!getLangOpts().ExperimentalMacroSupport &&
+      !SemaRef.CodeSynthesisContexts.empty() &&
       SemaRef.CodeSynthesisContexts.front().PointOfInstantiation.isValid())
     Loc = SemaRef.CodeSynthesisContexts.front().PointOfInstantiation;
   return Loc.isValid() ? SemaRef.getSourceManager().getExpansionLoc(Loc) : Loc;
