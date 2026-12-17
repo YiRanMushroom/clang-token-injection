@@ -204,7 +204,11 @@ gcpp_escape(builddir)
 gcpp_paths(builddir builddir)
 string(APPEND ninja "builddir = ${builddir}\n\n"
   "rule gcpp_cc\n  command = $cmd\n  depfile = $depfile\n  deps = gcc\n\n"
-  "rule gcpp_link\n  command = $cmd\n  rspfile = $rsp\n  rspfile_content = $args\n\n")
+  # restat: a link may leave an output as it was (lld keeps an unchanged
+  # import library, <name>.native.lib), which is then up to date, not older
+  # than its inputs forever.
+  "rule gcpp_link\n  command = $cmd\n  rspfile = $rsp\n  rspfile_content = $args\n"
+  "  restat = 1\n\n")
 
 # One edge per action, from the text of its entry \p e (escaped):
 # build <outputs>: <rule> <inputs> || <order>.
