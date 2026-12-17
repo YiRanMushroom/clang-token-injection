@@ -195,6 +195,9 @@ EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
 
 const ReflectedPreprocessorPart *
 EffectJournal::currentInput(InjectionSource Source) {
+  // An operator macro's input is at the end (spec 3.4a): session 0.
+  if (S.TokenInjection().isOperatorMacroBlock(Source.Block))
+    return inputPlace(0, 0);
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
   return inputPlace(H ? H->inputSession(Source) : 0, 0);
 }

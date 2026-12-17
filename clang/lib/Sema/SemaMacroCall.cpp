@@ -1200,6 +1200,8 @@ const TokenSequence *SemaTokenInjection::callMacroNow(
     Source.Block = ConstevalBlockDecl::Create(S.Context, S.CurContext, Loc,
                                               Call.get());
     *Block = Source.Block;
+    if (std::exchange(OperatorMacroCall, false))
+      OperatorMacroBlocks.insert(Source.Block);
   }
   const TokenSequence *Expansion = evaluateMacroCall(
       Call, SeqTy, Name, NameLoc, Site, DumpKind, /*DumpTarget=*/StringRef(),
@@ -1306,9 +1308,13 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
   R.addDecl(Impl);
   R.resolveKind();
   CXXScopeSpec NoSS;
+  // 3.1, 3.4a: it runs as part of a consteval block of its own, as every
+  // macro call; its input is at the end.
+  llvm::SaveAndRestore InOperator(OperatorMacroCall, true);
+  const ConstevalBlockDecl *Block = nullptr;
   return callMacro(Sc, R, NoSS, Macro->getDeclName(), OpLoc,
                    /*TemplateArgs=*/nullptr, Receiver,
-                   /*IsArrow=*/false, Args, Site, "macro:operator");
+                   /*IsArrow=*/false, Args, Site, "macro:operator", &Block);
 }
 
 namespace {

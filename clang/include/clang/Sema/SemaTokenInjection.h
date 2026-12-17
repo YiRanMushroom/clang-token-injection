@@ -549,6 +549,13 @@ public:
                                       SourceLocation OpLoc, Expr *Object,
                                       bool &Ambiguous);
 
+  /// Spec 3.4a: whether \p Block is the consteval block of an operator
+  /// macro call, chosen after its expression was read: its input is at the
+  /// end.
+  bool isOperatorMacroBlock(const ConstevalBlockDecl *Block) const {
+    return OperatorMacroBlocks.contains(Block);
+  }
+
   const TokenSequence *ActOnOperatorMacro(Scope *S, FunctionDecl *Macro,
                                           ArrayRef<Token> Receiver,
                                           ArrayRef<Token> Args,
@@ -1214,6 +1221,9 @@ private:
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
+  /// isOperatorMacroBlock; OperatorMacroCall while ActOnOperatorMacro calls.
+  llvm::SmallPtrSet<const ConstevalBlockDecl *, 4> OperatorMacroBlocks;
+  bool OperatorMacroCall = false;
   /// The innermost operator expression being built by the parser
   /// (T2-OPER-FORM).
   OperatorMacroScope *InnermostOperatorMacro = nullptr;
