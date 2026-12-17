@@ -27,7 +27,8 @@
 # program only (the package's libc++); native code gets this machine's
 # default library in a cross build. upgrade: the import-gtl shape built with a
 # package, which is then upgraded in place (its VERSION changes) and built
-# again (check.sh, GCPP_UPGRADE); cross-upgrade: in a cross build, where a
+# again (check.sh, GCPP_UPGRADE); edit-noop: native code edited after a
+# build, then a no-op build (check.sh, GCPP_EDIT); cross-upgrade: in a cross build, where a
 # module file of the program read by the native side fails.
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
@@ -124,6 +125,15 @@ upgrade() {
   fi
 }
 upgrade upgrade "-DGCPP_EX_IMPORT_GTL=ON" 1
+# edit-noop: native code edited after a build, built again, then nothing is
+# to do (an output a link leaves as it was must not rerun it forever).
+rm -rf "$W/edit-noop"
+if GCPP_EDIT=1 sh "$HERE/check.sh" "$CXX" "$W/edit-noop" > "$W/edit-noop.log" 2>&1; then
+  echo "PASS edit-noop"
+else
+  echo "FAIL edit-noop (log: $W/edit-noop.log)"
+  failed=1
+fi
 if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
   # The package's CMake files, as a package has them.
   rm -f "$W/pkg/lib"
