@@ -1148,6 +1148,56 @@ const llvm::StringMap<Binding> &customBindings() {
       Q.encInfo(R);
       return true;
     };
+    // gtl::literal_value<std::string>(token) (17.1): the text of an ordinary
+    // or UTF-8 string literal, as literal_of reads it.
+    M["__literal_text"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
+      if (A.size() != 1 || A[0].K != 'k')
+        return Bad(Q);
+      meta::DirectArg LA[] = {Q.integer(Q.C.IntTy, 13), Q.info(A[0].R)};
+      APValue R;
+      if (!Q.callInfo(TS, LA, R))
+        return false;
+      const ReflectionValue &RV = R.getReflection();
+      const ReflectedConstant *K = RV.isObject() ? RV.castAsConstant() : nullptr;
+      const ConstantArrayType *AT =
+          K ? Q.C.getAsConstantArrayType(K->getType()) : nullptr;
+      QualType E = AT ? AT->getElementType().getUnqualifiedType() : QualType();
+      if (!AT || !(E->isSpecificBuiltinType(BuiltinType::Char_S) ||
+                   E->isSpecificBuiltinType(BuiltinType::Char_U) ||
+                   E->isChar8Type())) {
+        Q.Error = "literal_value: the token is not an ordinary or UTF-8 string "
+                  "literal";
+        return false;
+      }
+      // The object (a template parameter object, whose value is the array
+      // of characters), or a string literal.
+      const APValue *Obj = &K->getValue();
+      unsigned N = AT->getZExtSize() - 1;
+      std::string Text;
+      if (Obj->isLValue())
+        if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+                Obj->getLValueBase().dyn_cast<const ValueDecl *>()))
+          Obj = &TPO->getValue();
+      const APValue &V = *Obj;
+      if (V.isLValue()) {
+        const auto *SL = dyn_cast_if_present<StringLiteral>(
+            V.getLValueBase().dyn_cast<const Expr *>());
+        if (!SL)
+          return Bad(Q);
+        Text = SL->getBytes().take_front(N).str();
+      } else if (V.isArray()) {
+        for (unsigned I = 0; I != N; ++I) {
+          const APValue &Ch = I < V.getArrayInitializedElts()
+                                  ? V.getArrayInitializedElt(I)
+                                  : V.getArrayFiller();
+          Text += static_cast<char>(Ch.getInt().getZExtValue());
+        }
+      } else {
+        return Bad(Q);
+      }
+      Q.encText(Text);
+      return true;
+    };
     for (auto [Name, Sev] : {std::pair<StringRef, int>{"error_at", 0},
                              {"warning_at", 1},
                              {"note_at", 2}}) {
@@ -1949,6 +1999,61 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
                                 ET, DQ.Loc, Args, V, DQ.Error);
   };
 
+  // gtl::literal_value<T>(token) (17.1), T arithmetic: the literal's value
+  // as the compiler reads it (literal_of) in T, by the rules of the
+  // compile-time literal_value (<gtl/tokens> __lit::__as): a floating value
+  // is rounded to a floating T unless it is out of its range; an integer
+  // goes to an integral T if it fits; a floating value to an integral T
+  // does not fit.
+  if (Name == "literal_value") {
+    APValue Tok, R;
+    if (VA.L[0].S != "k" || !reflectionFor(VA.L[1].asU(), Tok))
+      return Stale();
+    auto Lit = [&](StringRef Msg) {
+      Out = failure(("literal_value: " + Msg).str());
+      return true;
+    };
+    meta::DirectArg LA[] = {DQ.integer(C.IntTy, 13), DQ.info(Tok)};
+    if (!DQ.callInfo(Builtin::BI__builtin_ti_token_seq, LA, R))
+      return Fail(DQ.Error);
+    const ReflectionValue &RV = R.getReflection();
+    const ReflectedConstant *K = RV.isValue() ? RV.castAsConstant() : nullptr;
+    QualType L = K ? K->getType() : QualType();
+    if (L.isNull() || !L->isArithmeticType() || !T->isArithmeticType())
+      return Lit("the literal's type is not an arithmetic type");
+    const APValue &V = K->getValue();
+    APValue Res;
+    if (T->isRealFloatingType()) {
+      const llvm::fltSemantics &Sem = C.getFloatTypeSemantics(T);
+      llvm::APFloat F(Sem);
+      if (L->isRealFloatingType()) {
+        F = V.getFloat();
+        bool Lost;
+        llvm::APFloat::opStatus St =
+            F.convert(Sem, llvm::APFloat::rmNearestTiesToEven, &Lost);
+        if (V.getFloat().isFinite() && (St & llvm::APFloat::opOverflow))
+          return Lit("the value does not fit the type");
+      } else {
+        F.convertFromAPInt(V.getInt(), V.getInt().isSigned(),
+                           llvm::APFloat::rmNearestTiesToEven);
+      }
+      Res = APValue(F);
+    } else {
+      if (L->isRealFloatingType())
+        return Lit("a floating value does not fit an integral type");
+      const llvm::APSInt &I = V.getInt();
+      llvm::APSInt J = I.extOrTrunc(C.getIntWidth(T));
+      J.setIsSigned(T->isSignedIntegerType());
+      if (!llvm::APSInt::isSameValue(I, J))
+        return Lit("the value does not fit the type");
+      Res = APValue(J);
+    }
+    std::string Enc;
+    if (LV.encode(T, Res, Enc))
+      return Answer(Enc);
+    return Fail(LV.Error.empty() ? "the value cannot cross" : LV.Error);
+  }
+
   if (Name == "extract") {
     APValue R;
     if (VA.L[0].S != "h" || !reflectionFor(VA.L[1].asU(), R))
@@ -2032,7 +2137,7 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   // extract<T>, reflect_constant(v), reflect_constant_array: values of
   // structural types, read and built by the compiler (4.4).
   if (Name == "extract" || Name == "reflect_constant" ||
-      Name == "reflect_constant_array") {
+      Name == "reflect_constant_array" || Name == "literal_value") {
     if (!answerLibraryValue(In, Out))
       Out = failure("std::meta::native: malformed query");
     return 0;

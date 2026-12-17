@@ -888,6 +888,18 @@ template <class _Dp = void>::std::string spelling_of(const token &__t) {
 template <class _Dp = void> info literal_of(const token &__t) {
   return __result_info(__lquery<_Dp>("literal_of", __t));
 }
+/// gtl::literal_value<_Tp>(__t) (17.1): the value of the literal token __t
+/// as the compiler reads it, converted to _Tp (arithmetic) there by the rules
+/// of the compile-time literal_value; __literal_text: the text of an
+/// ordinary or UTF-8 string literal.
+template <class _Tp> _Tp __literal_value(const token &__t) {
+  static constexpr const char *__name =
+      __builtin_ti_native_ref(3, (_Tp *)nullptr);
+  return __structural_from<_Tp>(__lquery<_Tp>("literal_value", __name, __t));
+}
+template <class _Dp = void>::std::string __literal_text(const token &__t) {
+  return __result_text(__lquery<_Dp>("__literal_text", __t));
+}
 /// The entity an entity token holds.
 template <class _Dp = void>
 info entity_of(const token &__t) {
