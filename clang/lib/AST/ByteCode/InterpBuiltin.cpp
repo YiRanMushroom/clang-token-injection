@@ -2165,14 +2165,21 @@ static bool interp__builtin_memcpy(InterpState &S, CodePtr OpPC,
     return false;
   }
 
-  // Check for overlapping memory regions.
+  // Check for overlapping memory regions: the byte ranges in the object of
+  // the block, so that two elements or fields of one array or class are
+  // apart (FIX-BC-MEMCPY-OVERLAP: the indices in the innermost array were
+  // compared, and a[0].buf and a[1].buf, both index 0, overlapped).
   if (!Move && Pointer::pointToSameBlock(SrcPtr, DestPtr)) {
     // Remove base casts.
     Pointer SrcP = SrcPtr.stripBaseCasts();
     Pointer DestP = DestPtr.stripBaseCasts();
 
-    unsigned SrcIndex = SrcP.expand().getIndex() * SrcElemSize;
-    unsigned DstIndex = DestP.expand().getIndex() * DestElemSize;
+    std::optional<size_t> SrcOff = SrcPtr.computeLayoutOffset(ASTCtx);
+    std::optional<size_t> DstOff = DestPtr.computeLayoutOffset(ASTCtx);
+    uint64_t SrcIndex = SrcOff ? *SrcOff
+                               : SrcP.expand().getIndex() * SrcElemSize;
+    uint64_t DstIndex = DstOff ? *DstOff
+                               : DestP.expand().getIndex() * DestElemSize;
 
     if ((SrcIndex <= DstIndex && (SrcIndex + Size) > DstIndex) ||
         (DstIndex <= SrcIndex && (DstIndex + Size) > SrcIndex)) {
