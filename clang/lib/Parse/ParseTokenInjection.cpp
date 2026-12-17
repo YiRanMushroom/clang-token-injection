@@ -2558,6 +2558,13 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
       Into.Owner = cast<Decl>(Into.Context);
     }
+    // Spec 3a.8: tokens put into a namespace from elsewhere are declarations
+    // at this point of the translation unit, whatever template code is being
+    // read: what was declared before is seen (a second definition is a
+    // redefinition), not only the names of the template's definition.
+    std::optional<SemaTokenInjection::LookupMarkScope> NoMark;
+    if (!Ctx.InPlace)
+      NoMark.emplace(P.Actions.TokenInjection(), /*Mark=*/0);
     parseDeclarationSeq(IPS, Toks, Into, ReachConsumerWithEnclosing);
     break;
   }
@@ -2791,9 +2798,7 @@ void TokenInjectionParser::parseMemberSpecification(
   // contexts of the members it added now (the members are undone after it);
   // what later members could still make well-formed is not counted
   // (WellFormedDiagnostics).
-  if (CheckingWellFormed &&
-      OC.getLatePartsMode() == sema::LatePartsMode::JoinOuter &&
-      PC->LateParsedDeclarations.size() > LateBefore) {
+  if (CheckingWellFormed && PC->LateParsedDeclarations.size() > LateBefore) {
     auto *Trial = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
                                            /*IsInterface=*/false);
     Trial->LateParsedDeclarations.append(
@@ -4358,13 +4363,25 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   // a decorator of a local class (in its block, spec 9.2); elsewhere (a
   // decorator in a namespace, a block of a template instantiation) the site
   // is rebuilt.
-  if ((Source.Block || Place->isFunctionOrMethod()) && S.CurContext == Place)
+  // (In a kept body read at an instantiation, Sema's context while the
+  // block runs is the specialization; the body is read into the pattern.)
+  if ((Source.Block || Place->isFunctionOrMethod()) &&
+      (S.CurContext == Place ||
+       S.TokenInjection().templateBodyBeingRead(S.CurContext) == Place))
     for (Scope *Sc = P.getCurScope(); Sc && !T->InPlace; Sc = Sc->getParent())
       T->InPlace = Sc->getEntity() == Place;
   // At a template instantiation: the site of the consteval block, whose
-  // frames name the locals before it.
-  if (!T->InPlace && Place->isFunctionOrMethod())
+  // frames name the locals before it and bind the template parameters.
+  if (!T->InPlace)
     T->InstantiationSite = S.TokenInjection().getInstantiationSite(Place);
+  // In the copy a specialization's member list is read into: that read's
+  // site, the parameters bound to the arguments.
+  if (!T->InPlace && !T->InstantiationSite && Source.Block)
+    if (auto *RD = dyn_cast<CXXRecordDecl>(Source.Block->getDeclContext())) {
+      const InjectionSite *Bound;
+      if (S.TokenInjection().classMembersBeingRead(RD, Bound) == Place)
+        T->InstantiationSite = Bound;
+    }
   if (auto *RD = dyn_cast<CXXRecordDecl>(Place)) {
     T->Access = Source.Block ? Source.Block->getAccess() : AS_none;
     if (T->Access == AS_none)
@@ -4422,7 +4439,7 @@ TokenInjectionParser::RunWellFormedTrial(
   PendingCutOff = true;
   InjectionContext Ctx;
   std::optional<SemaTokenInjection::LookupMarkScope> Mark;
-  if (T.InstantiationSite) {
+  if (T.InstantiationSite && T.Place->isFunctionOrMethod()) {
     Ctx = InjectionContext(*T.InstantiationSite);
     if (T.InstantiationSite->LookupMark)
       Mark.emplace(S.TokenInjection(), T.InstantiationSite->LookupMark);
@@ -4432,10 +4449,18 @@ TokenInjectionParser::RunWellFormedTrial(
   Ctx.Owner = cast<Decl>(T.Place);
   Ctx.InPlace = T.InPlace;
   Ctx.TemplateDepth = T.InPlace ? P.TemplateParameterDepth : 0;
+  // In place, parsed in the context the tokens would be parsed in.
+  std::optional<Sema::ContextRAII> InContext;
+  if (T.InPlace && S.CurContext != T.Place)
+    InContext.emplace(S, T.Place, /*NewThisContext=*/false);
   if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
     // Members of the class being defined, at the access of the block.
     if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
+      // In a specialization, the names of the template parameters are bound
+      // to the arguments (as for the tokens the block injects).
       InjectionSite At;
+      if (T.InstantiationSite)
+        At = *T.InstantiationSite;
       At.Context = RD;
       At.Loc = Ctx.Loc;
       S.OpenEntity().addMembers(*OC, Toks, At, T.Access);
@@ -4446,6 +4471,10 @@ TokenInjectionParser::RunWellFormedTrial(
                       ? InjectedPosition::StatementSeq
                       : InjectedPosition::DeclarationSeq,
                   Toks, Ctx, Result);
+    // Into a kept body read at an instantiation: checked as at it too.
+    if (InContext && !T.Diagnostics.Error && !Result.Stmts.empty() &&
+        !S.TokenInjection().checkWithKnownArguments(Result.Stmts))
+      T.Diagnostics.Error = true;
   }
   PendingCutOff = false;
   bool Open = !CutOffAtBoundary || S.CurContext != T.SavedContext ||

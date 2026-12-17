@@ -195,6 +195,9 @@ EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
 
 const ReflectedPreprocessorPart *
 EffectJournal::currentInput(InjectionSource Source) {
+  // An operator macro's input is at the end (spec 3.4a): session 0.
+  if (S.TokenInjection().isOperatorMacroBlock(Source.Block))
+    return inputPlace(0, 0);
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
   return inputPlace(H ? H->inputSession(Source) : 0, 0);
 }
@@ -987,6 +990,17 @@ EffectJournal::injectionPlace(InjectionSource Source,
     if (!Place->isFunctionOrMethod())
       Place = Place->getEnclosingNamespaceContext();
   }
+  // A block of a specialization whose member list is being read: the
+  // tokens go into the copy the list is read into.
+  const InjectionSite *Bound;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Place))
+    if (CXXRecordDecl *Copy =
+            S.TokenInjection().classMembersBeingRead(RD, Bound))
+      Place = Copy;
+  // One of a specialization whose kept body is being read: the tokens go
+  // into the body read, which is its pattern's.
+  if (FunctionDecl *Pattern = S.TokenInjection().templateBodyBeingRead(Place))
+    Place = Pattern;
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==
