@@ -23,7 +23,7 @@ template <class T> using A = typ!(T);              // OK
 consteval pick!(int)  = pick_int;
 consteval pick!(long) = pick_long;
 template <class T> decltype(pick!(T{})) g(T);      // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
-template <class T> pick!(T{}) h(T);                // expected-error {{pick!}} expected-error {{expected unqualified-id}}
+template <class T> pick!(T{}) h(T);                // expected-error {{pick!}}
 
 consteval raw!(...) = raw_impl;
 template <class T> raw!(T{}) k(T);                 // OK: raw!(...) takes the tokens as written and runs here
