@@ -641,17 +641,39 @@ __native_values(const _Vp &...__v) {
 /// arguments.
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call_impl(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a);
+// The checks of __native_check for a specialization of a native function
+// template, whose types are known only where it is called: whether they
+// all cross; with __report, every wrong type is reported at the call, the
+// last ending the evaluation.
+template <class _Rp, class... _Pp>
+consteval bool __native_spec_check(bool __report) {
+  using __str = __lazy_t<_Rp, ::std::string>;
+  __str __last;
+  bool __ok = true;
+  auto __one = [&](__str __msg) {
+    if (__msg.empty())
+      return;
+    __ok = false;
+    if (__report && !__last.empty())
+      constexpr_error_str("native_consteval", __last);
+    __last = __msg;
+  };
+  if (^^_Rp != ^^void)
+    __one(__native_check_type<_Rp>(^^_Rp, "the return type", true, true));
+  (__one(__native_check_type<_Rp>(^^_Pp, "the parameter type", false, false)),
+   ...);
+  if (__report && !__last.empty())
+    consteval_error_str("native_consteval", __last);
+  return __ok;
+}
+
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call(__lazy_t<_Rp, wire_data> __tv, const _Pp &...__a) {
-  // A pointer or a reference is never returned (4.2): one error, and no
-  // native call.
-  if constexpr (is_pointer_v<_Rp> || is_reference_v<_Rp>) {
-    static_assert(!is_pointer_v<_Rp> && !is_reference_v<_Rp>,
-                  "native_consteval: a pointer or a reference cannot be "
-                  "returned");
-    if constexpr (is_pointer_v<_Rp>)
-      return nullptr;
-    else
+  // A type that does not cross (4.2): the error of a function that is not
+  // a template, at the call, and nothing of its wire is instantiated.
+  if constexpr (!__native_spec_check<_Rp, _Pp...>(false)) {
+    __native_spec_check<_Rp, _Pp...>(true);
+    if constexpr (!is_void_v<_Rp>)
       return *static_cast<remove_reference_t<_Rp> *>(nullptr);
   } else {
     return __native_call_impl<_Rp>(static_cast<decltype(__tv) &&>(__tv),

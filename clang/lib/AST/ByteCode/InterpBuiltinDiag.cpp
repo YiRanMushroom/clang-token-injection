@@ -177,7 +177,17 @@ ReportMode clang::interp::getReportMode(InterpState &S, CodePtr OpPC,
   };
   if (AtCaller)
     Up();
-  while (Loc.isValid() && SM.isInSystemHeader(Loc) && Up())
+  // The library's code: a system header, and the body native_consteval
+  // gives a function (its call of std::meta::__native_call), which is at
+  // the function's declaration.
+  auto InLibrary = [&] {
+    if (SM.isInSystemHeader(Loc))
+      return true;
+    const FunctionDecl *FD = F ? F->getCallee() : nullptr;
+    const auto *A = FD ? FD->getAttr<TINativeAttr>() : nullptr;
+    return A && !A->getImplementation();
+  };
+  while (Loc.isValid() && InLibrary() && Up())
     ;
   return ReportMode::Report;
 }

@@ -96,8 +96,8 @@ namespace text {
   // expected-error@*:* {{the parameter type 'const other &' is a reference: it crosses only through std::meta::translate_wire<const other &>, which is not defined}}
   @native_consteval consteval int size(const other &o);
 }
-// expected-error@*:* {{native_consteval: a pointer or a reference cannot be returned}}
-constexpr auto e = text::echo<const char *>(1);
+// A specialization: the same error, at the call.
+constexpr auto e = text::echo<const char *>(1); // expected-error {{the return type 'const char *' is a pointer: a pointer cannot be returned}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
