@@ -123,3 +123,6 @@ struct T {
 };
 static_assert(__is_trivially_copyable(T) && !__is_constructible(T, int));
 static_assert(T{}.n() == 42);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Wmissing-declarations -Xclang -verify %s
