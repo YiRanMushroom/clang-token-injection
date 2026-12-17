@@ -33,6 +33,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
@@ -1874,6 +1875,55 @@ Expr *SemaTokenInjection::substituteKnown(Expr *E) {
       }))
     return nullptr;
   return R.get();
+}
+
+Expr *SemaTokenInjection::knownReceiver(Expr *E) {
+  if (Expr *Known = substituteKnown(E))
+    return Known;
+  if (!isParsingTemplateCode())
+    return nullptr;
+  auto *DRE = dyn_cast<DeclRefExpr>(E->IgnoreParens());
+  auto *V = DRE ? dyn_cast<VarDecl>(DRE->getDecl()) : nullptr;
+  // A local of the code being read: in the pattern's body, not
+  // instantiated (a local of the pattern that is would have been
+  // substituted).
+  if (!V || !V->isLocalVarDeclOrParm() || isa<ParmVarDecl>(V) ||
+      !V->getDeclContext()->isDependentContext() ||
+      !InnermostTemplateCode->Pattern->Encloses(V->getDeclContext()))
+    return nullptr;
+  QualType T;
+  if (V->getType()->getContainedDeducedType()) {
+    Expr *Init = V->getInit();
+    Expr *KnownInit = Init ? knownReceiver(Init) : nullptr;
+    TypeSourceInfo *TSI = V->getTypeSourceInfo();
+    if (!KnownInit || !TSI)
+      return nullptr;
+    QualType Deduced;
+    if (!withKnownArguments([&] {
+          sema::TemplateDeductionInfo Info(V->getLocation());
+          return SemaRef.DeduceAutoType(TSI->getTypeLoc(), KnownInit,
+                                        Deduced, Info) ==
+                     TemplateDeductionResult::Success &&
+                 !Deduced->isDependentType();
+        }))
+      return nullptr;
+    T = Deduced;
+  } else {
+    TypeSourceInfo *TSI = V->getTypeSourceInfo();
+    if (!TSI)
+      return nullptr;
+    TypeSourceInfo *Known = nullptr;
+    if (!withKnownArguments([&] {
+          Known = SemaRef.SubstType(TSI, *InnermostTemplateCode->Args,
+                                    V->getLocation(), V->getDeclName());
+          return Known && !Known->getType()->isDependentType();
+        }))
+      return nullptr;
+    T = Known->getType();
+  }
+  // The variable names an lvalue of the type it is declared with.
+  return new (SemaRef.Context) OpaqueValueExpr(
+      E->getBeginLoc(), T.getNonReferenceType(), VK_LValue);
 }
 
 Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
