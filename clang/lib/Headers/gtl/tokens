@@ -479,17 +479,22 @@ template <class _Tp, class _Up> consteval _Tp __as(std::meta::info __v) {
       if (__u == __u && __u - __u == __u - __u &&
           !__detail::__in_range_of<_Tp>(__u))
         std::meta::library_error(
-            "literal_value: the value does not fit the type");
+            std::string("cannot convert the literal to '") +
+            std::string(std::meta::display_string_of(^^_Tp)) +
+            "': its value does not fit");
     }
     return static_cast<_Tp>(__u);
   } else {
     if constexpr (__is_floating_point(_Up)) {
       std::meta::library_error(
-          "literal_value: a floating value does not fit an integral type");
+          std::string("cannot convert a floating literal to integral type '") +
+          std::string(std::meta::display_string_of(^^_Tp)) + "'");
     } else {
       if (!__detail::__fits<_Tp>(__u))
         std::meta::library_error(
-            "literal_value: the value does not fit the type");
+            std::string("cannot convert the literal to '") +
+            std::string(std::meta::display_string_of(^^_Tp)) +
+            "': its value does not fit");
       return static_cast<_Tp>(__u);
     }
   }
@@ -508,8 +513,8 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
             : std::meta::info();
     if (__c != (^^char) && __c != (^^char8_t))
       std::meta::library_error(
-          "literal_value: the token is not an ordinary or UTF-8 string "
-          "literal");
+          "cannot read the token as a string: it is not an ordinary or "
+          "UTF-8 string literal");
     std::size_t __n = std::meta::extent(__ty) - 1;
     if (__c == ^^char)
       return std::string(std::meta::extract<const char *>(__v), __n);
@@ -520,13 +525,13 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
     return __s;
   } else {
     static_assert(__is_arithmetic(_Tp),
-                  "literal_value: the type is not integral, floating, "
-                  "bool, a character type or std::string");
+                  "the type is not integral, floating, bool, a character "
+                  "type or std::string");
     // The conversion from the literal's own type, whatever it is (also
     // f16 and q literals).
     if (!std::meta::is_arithmetic_type(__ty))
       std::meta::library_error(
-          "literal_value: the literal's type is not an arithmetic type");
+          "cannot convert the literal: its type is not an arithmetic type");
     return std::meta::extract<_Tp (*)(std::meta::info)>(
         std::meta::substitute(^^__lit::__as, {^^_Tp, __ty}))(__v);
   }
@@ -538,8 +543,8 @@ template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
     return std::meta::native::__literal_text(__t);
   } else {
     static_assert(__is_arithmetic(_Tp),
-                  "literal_value: the type is not integral, floating, "
-                  "bool, a character type or std::string");
+                  "the type is not integral, floating, bool, a character "
+                  "type or std::string");
     return std::meta::native::__literal_value<_Tp>(__t);
   }
 }

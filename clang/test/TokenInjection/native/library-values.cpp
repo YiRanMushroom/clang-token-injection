@@ -168,9 +168,9 @@ export module bad;
 
 using namespace std::meta::native;
 
-// expected-error@*:* {{std::meta::native::extract: the type is not a structural type}}
+// expected-error@*:* {{static assertion failed: the type is not a structural type}}
 export int optional_of(info v) { return extract<std::optional<int>>(v).value_or(-1); }
-// expected-error@*:* {{std::meta::native::extract: the type is not a structural type}}
+// expected-error@*:* {{static assertion failed: the type is not a structural type}}
 export std::string string_of(info v) { return extract<std::string>(v); }
 // expected-note@*:* 2+ {{in instantiation of}}
 // expected-note@*:* 2 {{does not satisfy '__structural'}}

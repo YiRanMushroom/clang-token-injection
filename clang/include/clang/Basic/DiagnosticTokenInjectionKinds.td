@@ -270,20 +270,17 @@ def err_ti_splice_token_reflection : Error<
 def err_native_source_no_driver : Error<
   "cannot build native sources: the compiler's own "
   "executable is not known">;
-def err_native_source_read : Error<
-  "cannot read the native source '%0': %1">;
+def err_native_source_read : Error<"cannot read native source '%0': %1">;
 def err_native_source_run : Error<
   "cannot run '%0' to %select{compile %2|link the native library}1: %3">;
-def err_native_source_compile : Error<"%0 does not compile">;
-def err_native_source_link : Error<
-  "the native library does not link">;
-def note_native_source_output : Note<
-  "the native %select{compiler|linker}0 said: %1">;
+def err_native_source_compile : Error<"failed to compile %0">;
+def err_native_source_link : Error<"failed to link the native library">;
+def note_native_source_output : Note<"%select{compiler|linker}0 output: %1">;
 def err_native_source_store : Error<
-  "cannot store %select{the object of %1|the native library}0 in '%2': %3">;
+  "cannot write %select{the object of %1|the native library}0 to '%2': %3">;
 def err_native_source_locked : Error<
-  "%0 is still locked by another compiler after %1 minutes; if no compiler is "
-  "running, delete '%2'">;
+  "timed out after %1 minutes waiting for another compiler to build %0 (lock "
+  "file '%2')">;
 def remark_native_source : Remark<
   "%select{%1|native library '%1'}0: %select{found in the cache|"
   "compiling: %3|linking|built by another compiler}2">,
@@ -291,97 +288,96 @@ def remark_native_source : Remark<
 
 // Native compile-time code (recon/spec/behavior.md 4.3; SemaNative.cpp).
 def err_native_decorate_kind : Error<
-  "%select{native_consteval|native_consteval_implementation}0: %select{only a "
-  "function or function template at namespace scope can be native; member "
-  "functions are not supported|the function must be consteval|the function "
-  "must not be consteval|the function must be declared without a body|the "
-  "function must have a body|not a function or function template}1">;
-def err_native_no_code : Error<
-  "no native code was given on the command line (-fnative-module-file=, "
-  "-fnative-macro-lib=) for the native function '%0'">;
+  "decorator '%select{native_consteval|native_consteval_implementation}0' "
+  "%select{cannot be applied to a member function|requires a 'consteval' "
+  "function|requires a function that is not 'consteval'|requires a function "
+  "declared without a body|requires a function with a body|only applies to "
+  "functions}1">;
+def err_native_no_code : Error<"no native code was given for native function '%0'">;
 def note_native_module_out_of_date : Note<
-  "the native module file '%0' is out of date: '%1' changed since it was "
-  "built; build the project to update it">;
+  "native module file '%0' is older than '%1'">;
 def note_native_module_none : Note<
-  "no native module file of module '%0' was given (-fnative-module-file=, "
-  "-fnative-module-dir=); build the project to make it">;
+  "no native module file was given for module '%0'">;
 def err_native_module_name : Error<
-  "cannot read the module of the module file '%0' (-fnative-module-file=)">;
+  "cannot read the module name of native module file '%0'">;
 def err_native_module_version : Error<
-  "the native module file '%0' (-fnative-module-file=) was built by a "
-  "different compiler (%1) than this one (%2); build the project to update it">;
+  "native module file '%0' was built by a different compiler (%1) than this "
+  "one (%2)">;
 def err_native_module_standard : Error<
-  "the native module file '%0' (-fnative-module-file=) was built with "
-  "-std=%1, and this compilation uses -std=%2; build it with -std=%2">;
+  "native module file '%0' was built with '-std=%1' but this compilation "
+  "uses '-std=%2'">;
 def err_native_no_function : Error<
-  "the native code has no function known as '%0'">;
+  "native function '%0' has no definition in the native code">;
 def err_native_no_signature : Error<
-  "the native code has no function '%0' of type '%1'">;
-def note_native_candidate : Note<"it has '%0' of type '%1'">;
-def err_native_load : Error<"cannot load the native library '%0': %1">;
+  "native function '%0' has no definition of type '%1' in the native code">;
+def note_native_candidate : Note<"'%0' is defined with type '%1'">;
+def err_native_load : Error<"cannot load native library '%0': %1">;
 def err_native_load_needed : Error<
-  "cannot load '%0', which the native library '%1' needs: %2">;
+  "cannot load '%0', needed by native library '%1': %2">;
 
 def err_native_no_type_arg : Error<
-  "the native code has no type '%0' (a template argument of '%1')">;
+  "no type named '%0' in the native code, for a template argument of native "
+  "function '%1'">;
 def err_native_targets_differ : Error<
-  "the native module files are built for different targets: '%0' for %1, "
-  "'%2' for %3">;
+  "native module files '%0' and '%2' are built for different targets "
+  "(%1 and %3)">;
 def err_native_msvc_runtime : Error<
-  "native code for the MSVC target cannot use the static runtime (/MT): "
-  "%select{the module file|the library}0 '%1' is built for it; the library "
-  "and the entry the compiler generates for a native function are separate "
-  "DLLs that pass C++ objects to each other, and with /MT each has a heap of "
-  "its own (use /MD or /MDd)">;
+  "%select{native module file|native library}0 '%1' is built for the static "
+  "MSVC runtime (/MT)">;
 def err_native_msvc_runtime_mixed : Error<
-  "%select{the module file|the library}0 '%1' is built for the "
-  "%select{release|debug}2 DLL runtime and the native code for the "
-  "%select{release|debug}3 one: C++ objects that the library and the "
-  "generated entry pass to each other would be freed on another heap">;
+  "%select{native module file|native library}0 '%1' is built for the "
+  "%select{release|debug}2 MSVC runtime and the native code for the "
+  "%select{release|debug}3 one">;
 def err_native_implib : Error<
-  "cannot make an import library for the native library '%0': %1">;
-def err_native_entry : Error<"the native library '%0' has no entry '%1'">;
-def err_native_wire : Error<"%0">;
+  "cannot create an import library for native library '%0': %1">;
+def err_native_entry : Error<"native library '%0' does not define '%1'">;
+def err_native_wire : Error<
+  "%select{cannot pass argument of type '%1' to|cannot return value of type "
+  "'%1' from|cannot throw exception of type '%1' out of|cannot call}0 native "
+  "function '%2'">;
+def note_native_wire : Note<
+  "%select{'std::meta::wire<%1>::from'|'std::meta::wire<%1>::to'|"
+  "'std::meta::wire<%1>::to'|the native code}0 threw 'std::meta::bad_wire': "
+  "%2">;
+def note_native_targ : Note<
+  "%0 is a %select{pointer|reference|null pointer}1 type">;
+def note_native_msvc_runtime : Note<
+  "%select{a native library and the code generated for a native function "
+  "pass C++ objects to each other across DLLs, which needs the DLL runtime|"
+  "objects passed between them are allocated and freed on different heaps}0">;
 def err_native_targ : Error<
-  "native function '%0': a template argument of type %1 cannot be sent: a "
-  "pointer or a reference arrives as its translate_wire type, which the "
-  "native template's parameter of type %1 cannot take">;
-def err_native_no_type : Error<
-  "the native code has no template '%0'">;
+  "cannot pass template argument of type %1 to native function '%0'">;
+def err_native_no_type : Error<"no template named '%0' in the native code">;
 def err_native_exception : Error<
-  "an exception that cannot cross left the native function '%0'">;
+  "cannot throw exception %select{|of type '%2' }1out of native function '%0'">;
 def remark_native_calls_not_run : Remark<
   "native calls are not run here (-fnative-calls=%select{none|isolated}0"
   "%select{|: the helper process for them, clang-native-helper, is not "
   "next to this program}0); what depends on their results is left out">,
   InGroup<DiagGroup<"native-calls">>, DefaultRemark, ShowInSystemHeader;
 def err_native_helper : Error<
-  "%select{the native call of '%1' ended the helper process (the native code "
-  "crashed or exited)|the helper process for native calls failed: %1|"
-  "the native call of '%1' was stopped: the parse was abandoned}0">;
+  "%select{call of native function '%1' ended the helper process|the helper "
+  "process for native calls failed: %1|call of native function '%1' was "
+  "stopped because the parse was abandoned}0">;
 def err_native_crashed : Error<
-  "the native call of '%0' ended with an exception it did not handle (%1)">;
+  "call of native function '%0' ended with an unhandled exception (%1)">;
 def err_native_helper_missing : Error<
-  "-fnative-calls=isolated runs native calls in the helper process '%0', "
-  "which is not there">;
+  "helper program '%0' for '-fnative-calls=isolated' does not exist">;
 def warn_native_policy_not_granted : Warning<
-  "module '%0' asks that its native calls run in-process, which "
-  "-fnative-calls=isolated grants only with -fnative-calls-override=permissive;"
-  " they run in the helper process">,
+  "in-process native calls requested by module '%0' are not allowed by "
+  "'-fnative-calls=isolated'">,
   InGroup<DiagGroup<"native-policy-not-granted">>;
 def warn_native_policy_unused : Warning<
-  "module '%0' has no native code: its request of an execution policy has "
-  "no effect">,
+  "execution policy request has no effect: module '%0' has no native code">,
   InGroup<DiagGroup<"native-policy-unused">>;
 def err_native_policy_outside_interface : Error<
-  "'std::meta::native::request_execution_policy' is called outside a module "
-  "interface unit">;
+  "cannot call 'std::meta::native::request_execution_policy' outside a "
+  "module interface unit">;
 def err_native_policy_conflict : Error<
-  "module '%0' asks for the execution policy "
-  "'%select{in_process|isolated}1', and also for "
-  "'%select{in_process|isolated}2'">;
+  "conflicting execution policies '%select{in_process|isolated}1' and "
+  "'%select{in_process|isolated}2' requested for module '%0'">;
 def note_native_policy_requested : Note<
-  "'%select{in_process|isolated}0' asked for here">;
+  "'%select{in_process|isolated}0' requested here">;
 def note_ti_native_call_failed : Note<
   "the native call of '%0' failed">;
 def note_ti_native_decorate_failed : Note<"%0 failed">;

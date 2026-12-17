@@ -15,15 +15,15 @@ struct P { int *p; };
 struct Q { int *q; };
 
 @native_consteval template <class X> consteval int par(X x);
-constexpr int a1 = par(P{}); // expected-error {{the parameter type 'P' does not cross: std::meta::wire<P> is not defined}}
-constexpr int a2 = par(Q{}); // expected-error {{the parameter type 'Q' does not cross: std::meta::wire<Q> is not defined}}
+constexpr int a1 = par(P{}); // expected-error {{cannot pass argument of type 'P' to native function 'par'}} expected-note {{'std::meta::wire<P>' is an incomplete type}}
+constexpr int a2 = par(Q{}); // expected-error {{cannot pass argument of type 'Q' to native function 'par'}} expected-note {{'std::meta::wire<Q>' is an incomplete type}}
 
 @native_consteval template <class X> consteval int vec(std::vector<X> x);
-constexpr int b = vec(std::vector<P>{}); // expected-error {{the parameter type 'std::vector<P>' does not cross: std::meta::wire<std::vector<P>> is not defined}}
+constexpr int b = vec(std::vector<P>{}); // expected-error {{cannot pass argument of type 'std::vector<P>' to native function 'vec'}} expected-note {{'std::meta::wire<std::vector<P>>' is an incomplete type}}
 
 @native_consteval template <class X> consteval X ret(int);
-constexpr bool c1 = ret<P>(1).p; // expected-error {{the return type 'P' does not cross: std::meta::wire<P> is not defined}}
-constexpr bool c2 = ret<int *>(1); // expected-error {{the return type 'int *' is a pointer: a pointer cannot be returned}}
+constexpr bool c1 = ret<P>(1).p; // expected-error {{cannot return value of type 'P' from native function 'ret'}} expected-note {{'std::meta::wire<P>' is an incomplete type}}
+constexpr bool c2 = ret<int *>(1); // expected-error {{cannot return value of type 'int *' from native function 'ret'}} expected-note {{'int *' is a pointer type}}
 
 @native_consteval template <class X> consteval int ref(const X &x);
-constexpr int d = ref(P{}); // expected-error {{the parameter type 'const P &' is a reference: it crosses only through std::meta::translate_wire<const P &>, which is not defined}}
+constexpr int d = ref(P{}); // expected-error {{cannot pass argument of type 'const P &' to native function 'ref'}} expected-note {{'std::meta::translate_wire<const P &>' is an incomplete type}}

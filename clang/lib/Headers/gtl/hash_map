@@ -88,12 +88,12 @@ namespace gtl {
 
         consteval _Tp &at(_Key const &__k) {
             size_type __i = __index_of(__k);
-            if (__i == __entries_.size()) throw std::out_of_range("gtl::hash_map::at: no such key");
+            if (__i == __entries_.size()) throw std::out_of_range("no such key");
             return __entries_[__i].second;
         }
         consteval _Tp const &at(_Key const &__k) const {
             size_type __i = __index_of(__k);
-            if (__i == __entries_.size()) throw std::out_of_range("gtl::hash_map::at: no such key");
+            if (__i == __entries_.size()) throw std::out_of_range("no such key");
             return __entries_[__i].second;
         }
 

@@ -303,14 +303,12 @@ wire_data __ask(const __lazy_t<_Dp, wire_data> &__query) {
   // Looked up once: the executable does not change.
   static __host_table *const __table = __find_host();
   if (!__table)
-    throw exception("std::meta::native: this library is not running inside "
-                    "the compiler (no module of the program exports "
-                    "__gcpp_native_host)");
+    throw exception("not running inside the compiler: no module of the "
+                    "program exports '__gcpp_native_host'");
   __host_fn __host = __table->__query;
   __host_free_fn __host_free = __table->__free;
   if (!__host || !__host_free)
-    throw exception("std::meta::native: not called from the compiler (no "
-                    "native call is running)");
+    throw exception("no native call is running");
   __lazy_t<_Dp, ::std::string> __qin;
   __query.__serialize(__qin);
   char *__qout = nullptr;
@@ -614,8 +612,7 @@ template <class _Tp> _Tp extract(info __r) {
   if constexpr (__structural<_Tp>) {
     return __structural_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
   } else {
-    static_assert(__structural<_Tp>, "std::meta::native::extract: the type is "
-                                   "not a structural type");
+    static_assert(__structural<_Tp>, "the type is not a structural type");
     __builtin_unreachable();
   }
 }
@@ -1001,8 +998,7 @@ template <class _Tp> info reflect_constant(const _Tp &__v) {
         wire_data::list(
             {wire_data(::std::string_view("v")), __structural_to(__v)})));
   } else {
-    static_assert(__structural<_Tp>, "std::meta::native::reflect_constant: "
-                                   "the type is not a structural type");
+    static_assert(__structural<_Tp>, "the type is not a structural type");
     __builtin_unreachable();
   }
 }
@@ -1021,8 +1017,8 @@ template <class _Rg> info reflect_constant_array(const _Rg &__r) {
         wire_data::list({wire_data(::std::string_view("v")),
                          wire_data::list(__l)})));
   } else {
-    static_assert(__structural<_Ep>, "std::meta::native::reflect_constant_array: "
-                                   "the element type is not a structural type");
+    static_assert(__structural<_Ep>,
+                  "the element type is not a structural type");
     __builtin_unreachable();
   }
 }

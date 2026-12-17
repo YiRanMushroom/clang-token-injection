@@ -45,9 +45,9 @@ namespace app {
 static_assert(std::is_same_v<lib::point, app::pt>);
 static_assert(round_trip(app::pt{3, 4}));
 
-@w struct handle { void *p; }; // expected-error@15 {{std::meta::wire<void *> is not defined (element p of 'handle')}}
+@w struct handle { void *p; }; // expected-error@15 {{cannot define 'std::meta::wire<handle>'}}
 
-@w class secret { int key; }; // expected-error@15 {{member 'key' of 'secret' is not public}}
+@w class secret { int key; }; // expected-error@15 {{cannot define 'std::meta::wire<secret>'}}
 
 @w struct twice { int v; };
 template <> struct std::meta::wire<twice> {}; // expected-error {{redefinition}}

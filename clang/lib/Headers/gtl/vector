@@ -231,7 +231,7 @@ public:
   consteval reference operator[](size_type __i) { return reference(__at(__i)); }
   consteval _Tp at(size_type __i) const {
     if (__i >= __n_)
-      throw std::out_of_range("gtl::vector::at: position out of range");
+      throw std::out_of_range("position out of range");
     return (*this)[__i];
   }
   consteval _Tp front() const { return (*this)[0]; }
@@ -254,7 +254,7 @@ public:
   }
   consteval void pop_back() {
     if (__n_ == 0)
-      __detail::__error("gtl::vector::pop_back: empty vector");
+      __detail::__error("cannot call 'pop_back' on an empty vector");
     --__n_;
   }
   consteval void clear() { __n_ = 0; }
@@ -457,12 +457,12 @@ public:
   constexpr const _Tp &operator[](size_type __i) const { return __b_[__i]; }
   consteval _Tp &at(size_type __i) {
     if (__i >= __n_)
-      throw std::out_of_range("gtl::vector::at: position out of range");
+      throw std::out_of_range("position out of range");
     return __b_[__i];
   }
   consteval const _Tp &at(size_type __i) const {
     if (__i >= __n_)
-      throw std::out_of_range("gtl::vector::at: position out of range");
+      throw std::out_of_range("position out of range");
     return __b_[__i];
   }
   constexpr _Tp &front() { return __b_[0]; }
@@ -496,7 +496,7 @@ public:
   consteval void push_back(_Tp &&__v) { emplace_back(static_cast<_Tp &&>(__v)); }
   consteval void pop_back() {
     if (__n_ == 0)
-      __detail::__error("gtl::vector::pop_back: empty vector");
+      __detail::__error("cannot call 'pop_back' on an empty vector");
     std::destroy_at(__b_ + --__n_);
   }
   constexpr void clear() {

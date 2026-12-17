@@ -83,12 +83,12 @@ namespace gtl {
 
         consteval _Tp &at(_Key const &__k) {
             auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("gtl::map::at: no such key");
+            if (__it == end()) throw std::out_of_range("no such key");
             return __it->second;
         }
         consteval _Tp const &at(_Key const &__k) const {
             auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("gtl::map::at: no such key");
+            if (__it == end()) throw std::out_of_range("no such key");
             return __it->second;
         }
 

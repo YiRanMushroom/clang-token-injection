@@ -677,7 +677,7 @@ std::string stdModuleSource(StringRef Compiler,
   }
   auto Buf = llvm::MemoryBuffer::getFile(A->File);
   if (!Buf) {
-    Why = "cannot read " + A->File;
+    Why = "cannot read '" + A->File + "'";
     return "";
   }
   llvm::Expected<llvm::json::Value> J = llvm::json::parse((*Buf)->getBuffer());
@@ -692,7 +692,7 @@ std::string stdModuleSource(StringRef Compiler,
     if (N && Src && *N == Name)
       return gcpp::planFile(*Src, llvm::sys::path::parent_path(A->File));
   }
-  Why = A->File + " has no module '" + Name.str() + "'";
+  Why = "'" + A->File + "' lists no module '" + Name.str() + "'";
   return "";
 }
 
@@ -1081,11 +1081,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
             break;
           }
       if (!Found) {
-        Errs << "target '" << Targets[T].Name << "': no entry with object "
-             << Object;
+        Errs << "compilation database '" << DatabasePath
+             << "' has no entry for object '" << Object << "'";
         if (!File.empty())
-          Errs << " for " << File;
-        Errs << " in '" << DatabasePath << "'\n";
+          Errs << " (source '" << File << "')";
+        Errs << " of target '" << Targets[T].Name << "'\n";
         return false;
       }
       Cmds.push_back(*Found);
@@ -1247,8 +1247,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         size_t R = TargetIndex[I.Target];
         // An executable cannot be linked (4.6).
         if (Targets[R].Kind == "executable") {
-          Errs << "target '" << D.Name << "': native-link names '" << I.Target
-               << "', an executable; a native link takes libraries\n";
+          Errs << "target '" << D.Name << "' cannot native-link executable '"
+               << I.Target << "'\n";
           return false;
         }
         if (Cross || WaitsForNative(R))
@@ -1368,15 +1368,12 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
             return;
           }
         }
-        Errs << "'" << Name << "', required by the "
-             << (V == 1 ? "native-version" : "native-machine")
-             << " compile of " << Units[U].Source
-             << ", is provided by no unit and is not an imported module of "
-                "target '"
-             << Targets[T].Name << "'";
-        if (!Why.empty())
-          Errs << " (" << Why << ")";
+        Errs << "module '" << Name << "' not found, imported by "
+             << (V == 1 ? "native code in '" : "the native-machine compile of '")
+             << Units[U].Source << "' of target '" << Targets[T].Name << "'";
         Errs << "\n";
+        if (!Why.empty())
+          Errs << "  note: " << Why << "\n";
         OK = false;
       };
   // The scan of compile V of unit U; the third compile's when first asked.
@@ -1941,8 +1938,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         } else if (Targets[R].File) {
           Items.push_back(*Targets[R].File);
         } else {
-          Errs << "target '" << D.Name << "': native-link target '" << I.Target
-               << "' has no file to link\n";
+          Errs << "native-link target '" << I.Target << "' of target '"
+               << D.Name << "' has no file to link\n";
           return false;
         }
       }

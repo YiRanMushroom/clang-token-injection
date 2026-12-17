@@ -48,7 +48,7 @@ namespace gtl {
 namespace __native_eval_detail {
 
 [[noreturn]] consteval void __fail(std::string_view __msg) {
-  std::consteval_error_str("gtl-native_eval", __msg);
+  std::__meta_error(__msg);
 }
 
 /// The index after the bracket group that opens at __i.
@@ -208,7 +208,7 @@ consteval std::meta::decorator_result
 __target_version(std::meta::token_sequence __decl) {
   std::size_t __body = __body_begin(__decl);
   if (__body == __decl.size())
-    __fail("the function is not defined here: it needs its body");
+    __fail("decorator 'gtl::native_eval' requires a function with a body");
   std::size_t __specs = __specifiers_begin(__decl);
   if (__specs > __body)
     __specs = 0;
@@ -247,8 +247,8 @@ struct __decorator {
 
   consteval std::meta::decorator_result operator()(std::meta::info __f) const {
     if (!std::meta::is_namespace(std::meta::parent_of(__f)))
-      __fail("only a function or function template at namespace scope can be "
-             "evaluated natively");
+      __fail("decorator 'gtl::native_eval' requires a function at namespace "
+             "scope");
     if (std::meta::is_native_module()) {
       if (!std::meta::is_exported(__f))
         std::meta::add_module_export(__f);

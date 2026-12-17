@@ -305,7 +305,7 @@ template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
     __s += gtl::to_string(__a);
   else
     static_assert(__is_arithmetic(_Dp),
-                  "gtl::cat: a string, string view, character pointer, "
+                  "a string, string view, character pointer, "
                   "character or arithmetic value");
 }
 } // namespace __text

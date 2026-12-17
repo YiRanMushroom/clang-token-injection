@@ -246,7 +246,7 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
 
 constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
   if (__end - __p < 8)
-    throw bad_wire("std::meta::wire_data: truncated data");
+    throw bad_wire("the wire data is truncated");
   unsigned long long __v = 0;
   for (int __i = 0; __i < 8; ++__i)
     __v |= static_cast<unsigned long long>(

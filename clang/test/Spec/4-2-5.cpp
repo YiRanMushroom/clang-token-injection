@@ -20,7 +20,7 @@ namespace geo {
     std::vector<point> pts;
   };
 
-  @wire struct handle { void* p; };             // expected-error {{std::meta::wire<void *> is not defined (element p of 'geo::handle')}}
+  @wire struct handle { void* p; };             // expected-error {{cannot define 'std::meta::wire<geo::handle>'}}
 
   @wire template <class T> struct tagged { T value; int tag; };
   // nothing yet; wire<tagged<int>> is defined when tagged<int> is first formed (on_substitution, 12.3)

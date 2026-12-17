@@ -27,7 +27,7 @@
 // RUN: sed -e "s|DIR|%/t|g" %t/targets-exe.json.in > %t/targets-exe.json
 // RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
 // RUN:   -gcpp-targets=%t/targets-exe.json -gcpp-dir=%t/g 2>&1 | FileCheck %s --check-prefix=EXE
-// EXE: target 'app': native-link names 'tool', an executable; a native link takes libraries
+// EXE: target 'app' cannot native-link executable 'tool'
 
 // lib's native library links util's copy, whose compile loads lib's native
 // library.
