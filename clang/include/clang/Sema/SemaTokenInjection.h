@@ -1194,10 +1194,12 @@ public:
                                             DeclarationName Name,
                                             SourceLocation Loc);
   /// As isKnownMemberTemplate, for the name \p Name in the dependent scope
-  /// \p SS.
+  /// \p SS; \p IsTypeTemplate, if given, is set to whether it is a class or
+  /// alias template (a template-id of it is a type).
   std::optional<bool> isKnownTemplateName(const CXXScopeSpec &SS,
                                           DeclarationName Name,
-                                          SourceLocation Loc);
+                                          SourceLocation Loc,
+                                          bool *IsTypeTemplate = nullptr);
   /// TokenInjectionHandler::DropAsIfBody, if there is a parser.
   bool dropAsIfBody(SourceLocation Loc) {
     return Handler && Handler->DropAsIfBody();

@@ -2089,7 +2089,8 @@ SemaTokenInjection::isKnownMemberTemplate(QualType ObjectType,
 std::optional<bool>
 SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
                                         DeclarationName Name,
-                                        SourceLocation Loc) {
+                                        SourceLocation Loc,
+                                        bool *IsTypeTemplate) {
   if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
     return std::nullopt;
   CXXScopeSpec Known(SS);
@@ -2106,6 +2107,11 @@ SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
     IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
       return isa<TemplateDecl>(D->getUnderlyingDecl());
     });
+    if (IsTypeTemplate)
+      *IsTypeTemplate = R.isSingleResult() &&
+                        isa<ClassTemplateDecl, TypeAliasTemplateDecl,
+                            TemplateTemplateParmDecl>(
+                            R.getFoundDecl()->getUnderlyingDecl());
     return true;
   });
   return IsTemplate;
