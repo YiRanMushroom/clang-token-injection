@@ -20,7 +20,7 @@ constexpr auto d1 = ^^{ $nosuch ${v} };
 constexpr auto d2 = ^^{ \$v };       // expected-error {{expected '(' after '\' in a token sequence literal}}
 
 // One expression.
-constexpr auto c1 = ^^{ \(v, v) };   // expected-error {{parenthesize a comma expression}}
+constexpr auto c1 = ^^{ \(v, v) };   // expected-error {{an interpolator takes one expression, not a comma expression}}
 
 // Levels.
 constexpr auto l1 = ^^{ \^(v) };     // expected-error {{this interpolator belongs to the literal 1 level outward, but only 0 literals enclose the one it is in}}
@@ -32,7 +32,6 @@ constexpr int iv = 1;
 constexpr auto l4 = ^^{ \^(iv) };    // expected-error {{this interpolator belongs to the literal 1 level outward, but only 0 literals enclose the one it is in}}
 consteval token_sequence l3() {
   return ^^{ ^^{ \^(nosuch) } };     // expected-error {{use of undeclared identifier 'nosuch'}}
-  // expected-note@-1 {{if a name is not found, the tokens may have been put into a further token sequence literal}}
 }
 
 // Packs.
@@ -51,9 +50,9 @@ template <int... Is> consteval auto p4() {
 
 // Operands that are no token sequence, token or reflection (GCC 70a151375c7).
 struct A {};
-constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{'\( )' takes a token sequence, a token or a reflection, not a value of type 'A'}}
-constexpr auto t2 = ^^{ \(1) };      // expected-error {{not a value of type 'int'}}
-constexpr auto t3 = ^^{ \("s") };    // expected-error {{not a value of type 'const char[2]'}}
+constexpr auto t1 = ^^{ \(A{}) };    // expected-error {{cannot interpolate value of type 'A' into a token sequence}}
+constexpr auto t2 = ^^{ \(1) };      // expected-error {{cannot interpolate value of type 'int' into a token sequence}}
+constexpr auto t3 = ^^{ \("s") };    // expected-error {{cannot interpolate value of type 'const char[2]' into a token sequence}}
 
 // The literal ends at the first unmatched '}'.
 constexpr auto e1 = ^^{ a } b };     // expected-error {{expected ';' after top level declarator}} \

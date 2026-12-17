@@ -21,7 +21,7 @@ consteval val!(long) = val_long;
 // (1) A member template of an ordinary class: the declaration rule.
 struct S1 {
   template <class T> typ!(T) f(T t) { return t; }
-  template <class T> decltype(pick!(T{})) g(T); // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+  template <class T> decltype(pick!(T{})) g(T); // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
 };
 static_assert(__is_same(decltype(S1{}.f(1L)), long));
 
@@ -36,22 +36,22 @@ static_assert(__is_same(decltype(S2<int>{}.f(1L)), long));
 // (3) A default template argument and a default function argument.
 template <class T, class U = typ!(T*)> constexpr int dflt(T, U = nullptr) { return 3; }
 static_assert(dflt(1) == 3);
-template <class T> constexpr int darg(T t, int k = val!(T{})) { return k; } // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> constexpr int darg(T t, int k = val!(T{})) { return k; } // expected-error {{call to macro 'val!' cannot be expanded where the choice of the macro depends on a template parameter}}
 
 // (4) requires-clause and noexcept: a typed call with a dependent argument
 // does not wait there either (restrictive 3a.5, P3294 bb3efe0).
-template <class T> void ne(T) noexcept(val!(T{}) == 1); // expected-error {{choosing the macro needs a type that depends on a template parameter}}
-template <class T> requires (val!(T{}) == 1) int rq(T); // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> void ne(T) noexcept(val!(T{}) == 1); // expected-error {{call to macro 'val!' cannot be expanded where the choice of the macro depends on a template parameter}}
+template <class T> requires (val!(T{}) == 1) int rq(T); // expected-error {{call to macro 'val!' cannot be expanded where the choice of the macro depends on a template parameter}}
 
 // (5) A variable template with a waiting initializer, and an explicit
 // specialization of it.
-template <class T> constexpr int vt = val!(T(1)); // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> constexpr int vt = val!(T(1)); // expected-error {{call to macro 'val!' cannot be expanded where the choice of the macro depends on a template parameter}}
 template <> constexpr int vt<char> = 9;
 static_assert(vt<char> == 9);
 
 // (6) A function template with decltype(macro) return type, explicitly
 // instantiated and explicitly specialized.
-template <class T> decltype(pick!(T{})) h6(T) { return 0; } // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> decltype(pick!(T{})) h6(T) { return 0; } // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
 
 // (7) An alias template used inside a class template and a function body.
 template <class T> using A7 = typ!(T const);
@@ -76,7 +76,7 @@ static_assert(__is_same(decltype(fr(S9{}, 1L)), long));
 // the macro is chosen at the definition; only '...' takes the plain tokens,
 // a typed macro whose choice needs T is ill-formed (3a.5).
 template <class T> void p10(typ!(T) x);
-template <class T> void p11(pick!(T{}) x);   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> void p11(pick!(T{}) x);   // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
 
 // (11) A dependent call in a class template's base-specifier list: the
 // class body is not entered yet; the declaration rule applies.
@@ -90,7 +90,7 @@ template <class T> (consteval { queue_injection(^^{ long }); }) f12(T t) { T u =
 static_assert(__is_same(decltype(f12(1)), long));
 
 // (13) A concept with a macro in its constraint expression.
-template <class T> concept C13 = val!(T{}) == 2; // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> concept C13 = val!(T{}) == 2; // expected-error {{call to macro 'val!' cannot be expanded where the choice of the macro depends on a template parameter}}
 
 // (14) A macro call or a (consteval { }) block in a base-specifier (a call
 // may stand anywhere), outside and inside templates.

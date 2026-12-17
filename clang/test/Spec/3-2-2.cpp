@@ -9,4 +9,4 @@ using seq = std::meta::token_sequence;
 using namespace std::meta;
 
 consteval seq plain(seq, seq) { return ^^{ 0 }; }
-int a = plain!(1);                   // expected-error {{there is no macro 'plain!'}}
+int a = plain!(1);                   // expected-error {{no macro named 'plain!'}}

@@ -49,7 +49,7 @@ static_assert(std::is_same_v<decltype(pr), Priv<int>>);
 // A macro call that needs T in a constructor declaration.
 template <class T> struct Bad {
   field!(n)
-  Bad(decltype(sz!(T{}))) {} // expected-error {{call of macro 'sz!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+  Bad(decltype(sz!(T{}))) {} // expected-error {{call to macro 'sz!' cannot be expanded where the choice of the macro depends on a template parameter}}
 };
 
 // A constructor that a macro adds gives no guide.
@@ -95,10 +95,10 @@ consteval seq skip_impl(seq, seq) {
 consteval skip_next!(...) = skip_impl;
 template <class T> struct Skip {
   skip_next!()
-  Skip(T); // expected-note {{the constructor declared here, found at the definition}}
+  Skip(T); // expected-note {{constructor declared here in the template definition}}
 };
 Skip<int> *sp; // a pointer needs no read
-int use_skip() { return sizeof(Skip<int>); } // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
+int use_skip() { return sizeof(Skip<int>); } // expected-error {{constructor 'Skip(T)' of 'Skip<int>' is not the one its deduction guide was made from}}
 
 // An item before the constructor that gives `explicit` or a template-head
 // changes it, its name where it was. A macro call in the declaration gives
@@ -109,14 +109,14 @@ consteval seq head_impl(seq, seq) { return ^^{ template <class U> }; }
 consteval make_template!(...) = head_impl;
 template <class T> struct Ex {
   make_explicit!()
-  Ex(T); // expected-note {{the constructor declared here, found at the definition}}
+  Ex(T); // expected-note {{constructor declared here in the template definition}}
 };
-int use_ex() { return sizeof(Ex<int>); } // expected-error {{the constructor 'Ex(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Ex<int>'}}
+int use_ex() { return sizeof(Ex<int>); } // expected-error {{constructor 'Ex(T)' of 'Ex<int>' is not the one its deduction guide was made from}}
 template <class T> struct Head {
   make_template!()
-  Head(T); // expected-note {{the constructor declared here, found at the definition}}
+  Head(T); // expected-note {{constructor declared here in the template definition}}
 };
-int use_head() { return sizeof(Head<int>); } // expected-error {{the constructor 'Head(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Head<int>'}}
+int use_head() { return sizeof(Head<int>); } // expected-error {{constructor 'Head(T)' of 'Head<int>' is not the one its deduction guide was made from}}
 struct Later;
 consteval seq ty_impl(seq, seq) {
   return is_complete_type(^^Later) ? ^^{ long } : ^^{ int };

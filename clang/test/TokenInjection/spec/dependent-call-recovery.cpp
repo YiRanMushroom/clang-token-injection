@@ -9,5 +9,5 @@
 using seq = std::meta::token_sequence;
 consteval seq ser_impl(seq, seq) { return ^^{ std::string("x") }; }
 consteval serialize!(int) = ser_impl;
-template <class T> std::string f1(T t) { auto g = [](auto u) { return serialize!(u); }; return g(t); } // expected-error {{the call of macro 'serialize!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
-std::string f2(int t) { auto g = [](auto u) { return serialize!(u); }; std::string s = g(t); return s; } // expected-error {{the call of macro 'serialize!' cannot be expanded here}}
+template <class T> std::string f1(T t) { auto g = [](auto u) { return serialize!(u); }; return g(t); } // expected-error {{call to macro 'serialize!' cannot be expanded where the choice of the macro depends on a template parameter}}
+std::string f2(int t) { auto g = [](auto u) { return serialize!(u); }; std::string s = g(t); return s; } // expected-error {{call to macro 'serialize!' cannot be expanded where the choice of the macro depends on a template parameter}}

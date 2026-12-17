@@ -9,6 +9,6 @@
 using seq = std::meta::token_sequence;
 consteval seq id_impl(seq, seq a) { return ^^{ (\(a)) }; }
 consteval pick!(int) = id_impl;
-template <class T> void p(pick!(T) x);   // expected-error {{no macro 'pick!' accepts the arguments}}
-void q(pick!("s") y);                    // expected-error {{no macro 'pick!' accepts the arguments}}
+template <class T> void p(pick!(T) x);   // expected-error {{no matching macro for call to 'pick!'}}
+void q(pick!("s") y);                    // expected-error {{no matching macro for call to 'pick!'}}
 // expected-note@* 0+ {{candidate function not viable}}

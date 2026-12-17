@@ -46,4 +46,4 @@ namespace fn {
 }
 
 // With no macro anywhere, the error names what was found.
-constexpr int r3() { int nomacro = 1; return nomacro!(); }	// expected-error {{there is no macro 'nomacro!'}}
+constexpr int r3() { int nomacro = 1; return nomacro!(); }	// expected-error {{no macro named 'nomacro!'}}

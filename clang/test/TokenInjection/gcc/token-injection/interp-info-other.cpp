@@ -19,8 +19,8 @@ struct A { info r; consteval operator info() const { return r; } };
 struct B { info r; consteval operator info() const { return r; } };
 struct AB : A, B { };
 
-consteval token_sequence f1() { return ^^{ \(to_int{9}) }; }  // expected-error {{takes a token sequence, a token or a reflection, not a value of type 'to_int'}}
-consteval token_sequence f2() { return ^^{ \(explicit_handle{^^int}) }; }  // expected-error {{takes a token sequence, a token or a reflection, not a value of type 'explicit_handle'}}
+consteval token_sequence f1() { return ^^{ \(to_int{9}) }; }  // expected-error {{cannot interpolate value of type 'to_int' into a token sequence}}
+consteval token_sequence f2() { return ^^{ \(explicit_handle{^^int}) }; }  // expected-error {{cannot interpolate value of type 'explicit_handle' into a token sequence}}
 // clang: the ambiguous conversion is diagnosed in <meta> (below), GCC: at the
 // call.
 consteval token_sequence f3() { return ^^{ \(AB{{^^int}, {^^long}}) }; }

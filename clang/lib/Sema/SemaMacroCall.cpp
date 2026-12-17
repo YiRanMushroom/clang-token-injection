@@ -1455,7 +1455,7 @@ void SemaTokenInjection::diagnoseUncapturedInExpansion(
   // injection, not as the call's expansion.)
   Diag(Loc, diag::err_ti_uncaptured_in_expansion)
       << (Macro ? 0 : 2) << Macro << Var;
-  Diag(LambdaLoc, diag::note_ti_uncaptured_in_expansion) << (Macro ? 0 : 2);
+  Diag(LambdaLoc, diag::note_lambda_decl);
 }
 
 bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
@@ -1481,8 +1481,7 @@ bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
     Diag(Loc, diag::err_ti_uncaptured_in_expansion)
         << /*operator macro=*/1 << ExpandingOperatorMacro << Found;
     Diag(cast<Decl>(S.CurContext->getParent())->getBeginLoc(),
-         diag::note_ti_uncaptured_in_expansion)
-        << 1;
+         diag::note_lambda_decl);
     Diag(Found->getLocation(), diag::note_declared_at);
     return true;
   }

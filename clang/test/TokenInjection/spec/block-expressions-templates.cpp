@@ -131,9 +131,9 @@ static_assert(tce<int>() == 1);
 enum class Four { Red, Green, Blue, Extra };
 int c4 = code(Four::Extra); // expected-note {{in instantiation of}}
 // expected-warning@47 {{enumeration value 'Extra' not handled in switch}}
-// expected-error@47 {{a 'switch' with a value on 'Four' needs a 'default' label or labels for every enumerator; missing: 'Extra'}}
+// expected-error@47 {{a 'switch' with a value on 'Four' has no 'default' label and does not handle 'Extra'}}
 int o = orv<int>(true); // expected-note {{in instantiation of}}
-// expected-error@52 {{an 'if' with a value needs an 'else'}}
+// expected-error@52 {{an 'if' with a value has no 'else'}}
 
 int protect(int c) {
   return ({

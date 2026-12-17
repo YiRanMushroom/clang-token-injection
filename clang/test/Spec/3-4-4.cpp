@@ -39,5 +39,5 @@ static_assert(log!(1) == 1);
 static_assert(log!(1, "x", y) == 2);
 static_assert(log!(1, for x in xs) == 3);
 void use2() {
-log!("a", 2);                // expected-error {{no macro 'log!' accepts the arguments}}
+log!("a", 2);                // expected-error {{no matching macro for call to 'log!'}}
 }

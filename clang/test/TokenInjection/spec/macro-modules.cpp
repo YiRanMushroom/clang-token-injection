@@ -46,7 +46,7 @@ module;
 #include <meta>
 export module bad;
 consteval std::meta::decorator_result same(std::meta::info) { return std::meta::keep(); }
-export @same int m2();     // expected-error {{a decorator stands before 'export', not after it}}
+export @same int m2();     // expected-error {{a decorator cannot follow 'export'}}
 
 //--- use.cpp
 import m;
@@ -56,8 +56,8 @@ static_assert(twice!(3) == 6);
 static_assert(N::thrice!(3) == 9 && four!(3) == 12);
 std::vector<int> v{7};
 int f = first!(v);
-int h = hidden!(1);        // expected-error {{there is no macro 'hidden!'}}
-int n = not_exported!();   // expected-error {{there is no macro 'not_exported!'}}
+int h = hidden!(1);        // expected-error {{no macro named 'hidden!'}}
+int n = not_exported!();   // expected-error {{no macro named 'not_exported!'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t

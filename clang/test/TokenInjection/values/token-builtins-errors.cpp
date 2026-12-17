@@ -26,7 +26,7 @@ struct S { int x; };
 constexpr S s1{1};
 constexpr auto m = __builtin_ti_token_seq(4, s1);       // expected-error {{}} expected-note@*:* {{'S' cannot become a token}}
 constexpr auto n = __builtin_ti_token_seq(4, nullptr);  // expected-error {{}} expected-note@*:* {{cannot become a token}}
-constexpr auto o = __interp(S{1});     // expected-error {{'\( )' takes a token sequence, a token or a reflection, not a value of type 'S'}}
+constexpr auto o = __interp(S{1});     // expected-error {{cannot interpolate value of type 'S' into a token sequence}}
 
 consteval void calls() {
   (void)__builtin_ti_token_seq(99);        // expected-error {{operation 99 does not exist}}

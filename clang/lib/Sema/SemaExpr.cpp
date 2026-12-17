@@ -2652,8 +2652,15 @@ bool Sema::DiagnoseDependentMemberLookup(const LookupResult &R) {
              R.getRepresentativeDecl()->getDeclContext()->Encloses(
                  CurContext)) {
     // Token injection: a member of the class itself, which a consteval block
-    // of the class template added (CXXRecordDecl::hasAnyDependentBases).
-    DiagID = diag::err_ti_found_from_block;
+    // of the class template added (CXXRecordDecl::hasAnyDependentBases): to
+    // the code as written the name is undeclared (spec 20: no note, the
+    // compiler cannot tell where the user expected the name from).
+    Diag(R.getNameLoc(), diag::err_undeclared_var_use) << R.getLookupName();
+    if (isDefaultArgument && ((*R.begin())->isCXXInstanceMember())) {
+      Diag(R.getNameLoc(), diag::err_member_call_without_object) << 0;
+      return true;
+    }
+    return false;
   } else if (getLangOpts().MSVCCompat) {
     DiagID = diag::ext_found_in_dependent_base;
     NoteID = diag::note_dependent_member_use;
@@ -2704,9 +2711,11 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
       // A member of the class itself: one a consteval block of the class
       // template added (CXXRecordDecl::hasAnyDependentBases).
       const auto *RD = dyn_cast<CXXRecordDecl>(D->getDeclContext());
-      Diag(R.getNameLoc(), RD && RD->Encloses(CurContext)
-                               ? diag::err_ti_found_from_block
-                               : diag::err_found_in_dependent_base)
+      if (RD && RD->Encloses(CurContext)) {
+        Diag(R.getNameLoc(), diag::err_undeclared_var_use) << Name;
+        return true;
+      }
+      Diag(R.getNameLoc(), diag::err_found_in_dependent_base)
           << Name << FixItHint::CreateInsertion(R.getNameLoc(), "this->");
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;

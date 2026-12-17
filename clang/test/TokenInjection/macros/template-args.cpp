@@ -54,10 +54,10 @@ constexpr bool cmp(int p, bool c) { return (p < 1 > !(c)) && (e < 1 > !(c)); }
 static_assert(cmp(0, true) && !cmp(0, false));
 
 // Errors.
-int e1 = size_of!();          // expected-error {{no macro 'size_of!' accepts the arguments}}
+int e1 = size_of!();          // expected-error {{no matching macro for call to 'size_of!'}}
                               // expected-note@#size_of {{candidate template ignored}}
-int e2 = add<>!(1);           // expected-error {{no macro 'add!' accepts the arguments}}
+int e2 = add<>!(1);           // expected-error {{no matching macro for call to 'add!'}}
 
 consteval seq raw(seq, seq) { return ^^{ 0 }; } consteval raw!(...) = raw;
-int e3 = raw<int>!();         // expected-error {{no macro 'raw!' accepts the arguments}}
-int e4 = nothing<int>!(1);    // expected-error {{there is no macro 'nothing!'}}
+int e3 = raw<int>!();         // expected-error {{no matching macro for call to 'raw!'}}
+int e4 = nothing<int>!(1);    // expected-error {{no macro named 'nothing!'}}

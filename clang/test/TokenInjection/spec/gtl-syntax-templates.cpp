@@ -32,10 +32,10 @@ static_assert(S<long>{}.get() == 4);
 
 // A condition on a template parameter.
 template <class T> constexpr int fd() {
-  IF!(sizeof(T) == 4) { return 4; } ELSE! { return 8; } // restrictive-error {{'sizeof(T)' is not a constant expression: 'T' is a template parameter}}
+  IF!(sizeof(T) == 4) { return 4; } ELSE! { return 8; } // restrictive-error {{'sizeof(T)' is not a constant expression}} restrictive-note {{'T' is a template parameter}}
 }
 template <class T> struct Sd {
-  gtl::conditional_compile!{ if (sizeof(T) == 1) { static constexpr int n = 1; } else { static constexpr int n = 2; } } // restrictive-error {{'sizeof(T)' is not a constant expression: 'T' is a template parameter}}
+  gtl::conditional_compile!{ if (sizeof(T) == 1) { static constexpr int n = 1; } else { static constexpr int n = 2; } } // restrictive-error {{'sizeof(T)' is not a constant expression}} restrictive-note {{'T' is a template parameter}}
 };
 #ifdef OPT
 static_assert(fd<int>() == 4 && fd<char>() == 8);

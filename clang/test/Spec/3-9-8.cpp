@@ -19,4 +19,4 @@ static_assert(__is_same(decltype(v), int));
 constexpr auto r = preprocess(macro_definitions_of(pp2), translation_unit_of(pp2), evaluation_place_of(pp2), tokenize("SAVE"));
                                                                  // OK so far: the pragma is only a token
 static_assert(r == tokenize("_Pragma(\"push_macro(\\\"N\\\")\")"));
-consteval { queue_injection(r); }                                // expected-error {{'#pragma push_macro' cannot be injected: it would change the preprocessor's macros}}
+consteval { queue_injection(r); }                                // expected-error {{cannot inject '#pragma push_macro', which changes macros}}

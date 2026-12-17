@@ -40,5 +40,5 @@ static_assert(type_of(only_base(^^VD)) == (^^Base) && is_virtual(only_base(^^VD)
 
 struct Done { };
 consteval { add_base(^^Done, ^^Base); }      // expected-error {{could not evaluate consteval block}}
-// expected-note@*:* {{cannot add a base to 'Done': class is already complete}}
+// expected-note@*:* {{class 'Done' is already complete}}
 static_assert(!std::is_base_of_v<Base, Done>);

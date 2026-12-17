@@ -15,6 +15,6 @@ template <class T> constexpr int late() { return z!() + T::X; }
 static_assert(late<H>() == 1);
 template <class T> constexpr int late2() { int r = T::X; z!(); return r + T::X; }
 static_assert(late2<H>() == 2);
-template <class T> constexpr int early() { return T::X; } // expected-error {{'X' is a macro declared without '!', found only at the instantiation}}
+template <class T> constexpr int early() { return T::X; } // expected-error {{'X' is a macro declared without '!' that is not visible where the template is defined}}
 static_assert(early<H>() == 1); // expected-note {{in instantiation of function template specialization 'early<H>' requested here}}
                                 // expected-error@-1 {{static assertion expression is not an integral constant expression}}

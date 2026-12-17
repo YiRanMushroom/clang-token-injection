@@ -39,12 +39,12 @@ consteval auto one_param(seq args) -> seq { return args; }
 consteval auto per_argument(std::meta::token, std::meta::token) -> seq { return ^^{ 0 }; }
 consteval auto with_info(std::meta::info, seq) -> seq { return ^^{ 0 }; }
 constexpr int not_consteval(seq, seq) { return 0; }
-consteval n1!(int) = not_a_function;		// expected-error {{the implementation of expression macro 'n1!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
-consteval n2!(int) = T;				// expected-error {{the implementation of expression macro 'n2!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
-consteval n5!(int) = one_param;			// expected-error {{the implementation of expression macro 'n5!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
-consteval n6!(int, int) = per_argument;		// expected-error {{the implementation of expression macro 'n6!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
-consteval n7!(int) = with_info;			// expected-error {{the implementation of expression macro 'n7!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
-consteval n9!(int) = not_consteval;		// expected-error {{the implementation of expression macro 'n9!' is not a 'consteval' function callable as a macro (std::meta::token_sequence receiver, std::meta::token_sequence args)}}
+consteval n1!(int) = not_a_function;		// expected-error {{the implementation of expression macro 'n1!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
+consteval n2!(int) = T;				// expected-error {{the implementation of expression macro 'n2!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
+consteval n5!(int) = one_param;			// expected-error {{the implementation of expression macro 'n5!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
+consteval n6!(int, int) = per_argument;		// expected-error {{the implementation of expression macro 'n6!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
+consteval n7!(int) = with_info;			// expected-error {{the implementation of expression macro 'n7!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
+consteval n9!(int) = not_consteval;		// expected-error {{the implementation of expression macro 'n9!' is not a 'consteval' function 'std::meta::token_sequence (std::meta::token_sequence, std::meta::token_sequence)'}}
 consteval n10!(int) = undeclared_impl;		// expected-error {{use of undeclared identifier 'undeclared_impl'}}
 
 // The same for operator macros.

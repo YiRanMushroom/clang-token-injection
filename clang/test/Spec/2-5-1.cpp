@@ -15,10 +15,10 @@ void ok() {
 }                                                  // OK: ok() still ends here, as written
 
 void bad1() {
-  consteval { queue_injection(tokenize("}")); }    // expected-error {{this '}' pairs with a '{' written in the source}}
+  consteval { queue_injection(tokenize("}")); }    // expected-error {{this '}' cannot pair with a '{' written in the source}}
 }                                                  // expected-error {{extraneous closing brace}}
 
 void bad2() {
   consteval { queue_injection(tokenize("{")); }    // ill-formed: the next } in the source closes the
-  }                                                // expected-error {{pairs with a '{' introduced}}
+  }                                                // expected-error {{this '}' cannot pair with a '{' introduced by a consteval block or a macro}}
 }

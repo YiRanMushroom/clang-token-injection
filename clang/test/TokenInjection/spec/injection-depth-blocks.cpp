@@ -13,7 +13,7 @@ using namespace std::meta;
 using seq = std::meta::token_sequence;
 
 consteval void rec(int n) {
-  queue_injection(^^{ consteval { rec(\(reflect_constant(n + 1))); } }); // expected-error@18 {{nested more than 8 deep}} expected-error@19 {{nested more than 8 deep}} expected-error@20 {{nested more than 8 deep}}
+  queue_injection(^^{ consteval { rec(\(reflect_constant(n + 1))); } }); // expected-error@18 {{exceeded maximum depth of 8}} expected-error@19 {{exceeded maximum depth of 8}} expected-error@20 {{exceeded maximum depth of 8}}
 }
 consteval { rec(0); }
 struct S { consteval { rec(0); } };

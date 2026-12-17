@@ -38,5 +38,5 @@ enum F { id!(B) };
 static_assert(B == 0);
 enum G { id!(C = 3), D, nothing!() };
 static_assert(D == 4);
-enum H { H0, nosuch!() }; // expected-error {{there is no macro 'nosuch!'}}
+enum H { H0, nosuch!() }; // expected-error {{no macro named 'nosuch!'}}
 static_assert(H0 == 0);

@@ -51,9 +51,9 @@ auto ok = xs.map!{ v => v + 1 }.collect<std::list>!{};
 // expected-note@26 2 {{uncaught exception of type 'std::meta::exception': 'lambda!{ params => body }: no '=>' found'}}
 // expected-error@40 {{expansion of macro 'lambda!' is not a constant expression}}
 // expected-note@40 {{in expansion of macro 'map'}}
-// expected-error@41 {{no macro 'collect!' accepts the arguments}}
+// expected-error@41 {{no matching macro for call to 'collect!'}}
 // expected-note@36 {{candidate template ignored: template argument for template template parameter must be a class template or type alias template for template parameter 'C'}}
-// expected-error@42 {{no macro 'collect!' accepts the arguments}}
+// expected-error@42 {{no matching macro for call to 'collect!'}}
 // expected-note@36 {{candidate template ignored: couldn't infer template argument 'C'}}
-// expected-error@43 {{no macro 'map!' accepts the arguments}}
+// expected-error@43 {{no matching macro for call to 'map!'}}
 // expected-note@30 {{candidate function template not viable: no known conversion from 'std::vector<int>' to 'int' for 1st argument}}
