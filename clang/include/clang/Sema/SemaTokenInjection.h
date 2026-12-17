@@ -1001,6 +1001,15 @@ public:
   bool isVisibleAtLookupMark(const NamedDecl *D) const {
     return !ActiveLookupMark || isVisibleAtLookupMarkSlow(D);
   }
+  /// Spec 3a, 2.1: template code read at an instantiation, and tokens
+  /// injected into one, see what the template's definition sees. In an
+  /// importer of the named module that defines the template, that includes
+  /// the module's declarations that are not exported, which an AST file
+  /// keeps in a lookup table of their module (searched only from a context
+  /// of that module): while Sema's context is in such a template or one of
+  /// its instantiations, those of \p DC named \p Name are loaded (and are
+  /// visible there as in the instantiation of any template of that module).
+  void loadTemplateModuleNames(const DeclContext *DC, DeclarationName Name);
   /// Whether a lookup mark is active at the current level.
   bool hasActiveLookupMark() const;
 
