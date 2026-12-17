@@ -927,6 +927,10 @@ private:
   llvm::DenseMap<const Attr *, std::pair<const Decl *, unsigned>>
       FriendAnnotations;
   llvm::SmallPtrSet<const Attr *, 4> FriendAnnotationsGiven;
+  /// Spec 3a.8: the decorators of friends that name an entity not depending
+  /// on the template's parameters, by where they are written, that ran in a
+  /// member list read at an instantiation (they run at the first read only).
+  llvm::DenseSet<unsigned> IndependentFriendsRun;
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).
   llvm::DenseMap<const Decl *, GivenCode> Given;
