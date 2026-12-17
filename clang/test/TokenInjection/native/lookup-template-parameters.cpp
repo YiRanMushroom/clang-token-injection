@@ -8,8 +8,10 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 #include <meta>
+#include <array>
 using namespace std::meta;
 
+template <class> struct Box2 {};
 template <class T, int N> struct C {
   consteval {
     constexpr info s = access_context::current().scope();
@@ -17,6 +19,11 @@ template <class T, int N> struct C {
     static_assert(lookup(s, "T") == ^^T);
     static_assert(lookup(s, "N") == reflect_constant(N));
     static_assert(lookup(s, ^^{ T }) == ^^T);
+    // A type-id given whole (FIX-LOOKUP-TEMPLATE-PARAMS-TYPE-ID).
+    static_assert(lookup(s, "Box2<T>") == ^^Box2<T>);
+    static_assert(lookup(s, "T *") == ^^T *);
+    static_assert(lookup(s, "std::array<T, N>") == ^^std::array<T, N>);
+    static_assert(lookup(s, ^^{ Box2<T> }) == ^^Box2<T>);
   }
 };
 C<int, 3> c;
