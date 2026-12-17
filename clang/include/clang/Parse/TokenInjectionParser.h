@@ -888,6 +888,7 @@ public:
     Statement,         ///< ParseStatementOrDeclarationAfterAttributes
     Declaration,       ///< ParseExternalDeclaration
     MemberDeclaration, ///< ParseCXXClassMemberDeclarationWithPragmas
+    Enumerator,        ///< ParseEnumBody (what an enumerator-list item may be)
     DeclSpecifier,     ///< ParseDeclarationSpecifiers
     DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
     CastExpression,    ///< ParseCastExpression

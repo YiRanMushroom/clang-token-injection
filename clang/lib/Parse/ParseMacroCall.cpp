@@ -896,6 +896,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   size_t Kept = Toks.size();
   if (!Unterminated && Site != MacroCallSite::Declaration &&
       Site != MacroCallSite::MemberDeclaration &&
+      Site != MacroCallSite::Enumerator &&
       TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) &&
       Toks.size() != Kept &&
       Toks.back().getLocation() == P.Tok.getLocation()) {
@@ -1248,7 +1249,8 @@ void TokenInjectionParser::MacroCallParser::splice(
                               ParsedType::make(P.Actions.Context.IntTy));
     Expansion.push_back(Placeholder);
   } else if (Site != MacroCallSite::Declaration &&
-             Site != MacroCallSite::MemberDeclaration) {
+             Site != MacroCallSite::MemberDeclaration &&
+             Site != MacroCallSite::Enumerator) {
     // Where an expression can stand, an erroneous call is an invalid one, so
     // that the error does not cascade.
     Token Placeholder;
@@ -2519,7 +2521,8 @@ void TokenInjectionParser::addErrorPlaceholder(MacroCallSite Site,
   // An invalid expression stands for the construct, so that nothing more is
   // reported about it.
   if (Site == MacroCallSite::Declaration ||
-      Site == MacroCallSite::MemberDeclaration)
+      Site == MacroCallSite::MemberDeclaration ||
+      Site == MacroCallSite::Enumerator)
     return;
   Token Placeholder;
   Placeholder.startToken();
