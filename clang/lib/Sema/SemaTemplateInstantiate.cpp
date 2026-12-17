@@ -2410,9 +2410,9 @@ TemplateInstantiator::TransformInjectedTokensStmt(InjectedTokensStmt *S) {
 InjectionSite
 SemaTokenInjection::keptCodeSite(InjectedTokensStmt *S,
                                  const MultiLevelTemplateArgumentList &Args,
-                                 SourceLocation Loc) {
+                                 SourceLocation Loc, bool AsTemplateCode) {
   TemplateInstantiator Instantiator(SemaRef, Args, Loc, DeclarationName());
-  return Instantiator.mapInjectionSite(S, /*AsTemplateCode=*/true);
+  return Instantiator.mapInjectionSite(S, AsTemplateCode);
 }
 
 ExprResult

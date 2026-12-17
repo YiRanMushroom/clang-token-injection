@@ -987,6 +987,13 @@ EffectJournal::injectionPlace(InjectionSource Source,
     if (!Place->isFunctionOrMethod())
       Place = Place->getEnclosingNamespaceContext();
   }
+  // A block of a specialization whose member list is being read: the
+  // tokens go into the copy the list is read into.
+  const InjectionSite *Bound;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Place))
+    if (CXXRecordDecl *Copy =
+            S.TokenInjection().classMembersBeingRead(RD, Bound))
+      Place = Copy;
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==

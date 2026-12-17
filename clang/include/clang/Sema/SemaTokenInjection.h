@@ -862,6 +862,12 @@ public:
   /// The copy the members of the specialization \p Instantiation were
   /// instantiated from (readClassMembersAt), or null.
   CXXRecordDecl *classMembersRead(const CXXRecordDecl *Instantiation) const;
+  /// Spec 2.7: while the member list of the specialization \p
+  /// Instantiation is read into its copy, the copy, and in \p Bound the
+  /// site of the read with the template parameters bound to the arguments
+  /// (what is checked there is checked as at the instantiation); else null.
+  CXXRecordDecl *classMembersBeingRead(const CXXRecordDecl *Instantiation,
+                                       const InjectionSite *&Bound) const;
   /// Reads the kept body of \p FD for the instantiation with \p Args, in
   /// its context (the parameters of the specialization are in the current
   /// instantiation scope). \p FD has it, and the declarations it made, until
@@ -878,7 +884,7 @@ public:
   InjectionSite keptSiteOutsideTemplates(const InjectedTokensStmt *S);
   InjectionSite keptCodeSite(InjectedTokensStmt *S,
                              const MultiLevelTemplateArgumentList &Args,
-                             SourceLocation Loc);
+                             SourceLocation Loc, bool AsTemplateCode = true);
 
   ExprResult
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
@@ -1306,6 +1312,10 @@ private:
   struct ClassMemberRead {
     const CXXRecordDecl *Copy;
     CXXRecordDecl *Pattern;
+    /// The specialization, and the site of the read with the template
+    /// parameters bound to its arguments (classMembersBeingRead).
+    const CXXRecordDecl *Instantiation = nullptr;
+    InjectionSite Bound;
     llvm::DenseMap<SourceLocation, const TokenSequence *> Once;
   };
   SmallVector<ClassMemberRead, 2> ClassMemberReads;

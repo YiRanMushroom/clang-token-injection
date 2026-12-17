@@ -1505,6 +1505,8 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
   Read.Copy = Copy;
   Read.Pattern = Pattern;
+  Read.Instantiation = dyn_cast<CXXRecordDecl>(Instantiation);
+  Read.Bound = keptCodeSite(Kept, Args, Loc, /*AsTemplateCode=*/false);
   for (Expr *E : A->once())
     Read.Once[E->getBeginLoc()] =
         cast<InjectedTokensExpr>(E)->getPlaceholder()->getTokens();
@@ -1696,6 +1698,17 @@ Expr *SemaTokenInjection::BuildOnceExpansion(const InjectionSite &Site,
 CXXRecordDecl *
 SemaTokenInjection::classMembersRead(const CXXRecordDecl *Instantiation) const {
   return ClassMemberCopies.lookup(Instantiation);
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersBeingRead(const CXXRecordDecl *Instantiation,
+                                          const InjectionSite *&Bound) const {
+  for (const ClassMemberRead &R : llvm::reverse(ClassMemberReads))
+    if (R.Instantiation == Instantiation) {
+      Bound = &R.Bound;
+      return const_cast<CXXRecordDecl *>(R.Copy);
+    }
+  return nullptr;
 }
 
 void SemaTokenInjection::endTemplateBodyRead(FunctionDecl *FD) {
