@@ -272,10 +272,16 @@ template <class _Tp> consteval const char *__native_name_of_type() {
   return __builtin_ti_native_ref(3, (_Tp *)nullptr);
 }
 
+template <class _Tp> constexpr bool __native_crosses_v = __wire_crosses<_Tp>;
+
 /// The name under which the type __r is known in native code (4.2): its own
 /// qualified name, or the one wire_as (or @wire, implement_wire) gave it
-/// (17).
+/// (17). A type that does not cross is an error.
 consteval string_view native_name_of(info __r) {
+  if (!is_type(__r) ||
+      !extract<bool>(substitute(^^__native_crosses_v, {__r})))
+    __library_error("native_name_of: the type does not cross (no wire<T> "
+                    "with to and from, 4.2)");
   return extract<const char *(*)()>(
       substitute(^^__native_name_of_type, {__r}))();
 }
