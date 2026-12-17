@@ -22,16 +22,22 @@
 namespace clang {
 class APValue;
 class ASTContext;
+class ParmVarDecl;
 class Token;
+class TokenSequence;
 
 enum class DeclOfResult { Ok, NotDeclaration, NotLexed };
 
 /// The start of a declaration of the kind of the entity \p R reflects, up to
 /// and including its name, appended to \p Out (locations invalid). \p Lex
 /// spells a name that is not an identifier (an operator function's).
-DeclOfResult
-declOfTokens(ASTContext &C, const APValue &R, SmallVectorImpl<Token> &Out,
-             llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex);
+/// \p Unparsed gives the tokens of a written default argument not parsed
+/// yet (after '='), or null.
+DeclOfResult declOfTokens(
+    ASTContext &C, const APValue &R, SmallVectorImpl<Token> &Out,
+    llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex,
+    llvm::function_ref<const TokenSequence *(const ParmVarDecl *)> Unparsed =
+        nullptr);
 
 } // namespace clang
 

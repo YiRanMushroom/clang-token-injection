@@ -52,6 +52,7 @@ class Expr;
 enum class InjectedPosition;
 class FieldDecl;
 class FunctionDecl;
+class ParmVarDecl;
 class VarDecl;
 class MultiLevelTemplateArgumentList;
 class Scope;
@@ -565,9 +566,22 @@ public:
   /// The initializer set for the variable, data member or parameter \p D,
   /// or null.
   const GivenCode *getSetInitializer(const Decl *D) const;
+  /// The default argument \p Param wrote, cached by the parser (in its
+  /// class, or deferred for its function's decorators): its tokens after
+  /// '=', for std::meta::decl_of (spec 12.2) while it is not parsed.
+  void recordUnparsedDefaultArgument(const ParmVarDecl *Param,
+                                     const TokenSequence *Tokens) {
+    UnparsedDefaultArgs[Param] = Tokens;
+  }
+  const TokenSequence *
+  getUnparsedDefaultArgument(const ParmVarDecl *Param) const {
+    return UnparsedDefaultArgs.lookup(Param);
+  }
   ///@}
 
 private:
+  llvm::DenseMap<const ParmVarDecl *, const TokenSequence *>
+      UnparsedDefaultArgs;
   /// Whether the specialization \p Spec is made from a partial
   /// specialization (review [3.11]).
   bool madeFromPartial(const Decl *Spec);

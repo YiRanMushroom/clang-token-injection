@@ -534,6 +534,9 @@ public:
   /// The cached default argument \p Toks ('=' and the argument) of the
   /// parameter \p Param, deferred by defersDefaultArguments.
   void deferDefaultArgument(Decl *Param, std::unique_ptr<CachedTokens> Toks);
+  /// The tokens of the default argument \p Param wrote (from '='), cached
+  /// by the parser, for std::meta::decl_of while it is not parsed (12.2).
+  void recordUnparsedDefaultArgument(Decl *Param, const CachedTokens &Toks);
 
   /// Before the cached default argument \p Toks (null: none) of \p Param is
   /// parsed: the one std::meta::set_initializer gave replaces it (none if
