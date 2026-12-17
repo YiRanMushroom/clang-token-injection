@@ -2558,6 +2558,13 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
       Into.Owner = cast<Decl>(Into.Context);
     }
+    // Spec 3a.8: tokens put into a namespace from elsewhere are declarations
+    // at this point of the translation unit, whatever template code is being
+    // read: what was declared before is seen (a second definition is a
+    // redefinition), not only the names of the template's definition.
+    std::optional<SemaTokenInjection::LookupMarkScope> NoMark;
+    if (!Ctx.InPlace)
+      NoMark.emplace(P.Actions.TokenInjection(), /*Mark=*/0);
     parseDeclarationSeq(IPS, Toks, Into, ReachConsumerWithEnclosing);
     break;
   }
