@@ -11,7 +11,6 @@
 // code gets a warning (-Wnative-policy-unused).
 
 // REQUIRES: cxx-stdlib, plugins
-// UNSUPPORTED: system-windows
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -Xclang -fgcpp-native-build --precompile a.cppm -o a-native.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fPIC -c a-native.pcm -o a-native.o
@@ -59,19 +58,19 @@
 //--- a.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module a;
 using enum std::meta::native::execution_policy;
 std::meta::native::request_execution_policy!(isolated);
 namespace a {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
 
 //--- b.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module b;
 consteval {
@@ -79,18 +78,28 @@ consteval {
       std::meta::native::execution_policy::in_process);
 }
 namespace b {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
 
 //--- c.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module c;
 namespace c {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
+
+//--- pid.h
+// The id of the process the native function runs in.
+#ifdef _WIN32
+#include <process.h>
+inline int current_pid() { return _getpid(); }
+#else
+#include <unistd.h>
+inline int current_pid() { return getpid(); }
+#endif
 
 //--- main.cpp
 import a;
