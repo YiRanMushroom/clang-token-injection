@@ -11,6 +11,19 @@ consteval try!(...) = try_impl;
 constexpr int parse(int s) { return s; }
 static_assert(try!(parse(1)) == 101);
 
+// O2: the same wherever the tokens come from and with any bracket (3.3):
+// ![ and !{, a comment before !, a preprocessor macro that names the
+// keyword, tokens of tokenize and a sequence joined from pieces.
+static_assert(try![1] == 101);
+static_assert(try!{1} == 101);
+static_assert(try /*x*/ !(1) == 101);
+#define TRY try
+static_assert(TRY!(1) == 101);
+consteval { std::meta::queue_injection(std::meta::tokenize("constexpr int tk = try!(1);")); }
+static_assert(tk == 101);
+consteval { std::meta::queue_injection(^^{ constexpr int jn = } + ^^{ try } + ^^{ !(1); }); }
+static_assert(jn == 101);
+
 consteval seq if_impl(seq, seq) { return ^^{ 7 }; }
 consteval if!(...) = if_impl;
 constexpr int f(bool b) {
@@ -34,6 +47,10 @@ struct S {
 static_assert(S::k == 7);
 
 constexpr int u = for!(1); // expected-error {{there is no macro 'for!'}}
+
+// O3: no operand can follow export, so export! may name a macro.
+consteval export!(...) = try_impl;
+static_assert(export!(1) == 101);
 
 consteval seq r_impl(seq, seq) { return {}; }
 consteval return!(...) = r_impl; // expected-error {{a macro cannot be named 'return!': an operand may follow 'return', so 'return !(' already means something}}

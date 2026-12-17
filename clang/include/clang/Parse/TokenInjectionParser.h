@@ -888,6 +888,7 @@ public:
     Statement,         ///< ParseStatementOrDeclarationAfterAttributes
     Declaration,       ///< ParseExternalDeclaration
     MemberDeclaration, ///< ParseCXXClassMemberDeclarationWithPragmas
+    Enumerator,        ///< ParseEnumBody (what an enumerator-list item may be)
     DeclSpecifier,     ///< ParseDeclarationSpecifiers
     DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
     CastExpression,    ///< ParseCastExpression
@@ -908,8 +909,13 @@ public:
   /// nothing has been consumed. Inactive (one test) unless a feature that
   /// splices is enabled, so the sites need no guard.
   bool trySpliceMacroCall(MacroCallSite Site) {
-    return SpliceSitesActive && !NoSplice &&
-           P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
+    if (!SpliceSitesActive || NoSplice)
+      return false;
+    if (!P.Tok.isAnnotation() && P.Tok.isNot(tok::identifier))
+      if (const IdentifierInfo *II = P.Tok.getIdentifierInfo();
+          II && II->isTIKeywordMacroName())
+        convertKeywordMacroName();
+    return P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
                          tok::coloncolon, tok::annot_template_id,
                          tok::l_splice, tok::annot_splice, tok::l_paren) &&
            spliceMacroCall(Site);
@@ -1161,6 +1167,11 @@ private:
 
   /// trySpliceMacroCall() after its quick test.
   bool spliceMacroCall(MacroCallSite Site);
+  /// Spec 3.1: the current token, a keyword that may name a macro, is the
+  /// name of a call if '!' and an opening bracket follow, whatever the
+  /// tokens come from (the lexer decides it only for the characters of a
+  /// file and the tokens of a macro or a token stream).
+  void convertKeywordMacroName();
 
   /// Spec 2.6: '( consteval { ... } )' at the current token. The block runs
   /// now, and the whole construct, brackets included, is replaced by the

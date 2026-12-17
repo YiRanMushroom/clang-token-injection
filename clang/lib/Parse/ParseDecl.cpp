@@ -5707,6 +5707,12 @@ void Parser::ParseEnumBody(SourceLocation StartLoc, Decl *EnumDecl,
 
   // Parse the enumerator-list.
   while (Tok.isNot(tok::r_brace)) {
+    // A macro call where an enumerator stands (spec 3.1); one that brings
+    // nothing before the '}' is as if it were not there.
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::Enumerator) &&
+        Tok.is(tok::r_brace))
+      break;
     // Decorators '@d enumerator' (spec 7.5): they run when the enumerator
     // has been declared; the tokens of a replacement are enumerators, parsed
     // in its place.

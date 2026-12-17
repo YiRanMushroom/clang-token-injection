@@ -862,7 +862,11 @@ Parser::ParseLabeledStatement(ParsedAttributes &Attrs,
     }
   }
 
-  // The label may have no statement following it
+  // The label may have no statement following it (also after a macro call
+  // that brings nothing: spec 3.1, the same as without the call).
+  if (SubStmt.isUnset())
+    TokenInjection->trySpliceMacroCall(
+        TokenInjectionParser::MacroCallSite::Statement);
   if (SubStmt.isUnset() && Tok.is(tok::r_brace)) {
     DiagnoseLabelAtEndOfCompoundStatement();
     SubStmt = Actions.ActOnNullStmt(ColonLoc);
@@ -1024,6 +1028,9 @@ Parser::ParseCaseStatement(ParsedStmtContext StmtCtx, bool MissingCase,
   // If we found a non-case statement, start by parsing it.
   StmtResult SubStmt;
 
+  // (A macro call that brings nothing: as without it, spec 3.1.)
+  TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::Statement);
   if (Tok.is(tok::r_brace)) {
     // "switch (X) { case 4: }", is valid and is treated as if label was
     // followed by a null statement.
@@ -1076,6 +1083,9 @@ Parser::ParseDefaultStatement(ParsedStmtContext StmtCtx,
 
   StmtResult SubStmt;
 
+  // (A macro call that brings nothing: as without it, spec 3.1.)
+  TokenInjection->trySpliceMacroCall(
+      TokenInjectionParser::MacroCallSite::Statement);
   if (Tok.is(tok::r_brace)) {
     // "switch (X) {... default: }", is valid and is treated as if label was
     // followed by a null statement.

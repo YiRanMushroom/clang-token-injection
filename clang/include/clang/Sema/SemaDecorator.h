@@ -335,9 +335,9 @@ public:
   /// An explicit specialization is an entity of its own: none of the
   /// decorators of its template run on it, also not those written on a
   /// member in the class template for an explicit specialization of that
-  /// member (GCC KNOWN_ISSUES 520). Partial specializations of a decorated
-  /// class template, and decorators on a partial specialization, are errors
-  /// (GCC IMPLEMENTATION_NOTES "Specializations of decorated templates").
+  /// member (GCC KNOWN_ISSUES 520). A decorated class template may have
+  /// partial specializations, and a decorator on a partial specialization
+  /// runs once, at its declaration (spec 12.5).
   ///@{
   /// While the declaration of an explicit specialization ('template <>') is
   /// parsed: the member decorators of a class instantiated by it outside a
@@ -353,8 +353,6 @@ public:
   private:
     SemaDecorator &SD;
   };
-  /// The partial specialization \p P was declared: an error if its template
-  /// is decorated.
   ///@}
 
   /// \name The work queue of a class

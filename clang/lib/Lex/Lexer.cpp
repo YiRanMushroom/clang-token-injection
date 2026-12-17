@@ -3339,17 +3339,35 @@ bool Lexer::LexEndOfFile(Token &Result, const char *CurPtr) {
 /// buffer controlled by this lexer, otherwise return the next unexpanded
 /// token.
 bool Lexer::isBangParenNext() const {
+  // Spec 3.1, 3.3: '!' and an opening bracket of any of the three kinds,
+  // white space and comments between them.
   const char *P = BufferPtr;
   auto SkipSpace = [&] {
-    while (P != BufferEnd && isWhitespace(*P))
-      ++P;
+    while (P != BufferEnd) {
+      if (isWhitespace(*P)) {
+        ++P;
+      } else if (*P == '/' && P + 1 != BufferEnd && P[1] == '/') {
+        while (P != BufferEnd && *P != '\n')
+          ++P;
+      } else if (*P == '/' && P + 1 != BufferEnd && P[1] == '*') {
+        P += 2;
+        while (P != BufferEnd && !(*P == '*' && P + 1 != BufferEnd &&
+                                   P[1] == '/'))
+          ++P;
+        if (P == BufferEnd)
+          return;
+        P += 2;
+      } else {
+        return;
+      }
+    }
   };
   SkipSpace();
   if (P == BufferEnd || *P != '!' || (P + 1 != BufferEnd && P[1] == '='))
     return false;
   ++P;
   SkipSpace();
-  return P != BufferEnd && *P == '(';
+  return P != BufferEnd && (*P == '(' || *P == '[' || *P == '{');
 }
 
 std::optional<Token> Lexer::peekNextPPToken() {

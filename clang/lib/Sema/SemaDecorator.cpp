@@ -101,12 +101,12 @@ static const char *actionName(int Kind) {
   return "keep";
 }
 
-/// The expansion log (-fdump-lang-injection), in the format of the GCC
-/// implementation: a record for the run of the decorator or hook
-/// \p Callable (\p Kind: "decorator", "hook:on_finalize", ...) on \p Target
-/// at \p Loc; one level deeper, what it did while it ran (written by the
-/// builtins) and then each operation of its result, "op:<action>", with its
-/// tokens. Not for the library's own decorators (a reserved name).
+/// The expansion log (-fdump-lang-injection): a record for the run of the
+/// decorator or hook \p Callable (\p Kind: "decorator", "hook:on_finalize",
+/// ...) on \p Target at \p Loc; one level deeper, what it did while it ran
+/// (written by the builtins) and then each operation of its result,
+/// "op:<action>", with its tokens. Not for the library's own decorators (a
+/// reserved name).
 namespace {
 class DumpedRun {
 public:
