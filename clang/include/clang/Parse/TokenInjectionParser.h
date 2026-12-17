@@ -1170,6 +1170,10 @@ private:
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
   bool InParenBlock = false;
+  /// Adds to \p Toks, unless \p Site is a declaration, an invalid
+  /// expression for a '(consteval { })' at \p Start that was diagnosed.
+  void addErrorPlaceholder(MacroCallSite Site, SourceLocation Start,
+                           SmallVectorImpl<Token> &Toks);
   SmallVector<Token, 32> ParenBlockTokens;
 
 public:
