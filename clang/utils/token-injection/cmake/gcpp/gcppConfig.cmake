@@ -62,6 +62,13 @@ endif()
 if(GCPP_EXPERIMENTAL_MACRO_SUPPORT)
   list(APPEND GCPP_COMPILE_OPTIONS -fexperimental-macro-support)
 endif()
+# The generated view (18.3): every translation unit of a gcpp target writes
+# ${CMAKE_BINARY_DIR}/gcpp/generated/<source relative to the source
+# directory>.gen.cpp (_gcpp_print_generated).
+if(NOT DEFINED GCPP_PRINT_GENERATED)
+  set(GCPP_PRINT_GENERATED OFF CACHE BOOL
+    "Write the generated view of every gcpp translation unit to gcpp/generated/ in the build directory")
+endif()
 # The compiler stamp (gcppCompiler.cmake) in every compile's dependency file:
 # a new compiler reruns the compile. Through gcpp::gcpp it reaches every
 # compile of gcpp code, those of the imported modules CMake compiles for the
@@ -752,6 +759,54 @@ function(_gcpp_target_json t listed out)
     }" PARENT_SCOPE)
 endfunction()
 
+# GCPP_PRINT_GENERATED: each C++ source of the targets <users> writes its
+# view with -fprint-generated (a property of the source in the target's
+# directory), and gcpp/generated/.clangd keeps clangd's diagnostics off the
+# views (they are not compiled). A source outside the source directory is
+# named from it with __ for each "..".
+function(_gcpp_print_generated users)
+  set(out "${CMAKE_BINARY_DIR}/gcpp/generated")
+  file(MAKE_DIRECTORY "${out}")
+  file(WRITE "${out}/.clangd"
+    "# The generated views of GCPP_PRINT_GENERATED: for reading, not compiled.\n"
+    "Diagnostics:\n  Suppress: '*'\n")
+  foreach(t IN LISTS users)
+    get_target_property(type ${t} TYPE)
+    if(type STREQUAL "INTERFACE_LIBRARY")
+      continue()
+    endif()
+    get_target_property(dir ${t} SOURCE_DIR)
+    get_target_property(srcs ${t} SOURCES)
+    if(NOT srcs)
+      set(srcs "")
+    endif()
+    get_target_property(sets ${t} CXX_MODULE_SETS)
+    foreach(s IN LISTS sets)
+      get_target_property(files ${t} CXX_MODULE_SET_${s})
+      if(files)
+        list(APPEND srcs ${files})
+      endif()
+    endforeach()
+    list(REMOVE_DUPLICATES srcs)
+    foreach(s IN LISTS srcs)
+      if(s MATCHES "^\\$<")
+        continue()
+      endif()
+      get_filename_component(ext "${s}" LAST_EXT)
+      string(SUBSTRING "${ext}" 1 -1 ext)
+      if(NOT ext IN_LIST CMAKE_CXX_SOURCE_FILE_EXTENSIONS AND
+         NOT ext MATCHES "^(cppm|ixx|mpp|cxxm|c\\+\\+m|ccm)$")
+        continue()
+      endif()
+      get_filename_component(abs "${s}" ABSOLUTE BASE_DIR "${dir}")
+      file(RELATIVE_PATH rel "${CMAKE_SOURCE_DIR}" "${abs}")
+      string(REPLACE "../" "__/" rel "${rel}")
+      set_property(SOURCE "${abs}" TARGET_DIRECTORY ${t} APPEND PROPERTY
+        COMPILE_OPTIONS "-fprint-generated=${out}/${rel}.gen.cpp")
+    endforeach()
+  endforeach()
+endfunction()
+
 # The native side of the build (4.6), made at the end of the configuration:
 # targets.json, the plan step and the converter, the native step, and for
 # each target that uses gcpp its load arguments and its order after the
@@ -781,6 +836,9 @@ function(_gcpp_setup)
   endforeach()
   if(NOT users)
     return()
+  endif()
+  if(GCPP_PRINT_GENERATED)
+    _gcpp_print_generated("${users}")
   endif()
 
   get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)

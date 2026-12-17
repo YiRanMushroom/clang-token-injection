@@ -33,6 +33,9 @@
 # GCPP_EXPERIMENTAL_MACRO_SUPPORT=ON, the program importing std.all: every
 # compile of gcpp code, std.all's and the native ones included, has
 # -fexperimental-macro-support (a module file of the other mode is an error).
+# print-generated: GCPP_PRINT_GENERATED=ON writes the view of each program
+# unit (module units too) to gcpp/generated/<source>.gen.cpp, the .clangd
+# beside them; the native compiles write none.
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
 W=${2:-$(mktemp -d)}
@@ -146,6 +149,18 @@ if [ -f "$W/macro-mode/gcpp/native.ninja" ] &&
   echo "PASS macro-mode-options"
 else
   echo "FAIL macro-mode-options (native.ninja and build.ninja of $W/macro-mode)"
+  failed=1
+fi
+run print-generated "-DGCPP_PRINT_GENERATED=ON" 1
+G="$W/print-generated/gcpp/generated"
+if [ -f "$G/main.cpp.gen.cpp" ] && [ -f "$G/units.cppm.gen.cpp" ] &&
+   grep -q "Generated view of" "$G/main.cpp.gen.cpp" &&
+   grep -q "Suppress" "$G/.clangd" &&
+   ! grep -q -- "-fprint-generated" "$W/print-generated/gcpp/native.ninja" &&
+   [ ! -d "$W/default/gcpp/generated" ]; then
+  echo "PASS print-generated-files"
+else
+  echo "FAIL print-generated-files ($G)"
   failed=1
 fi
 if [ -n "${GCPP_OLD_CMAKE:-}" ]; then

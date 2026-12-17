@@ -523,8 +523,10 @@ std::vector<std::string> keptArgs(const CompileCommand &C, StringRef LoadDir,
       Object = gcpp::planFile(D.value(), C.Directory);
       continue;
     }
+    // The generated view is the program compile's (GCPP_PRINT_GENERATED).
     if (isDependencyArg(D) || D.is(options::OPT_fmodule_output) ||
         D.is(options::OPT_fmodule_output_EQ) ||
+        D.is(options::OPT_fprint_generated_EQ) ||
         isLoadArg(D, LoadDir, C.Directory))
       continue;
     if (DropInput &&

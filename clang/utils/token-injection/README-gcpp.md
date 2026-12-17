@@ -98,7 +98,14 @@ those yourself:
   line (`-DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON`) or set before `find_package(gcpp)`, adds
   `-fexperimental-macro-support` (the permissive version of the language) to `gcpp::gcpp`, so every
   gcpp target, `gcpp::gtl`, `gcpp::std_all` and the native code get it. It is for the whole build: a
-  module file built in one mode cannot be imported in the other, so there is no per-target setting.
+  module file built in one mode cannot be imported in the other, so there is no per-target setting;
+- the cache variable `GCPP_PRINT_GENERATED` (`OFF` by default): `ON` makes every translation unit of a
+  target that uses `gcpp::gcpp` write its generated view (what blocks, macros, decorators and `replace`
+  produced, as C++ source; recon/spec/behavior.md 18.3) to
+  `${CMAKE_BINARY_DIR}/gcpp/generated/<source path relative to the source directory>.gen.cpp`
+  (`-fprint-generated=`; a `..` of a source outside the source directory is `__`). The package also
+  writes `gcpp/generated/.clangd`, which turns clangd's diagnostics off there: the views are for
+  reading, not compiled. The native compiles write no view.
 
 A gcpp project is built with a Ninja generator (Ninja or Ninja Multi-Config): CMake builds C++
 modules with Clang only there. Another generator is a configuration error.
