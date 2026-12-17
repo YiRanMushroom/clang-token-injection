@@ -694,8 +694,10 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
         return __from.template operator()<long double>();
       if (__suffix.empty())
         return __from.template operator()<double>();
+#ifdef __FLT16_MANT_DIG__
       if (__suffix == "f16" || __suffix == "F16")
         return __from.template operator()<_Float16>();
+#endif
 #ifdef __SIZEOF_FLOAT128__
       if (__suffix == "q" || __suffix == "Q")
         return __from.template operator()<__float128>();
