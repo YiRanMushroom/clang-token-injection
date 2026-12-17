@@ -2400,6 +2400,61 @@ static APValue templateParameterArgument(ASTContext &C, DeclContext *Ctx,
   return APValue();
 }
 
+/// The unqualified lookup of \p R's name as if written at \p DC: the scope,
+/// then the enclosing ones; in a function, its own declarations (a local
+/// class) declared before \p Loc, the last one (4.4,
+/// FIX-NATIVE-4-ACCESS-SCOPE); after a specialization's own members, its
+/// template parameters. What a template parameter names (its argument) is
+/// returned, \p R then empty; otherwise absent.
+static APValue lookUpAsWritten(Sema &S, DeclContext *DC, SourceLocation Loc,
+                               LookupResult &R) {
+  APValue Param;
+  for (DeclContext *Ctx = DC; Ctx && R.empty() && Param.isAbsent();
+       Ctx = Ctx->getParent()) {
+    if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
+      continue;
+    if (!Ctx->isFunctionOrMethod()) {
+      S.LookupQualifiedName(R, Ctx);
+    } else {
+      NamedDecl *Last = nullptr;
+      for (Decl *D : Ctx->decls())
+        if (auto *ND = dyn_cast<NamedDecl>(D);
+            ND && ND->getDeclName() == R.getLookupName() &&
+            (Loc.isInvalid() || S.getSourceManager().isBeforeInTranslationUnit(
+                                    ND->getLocation(), Loc)))
+          Last = ND;
+      if (Last) {
+        R.addDecl(Last);
+        R.resolveKind();
+      }
+    }
+    if (R.empty())
+      Param = templateParameterArgument(S.Context, Ctx, R.getLookupName());
+  }
+  return Param;
+}
+
+/// In the tokens \p Toks of a type-id or an expression to be parsed at
+/// \p DC, each name of a template parameter there (an identifier not after
+/// '.', '->' or '::') as an entity token of its argument: the parser at
+/// \p DC has no template parameter scope.
+static void bindTemplateParameters(Sema &S, DeclContext *DC,
+                                   SourceLocation Loc,
+                                   SmallVectorImpl<Token> &Toks) {
+  for (size_t I = 0; I != Toks.size(); ++I) {
+    Token &T = Toks[I];
+    if (T.isNot(tok::identifier) ||
+        (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+      continue;
+    LookupResult R(S, T.getIdentifierInfo(), Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    APValue Param = lookUpAsWritten(S, DC, Loc, R);
+    if (!Param.isAbsent())
+      T = TokenSequence::makeBoundToken(S.Context, S.Context.MetaInfoTy, Param,
+                                        T.getLocation());
+  }
+}
+
 bool SemaNative::lookup(const APValue &Scope, StringRef Name,
                         const TokenSequence *Tokens, SourceLocation Loc,
                         APValue &Result, std::string &Error) {
@@ -2468,6 +2523,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       Result = APValue(ReflectionValue());
       return true;
     }
+    bindTemplateParameters(S, DC, Loc, Toks);
     return lookupParsed(S, DC, Loc, Toks, Whole, Result, Error);
   }
   NamedDecl *Found = nullptr;
@@ -2478,32 +2534,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       // As written in the scope: the scope, then the enclosing ones. In a
       // function, its own declarations (a local class) declared before the
       // call, the last one (4.4, FIX-NATIVE-4-ACCESS-SCOPE).
-      // Then, after a specialization's own members, its template
-      // parameters: what they name there (the arguments).
-      APValue Param;
-      for (DeclContext *Ctx = DC; Ctx && R.empty() && Param.isAbsent();
-           Ctx = Ctx->getParent()) {
-        if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
-          continue;
-        if (!Ctx->isFunctionOrMethod()) {
-          S.LookupQualifiedName(R, Ctx);
-        } else {
-          NamedDecl *Last = nullptr;
-          for (Decl *D : Ctx->decls())
-            if (auto *ND = dyn_cast<NamedDecl>(D);
-                ND && ND->getDeclName() == R.getLookupName() &&
-                (Loc.isInvalid() ||
-                 S.getSourceManager().isBeforeInTranslationUnit(
-                     ND->getLocation(), Loc)))
-              Last = ND;
-          if (Last) {
-            R.addDecl(Last);
-            R.resolveKind();
-          }
-        }
-        if (R.empty())
-          Param = templateParameterArgument(C, Ctx, R.getLookupName());
-      }
+      APValue Param = lookUpAsWritten(S, DC, Loc, R);
       if (!Param.isAbsent()) {
         if (Parts.size() == 1) {
           Result = Param;
