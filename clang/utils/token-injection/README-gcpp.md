@@ -161,7 +161,9 @@ The project's targets named in the native link requirements are compiled again f
 machine. Imported libraries named there must be built for the native machine.
 
 Emscripten (WebAssembly) builds go through `emcmake`, with emsdk's clang replaced by the
-package's: set `EM_LLVM_ROOT=<package>/bin`, then
+package's: set `EM_LLVM_ROOT=<package>/bin`, and `EM_CACHE` to a directory of your own (such as
+`<build>/emcache`, or one per user): emsdk's cache is not kept per compiler, so the system libraries
+built with the package's clang would replace emsdk's own there, and the reverse. Then
 
     emcmake cmake -G Ninja -S <src> -B <build> -Dgcpp_DIR=<package>/lib/cmake/gcpp
 
