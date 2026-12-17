@@ -2,7 +2,7 @@
 // template is evaluated once per instantiation, and what it injects is parsed
 // there as non-dependent code, with the template parameter names bound to the
 // arguments (GCC M6).
-// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -fsyntax-only -verify=expected,def %s
 // RUN: not %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-new-constant-interpreter -ast-dump -ast-dump-filter tmplDump %s | FileCheck %s
 
 #include <meta>
@@ -163,7 +163,7 @@ static_assert(genericLambda<int>() == sizeof(int) + sizeof(short));
 // the definition).
 template <class T> int notVisible() {
   consteval { queue_injection(^^{ int factor = 3; }); }
-  return factor; // expected-error {{use of undeclared identifier 'factor'}}
+  return factor; // def-error {{use of undeclared identifier 'factor'}}
 }
 
 // Errors in injected tokens: once per instantiation, with the context.
@@ -185,3 +185,5 @@ template <class T> void tmplDump(T t) {
 // CHECK-SAME: local Var {{.*}} 'local'
 // CHECK-NEXT: DeclStmt
 // CHECK-NEXT: ConstevalBlockDecl
+// With -fexperimental-macro-support (a body read at the instantiation, in order, sees what a block declares: spec 3a.2):
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

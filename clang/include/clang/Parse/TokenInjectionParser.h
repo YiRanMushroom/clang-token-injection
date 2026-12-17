@@ -1170,6 +1170,10 @@ private:
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
   bool InParenBlock = false;
+  /// A block in a substatement whose statements, in braces, follow it
+  /// (onAfterConstevalBlock): onStatementEnd parses them as its compound
+  /// statement.
+  Decl *SubstatementBlock = nullptr;
   /// Adds to \p Toks, unless \p Site is a declaration, an invalid
   /// expression for a '(consteval { })' at \p Start that was diagnosed.
   void addErrorPlaceholder(MacroCallSite Site, SourceLocation Start,

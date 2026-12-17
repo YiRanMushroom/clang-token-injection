@@ -80,6 +80,19 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
                                           Parser::ParsedStmtContext StmtCtx,
                                           ArrayRef<LabelDecl *> PrecedingLabels,
                                           StmtResult &Res) {
+  if (Decl *Sub = std::exchange(SubstatementBlock, nullptr)) {
+    auto *DS = dyn_cast_or_null<DeclStmt>(Res.get());
+    if (DS && DS->isSingleDecl() && DS->getSingleDecl() == Sub) {
+      StmtResult Body = P.ParseCompoundStatement();
+      Stmt *Both[] = {DS, Body.get()};
+      Res = Body.isInvalid()
+                ? StmtError()
+                : CompoundStmt::Create(P.Actions.Context, Both,
+                                       FPOptionsOverride(), DS->getBeginLoc(),
+                                       Body.get()->getEndLoc());
+      return;
+    }
+  }
   Decl *Block = PlaceholderBlock;
   if (!Block)
     return;
@@ -177,6 +190,22 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     // (consteval { }): the caller replaces the construct.
     ParenBlockTokens = std::move(InPlace);
     return;
+  }
+  // A substatement (not directly in a compound statement): the block and
+  // the statements are its compound statement, as for a block of a template
+  // (onStatementEnd parses them in braces).
+  if (DC->isFunctionOrMethod() && !InPlace.empty() &&
+      !P.getCurScope()->isCompoundStmtScope()) {
+    SubstatementBlock = Block;
+    SmallVector<Token, 2> Braces(2);
+    SmallVector<StringRef, 2> Spellings{"{", "}"};
+    for (unsigned I = 0; I != 2; ++I) {
+      Braces[I].startToken();
+      Braces[I].setKind(I ? tok::r_brace : tok::l_brace);
+    }
+    P.PP.spellTokensInScratch(Braces, Spellings);
+    InPlace.insert(InPlace.begin(), Braces[0]);
+    InPlace.push_back(Braces[1]);
   }
   // In front of the current token, the first token after the block (or the
   // first after those removed).
