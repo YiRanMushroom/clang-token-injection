@@ -172,6 +172,23 @@ consteval std::size_t __body_begin(const std::meta::token_sequence &__s) {
   return __body;
 }
 
+/// __s with each `native ::` dropped before `info` or `token_sequence`: in
+/// the target version, std::meta::native::info and
+/// std::meta::native::token_sequence of the signature are std::meta::info
+/// and std::meta::token_sequence (4.5).
+consteval std::meta::token_sequence
+__target_types(const std::meta::token_sequence &__s) {
+  std::meta::token_sequence __res;
+  std::size_t __from = 0;
+  for (std::size_t __i = 0, __n = __s.size(); __i + 2 < __n; ++__i)
+    if (__is(__s, __i, "native") && __is(__s, __i + 1, "::") &&
+        (__is(__s, __i + 2, "info") || __is(__s, __i + 2, "token_sequence"))) {
+      __res = ^^{ \(__res) \(__s.subseq(__from, __i - __from)) };
+      __from = __i + 2;
+    }
+  return ^^{ \(__res) \(__s.subseq(__from, __s.size() - __from)) };
+}
+
 /// On the consteval declaration that replaced the function in the target
 /// version: its calls run the native version's function of the same name.
 /// Exported if _Export.
@@ -209,6 +226,7 @@ __target_version(std::meta::token_sequence __decl) {
       __depth = 0;
   }
   __head = ^^{ \(__head) \(__decl.subseq(__from, __body - __from)) };
+  __head = __target_types(__head);
   return std::meta::replace(^^{ \(__head); })
       .with_next(std::meta::then(^^__native_call<_Export>));
 }

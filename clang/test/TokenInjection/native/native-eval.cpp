@@ -65,6 +65,13 @@ std::string join_impl(std::string sep, auto... parts) {
   ((r += (r.empty() ? "" : sep) + std::to_string(parts)), ...);
   return r;
 }
+// native::info and native::token_sequence are std::meta's in the target
+// version.
+@gtl::native_eval std::string name_of(std::meta::native::info r) {
+  return std::meta::native::display_string_of(r);
+}
+@gtl::native_eval std::meta::native::token_sequence
+twice_tokens(std::meta::native::token_sequence t) { return t + t; }
 export template <class... Args>
 consteval std::string join(const char *sep, const Args &...args) {
   return join_impl(std::string(sep), args...);
@@ -81,6 +88,8 @@ static_assert(txt::quiet("q") == "(q)");
 static_assert(txt::eight() == 8);
 static_assert(txt::same(7) == 7);
 static_assert(txt::join(", ", 1, 2, 3) == "1, 2, 3");
+static_assert(txt::name_of(^^int) == "int");
+static_assert(txt::twice_tokens(^^{ 1 }).size() == 2);
 static_assert(txt::join_impl(std::string("-"), 1) == "1"); // expected-error {{declaration of 'join_impl' must be imported from module 'upper' before it is required}} expected-note@upper.cppm:* {{declaration here is not visible}} expected-note@upper.cppm:* {{in token sequence injected here}}
 std::string at_run_time() {
   return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
