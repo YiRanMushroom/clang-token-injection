@@ -41,6 +41,7 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/MetaDirect.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/RecordLayout.h"
@@ -195,7 +196,35 @@ static ReflectionValue reflectConstantArgument(const ASTContext &C,
 bool meta::reflectTemplateArgument(MetaContext &Ctx,
                                    const TemplateArgument &Arg,
                                    ReflectionValue &Result) {
-  const ASTContext &C = Ctx.getASTContext();
+  if (Arg.getKind() == TemplateArgument::Expression) {
+    // Only the arguments of alias template specializations and of dependent
+    // specializations are kept as written.
+    const Expr *E = Arg.getAsExpr();
+    if (E->isValueDependent())
+      return Ctx.failUnsupported();
+    QualType T = E->getType();
+    APValue Value;
+    if (!Ctx.evaluateNested(E,
+                            T->isRecordType()
+                                ? ConstantExprKind::ClassTemplateArgument
+                                : ConstantExprKind::NonClassTemplateArgument,
+                            Value))
+      return false;
+    Result = reflectConstantArgument(
+        Ctx.getASTContext(), E->isGLValue()
+                                 ? Ctx.getASTContext().getLValueReferenceType(T)
+                                 : T,
+        Value);
+    return true;
+  }
+  if (Arg.getKind() == TemplateArgument::TemplateExpansion)
+    return Ctx.failUnsupported();
+  return reflectTemplateArgument(Ctx.getASTContext(), Arg, Result);
+}
+
+bool meta::reflectTemplateArgument(const ASTContext &C,
+                                   const TemplateArgument &Arg,
+                                   ReflectionValue &Result) {
   switch (Arg.getKind()) {
   case TemplateArgument::Type:
     Result = ReflectionValue::makeType(
@@ -239,29 +268,12 @@ bool meta::reflectTemplateArgument(MetaContext &Ctx,
     Result = reflectConstantArgument(C, Arg.getStructuralValueType(),
                                      Arg.getAsStructuralValue());
     return true;
-  case TemplateArgument::Expression: {
-    // Only the arguments of alias template specializations and of dependent
-    // specializations are kept as written.
-    const Expr *E = Arg.getAsExpr();
-    if (E->isValueDependent())
-      return Ctx.failUnsupported();
-    QualType T = E->getType();
-    APValue Value;
-    if (!Ctx.evaluateNested(E,
-                            T->isRecordType()
-                                ? ConstantExprKind::ClassTemplateArgument
-                                : ConstantExprKind::NonClassTemplateArgument,
-                            Value))
-      return false;
-    Result = reflectConstantArgument(
-        C, E->isGLValue() ? C.getLValueReferenceType(T) : T, Value);
-    return true;
-  }
+  case TemplateArgument::Expression:
   case TemplateArgument::TemplateExpansion:
-    return Ctx.failUnsupported();
-  case TemplateArgument::Null:
   case TemplateArgument::Pack:
-    llvm_unreachable("null or unexpanded template argument");
+    return false;
+  case TemplateArgument::Null:
+    llvm_unreachable("null template argument");
   }
   llvm_unreachable("unknown template argument kind");
 }
