@@ -57,13 +57,13 @@ template <class T> struct T2 {
 T1<int> t1;
 T2<int> t2;
 
-// queue_injection into another class.
-struct Other;
+// queue_injection into another class that is only declared.
+struct Other; // expected-note {{'Other' has no definition}}
 consteval decorator_result other(info) {
   queue_injection(^^Other, ^^{ int z; });
   return keep();
 }
-@other struct B5 { }; // expected-error@-3 {{'queue_injection' into the class 'Other' is allowed only from a decorator of that class}}
+@other struct B5 { }; // expected-error@-3 {{cannot inject declarations into class 'Other'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

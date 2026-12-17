@@ -205,8 +205,10 @@ Stmt *clang::getKeptBodyStandIn(const Stmt *Body) {
       MD ? MD->getParent()->getDescribedClassTemplate() : nullptr;
   if (!CTD)
     return nullptr;
+  // (By name: a walk of every member of every specialization is quadratic
+  // over the members of a class.)
   for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
-    for (Decl *D : Spec->decls())
+    for (NamedDecl *D : Spec->lookup(FD->getDeclName()))
       if (auto *M = dyn_cast<CXXMethodDecl>(D);
           M && M->getInstantiatedFromMemberFunction() == FD)
         if (Stmt *B = M->getBody())

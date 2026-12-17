@@ -701,6 +701,17 @@ public:
   /// declare (added by a decorator, an on_derived hook or a consteval block),
   /// warns, unless \p Bound is virtual and the added member overrides it.
   void warnIfHiddenByAddedMember(const NamedDecl *Bound, SourceLocation Loc);
+
+private:
+  /// For warnIfHiddenByAddedMember: the names an instantiated class has that
+  /// its pattern does not declare, found once per class after its
+  /// instantiation.
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<DeclarationName, 1>>
+      AddedMemberNames;
+  bool hasAddedMember(const CXXRecordDecl *RD, const CXXRecordDecl *Pattern,
+                      DeclarationName Name);
+
+public:
   /// Spec 3a.2: \p Var, named at \p Loc by an expansion in the body of the
   /// generic lambda at \p LambdaLoc read at the instantiation of its call
   /// operator, is not captured: the error names the innermost macro call the

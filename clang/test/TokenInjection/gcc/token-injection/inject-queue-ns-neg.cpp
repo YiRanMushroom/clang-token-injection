@@ -6,12 +6,12 @@
 #include <meta>
 
 namespace N {}
-struct S {};  // expected-note {{'S' defined here}}
+struct S {};
 template <class T> struct T1 {};
 
 // TODO(diag): assumed an uncaught std::meta::exception from the call (as other
 // <meta> functions report a bad argument), reported at the consteval block.
-consteval { queue_injection(^^S, ^^{ int x; }); }          // expected-error {{'S' is complete; only its own decorators can still add to it}}
+consteval { queue_injection(^^S, ^^{ int x; }); }          // expected-error {{cannot add a non-static data member to the complete class 'S'}}
 consteval { queue_injection(^^int, ^^{ int x; }); }        // expected-error {{}}
 consteval { queue_injection(^^T1, ^^{ int x; }); }         // expected-error {{}}
 consteval { queue_injection(std::meta::info{}, ^^{ int x; }); }   // expected-error {{}}

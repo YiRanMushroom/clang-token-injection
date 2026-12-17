@@ -604,15 +604,10 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
     return false;
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
-  // X2: into a class only from a decorator of that class (T4); once the
-  // class is complete, only from its own decorators.
+  // Spec 15.1: into a class from anywhere: right after the member being
+  // read while it is being defined, as an addition once it is complete.
   if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
-    if (RD->isCompleteDefinition()) {
-      P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
-      P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
-    } else {
-      P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
-    }
+    P.Actions.OpenEntity().injectFromOutside(RD, Toks, Ctx.Loc);
     return false;
   }
   // Into a namespace: at its scope, whatever the scope of the block. At an

@@ -5,6 +5,7 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// expected-no-diagnostics
 
 #include <meta>
 using namespace std::meta;
@@ -23,6 +24,7 @@ consteval void comp(info c) { queue_injection(c, ^^{ int added_member; }); }
 consteval decorator_result dc(info) { return on_class_completing(^^comp); }
 @dc struct U { int a; };
 static_assert(sizeof(U) == 2 * sizeof(int));
-// Not from code the class's decorators did not set going.
+// Also from code the class's decorators did not set going (spec 15.1).
 struct V { };
-consteval { queue_injection(^^V, ^^{ static constexpr int no = 1; }); }  // expected-error {{'V' is complete; only its own decorators can still add to it}}
+consteval { queue_injection(^^V, ^^{ static constexpr int no = 1; }); }
+static_assert(V::no == 1);
