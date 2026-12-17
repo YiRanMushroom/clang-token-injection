@@ -841,11 +841,14 @@ public:
   /// \p Pattern (TIKeptMembersAttr) for its specialization \p Instantiation,
   /// as template code with the arguments \p Args known, into a dependent
   /// copy of the pattern, which it returns: the specialization's members are
-  /// instantiated from it.
-  CXXRecordDecl *readClassMembersAt(CXXRecordDecl *Instantiation,
-                                    CXXRecordDecl *Pattern,
-                                    const MultiLevelTemplateArgumentList &Args,
-                                    SourceLocation Loc);
+  /// instantiated from it. Before a block of the member list runs, \p
+  /// BeforeBlock is called with the copy: it opens the specialization and
+  /// instantiates the members read so far.
+  CXXRecordDecl *
+  readClassMembersAt(CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
+                     const MultiLevelTemplateArgumentList &Args,
+                     SourceLocation Loc,
+                     llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock);
   /// Spec 3a.2 (CTAD): the macro calls of a constructor declaration read at
   /// the definition run once; each read of the member list uses their
   /// expansions (by the location of the macro's name). While \p Into is
@@ -1301,7 +1304,9 @@ private:
   /// instantiated (innermost last).
   unsigned ParsesAtInstantiation = 0;
   NamedDecl *SkippedBaseMember = nullptr;
-  SmallVector<const ConstevalBlockDecl *, 2> PatternBlocks;
+  /// The calls of the pattern blocks that run (innermost last): of a block
+  /// being instantiated, or of a known block of a read (spec 3a.2).
+  SmallVector<const Expr *, 2> PatternBlocks;
   /// Template code parsed at an instantiation (T3-DEPMAC).
   struct TemplateCodeParse {
     const MultiLevelTemplateArgumentList *Args;
@@ -1336,7 +1341,8 @@ private:
   /// The reads of kept member lists going on: the copy, its pattern, and the
   /// expansions of the calls that ran once (by the location of the name).
   struct ClassMemberRead {
-    const CXXRecordDecl *Copy;
+    CXXRecordDecl *Copy;
+    llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock;
     CXXRecordDecl *Pattern;
     /// The specialization, and the site of the read with the template
     /// parameters bound to its arguments (classMembersBeingRead).

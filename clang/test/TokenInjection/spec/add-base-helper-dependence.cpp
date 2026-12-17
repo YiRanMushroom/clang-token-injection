@@ -1,5 +1,6 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // recon/spec/archive/behavior-restrictive.md 3a.1 by default: a base that add_base adds in a template's block is
 // dependent exactly when the argument of add_base depends on a template parameter, as a written base is. The
 // argument is followed through the functions the block calls: a helper's argument depends on a template parameter

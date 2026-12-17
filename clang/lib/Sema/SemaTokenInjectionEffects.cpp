@@ -831,6 +831,26 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
     Added.setAttrs(S.Context, Attrs);
   }
+  // Spec 3a.2: a member list read for a specialization is read into a copy
+  // of the pattern; the copy has the base too, so that what is read after
+  // the block, and the bodies read later, find its members as the
+  // specialization's members do.
+  const InjectionSite *Bound;
+  if (CXXRecordDecl *Copy =
+          S.TokenInjection().classMembersBeingRead(RD, Bound)) {
+    ASTContext &C = S.Context;
+    TypeSourceInfo *TInfo = C.getTrivialTypeSourceInfo(Base, Site.getBegin());
+    if (CXXBaseSpecifier *Spec = S.CheckBaseSpecifier(
+            Copy, Site, Virtual, Access, TInfo, /*EllipsisLoc=*/SourceLocation())) {
+      const CXXBaseSpecifier &Added = RD->bases_begin()[Before];
+      Spec->setAttrs(C, SmallVector<const Attr *, 2>(Added.attrs()));
+      SmallVector<CXXBaseSpecifier *, 8> All;
+      for (const CXXBaseSpecifier &B : Copy->bases())
+        All.push_back(new (C) CXXBaseSpecifier(B));
+      All.push_back(Spec);
+      Copy->setBases(All.data(), All.size());
+    }
+  }
   if (S.getLangOpts().Decorators)
     S.TokenInjection().decorators().noteAddedBase(RD, Base, Access, Virtual,
                                                   Init, Site);

@@ -395,7 +395,7 @@ void SemaTokenInjection::InstantiationScope::noteInstantiatedMember(
 Decl *SemaTokenInjection::InstantiateConstevalBlock(
     SourceLocation Loc, Expr *Call, AccessSpecifier AS,
     const ConstevalBlockDecl *Pattern) {
-  PatternBlocks.push_back(Pattern);
+  PatternBlocks.push_back(Pattern->getCallExpr());
   llvm::scope_exit PopPattern([&] { PatternBlocks.pop_back(); });
   InstantiationScope *IS = InnermostInstantiation;
   if (!IS || IS->Context != SemaRef.CurContext)
@@ -412,7 +412,10 @@ Decl *SemaTokenInjection::InstantiateConstevalBlock(
 }
 
 bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
-  return ParsesAtInstantiation &&
+  // Also in template code read with the arguments known (spec 3a.2): a base
+  // that add_base added there depends on a template parameter as its
+  // argument does.
+  return (ParsesAtInstantiation || InnermostTemplateCode) &&
          llvm::any_of(Base.attrs(), llvm::IsaPred<TIDependentBaseAttr>);
 }
 
@@ -603,7 +606,7 @@ bool SemaTokenInjection::addedBaseIsDependent(
     ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const {
   if (PatternBlocks.empty() || !RD->getTemplateInstantiationPattern())
     return false;
-  const Expr *Block = PatternBlocks.back()->getCallExpr();
+  const Expr *Block = PatternBlocks.back();
   // The arguments of the call at each level that matter, or the whole call:
   // first the base, the second argument of add_base(class, base, ...); then
   // the arguments the parameters the callee read are.
@@ -1467,7 +1470,8 @@ static void attachReadToModule(Decl *D, Module *M) {
 
 CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
-    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc,
+    llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock) {
   Sema &SR = SemaRef;
   ASTContext &C = getASTContext();
   const auto *A = Pattern->getAttr<TIKeptMembersAttr>();
@@ -1506,6 +1510,7 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   AllCopies.push_back({Copy, Pattern});
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
   Read.Copy = Copy;
+  Read.BeforeBlock = BeforeBlock;
   Read.Pattern = Pattern;
   Read.Instantiation = dyn_cast<CXXRecordDecl>(Instantiation);
   Read.Bound = keptCodeSite(Kept, Args, Loc, /*AsTemplateCode=*/false);
@@ -1880,6 +1885,14 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   if (!substituteKnown(Call, Out, /*Evaluated=*/true))
     return nullptr;
   TemplateCodeParse *T = InnermostTemplateCode;
+  // Spec 3a.2: a block of a member list read for a specialization runs as
+  // in the class's definition, the specialization open with the members
+  // before the block. (A read of an out-of-class definition into the copy
+  // has no member walk.)
+  if (!ClassMemberReads.empty() &&
+      ClassMemberReads.back().Copy == SemaRef.CurContext &&
+      ClassMemberReads.back().BeforeBlock)
+    ClassMemberReads.back().BeforeBlock(ClassMemberReads.back().Copy);
   Sema::ContextRAII AtInstantiation(SemaRef, T->Instantiation,
                                     /*NewThisContext=*/false);
   QualType SavedThis = std::exchange(SemaRef.CXXThisTypeOverride, T->ThisType);
@@ -1889,7 +1902,11 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   // A function scope of its own: the scope being read is the pattern's (a
   // generic lambda's, whose potential captures are not the block's).
   SemaRef.PushFunctionScope();
+  // What its add_base adds depends on a template parameter as its call in
+  // the pattern does (spec 3a.1).
+  PatternBlocks.push_back(Call);
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
+  PatternBlocks.pop_back();
   SemaRef.PopFunctionScopeInfo();
   SemaRef.CXXThisTypeOverride = SavedThis;
   return D;
