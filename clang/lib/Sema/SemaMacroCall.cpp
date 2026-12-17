@@ -577,13 +577,6 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       return nullptr;
     }
   }
-  // Restrictive 3a.5: the macros are those found at the definition, also
-  // for a dependent receiver; with none, the choice does not wait: the
-  // caller's selection says there is no macro.
-  if (ChoiceDepends && F.empty() && !S.getLangOpts().ExperimentalMacroSupport) {
-    *ChoiceDepends = false;
-    return nullptr;
-  }
   if (ChoiceDepends) {
     // Spec 3a.5 (P3294 bb3efe0): the choice depends on a template parameter
     // when a dependent argument (\p DependentArgs; the receiver, \p
