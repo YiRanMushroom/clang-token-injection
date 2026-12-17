@@ -650,6 +650,10 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
                                       tok::arrow))) ||
           CallBracket())
         return true;
+      // A name of a native function (3a.2, 4.3), qualified or not: each
+      // instantiation runs its own call.
+      if (T.getIdentifierInfo()->isTINativeFunction())
+        return true;
       break;
     case tok::greater:
     case tok::greatergreater:

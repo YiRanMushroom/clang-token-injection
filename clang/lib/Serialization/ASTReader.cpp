@@ -1293,10 +1293,13 @@ IdentifierInfo *ASTIdentifierLookupTrait::ReadData(const internal_key_type& k,
   bool ExtensionToken = readBit(Bits);
   bool HasMacroDefinition = readBit(Bits);
   bool TIPlainMacro = readBit(Bits);
+  bool TINativeFunction = readBit(Bits);
 
   assert(Bits == 0 && "Extra bits in the identifier?");
   if (TIPlainMacro)
     II->setIsTIPlainMacro();
+  if (TINativeFunction)
+    II->setIsTINativeFunction();
   DataLen -= sizeof(uint16_t) * 2;
 
   // Set or check the various bits in the IdentifierInfo structure.
