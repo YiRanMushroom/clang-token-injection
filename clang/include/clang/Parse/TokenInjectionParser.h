@@ -1127,12 +1127,16 @@ private:
       SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection,
       unsigned Depth = 0, SourceLocation Call = SourceLocation());
 
-  /// The variable of one at_runtime entry (emitAtRuntime).
+  /// The variable of one at_runtime entry (emitAtRuntime); \p
+  /// Specialization: the template specialization that queued it, or null.
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
-                     SourceRange Site);
+                     SourceRange Site, const Decl *Specialization);
 
   /// The number of variables emitAtRuntime made (their names).
   unsigned AtRuntimeCount = 0;
+  /// Spec 14: the entries of template specializations emitted so far, by
+  /// specialization and tokens (the occurrence in their names).
+  llvm::StringMap<unsigned> AtRuntimeSpecializationEntries;
   /// The name of the variable emitAtRuntime is parsing.
   IdentifierInfo *AtRuntimeVariable = nullptr;
   /// The static blocks of each class, namespace or function so far (their
