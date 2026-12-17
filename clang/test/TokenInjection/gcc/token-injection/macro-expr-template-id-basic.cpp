@@ -110,7 +110,7 @@ constexpr auto in_template(int x) {
   return cast_to<T>!(add<N>!(x)); // expected-error {{its template arguments depend on a template parameter}}
 }
 template <class T>
-constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); } // expected-error 2 {{choosing the macro needs a type that depends on a template parameter}}
+constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); } // expected-error {{there is no macro 'plus!'}} expected-error {{choosing the macro needs a type that depends on a template parameter}}
 
 // Errors.
 consteval auto raw(seq, seq) -> seq { return ^^{ 0 }; } consteval raw!(...) = raw;
