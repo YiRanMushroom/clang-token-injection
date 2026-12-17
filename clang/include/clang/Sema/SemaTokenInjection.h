@@ -1064,6 +1064,10 @@ public:
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
+  /// Reports at the first expression, variable or type in \p S that depends
+  /// on a template parameter that the parameter is not known there (spec
+  /// 2.6, 12.5), and returns true; false if there is none.
+  bool diagnoseFirstDependence(const Stmt *S);
 
   /// Active while template instantiation substitutes the operator
   /// expression \p Pattern of a template (spec 3.7, operators): the names in
