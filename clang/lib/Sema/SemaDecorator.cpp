@@ -316,6 +316,35 @@ static bool isDecoratorResult(const CXXRecordDecl *RD) {
   return Std && Std->isStdNamespace();
 }
 
+/// Whether \p D is a friend declaration, decorated with \p Items, whose
+/// entity and decorators do not depend on a template parameter.
+static bool isIndependentFriend(const Decl *D, ArrayRef<Expr *> Items,
+                                const DeclContext *CurContext) {
+  if (llvm::any_of(Items,
+                   [](const Expr *E) { return E->isInstantiationDependent(); }))
+    return false;
+  if (const auto *FrD = dyn_cast<FriendDecl>(D)) {
+    if (const NamedDecl *F = FrD->getFriendDecl())
+      D = F;
+    else if (const TypeSourceInfo *TSI = FrD->getFriendType())
+      return !TSI->getType()->isInstantiationDependentType();
+    else
+      return false;
+  }
+  // (A friend function's own decorators run before it is made a friend: it
+  // is declared in the class, \p CurContext, and is not its member.)
+  if (D->getFriendObjectKind() == Decl::FOK_None &&
+      !(isa<FunctionDecl>(D) && CurContext->isRecord() &&
+        D->getDeclContext() != CurContext))
+    return false;
+  if (const auto *TD = dyn_cast<TagDecl>(D))
+    return !TD->isDependentContext();
+  if (const auto *FD = dyn_cast<FunctionDecl>(D))
+    return !FD->getType()->isInstantiationDependentType() &&
+           !FD->getQualifier().isDependent();
+  return false;
+}
+
 void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
                         ArrayRef<Operation> Before) {
   // The decorators that run here, once: not those after a template-head,
@@ -327,6 +356,13 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
   SmallVector<Expr *, 4> Items;
   if (A)
     Items.append(A->decorators_begin(), A->decorators_begin() + A->decorators_size());
+  // Spec 3a.8: on a friend that names an entity not depending on the
+  // template's parameters, in a member list read at each instantiation, the
+  // decorators run once, when the list is first read.
+  if (A && !R && Before.empty() && S.TokenInjection().isReadingKeptClassCode() &&
+      isIndependentFriend(D, Items, S.CurContext) &&
+      !IndependentFriendsRun.insert(A->getLocation().getRawEncoding()).second)
+    return;
   if (!R) {
     if (A || !Before.empty())
       runDecorators(D, decoratedEntity(D), Items, Ctx, Before);
