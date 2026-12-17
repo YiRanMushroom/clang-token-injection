@@ -195,6 +195,9 @@ EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
 
 const ReflectedPreprocessorPart *
 EffectJournal::currentInput(InjectionSource Source) {
+  // An operator macro's input is at the end (spec 3.4a): session 0.
+  if (S.TokenInjection().isOperatorMacroBlock(Source.Block))
+    return inputPlace(0, 0);
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
   return inputPlace(H ? H->inputSession(Source) : 0, 0);
 }
@@ -472,8 +475,13 @@ bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
 
 bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
                                std::string &Out, SourceLocation Loc,
-                               InjectionSource Source) {
-  return S.TokenInjection().native().call(FD, In, Out, Loc, Source);
+                               InjectionSource Source,
+                               const FunctionDecl *Caller) {
+  return S.TokenInjection().native().call(FD, In, Out, Loc, Source, Caller);
+}
+
+const FunctionDecl *EffectJournal::nativeCallCaller() const {
+  return S.TokenInjection().native().callCaller();
 }
 
 QualType EffectJournal::nativeTypeNamed(StringRef Name) {
@@ -615,6 +623,11 @@ EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
     }
   };
   Export(D);
+  // A using-declaration: also the names it brings in (a using enum's
+  // enumerators), as export using would (behavior.md 5.4a).
+  if (auto *UD = dyn_cast<BaseUsingDecl>(D))
+    for (UsingShadowDecl *Shadow : UD->shadows())
+      Export(Shadow);
   // As with a written export, the namespaces around the entity are exported
   // too, so that lookup reaches it: their definitions in this module. A
   // definition still open is exported where it ends (as for a written
@@ -982,6 +995,17 @@ EffectJournal::injectionPlace(InjectionSource Source,
     if (!Place->isFunctionOrMethod())
       Place = Place->getEnclosingNamespaceContext();
   }
+  // A block of a specialization whose member list is being read: the
+  // tokens go into the copy the list is read into.
+  const InjectionSite *Bound;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(Place))
+    if (CXXRecordDecl *Copy =
+            S.TokenInjection().classMembersBeingRead(RD, Bound))
+      Place = Copy;
+  // One of a specialization whose kept body is being read: the tokens go
+  // into the body read, which is its pattern's.
+  if (FunctionDecl *Pattern = S.TokenInjection().templateBodyBeingRead(Place))
+    Place = Pattern;
   for (const PendingInjection &P : Pending)
     if (P.Source == Source &&
         (!P.Target || Decl::castToDeclContext(P.Target)->getPrimaryContext() ==

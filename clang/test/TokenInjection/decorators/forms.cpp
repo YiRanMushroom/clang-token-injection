@@ -38,3 +38,6 @@ void block() {
   @keeps using namespace std; // expected-error {{a using-directive cannot be decorated}}
   (void)i;
 }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

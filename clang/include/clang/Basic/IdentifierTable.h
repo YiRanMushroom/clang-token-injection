@@ -222,6 +222,12 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsTIPlainMacro : 1;
 
+  // Token injection (recon/spec/behavior.md 3a.2, 4.3): a native function
+  // (@native_consteval) has this name, so a part of a template that names
+  // it is read at each instantiation (each runs its own call).
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned IsTINativeFunction : 1;
+
   // Spec 3.1: a keyword that may name a macro (kw ! ( never begins standard
   // code); followed by '!' '(', it is an identifier, the name of a call
   // (Preprocessor::convertTIKeywordMacroName).
@@ -247,7 +253,7 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
         IsModulesDecl(false), IsMangledOpenMPVariantName(false),
         IsDeprecatedMacro(false), IsRestrictExpansion(false), IsFinal(false),
         IsKeywordInCpp(false), IsTIPlainMacro(false),
-        IsTIKeywordMacroName(false) {}
+        IsTINativeFunction(false), IsTIKeywordMacroName(false) {}
 
 public:
   IdentifierInfo(const IdentifierInfo &) = delete;
@@ -324,6 +330,16 @@ public:
       return;
     IsTIPlainMacro = true;
     NeedsHandleIdentifier = true;
+    if (isFromAST())
+      setChangedSinceDeserialization();
+  }
+
+  /// Spec 3a.2: whether a native function (4.3) has this name.
+  bool isTINativeFunction() const { return IsTINativeFunction; }
+  void setIsTINativeFunction() {
+    if (IsTINativeFunction)
+      return;
+    IsTINativeFunction = true;
     if (isFromAST())
       setChangedSinceDeserialization();
   }

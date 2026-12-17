@@ -485,6 +485,11 @@ public:
   /// Whether a template has on_substitution metafunctions: only then need
   /// the places where specializations are formed call specializationFormed.
   bool hasSubstitutionHooks() const { return !SubstitutionHooks.empty(); }
+  /// While a declaration of an explicit specialization of a function
+  /// template is matched with the templates (Sema::
+  /// CheckFunctionTemplateSpecialization): what deduction forms there is no
+  /// specialization made from the primary template (spec 12.5).
+  bool MatchingExplicitSpecialization = false;
   /// The specialization \p Key (its canonical declaration; of an alias
   /// template, its canonical type) of the template \p TD was formed (named,
   /// or produced by substitution, also only to try something), at \p Loc:
@@ -519,6 +524,8 @@ public:
   /// Whether a decorator of the entity \p D declares is running (spec 10.2:
   /// only it may remove an annotation of the entity).
   bool isDecorating(const Decl *D) const;
+  /// Whether a decorator (or a hook) is running.
+  bool isRunningAny() const { return !Running.empty(); }
 
   /// std::meta::is_open: whether the entity \p D declares (a template: its
   /// pattern) may still be changed by its own decorators: a class being
@@ -631,9 +638,9 @@ private:
   /// specialization, as a kept member list is).
   llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
       SpecializationMembers;
-  /// The on_instantiation metafunctions of each class template (its
-  /// pattern, canonical), in the order they were attached.
-  llvm::DenseMap<const CXXRecordDecl *,
+  /// The on_instantiation metafunctions of each template (its pattern,
+  /// canonical), in the order they were attached.
+  llvm::DenseMap<const Decl *,
                  SmallVector<std::pair<const Decl *, SourceLocation>, 1>>
       InstantiationHooks;
   /// Attaches the on_instantiation metafunction \p Metafn to the class
@@ -691,8 +698,12 @@ public:
   SmallVector<GlobalDeclID, 0> ImportedClassesWithBases;
   /// The on_instantiation metafunctions attached then: they run on the
   /// complete specialization.
-  llvm::DenseSet<std::pair<const CXXRecordDecl *, const Decl *>>
+  llvm::DenseSet<std::pair<const Decl *, const Decl *>>
       LimitedInstantiationHooks;
+  /// The on_instantiation metafunctions of the template whose pattern is
+  /// \p Pattern, named for a run on \p D (as hooks, spec 9).
+  void instantiationHookCallees(const Decl *Pattern, Decl *D,
+                                SmallVectorImpl<Expr *> &Out);
 
 private:
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
@@ -916,6 +927,10 @@ private:
   llvm::DenseMap<const Attr *, std::pair<const Decl *, unsigned>>
       FriendAnnotations;
   llvm::SmallPtrSet<const Attr *, 4> FriendAnnotationsGiven;
+  /// Spec 3a.8: the decorators of friends that name an entity not depending
+  /// on the template's parameters, by where they are written, that ran in a
+  /// member list read at an instantiation (they run at the first read only).
+  llvm::DenseSet<unsigned> IndependentFriendsRun;
   /// The bodies set by set_body and the initializers set by set_initializer
   /// (by the canonical declaration of the entity).
   llvm::DenseMap<const Decl *, GivenCode> Given;

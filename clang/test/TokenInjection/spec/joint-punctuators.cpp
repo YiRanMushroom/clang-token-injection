@@ -112,3 +112,6 @@ consteval bool cursor_until() {
 static_assert(cursor_until());
 
 // expected-no-diagnostics
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

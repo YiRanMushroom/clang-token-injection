@@ -13,7 +13,7 @@
 # Runs the lit tests named in the list file (paths relative to clang/test, one per line, '#'
 # comments) with the packaged compiler. Only these RUN forms are understood, joined with '&&':
 # %clang / %clangxx command lines, running the program (%t), 'not <command>', 'rm -rf <path>',
-# 'split-file %s <dir>', 'cd <dir>' and 'ls <dir> | count <n>'; %pluginext is '.dll'. A test
+# 'split-file %s <dir>', 'mkdir -p <dir>', 'cd <dir>' and 'ls <dir> | count <n>'; %pluginext is '.dll'. A test
 # using anything else is reported as SKIP. XFAIL tests are expected to fail.
 param(
   [Parameter(Mandatory = $true)][string]$Prefix,
@@ -94,7 +94,10 @@ function Test-One([string]$rel) {
       if ($split) { $c = $c -replace '%t', $t } else { $c = $c -replace '%t', "`"$t`"" }
       if ($c -match '^rm -rf (.+)$') { $steps += @{ Kind = 'rm'; Arg = $Matches[1].Trim('"') } }
       elseif ($c -match '^split-file "?([^"]+)"? (.+)$') { $steps += @{ Kind = 'split'; Arg = $Matches[1]; Dir = $Matches[2].Trim('"') } }
-      elseif ($c -match '^cd (.+)$') { $steps += @{ Kind = 'cd'; Arg = $Matches[1].Trim('"') } }
+      # mkdir -p, then cd: the repeated -fexperimental-macro-support RUN lines start with
+      # 'mkdir -p %t.d && cd %t.d/../..' (TEST-3A-P-COVERAGE); %t may be quoted inside the path ("...exe".d)
+      elseif ($c -match '^mkdir -p (.+)$') { $steps += @{ Kind = 'mkdir'; Arg = $Matches[1] -replace '"', '' } }
+      elseif ($c -match '^cd (.+)$') { $steps += @{ Kind = 'cd'; Arg = $Matches[1] -replace '"', '' } }
       elseif ($c -match '^ls (.+?) \| count (\d+)$') { $steps += @{ Kind = 'count'; Arg = $Matches[1].Trim('"'); N = [int]$Matches[2] } }
       elseif ($c -match '\||\brm\b|split-file') { return 'SKIP' }
       elseif ($c -match '^not (.+)$') { $steps += @{ Kind = 'not'; Arg = $Matches[1] } }
@@ -112,6 +115,7 @@ function Test-One([string]$rel) {
         if ($p.StartsWith($work) -and (Test-Path $p)) { [IO.Directory]::Delete($p, $true) }
       }
       'split' { Split-LitFile $s.Arg (Get-FullPath $s.Dir $cwd) }
+      'mkdir' { New-Item -ItemType Directory -Force (Get-FullPath $s.Arg $cwd) | Out-Null }
       'cd' { $cwd = Get-FullPath $s.Arg $cwd }
       'count' {
         $p = Get-FullPath $s.Arg $cwd

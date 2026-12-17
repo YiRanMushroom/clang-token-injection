@@ -77,3 +77,24 @@ static_assert(st::crash(1) == 1); // expected-error {{not an integral constant e
 static_assert(st::count() == 1);
 
 // expected-note@*:* 0+ {{}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile st.cppm -o st.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c st.pcm -o st.o
+// RUN: %clangxx %{cxx-stdlib} -shared st.o -o libst%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=st.pcm \
+// RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=st.pcm -fnative-library-dir=dlls \
+// RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: cd %S && %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdecorators -fnative-calls=isolated -working-directory=%t -fnative-module-file=st.pcm \
+// RUN:   -fnative-macro-lib=./libst%pluginext -fnative-cache-path=cache2 \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: test -d %t/cache2

@@ -40,7 +40,7 @@ class IdentifierInfo;
 class Module;
 class CXXRecordDecl;
 class ParmVarDecl;
-class UsingDecl;
+class BaseUsingDecl;
 struct PrintingPolicy;
 class ReflectedAnnotation;
 class ReflectedBaseDescription;
@@ -149,10 +149,12 @@ enum class ReflectionKind : std::uint8_t {
   Macro,
 
   /// A using-declaration of a namespace (recon/spec/behavior.md 5.4a:
-  /// members_of gives them). Operand: const UsingDecl *. Equal for the same
-  /// declaration. identifier_of (the name it introduces), display_string_of
-  /// (the using-declaration in its qualified form) and add_module_export take
-  /// it; predicates are false for it and every other query rejects it.
+  /// members_of gives them), a using-enum-declaration included. Operand:
+  /// const BaseUsingDecl * (a UsingDecl or a UsingEnumDecl). Equal for the
+  /// same declaration. identifier_of (the name it introduces; a using enum
+  /// has none), display_string_of (the using-declaration in its qualified
+  /// form) and add_module_export take it; predicates are false for it and
+  /// every other query rejects it.
   UsingDeclaration,
 
   LastKind = UsingDeclaration
@@ -238,7 +240,7 @@ public:
   static ReflectionValue
   makePreprocessor(const ReflectedPreprocessorPart *P);
   static ReflectionValue makeMacro(const FunctionDecl *FD);
-  static ReflectionValue makeUsingDeclaration(const UsingDecl *UD);
+  static ReflectionValue makeUsingDeclaration(const BaseUsingDecl *UD);
   /// @}
 
   /// Do not use this other than to implement serialization and the bytecode
@@ -304,7 +306,7 @@ public:
   const Module *castAsModule() const;
   const ReflectedPreprocessorPart *castAsPreprocessor() const;
   const FunctionDecl *castAsMacro() const;
-  const UsingDecl *castAsUsingDeclaration() const;
+  const BaseUsingDecl *castAsUsingDeclaration() const;
   /// @}
 
   /// The declaration of the reflected entity, or null if it has none

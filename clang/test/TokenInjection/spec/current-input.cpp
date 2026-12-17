@@ -163,3 +163,6 @@ consteval seq past_impl(seq, seq) {
 consteval past!(...) = past_impl;
 struct W { int w = past!(); }; // expected-error {{expansion of macro 'past!' is not a constant expression}}
 struct X { int x = eat!(); }; // expected-error {{expansion of macro 'eat!' is not a constant expression}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

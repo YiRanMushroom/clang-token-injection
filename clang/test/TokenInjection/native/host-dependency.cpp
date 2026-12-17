@@ -81,3 +81,24 @@ int main() {
     std::puts(e.what());
   }
 }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t && mkdir deps
+// RUN: %clangxx %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -shared b.cpp -o deps/libb%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -Ldeps -lb -Wl,-rpath,%t/deps -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   app.cpp -Ldeps -lb -Wl,-rpath,%t/deps -o app
+// RUN: ./app | FileCheck %s

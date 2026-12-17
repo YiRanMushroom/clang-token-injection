@@ -99,7 +99,8 @@ inline constexpr _Tp __max_finite = [] {
 
 /// Whether the finite floating value __v is within the range of the floating
 /// type _Tp (it may round).
-template <__floating _Tp, __floating _Up> constexpr bool __in_range(_Up __v) {
+template <__floating _Tp, __floating _Up>
+constexpr bool __in_range_of(_Up __v) {
   if constexpr (__max_exponent<_Up> <= __max_exponent<_Tp>) {
     return true;
   } else {

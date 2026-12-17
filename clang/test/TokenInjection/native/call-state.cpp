@@ -58,3 +58,23 @@ static_assert(st::leave() == 1);
 static_assert(st::size<char[17]>() == 17);
 static_assert(st::same_dir() == 1);
 int main() {}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile st.cppm -o st-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c st-native.pcm -o st-native.o
+// RUN: %clangxx %{cxx-stdlib} -shared st-native.o -o libst%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile st.cppm -o st.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fmodule-file=st=st.pcm \
+// RUN:   -fnative-module-file=st-native.pcm -fnative-macro-lib=./libst%pluginext \
+// RUN:   -fnative-cache-path=%t/cache-in -c main.cpp -o main-in.o -MD -MF main-in.d
+// RUN: ls main-in.o main-in.d
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fmodule-file=st=st.pcm \
+// RUN:   -fnative-module-file=st-native.pcm -fnative-macro-lib=./libst%pluginext \
+// RUN:   -fnative-cache-path=%t/cache-iso -c main.cpp -o main-iso.o -MD -MF main-iso.d
+// RUN: ls main-iso.o main-iso.d

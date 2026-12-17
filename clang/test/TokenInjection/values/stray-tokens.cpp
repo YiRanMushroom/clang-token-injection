@@ -48,3 +48,6 @@ static_assert(k7 == ^^{ x });
 consteval bool f() { auto s = tokenize("#"); return s.empty(); }  // expected-error {{stray '#' in program}}
 static_assert(f());
 consteval bool never_called() { return tokenize("#").empty(); }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

@@ -804,7 +804,7 @@ let Class = PropertyTypeCase<APValue, "Reflection"> in {
           cast<FunctionDecl>(*reflectionBodyOf)));
     case ReflectionKind::UsingDeclaration:
       return APValue(ReflectionValue::makeUsingDeclaration(
-          cast<UsingDecl>(*reflectionBodyOf)));
+          cast<BaseUsingDecl>(*reflectionBodyOf)));
     case ReflectionKind::ClassDefinition:
       return APValue(ReflectionValue::makeClassDefinition(
           cast<CXXRecordDecl>(*reflectionBodyOf)));

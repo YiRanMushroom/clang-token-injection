@@ -387,6 +387,8 @@ private:
   /// Whether the template arguments written in the call depend on a template
   /// parameter (name<T>!()).
   bool dependentTemplateArgs() const;
+  /// Whether a name and ')' or ',' follow the call, as in a parameter.
+  bool namesParameter() const;
 
   /// The parsed call depends on a template parameter: the expression that
   /// waits for the instantiation as the call's tokens, or an error
@@ -817,6 +819,34 @@ TokenInjectionParser::findInjectedEntityToken(const Token &Tok) const {
   return nullptr;
 }
 
+unsigned TokenInjectionParser::callEndAt(unsigned I) {
+  unsigned Open;
+  if (peekToken(P, I).is(tok::l_paren) &&
+      peekToken(P, I + 1).is(tok::kw_consteval) &&
+      peekToken(P, I + 2).is(tok::l_brace)) {
+    Open = I;
+  } else {
+    std::optional<MacroCallShape> Shape =
+        macroCallName(P, I, /*Bracketless=*/true, /*CheckTemplate=*/true);
+    if (!Shape)
+      return 0;
+    Open = Shape->Bang + 1;
+    if (closerOf(peekToken(P, Open).getKind()) == tok::unknown)
+      return Shape->Bang;
+  }
+  unsigned Depth = 0;
+  for (unsigned K = Open;; ++K) {
+    const Token &T = peekToken(P, K);
+    if (T.is(tok::eof))
+      return 0;
+    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             --Depth == 0)
+      return K;
+  }
+}
+
 bool TokenInjectionParser::MacroCallParser::tooDeep() {
   unsigned Max = P.getLangOpts().ExpansionDepth;
   if (!Max || TIP.nestingDepth(NameLoc) < Max)
@@ -891,6 +921,13 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   }
 
   return Failed();
+}
+
+bool TokenInjectionParser::MacroCallParser::namesParameter() const {
+  // The call's closing bracket may be the current token.
+  unsigned I = P.Tok.getLocation() == CallRange.getEnd() ? 1 : 0;
+  return P.GetLookAheadToken(I).is(tok::identifier) &&
+         P.GetLookAheadToken(I + 1).isOneOf(tok::r_paren, tok::comma);
 }
 
 bool TokenInjectionParser::MacroCallParser::dependentTemplateArgs() const {
@@ -1193,6 +1230,23 @@ void TokenInjectionParser::MacroCallParser::splice(
     // The stream goes on after the last replaced token (receiver tokens).
     if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
       TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
+  } else if (Value.isInvalid() &&
+             (Site == MacroCallSite::DeclSpecifier ||
+              (Site == MacroCallSite::DeclSpecifierScan &&
+               namesParameter()))) {
+    // Where a type is read, an erroneous call is 'int', as for an invalid
+    // type specifier, so that the error does not cascade (an expression
+    // there would make a declarator of a function a variable). Where the
+    // parser only tries whether a declaration starts, only before a name and
+    // ')' or ',', as in a parameter.
+    Token Placeholder;
+    Placeholder.startToken();
+    Placeholder.setKind(tok::annot_typename);
+    Placeholder.setLocation(NameLoc);
+    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
+    Parser::setTypeAnnotation(Placeholder,
+                              ParsedType::make(P.Actions.Context.IntTy));
+    Expansion.push_back(Placeholder);
   } else if (Site != MacroCallSite::Declaration &&
              Site != MacroCallSite::MemberDeclaration) {
     // Where an expression can stand, an erroneous call is an invalid one, so
@@ -2098,8 +2152,8 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
         !Literals.inLiteralTokens() &&
         T.is(tok::identifier) && !T.isExpandDisabled() &&
         T.getIdentifierInfo()->isTIPlainMacro() &&
-        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow,
-                                   tok::coloncolon)) &&
+        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
+                                   tok::caretcaret)) &&
         !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim));
     FunctionDecl *Macro =
         Candidate ? P.Actions.TokenInjection().findPlainMacro(
@@ -2419,19 +2473,8 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     P.ConsumeParen();
     P.SkipUntil(tok::r_paren, Parser::StopAtSemi | Parser::StopBeforeMatch);
     if (P.Tok.is(tok::r_paren)) {
-      // An invalid expression stands for the construct, so that nothing more
-      // is reported about it.
       SmallVector<Token, 1> Expansion;
-      if (Site != MacroCallSite::Declaration &&
-          Site != MacroCallSite::MemberDeclaration) {
-        Token Placeholder;
-        Placeholder.startToken();
-        Placeholder.setKind(tok::annot_primary_expr);
-        Placeholder.setLocation(Start);
-        Placeholder.setAnnotationEndLoc(P.Tok.getLocation());
-        Parser::setExprAnnotation(Placeholder, ExprError());
-        Expansion.push_back(Placeholder);
-      }
+      addErrorPlaceholder(Site, Start, Expansion);
       spliceTokens(Begin, Expansion);
     }
     return true;
@@ -2449,6 +2492,7 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
   SourceLocation DeclEnd;
   InParenBlock = true;
   ParenBlockTokens.clear();
+  unsigned Errors = P.PP.getDiagnostics().getNumErrors();
   P.ParseConstevalBlockDeclaration(DeclEnd);
   // An invalid block does not reach onAfterConstevalBlock.
   InParenBlock = false;
@@ -2460,10 +2504,30 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     if (!P.SkipUntil(tok::r_paren, Parser::StopAtSemi | Parser::StopBeforeMatch))
       return true;
   }
+  // A block with an error that queued nothing: as for too deep a nesting.
+  if (Expansion.empty() && P.PP.getDiagnostics().getNumErrors() != Errors)
+    addErrorPlaceholder(Site, Start, Expansion);
   // The construct, brackets included, is replaced by what the block queued;
   // reading goes on from the first of these tokens.
   spliceTokens(Begin, Expansion);
   return true;
+}
+
+void TokenInjectionParser::addErrorPlaceholder(MacroCallSite Site,
+                                               SourceLocation Start,
+                                               SmallVectorImpl<Token> &Toks) {
+  // An invalid expression stands for the construct, so that nothing more is
+  // reported about it.
+  if (Site == MacroCallSite::Declaration ||
+      Site == MacroCallSite::MemberDeclaration)
+    return;
+  Token Placeholder;
+  Placeholder.startToken();
+  Placeholder.setKind(tok::annot_primary_expr);
+  Placeholder.setLocation(Start);
+  Placeholder.setAnnotationEndLoc(P.Tok.getLocation());
+  Parser::setExprAnnotation(Placeholder, ExprError());
+  Toks.push_back(Placeholder);
 }
 
 //===----------------------------------------------------------------------===//
@@ -2825,6 +2889,16 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   DS.setTIMacro(Form, Impl, AnyReceiver);
 }
 
+/// Whether \p D, or a member of the class \p D, at any depth, has decorators
+/// that run on each specialization (spec 12.4).
+static bool decoratedPerSpecialization(const Decl *D) {
+  if (const auto *A = D->getAttr<TIDecoratorsAttr>(); A && A->getPerSpecialization())
+    return true;
+  const auto *RD = dyn_cast<CXXRecordDecl>(D);
+  return RD && RD->isThisDeclarationADefinition() &&
+         llvm::any_of(RD->decls(), decoratedPerSpecialization);
+}
+
 void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
                                                unsigned First,
                                                SourceLocation Begin,
@@ -2842,10 +2916,7 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
   if (P.Actions.CurContext->isDependentContext() && Begin.isValid()) {
     for (unsigned I = First, N = Stmts.size(); I != N; ++I) {
       auto *DS = dyn_cast<DeclStmt>(Stmts[I]);
-      if (!DS || llvm::none_of(DS->decls(), [](const Decl *D) {
-            const auto *A = D->getAttr<TIDecoratorsAttr>();
-            return A && A->getPerSpecialization();
-          }))
+      if (!DS || llvm::none_of(DS->decls(), decoratedPerSpecialization))
         continue;
       InjectionSite Site =
           TI.captureWaitingSite(P.getCurScope(), P.Actions.CurContext,

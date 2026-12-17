@@ -122,10 +122,21 @@ static_assert(app::sc<int, 3>(5) == 15);
 static_assert(geo::scale<double, 2>(1.5) == 3.0);
 static_assert(tq::sz<tq::pt>() == 16);
 static_assert(tq::sz<app::only_here>() == 4); // expected-error {{not an integral constant expression}} \
-  // expected-error {{the native code has no type 'app::only_here' (a template argument of 'tq::sz')}}
+  // expected-error {{the native code has no type '::app::only_here' (a template argument of 'tq::sz')}}
 
 constexpr int k = 4;
 static_assert(tq::deref<k>() == 4); // expected-error {{not an integral constant expression}} \
   // expected-error {{a template argument of type 'const int &' cannot be sent: a pointer or a reference arrives as its translate_wire type, which the native template's parameter of type 'const int &' cannot take}}
 
 // expected-note@*:* 0+ {{}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile tm.cppm -o tm.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c tm.pcm -o tm.o
+// RUN: %clangxx %{cxx-stdlib} -shared tm.o -o libtm%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=tm.pcm -fnative-macro-lib=./libtm%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

@@ -27,3 +27,8 @@ auto k = E<int>::K::a;
 #endif
 template <class T> struct U { enum { @boom u }; };   // expected-note {{the exception is about 'u'}} in-note {{the exception is about 'u'}} k-note {{the exception is about 'u'}}
 U<int> uu;
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=in -Xclang -verify-ignore-unexpected=note %s -DUSE_IN
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=k -Xclang -verify-ignore-unexpected=note %s -DUSE_K

@@ -19292,6 +19292,13 @@ Decl *Sema::ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc,
                                            Expr *Call, AccessSpecifier AS) {
   DiagCompat(ConstevalLoc, diag_compat::consteval_block);
 
+  // recon/spec/behavior.md 2.6: a block that runs at the definition names
+  // the pack it reaches, as any template parameter there.
+  if (getLangOpts().TokenInjection &&
+      TokenInjection().isParsingDefinitionBlock() &&
+      Call->containsUnexpandedParameterPack() &&
+      TokenInjection().diagnoseDependentDefinitionBlock(Call))
+    return nullptr;
   if (DiagnoseUnexpandedParameterPack(Call, UPPC_ConstevalBlock))
     return nullptr;
 

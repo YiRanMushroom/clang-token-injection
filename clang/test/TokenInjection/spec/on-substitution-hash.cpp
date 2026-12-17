@@ -24,3 +24,6 @@ template <class T> auto h(T t) -> decltype(std::hash<Box<T>>{}(Box<T>{t}));
 void h(...);
 auto x = h(1L);                      // the first h is chosen
 static_assert(__is_same(decltype(x), std::size_t));
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

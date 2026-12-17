@@ -220,10 +220,14 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
-  if (Implementation)
+  if (Implementation) {
     OwnImplementations.push_back(FD);
-  else
+  } else {
     DeclaresNativeCalls = true;
+    // Spec 3a.2: a part of a template that names it is read late.
+    if (IdentifierInfo *II = FD->getIdentifier())
+      II->setIsTINativeFunction();
+  }
   return true;
 }
 
@@ -499,6 +503,13 @@ std::string SemaNative::printType(QualType T) const {
       OS << ">";
       return R + Quals;
     }
+    // A canonical class type has no written scope, so the global prefix is
+    // not added by getFullyQualifiedName: add it here (::app::plain, 17).
+    std::string N = TypeName::getFullyQualifiedName(
+        T.getUnqualifiedType(), S.Context, P, /*WithGlobalNsPrefix=*/true);
+    if (!StringRef(N).starts_with("::"))
+      N = "::" + N;
+    return N + Quals;
   }
   return TypeName::getFullyQualifiedName(T, S.Context, P,
                                          /*WithGlobalNsPrefix=*/true);
@@ -1343,6 +1354,11 @@ void SemaNative::requestPolicy(unsigned Policy, SourceLocation Loc) {
     S.Diag(Loc, diag::err_native_policy_outside_interface);
     return;
   }
+  // A module without native code (declared without `native`): the request
+  // has no effect (4.1). A partition does not know about its module.
+  if (!M->getVersionWords().hasNative() && !M->isModulePartition())
+    S.Diag(Loc, diag::warn_native_policy_unused)
+        << M->getPrimaryModuleInterfaceName();
   if (addPolicy(M->getPrimaryModuleInterfaceName(), {Policy, Loc}) &&
       !OwnPolicy)
     OwnPolicy = PolicyRequest{Policy, Loc};
@@ -1362,8 +1378,10 @@ void SemaNative::diagnoseNotRun() {
 }
 
 bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
-                      SourceLocation Loc, InjectionSource Source) {
+                      SourceLocation Loc, InjectionSource Source,
+                      const FunctionDecl *Caller) {
   unsigned Errors = S.getDiagnostics().getNumErrors();
+  llvm::SaveAndRestore SaveCaller(CallCaller, Caller);
   if (runCall(FD, In, Out, Loc, Source))
     return true;
   if (S.getDiagnostics().getNumErrors() != Errors)

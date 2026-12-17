@@ -220,7 +220,8 @@ def note_ti_interp_reflect_constant : Note<
 // Token sequence builtins (notes of a failed constant evaluation).
 def note_ti_cannot_become_token : Note<"%0 cannot become a token">;
 def note_ti_decl_of_kind : Note<
-  "'std::meta::decl_of' takes a class, an alias, a variable or a function">;
+  "'std::meta::decl_of' takes a class, an enumeration, an alias, a variable, "
+  "a data member, a function, a namespace, a namespace alias or a template">;
 def note_ti_invalid_identifier : Note<"'%0' is not a valid identifier">;
 def note_ti_first_piece_not_string : Note<
   "the first argument must be a string">;
@@ -366,6 +367,10 @@ def warn_native_policy_not_granted : Warning<
   "-fnative-calls=isolated grants only with -fnative-calls-override=permissive;"
   " they run in the helper process">,
   InGroup<DiagGroup<"native-policy-not-granted">>;
+def warn_native_policy_unused : Warning<
+  "module '%0' has no native code: its request of an execution policy has "
+  "no effect">,
+  InGroup<DiagGroup<"native-policy-unused">>;
 def err_native_policy_outside_interface : Error<
   "'std::meta::native::request_execution_policy' is called outside a module "
   "interface unit">;
@@ -501,7 +506,8 @@ def note_ti_macro_impl : Note<"implementation of macro %0 declared here">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;
-def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
+def err_ti_macro_reflected : Error<
+  "a macro is reflected only through members_of">;
 def note_ti_macro_of_name : Note<
   "there is a macro %0, but macros cannot be reflected">;
 
@@ -515,6 +521,8 @@ def err_ti_hiding_marker_misplaced : Error<
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'; a decorator that is another expression "
   "is written in parentheses, '@(...)'">;
+def err_ti_static_block_exported : Error<
+  "a static block cannot be exported">;
 def err_ti_decorator_after_export : Error<
   "a decorator stands before 'export', not after it">;
 def err_ti_decorator_grammar : Error<
@@ -552,7 +560,7 @@ def err_ti_alias_specialization_result : Error<
   "a decorator of a specialization of the alias template %0 cannot return "
   "'%1'">;
 def err_ti_on_instantiation_misplaced : Error<
-  "'on_instantiation' applies to a class template%select{|, not to a "
+  "'on_instantiation' applies to a template%select{|, not to a "
   "specialization}0">;
 def err_ti_decorated_multiple_declarators : Error<
   "a decorated declaration must declare a single entity; split it into "

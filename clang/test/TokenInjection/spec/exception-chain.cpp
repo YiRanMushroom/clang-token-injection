@@ -31,3 +31,6 @@ int b = m2!();                   // expected-error {{expansion of macro 'm2!' is
 consteval {                      // expected-error {{could not evaluate consteval block}}
   middle(9);                                          // expected-note {{in call to 'middle(9)'}}
 }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

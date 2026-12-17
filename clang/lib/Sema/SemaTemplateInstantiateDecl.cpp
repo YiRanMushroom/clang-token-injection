@@ -2511,6 +2511,11 @@ Decl *TemplateDeclInstantiator::VisitCXXExpansionStmtDecl(
 }
 
 Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
+  // Token injection: a block of a body read at the instantiation whose call
+  // was known there ran then, in the specialization (spec 3a.2); it does not
+  // run again.
+  if (D->getDeclContext() == Owner)
+    return D;
   EnterExpressionEvaluationContext Unevaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
 
@@ -6630,6 +6635,12 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
 
     savedContext.pop();
   }
+
+  // What waits for the definition of the specialization (spec 9.3,
+  // on_definition): ran when its body was finished; at the end of the
+  // translation unit no later declaration does it.
+  if (getLangOpts().Decorators)
+    TokenInjection().decorators().flushFinal();
 
   // We never need to emit the code for a lambda in unevaluated context.
   // We also can't mangle a lambda in the require clause of a function template

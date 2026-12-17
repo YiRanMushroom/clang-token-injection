@@ -25,3 +25,6 @@ int use() { return S().m() + B<int>().m() + A().added() + free_function(); }
 // CHECK-DAG: define linkonce_odr {{.*}}i32 @_ZN1BIiE1mEv(
 // CHECK-DAG: define linkonce_odr {{.*}}i32 @_ZN1A{{.*}}added{{.*}}(
 // CHECK-DAG: define dso_local {{.*}}i32 @_Z13free_functionv(
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -S -emit-llvm -o - %s | FileCheck %s

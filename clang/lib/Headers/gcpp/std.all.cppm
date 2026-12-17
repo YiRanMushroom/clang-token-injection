@@ -477,6 +477,7 @@ struct contents {
   std::vector<info> nested;               // namespaces to walk as members
   std::vector<info> aliases;              // namespace aliases
   std::vector<std::string_view> written;  // other names of using-declarations
+  std::vector<std::string_view> using_enums; // using enum E, as written
 };
 
 struct walker {
@@ -499,7 +500,8 @@ struct walker {
   /// The name a using-declaration brings in (std::strlen,
   /// std::execution::par): its identifier; an operator or a literal operator
   /// has none (spec 5.4a), and is written as its display string writes it
-  /// (using a::operator==).
+  /// (using a::operator==). A using enum brings in the enumerators: it is
+  /// written again as it is (using enum E), in the same namespace.
   consteval void add_using(info m, contents &c, bool global) {
     if (has_identifier(m)) {
       if (!reserved(identifier_of(m), global))
@@ -507,6 +509,10 @@ struct walker {
       return;
     }
     std::string_view s = display_string_of(m);
+    if (s.starts_with("using enum ")) {
+      c.using_enums.push_back(s);
+      return;
+    }
     c.written.push_back(s.substr(s.rfind("::") + 2));
   }
 
@@ -549,6 +555,8 @@ struct walker {
       queue_injection(^^{ using \(path)::\(tokenize("operator\"\"" + std::string(s))); });
     for (std::string_view w : c.written)
       queue_injection(^^{ using \(path)::\(tokenize(std::string(w))); });
+    for (std::string_view u : c.using_enums)
+      queue_injection(^^{ \(tokenize(std::string(u))); });
     for (info a : c.aliases)
       queue_injection(^^{ namespace \(id(identifier_of(a))) = \(dealias(a)); });
     for (info n : c.nested) {

@@ -55,3 +55,7 @@ static_assert(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<int>!(tid<in
 consteval seq m_impl(seq r, seq a) { return ^^{ ((\(r)).v + (\(a))) }; }
 consteval m!(this const W&, int) = m_impl;
 static_assert(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(w.m!(0)))))))))))))))))))))))))))))) == 30);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify %s

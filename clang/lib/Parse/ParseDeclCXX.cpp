@@ -443,6 +443,10 @@ Decl *Parser::ParseExportDeclaration() {
     if (getLangOpts().Decorators && Tok.is(tok::at))
       Diag(Tok, diag::err_ti_decorator_after_export)
           << SourceRange(ExportLoc, ExportLoc);
+    // Spec 16d: a block declares no name; it is parsed anyway.
+    if (getLangOpts().TokenInjection && Tok.is(tok::kw_static) &&
+        NextToken().is(tok::l_brace))
+      Diag(ExportLoc, diag::err_ti_static_block_exported);
     // FIXME: Factor out a ParseExternalDeclarationWithAttrs.
     ParsedAttributes DeclAttrs(AttrFactory);
     MaybeParseCXX11Attributes(DeclAttrs);
@@ -1045,23 +1049,13 @@ Decl *Parser::ParseStaticAssertDeclaration(SourceLocation &DeclEnd) {
         const Token &T = GetLookAheadToken(I);
         if (T.is(tok::r_paren))
           break;
-        // Spec 0: a macro call after a string literal may insert more of
-        // them, joined with it ("a" bstr!()): skip it, brackets included.
-        if (I && getLangOpts().TokenInjection && T.is(tok::identifier) &&
-            GetLookAheadToken(I + 1).is(tok::exclaim) &&
-            GetLookAheadToken(I + 2).is(tok::l_paren)) {
-          unsigned Depth = 0;
-          for (I += 2; !GetLookAheadToken(I).is(tok::eof); ++I) {
-            const Token &U = GetLookAheadToken(I);
-            if (U.is(tok::l_paren))
-              ++Depth;
-            else if (U.is(tok::r_paren) && --Depth == 0)
-              break;
+        // Spec 0: a macro call or a block after a string literal may insert
+        // more of them, joined with it ("a" bstr!()): skip it.
+        if (I && getLangOpts().TokenInjection)
+          if (unsigned End = TokenInjection->callEndAt(I)) {
+            I = End;
+            continue;
           }
-          if (GetLookAheadToken(I).is(tok::eof))
-            break;
-          continue;
-        }
         if (!tokenIsLikeStringLiteral(T, getLangOpts()) || T.hasUDSuffix()) {
           ParseAsExpression = true;
           break;

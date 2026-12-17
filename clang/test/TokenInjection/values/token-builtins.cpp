@@ -223,3 +223,6 @@ static_assert(token_kind_of(tokenize("[:r:]")[2]) == token_kind::punctuator);
 static_assert(throws([] { (void)punctuator_of(tokenize("[:")[0]); }));
 static_assert(throws([] { (void)punctuator_of(tokenize(":]")[0]); }));
 static_assert(tokenize("a[ :b]").size() == 5);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

@@ -39,6 +39,8 @@ void clear(point& p) { memset(&p, 0, sizeof p); }        // a C function in the 
 
 constexpr auto t = 5s;
 static_assert(t.count() == 5);
+// What a using enum of the library brings in (std::meta: using enum operators).
+static_assert(std::meta::op_plus == std::meta::operators::op_plus);
 
 //--- uses.cpp
 #include <version>

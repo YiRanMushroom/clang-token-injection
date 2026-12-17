@@ -62,3 +62,22 @@ struct S { int m1; };
 struct S { int m1, m2, m3, m4, m5, m6, m7, m8; };
 #endif
 constexpr int r = gen::queries(^^S);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=gen.pcm -fnative-macro-lib=./libgen%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp \
+// RUN:   -DMEMBERS=1 -fconsteval-profile=one.txt
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=gen.pcm -fnative-macro-lib=./libgen%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp \
+// RUN:   -DMEMBERS=8 -fconsteval-profile=eight.txt
+// RUN: sed -n 2p one.txt | cut -d, -f1,2 > one.count
+// RUN: sed -n 2p eight.txt | cut -d, -f1,2 > eight.count
+// RUN: diff one.count eight.count

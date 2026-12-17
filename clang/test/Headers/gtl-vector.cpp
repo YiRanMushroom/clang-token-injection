@@ -13,17 +13,16 @@ static_assert(!std::is_same_v<gtl::vector<info>, std::vector<info>>);
 static_assert(!std::is_same_v<gtl::vector<std::string>, std::vector<std::string>>);
 
 // Other elements are objects; growing, insert and erase relocate them, short
-// strings (pointing to their own buffer) and references into them included.
+// strings (pointing to their own buffer) included.
 consteval bool strings() {
   gtl::vector<std::string> v;
   for (int i = 0; i < 100; ++i)
     v.push_back(i % 2 ? std::string(30, char('a' + i % 26)) : std::string(3, char('0' + i % 10)));
-  std::string &r = v[10];
   v.insert(v.begin(), "first");
   v.insert(v.begin() + 50, std::string(40, 'z'));
   v.erase(v.begin() + 1, v.begin() + 3);
   bool ok = v.size() == 100 && v[0] == "first" && v[1] == "222" &&
-            r == "000" && &r == &v[9] && v[48] == std::string(40, 'z') &&
+            v[9] == "000" && v[48] == std::string(40, 'z') &&
             v[99] == std::string(30, char('a' + 99 % 26));
   v[1] += "22";
   gtl::vector<std::string> w = v;
@@ -34,6 +33,28 @@ consteval bool strings() {
   return ok && v.empty();
 }
 static_assert(strings());
+
+// An argument that is an element of the vector itself, also when the vector
+// grows (its storage moves).
+consteval bool own_elements() {
+  gtl::vector<std::string> v;
+  v.push_back(std::string(30, 'a'));
+  bool ok = true;
+  for (int i = 0; i < 20; ++i) {
+    v.emplace_back(v[0]);
+    v.push_back(v.back());
+  }
+  ok = ok && v.size() == 41 && v[40] == std::string(30, 'a');
+  v.resize(v.capacity() + 5, v[1]);
+  ok = ok && v.back() == std::string(30, 'a');
+  v[0] = "first";
+  v.emplace(v.begin() + 1, v[0]);
+  v.emplace(v.end(), v[1]);
+  v.insert(v.begin() + 2, v[0]);
+  ok = ok && v[1] == "first" && v[2] == "first" && v.back() == "first";
+  return ok;
+}
+static_assert(own_elements());
 
 enum class E { x, y };
 template <class T, int N> struct Tpl {};

@@ -58,3 +58,10 @@ std::vector<int> v{7};
 int f = first!(v);
 int h = hidden!(1);        // expected-error {{there is no macro 'hidden!'}}
 int n = not_exported!();   // expected-error {{there is no macro 'not_exported!'}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t
+// RUN: split-file %s %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify %t/bad.cppm -o %t/bad.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=m=%t/m.pcm %t/use.cpp

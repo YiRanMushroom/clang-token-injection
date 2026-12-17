@@ -147,3 +147,6 @@ template <class T> struct A18 {
 template <class T> typ!(T) A18<T>::s = T(9);
 template <class T> int A18<T>::f() { return 10; }
 int r18 = A18<int>::s + A18<int>{}.f();
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

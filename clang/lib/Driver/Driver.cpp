@@ -378,6 +378,11 @@ phases::ID Driver::getFinalPhase(const ArgList &Args,
              (PhaseArg = Args.getLastArg(options::OPT_fmodule_header,
                                          options::OPT_fmodule_header_EQ))) {
     FinalPhase = phases::Precompile;
+    // -c says nothing more: CMake before 4.5 adds it to the --precompile of
+    // a module it compiles only for its BMI (gcpp's imported modules).
+    if (PhaseArg->getOption().matches(options::OPT__precompile) ||
+        PhaseArg->getOption().matches(options::OPT__precompile_reduced_bmi))
+      Args.ClaimAllArgs(options::OPT_c);
     // -{fsyntax-only,-analyze,emit-ast} only run up to the compiler.
   } else if ((PhaseArg = Args.getLastArg(options::OPT_fsyntax_only)) ||
              (PhaseArg = Args.getLastArg(options::OPT_print_supported_cpus)) ||

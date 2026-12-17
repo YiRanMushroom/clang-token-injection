@@ -33,3 +33,6 @@ consteval seq y_impl(seq, seq) { return ^^{ X + 1 }; }
 consteval Y(...) = y_impl;
 consteval X(...) = x_impl;
 int X_used = X; // expected-error {{'X' is a macro declared without '!', and not a call in an expansion of itself}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexpansion-depth=8 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

@@ -1,5 +1,7 @@
 // <gtl/string> (recon/spec/behavior.md 17.6): a string on std::meta::raw memory.
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s
+// A standard library with C++26's operator+ of a string and a string_view.
+// RUN: %if cxx-stdlib %{ %clang %{cxx-stdlib} -fsyntax-only -std=c++26 -Xclang -freflection -Xclang -ftoken-injection -Wall -Werror %s %}
 
 #include <gtl/string>
 
@@ -85,8 +87,12 @@ static_assert(query());
 
 consteval bool compare_and_cat() {
   gtl::string a = "a", b = "b";
+  std::string s = "s";
   return a < b && b > "a" && "a" == a && (a + b) == "ab" && (a + "c") == "ac" &&
-         ("c" + a) == "ca" && (a + 'x') == "ax" && ('x' + a) == "xa";
+         ("c" + a) == "ca" && (a + 'x') == "ax" && ('x' + a) == "xa" &&
+         (a + std::string("x")) == "ax" && (std::string("x") + a) == "xa" &&
+         (a + s) == "as" && (s + a) == "sa" &&
+         (a + std::string_view("v")) == "av";
 }
 static_assert(compare_and_cat());
 

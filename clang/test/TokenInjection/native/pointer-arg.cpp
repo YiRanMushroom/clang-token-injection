@@ -98,3 +98,18 @@ namespace text {
 }
 // expected-error@*:* {{native_consteval: a pointer or a reference cannot be returned}}
 constexpr auto e = text::echo<const char *>(1);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile text.cppm -o text.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c text.pcm -o text.o
+// RUN: %clangxx %{cxx-stdlib} -shared text.o -o libtext%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=text.pcm -fnative-macro-lib=./libtext%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify \
+// RUN:   -Xclang -verify-ignore-unexpected=note errors.cpp

@@ -121,3 +121,16 @@ static_assert(chk::derived(1) == 0); // expected-error {{not an integral constan
   // expected-error {{an exception that cannot cross left the native function 'chk::derived'}}
 
 // expected-note@*:* 0+ {{}}
+// The same with -fexperimental-macro-support: a known failure, off until FIX-P-MSVC-XSTRING
+// is fixed (with the option, the MSVC STL's <string> does not compile).
+// OFF: mkdir -p %t.d && cd %t.d/../..
+// OFF: rm -rf %t && split-file %s %t && cd %t
+// OFF: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -std=c++26 \
+// OFF:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile chk.cppm -o chk.pcm
+// OFF: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -std=c++26 \
+// OFF:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -c chk.pcm -o chk.obj
+// OFF: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -shared chk.obj \
+// OFF:   -Wl,/def:chk.def -o chk.dll
+// OFF: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// OFF:   -fnative-module-file=chk.pcm -fnative-macro-lib=./chk.dll \
+// OFF:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp

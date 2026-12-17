@@ -38,6 +38,7 @@ set(GCPP_EX_MATHC_FILE "" CACHE FILEPATH
 set(GCPP_EX_MATHC_IMPLIB "" CACHE FILEPATH
     "SHARED_IMPORTED on Windows: mathc's import library, in another directory than the DLL")
 option(GCPP_EX_IMPORT_GTL "geo imports gtl.native, and the program gtl.tokens" OFF)
+option(GCPP_EX_IMPORT_STD_ALL "the program imports std.all (gcpp::std_all)" OFF)
 
 # Ordinary C++, used by the native code. Made before find_package(gcpp):
 # the package lists it all the same.
@@ -113,6 +114,10 @@ target_link_libraries(uses_gcpp INTERFACE gcpp::gcpp)
 target_link_libraries(app PRIVATE geo uses_gcpp)
 if(GCPP_EX_IMPORT_STD)
   target_compile_definitions(app PRIVATE APP_IMPORT_STD)
+endif()
+if(GCPP_EX_IMPORT_STD_ALL)
+  target_compile_definitions(app PRIVATE APP_IMPORT_STD_ALL)
+  target_link_libraries(app PRIVATE gcpp::std_all)
 endif()
 if(GCPP_EX_IMPORT_GTL)
   target_compile_definitions(app PRIVATE APP_IMPORT_GTL)

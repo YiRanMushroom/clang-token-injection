@@ -167,3 +167,24 @@ struct PB { int a; };
 namespace geo {
 @native_consteval consteval int ot(onlyto); // expected-error {{'onlyto' cannot cross: std::meta::wire<onlyto> has no from, and std::meta::translate_wire<onlyto> is not defined}}
 }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile part.cppm -o nat-part.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=nat:part=nat-part.pcm --precompile nat.cppm -o nat.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c nat-part.pcm -o nat-part.o
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=nat:part=nat-part.pcm -fPIC -c nat.pcm -o nat.o
+// RUN: %clangxx %{cxx-stdlib} -shared nat.o nat-part.o -o libnat%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=nat.pcm -fnative-module-file=nat-part.pcm \
+// RUN:   -fnative-macro-lib=./libnat%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-module-file=nat.pcm -fnative-module-file=nat-part.pcm \
+// RUN:   -fnative-macro-lib=./libnat%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify \
+// RUN:   -Xclang -verify-ignore-unexpected=note errors.cpp

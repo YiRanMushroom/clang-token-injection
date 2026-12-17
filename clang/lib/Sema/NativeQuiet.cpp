@@ -8,6 +8,7 @@
 
 #include "clang/Sema/NativeQuiet.h"
 #ifdef _WIN32
+#include <initializer_list>
 #include <windows.h>
 
 /// abort() in native code: a crash of the compiler, reported as one (as

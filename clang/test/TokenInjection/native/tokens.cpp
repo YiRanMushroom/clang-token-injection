@@ -253,3 +253,27 @@ constexpr int cursor = gen::cursor_error(^^{ x }); // expected-error {{expected 
 static_assert(gen::keep(^^{ a b }) == "kept");
 static_assert(gen::keep(^^{ c }) ==
               "std::meta::native: a std::meta::native::token_sequence used after the native call that obtained it ended");
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile gen.cppm -o gen.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c gen.pcm -o gen.o
+// RUN: %clangxx %{cxx-stdlib} -shared gen.o -o libgen%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=in-process -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -DORIGIN main.cpp 2>&1 | FileCheck %s --check-prefix=ORIGIN
+// RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fnative-calls=isolated -fnative-module-file=gen.pcm \
+// RUN:   -fnative-macro-lib=./libgen%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -DORIGIN main.cpp 2>&1 | FileCheck %s --check-prefix=ORIGIN

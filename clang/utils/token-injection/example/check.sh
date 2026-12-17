@@ -5,17 +5,24 @@
 # GCPP_CMAKE_ARGS: more CMake options (a shape of check-matrix.sh); with
 # GCPP_RUN=0 the program is built, not run (a cross build). GCPP_UPGRADE=<the
 # compiler's VERSION file>: a package upgraded in place after the first build
-# (a new revision in VERSION), and the build made again.
+# (a new revision in VERSION), and the build made again. GCPP_EDIT=1: the
+# example is built from a copy whose native code is then edited (geo.cppm),
+# built again, and then nothing more is to do.
 set -e
 CXX=${1:?usage: check.sh <clang++> [build dir]}
 B=${2:-$(mktemp -d)}
 HERE=$(cd "$(dirname "$0")" && pwd)
 GCPP_DIR=${GCPP_DIR:-$HERE/../cmake/gcpp}
+SRC=$HERE
+if [ -n "${GCPP_EDIT:-}" ]; then
+  SRC=$B/src
+  rm -rf "$SRC" && mkdir -p "$SRC" && cp -r "$HERE"/. "$SRC"
+fi
 G=${GCPP_GENERATOR:-Ninja}
 CMAKE=${GCPP_CMAKE:-cmake} # GCPP_CMAKE: another CMake
 # shellcheck disable=SC2086 # GCPP_CMAKE_ARGS is a list of options
 "$CMAKE" -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" ${GCPP_CMAKE_ARGS:-} \
-  -S "$HERE" -B "$B" >/dev/null
+  -S "$SRC" -B "$B" >/dev/null
 if [ "$G" = "Ninja Multi-Config" ]; then
   C="--config Release"
   APP="$B/Release/app"
@@ -36,6 +43,14 @@ fi
 # Nothing changed: no compile, scan or link runs (only the compiler stamp and
 # the native step, which always run).
 ! "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"
+if [ -n "${GCPP_EDIT:-}" ]; then
+  # A body of native code changes, not what it exports: built once, then
+  # nothing is left to do, in the native step either.
+  echo "// edited" >> "$SRC/geo.cppm"
+  "$CMAKE" --build "$B" $C
+  ! "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"
+  "${CMAKE_MAKE_PROGRAM:-ninja}" -f "$B/gcpp/native.ninja" -n | grep -q "no work to do"
+fi
 if [ "${GCPP_RUN:-1}" != 0 ]; then
   test "$("$APP")" = 12
 fi

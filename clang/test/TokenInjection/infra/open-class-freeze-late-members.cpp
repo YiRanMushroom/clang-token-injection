@@ -31,3 +31,6 @@ template <typename T> struct S {
 };
 template <> struct S<int>::U { static const int n = sizeof(int); }; // expected-error {{explicit specialization of 'U' after instantiation}}
 }
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fblocks -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

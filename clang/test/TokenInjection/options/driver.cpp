@@ -33,3 +33,18 @@
 // RUN:   -fdump-lang-injection=stdout %s 2>&1 \
 // RUN:   | FileCheck --check-prefix=DUMPEQ %s
 // DUMPEQ: "-fdump-lang-injection=stdout"
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang -### -std=c++26 -fsyntax-only -ftoken-injection -fexperimental-macro-support -fproc-macro \
+// RUN:   -ftoken-reflections -fmetaclass \
+// RUN:   -fsplice-ctor-dtor -fnative-macro-lib=a.so \
+// RUN:   -fnative-macro-lib=b.so %s 2>&1 | FileCheck %s
+// RUN: %clang -### -std=c++26 -fsyntax-only %s 2>&1 | FileCheck --check-prefix=NONE %s
+// RUN: %clang -### -std=c++26 -fsyntax-only -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdump-lang-injection -fdump-lang-class-final %s 2>&1 \
+// RUN:   | FileCheck --check-prefix=DUMP %s
+// RUN: %clang -### -std=c++26 -c -ftoken-injection -fexperimental-macro-support -fdump-lang-injection \
+// RUN:   -o out/x.o %s 2>&1 | FileCheck --check-prefix=DUMPO %s
+// RUN: %clang -### -std=c++26 -fsyntax-only -ftoken-injection -fexperimental-macro-support \
+// RUN:   -fdump-lang-injection=stdout %s 2>&1 \
+// RUN:   | FileCheck --check-prefix=DUMPEQ %s

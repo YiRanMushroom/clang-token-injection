@@ -81,3 +81,8 @@ int main() {
 // CHECK-NOT: lib::hook
 // CHECK: n1=1 n2=2 n3=1 n4=1 hooked=1 members=0 counter=1
 #endif
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators %s -o %t
+// RUN: %t | FileCheck %s
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -DERRORS -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

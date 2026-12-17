@@ -522,8 +522,8 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   if (isa<NamespaceAliasDecl>(D))
     return true;
 
-  // A using-declaration of a namespace (behavior.md 5.4a).
-  if (isa<UsingDecl>(D))
+  // A using-declaration of a namespace, a using enum too (behavior.md 5.4a).
+  if (isa<UsingDecl, UsingEnumDecl>(D))
     return D->getDeclContext()->getRedeclContext()->isFileContext();
 
   if (!isa<VarDecl, FunctionDecl, TypeDecl, FieldDecl, TemplateDecl,

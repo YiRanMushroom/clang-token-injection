@@ -140,3 +140,6 @@ constexpr bool gt = a > b;                      // expected-error {{invalid oper
 consteval decorator_result both(info) { return keep(); }
 consteval decorator_result both(seq) { return keep(); }
 @both int u1;                                   // expected-error {{the decorator names functions of both kinds}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Wno-logical-not-parentheses -Xclang -verify %s

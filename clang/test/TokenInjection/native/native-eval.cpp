@@ -65,6 +65,13 @@ std::string join_impl(std::string sep, auto... parts) {
   ((r += (r.empty() ? "" : sep) + std::to_string(parts)), ...);
   return r;
 }
+// native::info and native::token_sequence are std::meta's in the target
+// version.
+@gtl::native_eval std::string name_of(std::meta::native::info r) {
+  return std::meta::native::display_string_of(r);
+}
+@gtl::native_eval std::meta::native::token_sequence
+twice_tokens(std::meta::native::token_sequence t) { return t + t; }
 export template <class... Args>
 consteval std::string join(const char *sep, const Args &...args) {
   return join_impl(std::string(sep), args...);
@@ -81,6 +88,8 @@ static_assert(txt::quiet("q") == "(q)");
 static_assert(txt::eight() == 8);
 static_assert(txt::same(7) == 7);
 static_assert(txt::join(", ", 1, 2, 3) == "1, 2, 3");
+static_assert(txt::name_of(^^int) == "int");
+static_assert(txt::twice_tokens(^^{ 1 }).size() == 2);
 static_assert(txt::join_impl(std::string("-"), 1) == "1"); // expected-error {{declaration of 'join_impl' must be imported from module 'upper' before it is required}} expected-note@upper.cppm:* {{declaration here is not visible}} expected-note@upper.cppm:* {{in token sequence injected here}}
 std::string at_run_time() {
   return txt::shout("x"); // expected-error {{call to consteval function 'txt::shout' is not a constant expression}} expected-note {{pointer to subobject of temporary is not a constant expression}} expected-note {{temporary created here}}
@@ -110,3 +119,26 @@ std::string g() {
 struct S {
   @gtl::native_eval int f() { return 1; } // expected-error {{only a function or function template at namespace scope can be evaluated natively}}
 };
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: rm -rf %t && split-file %s %t && cd %t
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build --precompile upper.cppm -o upper-native.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fPIC -c upper-native.pcm -o upper-native.o
+// RUN: %clangxx %{cxx-stdlib} -shared upper-native.o -o libupper%pluginext
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   --precompile upper.cppm -o upper.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fmodule-file=upper=upper.pcm -fnative-module-file=upper-native.pcm \
+// RUN:   -fnative-macro-lib=./libupper%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify main.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -fmodule-file=upper=upper-native.pcm \
+// RUN:   -fsyntax-only -Xclang -verify upper-impl.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -Xclang -fgcpp-native-build -Xclang -ftarget-import-file=upper=upper.pcm \
+// RUN:   -fnative-module-file=upper-native.pcm -fnative-macro-lib=./libupper%pluginext \
+// RUN:   -fnative-cache-path=%t/cache -fsyntax-only -Xclang -verify gen.cppm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
+// RUN:   -fsyntax-only -Xclang -verify member.cpp

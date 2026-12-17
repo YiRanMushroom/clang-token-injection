@@ -112,6 +112,11 @@ public:
   /// After the body of \p FD that storeTemplateBody put back (AsIf): goes
   /// past its marker; if the read was dropped, \p FD's body is kept.
   void finishAsIfBody(Decl *FD);
+  /// Spec 3a.6 (-frelaxed-dependent-names): the body \p Toks of the
+  /// templated member function \p FD, about to be parsed in the class, is
+  /// read as if at the instantiation: its marker is appended to \p Toks;
+  /// finishAsIfBody after it. False if it is read as usual.
+  bool beginAsIfMemberBody(FunctionDecl *FD, CachedTokens &Toks);
   /// The body of the lambda being parsed, at its '{': a generic lambda
   /// without a capture-default keeps it if it uses macros or blocks, or if
   /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
@@ -131,6 +136,11 @@ public:
   /// one with a header, of the header), so that the statements before it
   /// are known to Sema: a name before a '<' is looked up as declared.
   void expandPacksOfStatement();
+  /// If the tokens from the \p I-th one after the current token on are a
+  /// macro call (any name form, any bracket or none) or a '(consteval { })'
+  /// block, the index of its last token; else 0. (Spec 0: what a call after
+  /// a string literal inserts is joined with it.)
+  unsigned callEndAt(unsigned I);
   /// Spec 3a.2: what the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);
@@ -1117,12 +1127,16 @@ private:
       SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Injection,
       unsigned Depth = 0, SourceLocation Call = SourceLocation());
 
-  /// The variable of one at_runtime entry (emitAtRuntime).
+  /// The variable of one at_runtime entry (emitAtRuntime); \p
+  /// Specialization: the template specialization that queued it, or null.
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
-                     SourceRange Site);
+                     SourceRange Site, const Decl *Specialization);
 
   /// The number of variables emitAtRuntime made (their names).
   unsigned AtRuntimeCount = 0;
+  /// Spec 14: the entries of template specializations emitted so far, by
+  /// specialization and tokens (the occurrence in their names).
+  llvm::StringMap<unsigned> AtRuntimeSpecializationEntries;
   /// The name of the variable emitAtRuntime is parsing.
   IdentifierInfo *AtRuntimeVariable = nullptr;
   /// The static blocks of each class, namespace or function so far (their
@@ -1156,6 +1170,14 @@ private:
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
   bool InParenBlock = false;
+  /// A block in a substatement whose statements, in braces, follow it
+  /// (onAfterConstevalBlock): onStatementEnd parses them as its compound
+  /// statement.
+  Decl *SubstatementBlock = nullptr;
+  /// Adds to \p Toks, unless \p Site is a declaration, an invalid
+  /// expression for a '(consteval { })' at \p Start that was diagnosed.
+  void addErrorPlaceholder(MacroCallSite Site, SourceLocation Start,
+                           SmallVectorImpl<Token> &Toks);
   SmallVector<Token, 32> ParenBlockTokens;
 
 public:

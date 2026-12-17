@@ -34,6 +34,7 @@
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaInternal.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
@@ -324,6 +325,9 @@ bool SemaTokenInjection::injectIntoInstantiatedBlock(
     IS = IS->Prev;
   if (!IS)
     return false;
+  // Parsed in the function, also from a class nested in the local class,
+  // instantiated while the local class is (Sema's context is that class).
+  Sema::ContextRAII InFunction(SemaRef, IS->Context);
   size_t Before = IS->Stmts->size();
   IS->inject(/*Target=*/nullptr, Seq, Site);
   for (Stmt *St : llvm::drop_begin(*IS->Stmts, Before))
@@ -355,7 +359,10 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
   H->InjectAtInstantiation(
       Target, Seq, At, S, Access,
       [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
-  if (Access != AtBlock)
+  // An access-specifier that a consteval block of the class injects goes on
+  // to the members written after it, as in a class that is not a template;
+  // one that a decorator injects applies only to its tokens (spec 9.1).
+  if (Access != AtBlock && !TI.decorators().isRunningAny())
     InjectedAccess = Access;
   if (!Stmts)
     return;
@@ -1085,10 +1092,12 @@ bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
       break;
     Work.append(S->child_begin(), S->child_end());
   }
-  if (!Lambda)
-    return false;
+  return Lambda && diagnoseFirstDependence(Lambda->getBody());
+}
+
+bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
   FirstDependenceFinder F;
-  F.TraverseStmt(const_cast<Stmt *>(Lambda->getBody()));
+  F.TraverseStmt(const_cast<Stmt *>(S0));
   if (!F.Found)
     return false;
   // The expression as written; in injected tokens, which have no source
@@ -1174,6 +1183,38 @@ uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
              : 0;
 }
 
+
+void SemaTokenInjection::loadTemplateModuleNames(const DeclContext *DC,
+                                                 DeclarationName Name) {
+  if (!DC->isFileContext())
+    return;
+  const DeclContext *Primary = DC->getPrimaryContext();
+  ExternalASTSource *Source = getASTContext().getExternalSource();
+  if (!Source || !Primary->hasExternalVisibleStorage())
+    return;
+  // The outermost function or class of Sema's context, as its template's
+  // pattern.
+  const Decl *Pattern = nullptr;
+  for (const DeclContext *C = SemaRef.CurContext; C && !C->isFileContext();
+       C = C->getParent())
+    if (C->isFunctionOrMethod() || C->isRecord())
+      Pattern = cast<Decl>(C);
+  if (const auto *FD = dyn_cast_or_null<FunctionDecl>(Pattern)) {
+    if (const FunctionDecl *P = FD->getTemplateInstantiationPattern())
+      Pattern = P;
+  } else if (const auto *RD = dyn_cast_or_null<CXXRecordDecl>(Pattern)) {
+    if (const CXXRecordDecl *P = RD->getTemplateInstantiationPattern())
+      Pattern = P;
+  }
+  if (!Pattern || !Pattern->isFromASTFile() ||
+      !cast<DeclContext>(Pattern)->isDependentContext())
+    return;
+  Module *M = Pattern->getTopLevelOwningNamedModule();
+  if (!M || M == getASTContext().getCurrentNamedModule())
+    return;
+  Source->FindExternalVisibleDeclsByName(Primary, Name,
+                                         cast<DeclContext>(Pattern));
+}
 
 bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
   // Class and block scopes are not limited (block scope is rebuilt from the
@@ -1466,6 +1507,8 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
   Read.Copy = Copy;
   Read.Pattern = Pattern;
+  Read.Instantiation = dyn_cast<CXXRecordDecl>(Instantiation);
+  Read.Bound = keptCodeSite(Kept, Args, Loc, /*AsTemplateCode=*/false);
   for (Expr *E : A->once())
     Read.Once[E->getBeginLoc()] =
         cast<InjectedTokensExpr>(E)->getPlaceholder()->getTokens();
@@ -1659,6 +1702,26 @@ SemaTokenInjection::classMembersRead(const CXXRecordDecl *Instantiation) const {
   return ClassMemberCopies.lookup(Instantiation);
 }
 
+FunctionDecl *SemaTokenInjection::templateBodyBeingRead(
+    const DeclContext *Instantiation) const {
+  if (TemplateBodyReads.empty() || !InnermostTemplateCode ||
+      InnermostTemplateCode->Instantiation != Instantiation ||
+      InnermostTemplateCode->Pattern != TemplateBodyReads.back().FD)
+    return nullptr;
+  return const_cast<FunctionDecl *>(TemplateBodyReads.back().FD);
+}
+
+CXXRecordDecl *
+SemaTokenInjection::classMembersBeingRead(const CXXRecordDecl *Instantiation,
+                                          const InjectionSite *&Bound) const {
+  for (const ClassMemberRead &R : llvm::reverse(ClassMemberReads))
+    if (R.Instantiation == Instantiation) {
+      Bound = &R.Bound;
+      return const_cast<CXXRecordDecl *>(R.Copy);
+    }
+  return nullptr;
+}
+
 void SemaTokenInjection::endTemplateBodyRead(FunctionDecl *FD) {
   TemplateBodyRead Saved = TemplateBodyReads.pop_back_val();
   SmallVector<Decl *, 8> Made(FD->decls_begin(), FD->decls_end());
@@ -1761,6 +1824,39 @@ bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst,
   return Done;
 }
 
+bool SemaTokenInjection::checkWithKnownArguments(ArrayRef<Stmt *> Stmts) {
+  if (!isParsingTemplateCode())
+    return true;
+  TemplateCodeParse *T = InnermostTemplateCode;
+  DeclContext *DC = T->Instantiation;
+  Decl *LastBefore = nullptr;
+  for (Decl *D : DC->noload_decls())
+    LastBefore = D;
+  bool OK = true;
+  for (Stmt *St : Stmts) {
+    KnownChecker C(T->Locals);
+    C.TraverseStmt(St);
+    if (!C.Known)
+      continue;
+    OK &= withKnownArguments(
+        [&] {
+          LocalInstantiationScope Scope(SemaRef, /*CombineWithOuterScope=*/true);
+          return SemaRef.SubstStmt(St, *T->Args).isUsable();
+        },
+        /*Evaluated=*/true);
+  }
+  SmallVector<Decl *, 4> Added;
+  for (Decl *D = LastBefore ? LastBefore->getNextDeclInContext()
+                            : *DC->noload_decls().begin();
+       D; D = D->getNextDeclInContext())
+    Added.push_back(D);
+  for (Decl *D : llvm::reverse(Added)) {
+    D->setInvalidDecl();
+    DC->removeDecl(D);
+  }
+  return OK;
+}
+
 Expr *SemaTokenInjection::substituteKnown(Expr *E) {
   if (!isParsingTemplateCode() ||
       !isKnown(E, /*Expands=*/false, InnermostTemplateCode->PackIndex,
@@ -1790,7 +1886,11 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   Sema::ArgPackSubstIndexRAII Element(SemaRef, T->PackIndex);
   EnterExpressionEvaluationContext Evaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+  // A function scope of its own: the scope being read is the pattern's (a
+  // generic lambda's, whose potential captures are not the block's).
+  SemaRef.PushFunctionScope();
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
+  SemaRef.PopFunctionScopeInfo();
   SemaRef.CXXThisTypeOverride = SavedThis;
   return D;
 }

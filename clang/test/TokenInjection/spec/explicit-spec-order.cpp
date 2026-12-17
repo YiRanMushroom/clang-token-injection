@@ -65,3 +65,6 @@ consteval decorator_result count(info r) {
 }
 template <class T> struct K { @count template <class U> struct MT { }; };
 static_assert(K<int>::MT<long>::counted);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fcxx-exceptions -fsyntax-only -verify %s

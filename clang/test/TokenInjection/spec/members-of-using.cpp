@@ -3,7 +3,8 @@
 // other members; is_using_declaration tells them apart. display_string_of
 // (the using-declaration in its qualified form), identifier_of, is_exported
 // and add_module_export take them; the other is_... predicates are false;
-// every other query throws.
+// every other query throws. A using-enum-declaration is one too: it has no
+// identifier, and add_module_export exports the enumerators it brings in.
 
 // REQUIRES: cxx-stdlib
 // DEFINE: %{cc} = %clangxx %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection
@@ -66,6 +67,21 @@ static_assert(!is_variable(nth_using(^^B, 0)) && !is_function(nth_using(^^B, 1))
               !is_type(nth_using(^^B, 2)) && !has_internal_linkage(nth_using(^^B, 0)));
 static_assert(!is_exported(nth_using(^^B, 0)));
 
+// A using enum.
+namespace C {
+enum class E { e0, e1 };
+}
+namespace D2 {
+using enum C::E;
+int after;
+}
+static_assert(kinds(^^D2) == "U:? -:after ");
+static_assert(is_using_declaration(nth_using(^^D2, 0)) &&
+              display_string_of(nth_using(^^D2, 0)) == "using enum C::E" &&
+              !has_identifier(nth_using(^^D2, 0)) && !is_namespace(nth_using(^^D2, 0)));
+constexpr auto ue = identifier_of(nth_using(^^D2, 0)); // expected-error {{must be initialized by a constant expression}}
+// expected-note@* {{has_identifier false}}
+
 // A class's using-declarations are not given.
 struct Base { int m; };
 struct D : Base { using Base::m; };
@@ -87,6 +103,8 @@ export module m;
 namespace impl { export constexpr int f(int i) { return i; } constexpr int f(long l) { return 2; } struct T { int v = 3; }; }
 export namespace api { int g() { return 4; } }
 namespace api { using impl::f; using impl::T; int h(); }
+namespace impl { enum class Color { red, green }; }
+namespace api { using enum impl::Color; }
 
 static_assert(!is_exported(members_of(^^api, std::meta::access_context::current())[1]));
 consteval {
@@ -96,11 +114,15 @@ consteval {
 static_assert(is_exported(members_of(^^api, std::meta::access_context::current())[1]));
 static_assert(display_string_of(members_of(^^api, std::meta::access_context::current())[1]) == "using impl::f");
 static_assert(identifier_of(members_of(^^api, std::meta::access_context::current())[1]) == "f");
+static_assert(display_string_of(members_of(^^api, std::meta::access_context::current())[4]) == "using enum impl::Color");
+static_assert(is_exported(members_of(^^api, std::meta::access_context::current())[4]));
 
 //--- use.cpp
 import m;
 static_assert(api::f(1) == 1 && api::f(1L) == 2);
 api::T t;
 int i = api::g();
+auto c = api::green;   // the enumerators using enum brought in
+static_assert(static_cast<int>(api::red) == 0);
 int j = api::h();   // expected-error {{}}
 // expected-note@* 0+ {{}}

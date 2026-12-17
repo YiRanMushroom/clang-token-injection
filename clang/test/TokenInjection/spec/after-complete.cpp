@@ -74,3 +74,7 @@ consteval decorator_result dov(info) { return on_finalize(^^ov); }
 // CHECK-DAG: define {{.*}} @_ZeqB19inj{{[0-9a-f]+}}RK1FS1_(
 // CHECK-DAG: define {{.*}} @_ZN1A1NB19inj{{[0-9a-f]+}}1hEv(
 // CHECK-DAG: define {{.*}} @_ZN1A2tmB19inj{{[0-9a-f]+}}IiEEiT_(
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -DCODEGEN -S -emit-llvm -o - %s | FileCheck %s

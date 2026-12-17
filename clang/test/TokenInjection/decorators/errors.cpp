@@ -64,3 +64,6 @@ consteval decorator_result other(info) {
   return keep();
 }
 @other struct B5 { }; // expected-error@-3 {{'queue_injection' into the class 'Other' is allowed only from a decorator of that class}}
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

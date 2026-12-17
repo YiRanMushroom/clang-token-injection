@@ -56,3 +56,6 @@ constexpr int sel_int() { Pt q{1}; return q.sel!(1); }
 // the long argument chooses.
 constexpr int sel_long() { Pt q{1}; return q.sel!(1L); }
 static_assert(sel_int() == 1 && sel_long() == 2);
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

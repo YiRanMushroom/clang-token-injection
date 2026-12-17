@@ -27,8 +27,12 @@
 # program only (the package's libc++); native code gets this machine's
 # default library in a cross build. upgrade: the import-gtl shape built with a
 # package, which is then upgraded in place (its VERSION changes) and built
-# again (check.sh, GCPP_UPGRADE); cross-upgrade: in a cross build, where a
-# module file of the program read by the native side fails.
+# again (check.sh, GCPP_UPGRADE); edit-noop: native code edited after a
+# build, then a no-op build (check.sh, GCPP_EDIT); cross-upgrade: in a cross build, where a
+# module file of the program read by the native side fails. macro-mode:
+# GCPP_EXPERIMENTAL_MACRO_SUPPORT=ON, the program importing std.all: every
+# compile of gcpp code, std.all's and the native ones included, has
+# -fexperimental-macro-support (a module file of the other mode is an error).
 set -e
 CXX=${1:?usage: check-matrix.sh <clang++> [work dir]}
 W=${2:-$(mktemp -d)}
@@ -124,6 +128,26 @@ upgrade() {
   fi
 }
 upgrade upgrade "-DGCPP_EX_IMPORT_GTL=ON" 1
+# edit-noop: native code edited after a build, built again, then nothing is
+# to do (an output a link leaves as it was must not rerun it forever).
+rm -rf "$W/edit-noop"
+if GCPP_EDIT=1 sh "$HERE/check.sh" "$CXX" "$W/edit-noop" > "$W/edit-noop.log" 2>&1; then
+  echo "PASS edit-noop"
+else
+  echo "FAIL edit-noop (log: $W/edit-noop.log)"
+  failed=1
+fi
+run macro-mode "-DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON -DGCPP_EX_IMPORT_STD_ALL=ON" 1
+if [ -f "$W/macro-mode/gcpp/native.ninja" ] &&
+   grep -q -- "-fexperimental-macro-support" "$W/macro-mode/build.ninja" &&
+   ! grep "^  cmd = .* -c " "$W/macro-mode/gcpp/native.ninja" |
+     grep -v -q -- "-fexperimental-macro-support" &&
+   ! grep -q -- "-fexperimental-macro-support" "$W/default/build.ninja"; then
+  echo "PASS macro-mode-options"
+else
+  echo "FAIL macro-mode-options (native.ninja and build.ninja of $W/macro-mode)"
+  failed=1
+fi
 if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
   # The package's CMake files, as a package has them.
   rm -f "$W/pkg/lib"

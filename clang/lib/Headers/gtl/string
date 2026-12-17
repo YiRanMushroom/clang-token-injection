@@ -528,13 +528,18 @@ public:
     __a.append(__b);
     return __a;
   }
-  template <__str::__text_like _Tp>
-  friend consteval string operator+(string __a, const _Tp &__b) {
+  // The text by forwarding reference: a std::string rvalue binds as well as
+  // to the standard library's operator+(basic_string&&, string_view) (C++26),
+  // and the gtl::string side matches exactly, so these are better.
+  template <class _Tp>
+    requires __str::__text_like<std::remove_cvref_t<_Tp>>
+  friend consteval string operator+(string __a, _Tp &&__b) {
     __a.append(std::string_view(__b));
     return __a;
   }
-  template <__str::__text_like _Tp>
-  friend consteval string operator+(const _Tp &__a, const string &__b) {
+  template <class _Tp>
+    requires __str::__text_like<std::remove_cvref_t<_Tp>>
+  friend consteval string operator+(_Tp &&__a, const string &__b) {
     string __r{std::string_view(__a)};
     __r.append(__b);
     return __r;

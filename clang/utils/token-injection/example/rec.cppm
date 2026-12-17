@@ -14,10 +14,16 @@ constexpr int perimeter_2_4 = geo::perimeter(2, 4);
 @std::meta::native_consteval_implementation export int twice_perimeter_2_4() {
   return 2 * perimeter_2_4;
 }
+// units is a module of app, like rec: its native version runs here.
+constexpr int units_four_here = units_four();
+@std::meta::native_consteval_implementation export int rec_units_four() {
+  return units_four_here;
+}
 @std::meta::native_consteval_implementation export int units_version() {
   return version();
 }
 #else
 @std::meta::native_consteval export consteval int twice_perimeter_2_4();
 @std::meta::native_consteval export consteval int units_version();
+@std::meta::native_consteval export consteval int rec_units_four();
 #endif

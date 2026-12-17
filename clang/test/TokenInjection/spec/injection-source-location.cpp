@@ -26,3 +26,6 @@ consteval std::meta::token_sequence here() { return ^^{ std::source_location::cu
 consteval decorator_result loc(info) { return define_outside(^^{ constexpr auto from_decorator = std::source_location::current(); }); }
 @loc struct D { };
 constexpr const char *file = from_decorator.file_name();
+// The same with -fexperimental-macro-support:
+// RUN: mkdir -p %t.d && cd %t.d/../..
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
