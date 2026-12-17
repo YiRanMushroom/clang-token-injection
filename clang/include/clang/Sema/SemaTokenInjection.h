@@ -1107,6 +1107,14 @@ public:
   /// fails, or if the result is still type-dependent.
   Expr *substituteKnown(Expr *E);
 
+  /// The receiver \p E of a macro call in the template code being parsed,
+  /// with its type known (spec 3a.2, 3a.5): as substituteKnown, or, for a
+  /// local of the code itself whose type depends on a template parameter
+  /// (auto u = t.same!();), an lvalue of the type it gets with the known
+  /// arguments: its declared type substituted, or deduced from the known
+  /// type of its initializer. Null if neither is known.
+  Expr *knownReceiver(Expr *E);
+
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is
   /// built and evaluated there. Null if the call is not known yet.

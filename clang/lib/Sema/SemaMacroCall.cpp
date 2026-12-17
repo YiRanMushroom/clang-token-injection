@@ -846,7 +846,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     ADLArgs.push_back(Receiver->Object);
   if (Receiver && Receiver->Object->isTypeDependent()) {
     KnownReceiver = *Receiver;
-    KnownReceiver.Object = substituteKnown(Receiver->Object);
+    KnownReceiver.Object = knownReceiver(Receiver->Object);
     if (KnownReceiver.Object)
       Receiver = &KnownReceiver;
     else
