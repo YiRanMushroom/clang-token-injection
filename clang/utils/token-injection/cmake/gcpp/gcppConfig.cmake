@@ -69,6 +69,73 @@ if(NOT DEFINED GCPP_PRINT_GENERATED)
   set(GCPP_PRINT_GENERATED OFF CACHE BOOL
     "Write the generated view of every gcpp translation unit to gcpp/generated/ in the build directory")
 endif()
+set_property(GLOBAL PROPERTY GCPP_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+# The compiler that implements gcpp: the C++ compiler, or with Emscripten
+# (em++, a driver that runs a clang: spec 4.6, EM_LLVM_ROOT=<package>/bin)
+# the package's clang++, which the plan step and the native builds run.
+function(_gcpp_cxx out)
+  if(EMSCRIPTEN)
+    get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
+    set(exe "")
+    if(CMAKE_HOST_WIN32)
+      set(exe ".exe")
+    endif()
+    get_filename_component(cxx "${pkg}/../../../bin/clang++${exe}" ABSOLUTE)
+    set(${out} "${cxx}" PARENT_SCOPE)
+  else()
+    set(${out} "${CMAKE_CXX_COMPILER}" PARENT_SCOPE)
+  endif()
+endfunction()
+
+# The flags em++ gives clang on every compile (em++ --cflags: its target,
+# sysroot and -mllvm options), asked once; nothing without Emscripten.
+function(_gcpp_wrapper_flags out)
+  set(${out} "" PARENT_SCOPE)
+  if(NOT EMSCRIPTEN)
+    return()
+  endif()
+  get_property(known GLOBAL PROPERTY _GCPP_WRAPPER_FLAGS SET)
+  if(NOT known)
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" --cflags
+                    OUTPUT_VARIABLE fl OUTPUT_STRIP_TRAILING_WHITESPACE
+                    RESULT_VARIABLE rc)
+    if(NOT rc EQUAL 0)
+      message(FATAL_ERROR "gcpp: '${CMAKE_CXX_COMPILER} --cflags' failed")
+    endif()
+    # A POSIX shell's words (Python's shlex.join): quoted with '...', no
+    # backslash escapes, so a backslash on Windows is a path's separator.
+    if(CMAKE_HOST_WIN32)
+      string(REPLACE "\\" "/" fl "${fl}")
+    endif()
+    separate_arguments(fl UNIX_COMMAND "${fl}")
+    set_property(GLOBAL PROPERTY _GCPP_WRAPPER_FLAGS "${fl}")
+  endif()
+  get_property(fl GLOBAL PROPERTY _GCPP_WRAPPER_FLAGS)
+  set(${out} "${fl}" PARENT_SCOPE)
+endfunction()
+
+# With Emscripten, CMake's module scans run emscan-deps, which gives
+# clang-scan-deps em++'s command line: -resource-dir= names the package's
+# resource directory (<gtl/...>, <meta>), which em++'s own compiles get from
+# the package's clang. And em++ writes its sysroot's headers on its first
+# compile, which the plan step and the scans would come before: one now.
+if(EMSCRIPTEN)
+  _gcpp_cxx(_gcpp_c)
+  execute_process(COMMAND "${_gcpp_c}" -print-resource-dir
+                  OUTPUT_VARIABLE _gcpp_r OUTPUT_STRIP_TRAILING_WHITESPACE)
+  list(APPEND GCPP_COMPILE_OPTIONS "-resource-dir=${_gcpp_r}")
+  file(WRITE "${CMAKE_BINARY_DIR}/gcpp/sysroot.cpp" "")
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -fsyntax-only
+                          "${CMAKE_BINARY_DIR}/gcpp/sysroot.cpp"
+                  RESULT_VARIABLE _gcpp_rc)
+  if(NOT _gcpp_rc EQUAL 0)
+    message(FATAL_ERROR "gcpp: '${CMAKE_CXX_COMPILER}' failed on an empty file")
+  endif()
+  unset(_gcpp_c)
+  unset(_gcpp_r)
+  unset(_gcpp_rc)
+endif()
 # The compiler stamp (gcppCompiler.cmake) in every compile's dependency file:
 # a new compiler reruns the compile. Through gcpp::gcpp it reaches every
 # compile of gcpp code, those of the imported modules CMake compiles for the
@@ -95,7 +162,8 @@ endif()
 # CMake compiles them in the consumer's build: an imported target with a
 # CXX_MODULES file set gets a module compile per set of consumer settings.
 if(NOT TARGET gcpp::gtl)
-  get_filename_component(_gcpp_gtl "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  _gcpp_cxx(_gcpp_gtl)
+  get_filename_component(_gcpp_gtl "${_gcpp_gtl}" DIRECTORY)
   get_filename_component(_gcpp_gtl "${_gcpp_gtl}/../share/gtl" ABSOLUTE)
   file(GLOB _gcpp_gtl_sources "${_gcpp_gtl}/*.cppm")
   set(_gcpp_gtl_modules "")
@@ -120,7 +188,8 @@ endif()
 # std.all.cppm, lists no names: a consteval block in it exports what the
 # standard library of the consumer's build declares.
 if(NOT TARGET gcpp::std_all)
-  get_filename_component(_gcpp_std_all "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  _gcpp_cxx(_gcpp_std_all)
+  get_filename_component(_gcpp_std_all "${_gcpp_std_all}" DIRECTORY)
   get_filename_component(_gcpp_std_all "${_gcpp_std_all}/../share/gcpp" ABSOLUTE)
   add_library(gcpp::std_all INTERFACE IMPORTED GLOBAL)
   target_sources(gcpp::std_all INTERFACE FILE_SET std_all TYPE CXX_MODULES
@@ -131,8 +200,6 @@ if(NOT TARGET gcpp::std_all)
   target_link_libraries(gcpp::std_all INTERFACE gcpp::gcpp)
   unset(_gcpp_std_all)
 endif()
-
-set_property(GLOBAL PROPERTY GCPP_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 # target_native_<kind>(<target> <PRIVATE|PUBLIC|INTERFACE> <item>... ...):
 # recorded on <target>, applied to its native library with the same
@@ -280,7 +347,9 @@ endfunction()
 
 # The program's target options as the compiler sees them on every compile.
 function(_gcpp_program_flags out)
-  separate_arguments(f NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+  _gcpp_wrapper_flags(f)
+  separate_arguments(own NATIVE_COMMAND "${CMAKE_CXX_FLAGS}")
+  list(APPEND f ${own})
   if(CMAKE_CXX_COMPILER_TARGET)
     list(APPEND f "--target=${CMAKE_CXX_COMPILER_TARGET}")
   endif()
@@ -328,7 +397,8 @@ function(_gcpp_runtime_env t out)
     endif()
     set(var LD_LIBRARY_PATH)
   endif()
-  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${f} -fnative-machine
+  _gcpp_cxx(cxx)
+  execute_process(COMMAND "${cxx}" ${f} -fnative-machine
                           "-print-file-name=${lib}"
                   OUTPUT_VARIABLE found OUTPUT_STRIP_TRAILING_WHITESPACE
                   RESULT_VARIABLE rc ERROR_QUIET)
@@ -341,7 +411,7 @@ function(_gcpp_runtime_env t out)
   set(own "")
   find_program(_gcpp_ldd ldd)
   if(_gcpp_ldd)
-    file(REAL_PATH "${CMAKE_CXX_COMPILER}" cc)
+    file(REAL_PATH "${cxx}" cc)
     execute_process(COMMAND "${_gcpp_ldd}" "${cc}" OUTPUT_VARIABLE l ERROR_QUIET)
     string(REGEX REPLACE "([.+])" "\\\\\\1" librx "${lib}")
     string(REGEX MATCH "${librx} => ([^ \n]+)" m "${l}")
@@ -861,11 +931,27 @@ function(_gcpp_setup)
          "$<TARGET_GENEX_EVAL:${t},$<TARGET_PROPERTY:${t},_GCPP_TARGET_JSON>>")
   endforeach()
   list(JOIN entries ",\n" entries_j)
+  # A compiler driver that runs clang (em++): the plan step reads its
+  # commands as the clang's, with the flags it adds (4.6).
+  set(wrapper_j "")
+  if(EMSCRIPTEN)
+    _gcpp_cxx(cxx)
+    _gcpp_wrapper_flags(wf)
+    set(words "")
+    foreach(w IN LISTS wf)
+      _gcpp_json(q "${w}")
+      list(APPEND words "${q}")
+    endforeach()
+    list(JOIN words ", " words_j)
+    _gcpp_json(wrapper_q "${CMAKE_CXX_COMPILER}")
+    _gcpp_json(driver_q "${cxx}")
+    set(wrapper_j "  \"compiler\": {\"wrapper\": ${wrapper_q}, \"driver\": ${driver_q}, \"arguments\": [${words_j}]},\n")
+  endif()
   # file(GENERATE) evaluates the content for each enabled language: native
   # compiles are C++ ones, so a requirement for a language
   # ($<COMPILE_LANGUAGE:CXX>, in Qt's) is evaluated for C++.
   file(GENERATE OUTPUT "${dir}/targets.json" CONTENT
-    "{\n  \"version\": 1,\n  \"targets\": [\n${entries_j}\n  ]\n}\n"
+    "{\n  \"version\": 1,\n${wrapper_j}  \"targets\": [\n${entries_j}\n  ]\n}\n"
     CONDITION "$<COMPILE_LANGUAGE:CXX>")
 
   # The compiler stamp, checked on every build and written only when the
@@ -881,7 +967,8 @@ function(_gcpp_setup)
   # its version (gcppCompiler.cmake).
   get_property(pkg GLOBAL PROPERTY GCPP_PACKAGE_DIR)
   set(stamp "${CMAKE_BINARY_DIR}/gcpp/compiler")
-  get_filename_component(version "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  _gcpp_cxx(cxx)
+  get_filename_component(version "${cxx}" DIRECTORY)
   get_filename_component(version "${version}/../VERSION" ABSOLUTE)
   if(EXISTS "${version}" AND CMAKE_HOST_WIN32)
     file(TO_NATIVE_PATH "${pkg}/gcppCompiler.bat" check)
@@ -891,7 +978,7 @@ function(_gcpp_setup)
   elseif(EXISTS "${version}")
     set(check_cmd /bin/sh "${pkg}/gcppCompiler.sh" "${version}" "${stamp}")
   else()
-    set(check_cmd "${CMAKE_COMMAND}" "-DGCPP_CXX=${CMAKE_CXX_COMPILER}"
+    set(check_cmd "${CMAKE_COMMAND}" "-DGCPP_CXX=${cxx}"
                   "-DGCPP_STAMP=${stamp}" -P "${pkg}/gcppCompiler.cmake")
   endif()
   add_custom_target(gcpp-compiler
@@ -903,10 +990,12 @@ function(_gcpp_setup)
   execute_process(COMMAND ${check_cmd})
 
   # The plan step, then the converter.
-  if(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS)
+  # With Emscripten, CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS is emscan-deps, which
+  # adds em++'s flags to its own command line: the package's clang-scan-deps.
+  if(CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS AND NOT EMSCRIPTEN)
     set(scan "${CMAKE_CXX_COMPILER_CLANG_SCAN_DEPS}")
   else()
-    get_filename_component(bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    get_filename_component(bin "${cxx}" DIRECTORY)
     set(scan "${bin}/clang-scan-deps")
   endif()
   set(rsps "")

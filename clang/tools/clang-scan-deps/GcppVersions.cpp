@@ -702,9 +702,16 @@ bool stringList(const llvm::json::Object &O, StringRef Key,
   return true;
 }
 
+/// A compiler driver that runs clang (em++), from targets.json's
+/// "compiler": its commands are read as the clang's, with the flags it adds.
+struct CompilerWrapper {
+  std::string Wrapper, Driver;
+  std::vector<std::string> Arguments;
+};
+
 /// Reads targets.json (4.6). Returns false on errors (diagnosed).
 bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
-                 llvm::raw_ostream &Errs) {
+                 CompilerWrapper &Wrap, llvm::raw_ostream &Errs) {
   auto Buf = llvm::MemoryBuffer::getFile(Path);
   if (!Buf) {
     Errs << "cannot read '" << Path << "'\n";
@@ -724,6 +731,16 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
   const llvm::json::Object *Root = V->getAsObject();
   if (!Root || Root->getInteger("version") != 1)
     return Bad("not a targets.json of version 1");
+  if (const llvm::json::Object *W = Root->getObject("compiler")) {
+    auto Wr = W->getString("wrapper");
+    auto Dr = W->getString("driver");
+    if (!Wr || !Dr || Relative(*Wr) || Relative(*Dr) ||
+        !stringList(*W, "arguments", Wrap.Arguments))
+      return Bad("a \"compiler\" without an absolute \"wrapper\" and "
+                 "\"driver\" and a list of \"arguments\"");
+    Wrap.Wrapper = Wr->str();
+    Wrap.Driver = Dr->str();
+  }
   const llvm::json::Array *Ts = Root->getArray("targets");
   if (!Ts)
     return Bad("no \"targets\"");
@@ -958,8 +975,24 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   std::string LoadDir = In("load/");
 
   std::vector<TargetDesc> Targets;
-  if (!readTargets(TargetsPath, Targets, Errs))
+  CompilerWrapper Wrap;
+  if (!readTargets(TargetsPath, Targets, Wrap, Errs))
     return false;
+  // The commands of a compiler driver that runs clang, as the clang's: its
+  // options are the program's, as the driver passes them on (4.5).
+  std::vector<CompileCommand> Read(Commands.begin(), Commands.end());
+  if (!Wrap.Wrapper.empty()) {
+    std::string W = gcpp::planFile(Wrap.Wrapper, "");
+    for (CompileCommand &C : Read)
+      if (!C.CommandLine.empty() &&
+          gcpp::planFile(C.CommandLine.front(), C.Directory) == W) {
+        std::vector<std::string> L{Wrap.Driver};
+        llvm::append_range(L, Wrap.Arguments);
+        L.insert(L.end(), C.CommandLine.begin() + 1, C.CommandLine.end());
+        C.CommandLine = std::move(L);
+      }
+  }
+  Commands = Read;
   llvm::StringMap<size_t> TargetIndex;
   for (size_t T = 0; T != Targets.size(); ++T)
     TargetIndex[Targets[T].Name] = T;
