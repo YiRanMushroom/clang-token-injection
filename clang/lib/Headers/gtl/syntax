@@ -92,7 +92,11 @@ consteval token_sequence __queue(const token_sequence &__block) {
 }
 
 /// conditional_compile!{ if (c) { ... } else if (c) { ... } else { ... } }:
-/// one consteval block with the chain, each branch queueing its block.
+/// one (consteval { }) block with the chain, each branch queueing its block:
+/// in a template it runs at the definition by default, so the code after the
+/// call sees the declarations, and a condition on a template parameter is
+/// ill-formed (3a.4); with -fexperimental-macro-support it runs for each
+/// specialization.
 consteval token_sequence __compile(token_sequence, token_sequence __a) {
   token_sequence __chain;
   std::size_t __i = 0, __n = __a.size();
@@ -117,7 +121,7 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
               "gtl::conditional_compile: nothing may follow the 'else' block");
     break;
   }
-  return ^^{ consteval { \(__chain) } };
+  return ^^{ (consteval { \(__chain) }) };
 }
 
 /// Whether name lookup of __name at __scope finds a declaration (an overload
@@ -187,7 +191,7 @@ consteval token_sequence __if(token_sequence, token_sequence __c) {
                __queue(__take_group(__p, "{", "gtl::ELSE!: a block must follow"));
   }
   queue_resume_at(__p);
-  return ^^{ consteval { \(__chain) } };
+  return ^^{ (consteval { \(__chain) }) };
 }
 
 } // namespace __conditional
