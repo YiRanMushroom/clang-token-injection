@@ -754,6 +754,13 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
           (Prev(1) == tok::kw_if ||
            (Prev(1) == tok::exclaim && Prev(2) == tok::kw_if)))
         break;
+      // Not a specifier of a lambda, '[](int x) static {': after its
+      // parameters, another specifier, or its introducer.
+      if (Prev(1) == tok::r_paren || Prev(1) == tok::kw_constexpr ||
+          Prev(1) == tok::kw_consteval || Prev(1) == tok::kw_static ||
+          Prev(1) == tok::kw_mutable ||
+          (Prev(1) == tok::r_square && Prev(2) != tok::r_square))
+        break;
       if (Next(1) == tok::l_brace)
         return true;
       break;
@@ -1387,11 +1394,24 @@ void TokenInjectionParser::readKeptConstructors(
     P.Actions.TokenInjection().collectOnceExpansions(&Once);
     AccessSpecifier AS = K.Access;
     ParsedAttributes AccessAttrs(P.AttrFactory);
+    auto &Late = P.getCurrentClass().LateParsedDeclarations;
+    size_t LateBefore = Late.size();
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
         AS, AccessAttrs, TagType, TagDecl);
     while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
       P.ConsumeAnyToken();
     P.ConsumeAnyToken();
+    // Its default arguments and exception specification, now: the other
+    // members are not declared (they come with each read of the member
+    // list), so what they name is withheld too, and a guide does not depend
+    // on them.
+    bool DeclError = Withheld.Error;
+    for (size_t I = LateBefore; I != Late.size(); ++I) {
+      Late[I]->ParseLexedMethodDeclarations();
+      delete Late[I];
+    }
+    Late.truncate(LateBefore);
+    Withheld.Error = DeclError;
     P.Actions.TokenInjection().collectOnceExpansions(nullptr);
     if (!Withheld.Error)
       OnceOut.append(Once.begin(), Once.end());
