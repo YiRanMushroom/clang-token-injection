@@ -862,6 +862,22 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (auto *TD = dyn_cast<TemplateDecl>(Owner))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
+  // Spec 3a.2, 11.3 (DECO-15): a decorated local declaration in a body read
+  // for a specialization runs where it is read, with the arguments known,
+  // so what it declares or replaces is what the code after it means.
+  // (The decorator is named as the callee of a constant call:
+  // nameMetafunctionIn.)
+  SmallVector<Expr *, 2> KnownDecorators;
+  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
+      Owner->getDeclContext()->isFunctionOrMethod() && [&] {
+        EnterExpressionEvaluationContext Eval(
+            P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+        return P.Actions.TokenInjection().substituteKnown(
+            D.Decorators, KnownDecorators, /*Evaluated=*/true);
+      }()) {
+    D.Decorators.assign(KnownDecorators.begin(), KnownDecorators.end());
+    PerSpecialization = false;
+  }
   if (!D.Decorators.empty() &&
       !SD.attach(Owner, D.Decorators, D.AtLoc, PerSpecialization,
                  PerSpecialization &&
@@ -1523,6 +1539,21 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   // on_derived of its bases), before its completion.
   if (Took && Took->hasWork()) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
+    // Spec 3a.2, 11.3 (DECO-15): a decorated local class in a body read for
+    // a specialization runs where it is read, with the arguments known.
+    SmallVector<Expr *, 2> Known;
+    if (Took->PerSpecialization &&
+        Took->Site != DecoratorSite::AfterTemplateHead &&
+        TagDecl->getDeclContext()->isFunctionOrMethod() && [&] {
+          EnterExpressionEvaluationContext Eval(
+              P.Actions,
+              Sema::ExpressionEvaluationContext::ConstantEvaluated);
+          return P.Actions.TokenInjection().substituteKnown(
+              Took->Decorators, Known, /*Evaluated=*/true);
+        }()) {
+      Took->Decorators.assign(Known.begin(), Known.end());
+      Took->PerSpecialization = false;
+    }
     // (Those of a partial specialization run once, here: review [3.11].)
     if (Took->PerSpecialization &&
         !isa<ClassTemplatePartialSpecializationDecl>(TagDecl)) {

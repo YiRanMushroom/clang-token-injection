@@ -2366,6 +2366,18 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                   /*IsReflectionName=*/false, /*IsQualified=*/true);
     if (Refl.isInvalid())
       return false;
+    // DECO-15 (a): in template code read with the arguments known, the
+    // reflection of the entity is the entity as read, a constant; ^^ of a
+    // declaration in the template's context would wait for instantiation.
+    if (auto *RE = dyn_cast<CXXReflectExpr>(Refl.get());
+        RE && RE->isValueDependent() && !RE->hasDependentOperand() &&
+        S.TokenInjection().isParsingTemplateCode()) {
+      TemplateArgument Arg(S.Context, S.Context.MetaInfoTy,
+                           APValue(RE->getReflection()));
+      Refl = S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
+      if (Refl.isInvalid())
+        return false;
+    }
     Expr *Args[] = {Refl.get()};
     ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Callable, Loc, Args,
                                       Loc);
@@ -3155,7 +3167,10 @@ void SemaDecorator::runFinal(const Final &F) {
             S.TokenInjection().requireTokenInjectionHandler(Op.Site);
         if (H && !Op.Tokens->empty() && generatedDepthOk(Op.Tokens, Op.Site)) {
           llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-          if (S.inTemplateInstantiation()) {
+          // (Template code read with the arguments known is parsed into
+          // its block, as code that is not a template.)
+          if (S.inTemplateInstantiation() &&
+              !S.TokenInjection().isParsingTemplateCode()) {
             SmallVector<Decl *, 2> Declared;
             [[maybe_unused]] bool InBlock =
                 S.TokenInjection().injectIntoInstantiatedBlock(

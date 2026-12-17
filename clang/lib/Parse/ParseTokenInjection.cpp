@@ -2236,10 +2236,29 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
 /// ActOnFinishSwitchStmt).
 static Token freshBoundToken(Sema &S, const Token &T) {
   const ConstantExpr *CE = TokenSequence::getBoundValue(T);
+  Token R = T;
+  // In template code read with the arguments known, a reflection of an entity
+  // of the template (a local class as read: DECO-15) is '^^' of it, replaced
+  // by its instantiation with the rest of the code.
+  if (S.TokenInjection().isParsingTemplateCode() &&
+      CE->getAPValueResult().isReflection()) {
+    ReflectionValue RV = CE->getAPValueResult().getReflection();
+    SourceLocation Loc = T.getLocation();
+    Expr *Of = nullptr;
+    if (RV.isType() && RV.castAsType()->isDependentType())
+      Of = CXXReflectExpr::Create(
+          S.Context, Loc, S.Context.getTrivialTypeSourceInfo(RV.castAsType(), Loc));
+    else if (const Decl *D = RV.isDeclaration() ? RV.getDecl() : nullptr;
+             D && D->getDeclContext()->isDependentContext())
+      Of = CXXReflectExpr::Create(S.Context, Loc, SourceRange(Loc), RV);
+    if (Of) {
+      R.setAnnotationValue(Of);
+      return R;
+    }
+  }
   TemplateArgument Arg(S.Context, CE->getType(), CE->getAPValueResult());
   ExprResult E =
       S.BuildExpressionFromNonTypeTemplateArgument(Arg, T.getLocation());
-  Token R = T;
   R.setAnnotationValue(E.getAsOpaquePointer());
   return R;
 }
