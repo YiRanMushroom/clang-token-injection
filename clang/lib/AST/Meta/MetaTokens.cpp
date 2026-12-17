@@ -906,7 +906,21 @@ DeclOfResult clang::declOfTokens(
       Text(S);
     }
   };
-  // The name: a specialization's is an entity token for it.
+  // A member declared outside its class or namespace (S::f, B<int>::h): its
+  // scope as an entity token and '::', so that the name is qualified as
+  // written there, '[: ^^B<int> :]::h'.
+  auto Qualifier = [&](const Decl *D) {
+    const DeclContext *DC = D->getDeclContext();
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(DC))
+      Entity(APValue(ReflectionValue::makeType(
+          C.getTypeDeclType(static_cast<const TypeDecl *>(RD)))));
+    else
+      Entity(APValue(ReflectionValue::makeNamespace(cast<Decl>(DC))));
+    Key(tok::coloncolon);
+  };
+  // The name: an entity token for a class or variable template
+  // specialization, which has no identifier of its own (12.2); a function
+  // template specialization is declared by its name.
   auto Name = [&](const NamedDecl *ND, const APValue *Specialization) {
     if (Specialization) {
       Entity(*Specialization);
@@ -977,6 +991,8 @@ DeclOfResult clang::declOfTokens(
     if (VD->isConstexpr() && T.isLocalConstQualified())
       T.removeLocalConst();
     TypeTok(T);
+    if (!Specialization && VD->isOutOfLine())
+      Qualifier(VD);
     Name(VD, Specialization);
   };
   auto Field = [&](const FieldDecl *FD) {
@@ -994,7 +1010,7 @@ DeclOfResult clang::declOfTokens(
         Text(std::to_string(FD->getBitWidthValue()));
     }
   };
-  auto Function = [&](const FunctionDecl *FD) {
+  auto Function = [&](const FunctionDecl *FD, bool OutOfLine) {
     const auto *MD = dyn_cast<CXXMethodDecl>(FD);
     Attrs(FD);
     if (FD->getFriendObjectKind() != Decl::FOK_None)
@@ -1028,7 +1044,28 @@ DeclOfResult clang::declOfTokens(
         TypeTok(RT);
       }
     }
+    if (OutOfLine)
+      Qualifier(FD);
     Name(FD, nullptr);
+    // A function template specialization: its template arguments (12.2),
+    // a type as an entity token, another argument as printed.
+    if (const TemplateArgumentList *Args = FD->getTemplateSpecializationArgs()) {
+      Key(tok::less);
+      for (unsigned I = 0, N = Args->size(); I != N; ++I) {
+        if (I)
+          Key(tok::comma);
+        const TemplateArgument &A = Args->get(I);
+        if (A.getKind() == TemplateArgument::Type) {
+          TypeTok(A.getAsType());
+        } else {
+          std::string S;
+          llvm::raw_string_ostream OS(S);
+          A.print(Policy, OS, /*IncludeType=*/true);
+          Text(S);
+        }
+      }
+      Key(tok::greater);
+    }
     Key(tok::l_paren);
     for (unsigned I = 0, N = FD->getNumParams(); I != N; ++I) {
       const ParmVarDecl *PVD = FD->getParamDecl(I);
@@ -1138,7 +1175,7 @@ DeclOfResult clang::declOfTokens(
     } else if (const auto *RD = dyn_cast<CXXRecordDecl>(Templated)) {
       Record(RD, nullptr);
     } else if (const auto *FD = dyn_cast<FunctionDecl>(Templated)) {
-      Function(FD);
+      Function(FD, false);
     } else if (const auto *VD = dyn_cast<VarDecl>(Templated)) {
       Var(VD, nullptr);
     } else if (isa<TypeAliasDecl>(Templated)) {
@@ -1157,7 +1194,8 @@ DeclOfResult clang::declOfTokens(
   else if (const auto *FD = dyn_cast<FieldDecl>(D))
     Field(FD);
   else if (const auto *FD = dyn_cast<FunctionDecl>(D))
-    Function(FD);
+    Function(FD, FD->isOutOfLine() &&
+                     FD->getFriendObjectKind() == Decl::FOK_None);
   else
     return DeclOfResult::NotDeclaration;
   return Done();

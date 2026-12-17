@@ -924,6 +924,36 @@ void TokenInjectionParser::parseReplacement(
   // Inside the export or linkage specification it was written in (7.3).
   SmallVector<Token, 32> Toks(All.begin(),
                               InStatement ? All.end() : All.begin() + End);
+  // An explicit specialization of a function template (g<int>) stays the
+  // template's specialization, which the tokens redeclare (12.2): the
+  // replaced declaration is no definition then. They redeclare it after
+  // 'template <>', which std::meta::decl_of does not write, as for a class:
+  // unless they begin with it.
+  auto *FD = dyn_cast<FunctionDecl>(R->Old);
+  if (FD && !(FD->isFunctionTemplateSpecialization() &&
+              FD->getTemplateSpecializationKind() ==
+                  TSK_ExplicitSpecialization))
+    FD = nullptr;
+  if (FD) {
+    // Its body was skipped (a skipped body counts as a definition).
+    FD->setHasSkippedBody(false);
+    FD->setWillHaveBody(false);
+  }
+  if (FD && !(Begin + 2 < Toks.size() && Toks[Begin].is(tok::kw_template) &&
+              Toks[Begin + 1].is(tok::less))) {
+    SourceLocation Loc = Toks[Begin].getLocation();
+    Token Head[3];
+    for (Token &T : Head) {
+      T.startToken();
+      T.setLocation(Loc);
+    }
+    Head[0].setKind(tok::kw_template);
+    Head[0].setIdentifierInfo(P.PP.getIdentifierInfo("template"));
+    Head[1].setKind(tok::less);
+    Head[2].setKind(tok::greater);
+    Toks.insert(Toks.begin() + Begin, std::begin(Head), std::end(Head));
+    End += 3;
+  }
   Toks.insert(Toks.begin() + Begin, Prefix.begin(), Prefix.end());
   P.PP.relocateInjectedTokens(Toks, SourceRange(R->Site),
                               SrcMgr::ExpansionKind::Injection);
