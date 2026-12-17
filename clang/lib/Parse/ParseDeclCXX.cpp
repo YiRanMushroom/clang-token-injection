@@ -4158,6 +4158,12 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   ParsingDef.Pop();
   ClassScope.Exit();
 
+  // A decorated local class read with the arguments known (DECO-15).
+  if (NonNestedClass && getLangOpts().Decorators &&
+      Actions.TokenInjection().isParsingTemplateCode())
+    if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
+      Actions.TokenInjection().instantiateDecoratedLocalInRead(RD);
+
   // What the decorators of members define outside waits for the outermost
   // class (T4-DEC).
   if (NonNestedClass && getLangOpts().Decorators)

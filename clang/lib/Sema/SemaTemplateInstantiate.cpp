@@ -2516,6 +2516,14 @@ bool TemplateInstantiator::instantiateMissingDeclsToScopeForConcepts(Decl *D) {
 }
 
 Decl *TemplateInstantiator::TransformDefinition(SourceLocation Loc, Decl *D) {
+  // A decorated local class of template code read with the arguments known,
+  // and the locals it uses, were instantiated where it was read
+  // (SemaTokenInjection::instantiateDecoratedLocalInRead).
+  if (getSema().TokenInjection().instantiatedInRead(D))
+    if (auto *Found =
+            getSema().CurrentInstantiationScope->getInstantiationOfIfExists(D))
+      if (auto *Done = dyn_cast<Decl *>(*Found))
+        return Done;
   Decl *Inst = getSema().SubstDecl(D, getSema().CurContext, TemplateArgs);
   if (!Inst)
     return nullptr;

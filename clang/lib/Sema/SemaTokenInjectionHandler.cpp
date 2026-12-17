@@ -42,6 +42,7 @@
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include <algorithm>
 
 using namespace clang;
@@ -1811,6 +1812,43 @@ static bool isKnown(const Expr *E, bool Expands, UnsignedOrNone PackIndex,
   KnownChecker C(Locals);
   C.TraverseStmt(const_cast<Expr *>(E));
   return C.Known;
+}
+
+void SemaTokenInjection::instantiateDecoratedLocalInRead(CXXRecordDecl *RD) {
+  TemplateCodeParse *T = InnermostTemplateCode;
+  const auto *A = RD->getAttr<TIDecoratorsAttr>();
+  if (!T || !T->Locals || !A || !A->getPerSpecialization() ||
+      !RD->isCompleteDefinition() || RD->isInvalidDecl() ||
+      !RD->getDeclContext()->isFunctionOrMethod())
+    return;
+  llvm::SaveAndRestore Early(EarlyRead, T);
+  InstantiatedInRead.insert(RD);
+  Sema &SR = SemaRef;
+  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  llvm::SaveAndRestore Locals(SR.CurrentInstantiationScope, T->Locals);
+  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
+  SR.SubstDecl(RD, T->Instantiation, *T->Args);
+}
+
+NamedDecl *SemaTokenInjection::instantiateLocalForRead(const Decl *D) {
+  TemplateCodeParse *T = EarlyRead;
+  if (!T || D->getDeclContext() != T->Pattern || isa<ParmVarDecl>(D) ||
+      T->Locals->getInstantiationOfIfExists(D))
+    return nullptr;
+  Sema &SR = SemaRef;
+  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  llvm::SaveAndRestore Locals(SR.CurrentInstantiationScope, T->Locals);
+  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
+  auto *Inst = cast_or_null<NamedDecl>(
+      SR.SubstDecl(const_cast<Decl *>(D), T->Instantiation, *T->Args));
+  if (!Inst)
+    return nullptr;
+  InstantiatedInRead.insert(D);
+  if (!T->Locals->getInstantiationOfIfExists(D))
+    T->Locals->InstantiatedLocal(D, Inst);
+  return Inst;
 }
 
 bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst,

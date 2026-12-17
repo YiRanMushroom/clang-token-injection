@@ -7631,6 +7631,11 @@ NamedDecl *Sema::FindInstantiatedDecl(SourceLocation Loc, NamedDecl *D,
            TemplateArgs.getNumRetainedOuterLevels())) {
     // D is a local of some kind. Look into the map of local
     // declarations to their instantiations.
+    // (A local of template code read before a decorated local class that is
+    // instantiated where it is read: SemaTokenInjection::
+    // instantiateLocalForRead.)
+    if (NamedDecl *Early = TokenInjection().instantiateLocalForRead(D))
+      return Early;
     if (CurrentInstantiationScope) {
       if (auto Found = CurrentInstantiationScope->findInstantiationOf(D)) {
         if (Decl *FD = dyn_cast<Decl *>(*Found)) {

@@ -916,6 +916,31 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// Spec 3a.2, 11.3 (DECO-15): a local class whose decorators run per
+  /// specialization, at its end in template code read with the arguments
+  /// known: instantiated now, in the specialization, so that its decorators
+  /// see it with the arguments known and what they define is seen by the
+  /// rest of the code; the instantiation of the code takes it
+  /// (TemplateInstantiator::TransformDefinition).
+  void instantiateDecoratedLocalInRead(CXXRecordDecl *RD);
+  /// While such a class is instantiated: a local of the code read before it
+  /// that it uses, instantiated then too (FindInstantiatedDecl); otherwise
+  /// null.
+  NamedDecl *instantiateLocalForRead(const Decl *D);
+  /// Whether \p D, a local of template code read with the arguments known,
+  /// was instantiated where it was read.
+  bool instantiatedInRead(const Decl *D) const {
+    return !InstantiatedInRead.empty() && InstantiatedInRead.contains(D);
+  }
+
+private:
+  struct TemplateCodeParse;
+  /// The read in which a local class is being instantiated
+  /// (instantiateDecoratedLocalInRead), and the locals instantiated so.
+  TemplateCodeParse *EarlyRead = nullptr;
+  llvm::DenseSet<const Decl *> InstantiatedInRead;
+
+public:
   /// Whether a kept member list of a class template, or a kept out-of-class
   /// definition of one of its members, is being read for a specialization
   /// (spec 3a.2, -fexperimental-macro-support).
