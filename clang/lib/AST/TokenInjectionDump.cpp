@@ -63,18 +63,6 @@ struct TokenInjectionDump::ClassRecord {
   llvm::DenseMap<const Decl *, unsigned> ByDecl;
 };
 
-struct TokenInjectionDump::DeclEdits {
-  /// 1: set_body, 2: set_initializer, with the tokens Toks and the comment
-  /// Note.
-  int Replaced = 0;
-  const TokenSequence *Toks = nullptr;
-  std::string Note;
-  /// The annotations changed.
-  bool Annotated = false;
-  /// Of a class: the comments of the bases added.
-  std::string BaseNotes;
-};
-
 const Decl *TokenInjectionDump::key(const Decl *D) {
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     if (const Decl *T = TD->getTemplatedDecl())
@@ -121,8 +109,9 @@ std::string TokenInjectionDump::calleeName(const Expr *Callable) {
 }
 
 void TokenInjectionDump::noteInjectionBy(SourceLocation Site, StringRef Who,
-                                         const Decl *Decorated) {
-  InjectionsBy[Site] = {Who.str(), Decorated};
+                                         const Decl *Decorated,
+                                         StringRef Macro) {
+  InjectionsBy[Site] = {Who.str(), Decorated, Macro.str()};
 }
 
 TokenInjectionDump::OriginScope::OriginScope(TokenInjectionDump *Dump,
@@ -130,8 +119,11 @@ TokenInjectionDump::OriginScope::OriginScope(TokenInjectionDump *Dump,
                                              const Expr *Callable,
                                              SourceLocation Loc)
     : Dump(Dump) {
-  if (Dump)
-    Dump->Scopes.push_back({{calleeName(Callable), Loc}, Decorated});
+  if (Dump) {
+    Origin O{calleeName(Callable), Loc, Origin::Decorated, ""};
+    O.Decorator = O.Who;
+    Dump->Scopes.push_back({std::move(O), Decorated});
+  }
 }
 
 TokenInjectionDump::OriginScope::~OriginScope() {
@@ -147,7 +139,8 @@ TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
   auto It = InjectionsBy.find(Site);
   bool Known = It != InjectionsBy.end();
   if (MacroCall)
-    return {Known ? It->second.Who : "<injection>", Site};
+    return {Known ? It->second.Who : "<injection>", Site, Origin::Macro,
+            Known ? It->second.Macro : ""};
   // The operations of a running decorator or hook, what it queued with
   // queue_injection included (by the caller of queue_injection), are parsed
   // at the decorator (GCC). A consteval block evaluated meanwhile has its own
@@ -155,7 +148,8 @@ TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
   if (!Scopes.empty() &&
       (!Known || It->second.Decorated == Scopes.back().Decorated))
     return {Known ? It->second.Who : Scopes.back().O.Who,
-            Scopes.back().O.Where};
+            Scopes.back().O.Where, Origin::Decorated,
+            Scopes.back().O.Decorator};
   return {Known ? It->second.Who : "<injection>", Site};
 }
 
@@ -179,6 +173,8 @@ void TokenInjectionDump::noteMember(const CXXRecordDecl *Class,
       continue;
     R->Decls.push_back(D);
     CR->ByDecl[key(D)] = Index;
+    if (Added)
+      AddedBy[key(D)] = *Added;
     // struct N { ... } n; defines N too.
     if (isa<FieldDecl, VarDecl>(D))
       if (const TagDecl *TD = cast<ValueDecl>(D)->getType()->getAsTagDecl();
@@ -195,6 +191,8 @@ void TokenInjectionDump::noteReplaced(const Decl *D, bool Body,
   DeclEdits &E = edits(D);
   E.Replaced = Body ? 1 : 2;
   E.Toks = Toks;
+  E.ByWho = Who.str();
+  E.ByWhere = Where;
   E.Note = (Twine(Body ? "body" : "initializer") + " set by " + Who + " at " +
             where(Where))
                .str();
@@ -389,6 +387,10 @@ void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
     Touched |= editsOf(D) != nullptr;
   if (!Touched)
     return;
+  if (ChangedSet.insert(Class).second)
+    Changed.push_back(Class);
+  if (!Writes)
+    return;
 
   raw_ostream &Out = *OS;
   PrintingPolicy Policy = Ctx.getPrintingPolicy();
@@ -458,6 +460,16 @@ void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
   Out << "};\n\n";
   // The front end may end without destroying Sema (-disable-free).
   Out.flush();
+}
+
+std::unique_ptr<TokenInjectionDump>
+TokenInjectionDump::createRecorder(ASTContext &C) {
+  auto Null = std::make_unique<llvm::raw_null_ostream>();
+  raw_ostream *OS = Null.get();
+  std::unique_ptr<TokenInjectionDump> D(
+      new TokenInjectionDump(C, std::move(Null), OS));
+  D->Writes = false;
+  return D;
 }
 
 std::unique_ptr<TokenInjectionDump>

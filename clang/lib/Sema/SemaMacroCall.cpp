@@ -1545,7 +1545,7 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
         Site.getBegin(),
         Macro ? TokenInjectionDump::metafunctionName(Macro)
               : Name.getAsString(),
-        /*Decorated=*/nullptr);
+        /*Decorated=*/nullptr, Name.getAsString());
   if (Dump)
     Dump->record(DumpLevel, DumpKind,
                  Macro ? Macro->getQualifiedNameAsString() : Name.getAsString(),

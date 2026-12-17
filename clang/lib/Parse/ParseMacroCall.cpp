@@ -1412,6 +1412,8 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
           Newest->getKind() == SrcMgr::ExpansionKind::MacroCall);
       InjectedLog.back().DumpWho = O.Who;
       InjectedLog.back().DumpWhere = O.Where;
+      InjectedLog.back().DumpKind = O.Kind;
+      InjectedLog.back().DumpDecorator = O.Decorator;
     }
   }
   for (unsigned I = 0, N = Toks.size(); I != N; ++I)

@@ -84,6 +84,8 @@ void TokenInjectionParser::MemberDeclarationScope::finish(DeclGroupRef G) {
       const InjectedTokens &E = TIP.InjectedLog[Entry];
       By.Who = E.DumpWho.empty() ? "<injection>" : E.DumpWho;
       By.Where = E.DumpWhere.isValid() ? E.DumpWhere : First;
+      By.Kind = TokenInjectionDump::Origin::Kinds(E.DumpKind);
+      By.Decorator = E.DumpDecorator;
     }
   }
   Dump->noteMember(Class, Decls, Written, Added ? &By : nullptr, Tag);

@@ -264,6 +264,10 @@ void StmtPrinter::VisitNullStmt(NullStmt *Node) {
 }
 
 void StmtPrinter::VisitDeclStmt(DeclStmt *Node) {
+  // What the callbacks leave out (gcpp's generated view: a consteval block).
+  if (Policy.Callbacks && Node->isSingleDecl() &&
+      Policy.Callbacks->skipDecl(Node->getSingleDecl()))
+    return;
   Indent();
   PrintRawDeclStmt(Node);
   // Certain pragma declarations shouldn't have a semi-colon after them.
@@ -2794,6 +2798,15 @@ void StmtPrinter::VisitCXXReflectExpr(CXXReflectExpr *S) {
     if (R.isTemplate()) {
       R.castAsTemplate().print(OS, Policy);
     } else if (const auto *ND = dyn_cast<NamedDecl>(R.getDecl())) {
+      // gcpp's generated view: an entity with no name to write (a local
+      // entity, an unnamed one) is a comment holding its name.
+      if (Policy.Callbacks && Policy.Callbacks->commentUnnameable() &&
+          (!ND->getDeclName() || ND->getDeclContext()->isFunctionOrMethod())) {
+        OS << "/* ";
+        ND->printName(OS, Policy);
+        OS << " */";
+        return;
+      }
       ND->printQualifiedName(OS, Policy);
     } else {
       OS << "::";

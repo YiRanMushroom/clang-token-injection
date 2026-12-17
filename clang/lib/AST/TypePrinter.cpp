@@ -176,7 +176,17 @@ static SplitQualType splitAccordingToPolicy(QualType QT,
                                             const PrintingPolicy &Policy) {
   if (Policy.PrintAsCanonical)
     QT = QT.getCanonicalType();
-  return QT.split();
+  SplitQualType S = QT.split();
+  // A typedef the callbacks see through (PrintingCallbacks::printAsUnderlying).
+  while (Policy.Callbacks) {
+    const auto *TT = dyn_cast<TypedefType>(S.Ty);
+    if (!TT || !Policy.Callbacks->printAsUnderlying(TT->getDecl()))
+      break;
+    SplitQualType U = TT->desugar().split();
+    U.Quals.addQualifiers(S.Quals);
+    S = U;
+  }
+  return S;
 }
 
 void TypePrinter::print(QualType t, raw_ostream &OS, StringRef PlaceHolder) {

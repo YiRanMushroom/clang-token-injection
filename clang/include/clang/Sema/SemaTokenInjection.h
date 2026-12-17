@@ -196,6 +196,9 @@ public:
   TokenInjectionDump *getClassFinalDump() const {
     return ClassFinalDump.get();
   }
+  /// Keeps the records of the final class definitions without the dump, for
+  /// the generated view (clang/Frontend/GeneratedView.h). Before parsing.
+  void recordForGeneratedView();
 
   /// \name Symbol names of added members (SemaAddedMembers.cpp)
   ///

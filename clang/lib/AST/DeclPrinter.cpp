@@ -471,6 +471,10 @@ void DeclPrinter::VisitDeclContext(DeclContext *DC, bool Indent) {
     if (D->isImplicit())
       continue;
 
+    // What the callbacks leave out (gcpp's generated view).
+    if (Policy.Callbacks && Policy.Callbacks->skipDecl(*D))
+      continue;
+
     // Don't print implicit specializations, as they are printed when visiting
     // corresponding templates.
     if (auto FD = dyn_cast<FunctionDecl>(*D))
@@ -526,6 +530,13 @@ void DeclPrinter::VisitDeclContext(DeclContext *DC, bool Indent) {
       continue;
     }
 
+    if (Policy.Callbacks) {
+      std::string Note = Policy.Callbacks->noteBefore(*D);
+      if (!Note.empty()) {
+        this->Indent();
+        Out << Note << "\n";
+      }
+    }
     this->Indent();
     Visit(*D);
 

@@ -4361,6 +4361,12 @@ def fdump_lang_injection_EQ : Joined<["-"], "fdump-lang-injection=">,
            "those streams)">,
   MarshallingInfoString<LangOpts<"TokenInjectionDumpFile">>,
   ShouldParseIf<cplusplus.KeyPath>;
+def fprint_generated_EQ : Joined<["-"], "fprint-generated=">,
+  Group<gcpp_Group>, MetaVarName<"<file>">,
+  HelpText<"Write the generated view of the translation unit (what blocks, "
+           "macros, decorators and replace produced, as C++ source) to "
+           "<file> (-: stdout)">,
+  MarshallingInfoString<FrontendOpts<"GeneratedViewFile">>;
 def fdump_lang_class_final_EQ : Joined<["-"], "fdump-lang-class-final=">,
   Group<gcpp_Group>, MetaVarName<"<file>">,
   HelpText<"Write the final definitions of the classes that metaprogramming "
