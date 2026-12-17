@@ -1075,11 +1075,6 @@ def TIDecorators : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (T4-REPLACE): the entity of a decorated declaration was
-// discarded by its own decorator, std::meta::replace (Replaced) or
-// std::meta::discard: its name is unbound. Nothing of a replaced entity is
-// emitted (CodeGenModule::EmitTopLevelDecl). Implicit; its location is the
-// decorator.
 // Token injection (spec 3a.1): a base of a class template specialization whose
 // base-specifier in the template depends on a template parameter, or that
 // add_base added with an argument that does (in a block of the template).
@@ -1091,6 +1086,34 @@ def TIDependentBase : Attr {
   let Documentation = [InternalOnly];
 }
 
+// Token injection: a class template that gains members in each
+// specialization beyond its pattern's (spec 3a.3, 12.2: the on_derived hooks
+// of a base; spec 3a.2, 12.1 with -fexperimental-macro-support: a decorator's
+// members read for each specialization). Its own members name them as
+// members of a class whose members are not all known
+// (CXXRecordDecl::hasUnknownMembers).
+def TIGainsMembers : Attr {
+  let Spellings = [];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// Spec 16d: a declaration a static block is made into
+// (TokenInjectionParser::enterStaticBlock): the variable whose initializer
+// runs the block, or the static member function whose body is the block; in
+// a class, the variable that calls that function is the Runner.
+def TIStaticBlock : Attr {
+  let Spellings = [];
+  let Args = [BoolArgument<"Runner">];
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// Token injection (T4-REPLACE): the entity of a decorated declaration was
+// discarded by its own decorator, std::meta::replace (Replaced) or
+// std::meta::discard: its name is unbound. Nothing of a replaced entity is
+// emitted (CodeGenModule::EmitTopLevelDecl). Implicit; its location is the
+// decorator.
 def TIDiscarded : Attr {
   let Spellings = [];
   let Args = [BoolArgument<"Replaced">];

@@ -1999,7 +1999,7 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   // The variable of a static block (spec 16d, TokenInjectionParser::
   // finishStaticBlock) is instantiated with the class, not on use.
-  if (D->isImplicit() && Var->isStaticDataMember() && D->hasAttr<UsedAttr>() &&
+  if (Var->isStaticDataMember() && D->hasAttr<TIStaticBlockAttr>() &&
       !Var->isInvalidDecl()) {
     SourceLocation Loc;
     if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Owner))
