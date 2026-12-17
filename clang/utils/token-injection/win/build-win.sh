@@ -241,7 +241,7 @@ win() {
     -DCMAKE_EXE_LINKER_FLAGS=-s -DCMAKE_SHARED_LINKER_FLAGS=-s \
     -DLLVM_HOST_TRIPLE=$T -DLLVM_DEFAULT_TARGET_TRIPLE=$T \
     "${NATIVE[@]}" "${CC_L[@]}" \
-    -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra;lld" -DLLVM_TARGETS_TO_BUILD=X86 \
+    -DLLVM_ENABLE_PROJECTS="clang;clang-tools-extra;lld" -DLLVM_TARGETS_TO_BUILD="X86;WebAssembly" \
     -DLLVM_ENABLE_ASSERTIONS=ON -DCLANG_USE_EXPERIMENTAL_CONST_INTERP=ON \
     -DCLANG_DEFAULT_RTLIB=compiler-rt -DCLANG_DEFAULT_UNWINDLIB=libunwind \
     -DCLANG_DEFAULT_CXX_STDLIB=libc++ -DCLANG_DEFAULT_LINKER=lld \
@@ -251,7 +251,7 @@ win() {
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_BINDINGS=OFF \
     -DCLANGD_ENABLE_REMOTE=OFF -DCLANGD_BUILD_XPC=OFF \
     -DCLANG_ENABLE_CIR=OFF -DCLANG_ENABLE_STATIC_ANALYZER=OFF -DCLANG_ENABLE_OBJC_REWRITER=OFF \
-    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-format;clang-scan-deps;clang-native-helper;clang-resource-headers;gcpp-package;libclang;libclang-headers;lld;llvm-ar;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-nm" \
+    -DLLVM_DISTRIBUTION_COMPONENTS="clang;clangd;clang-format;clang-scan-deps;clang-native-helper;clang-resource-headers;gcpp-package;libclang;libclang-headers;lld;llvm-ar;llvm-ranlib;llvm-rc;llvm-dlltool;llvm-objcopy;llvm-strip;llvm-nm;llvm-dwarfdump" \
     -DLLVM_PARALLEL_LINK_JOBS=2
   ninja -C $WB "${JOBS[@]}" distribution
 }
@@ -260,10 +260,11 @@ package() {
   rm -rf $P
   ninja -C $WB install-distribution
   # Links of other drivers become copies in a zip: keep clang, clang++ and ld.lld (what the
-  # mingw driver runs; a link to lld.exe), and clang-cl and lld-link for the MSVC target
-  # (x86_64-pc-windows-msvc, with an installed Visual Studio); the others would only add
-  # copies of the binaries.
-  (cd $P/bin && rm -f clang-cpp.exe clang-dxc.exe ld64.lld.exe wasm-ld.exe)
+  # mingw driver runs; a link to lld.exe), clang-cl and lld-link for the MSVC target
+  # (x86_64-pc-windows-msvc, with an installed Visual Studio), and wasm-ld, which emscripten runs
+  # by that name (the WebAssembly target, with llvm-ar, llvm-ranlib, llvm-nm, llvm-objcopy,
+  # llvm-strip and llvm-dwarfdump); the others would only add copies of the binaries.
+  (cd $P/bin && rm -f clang-cpp.exe clang-dxc.exe ld64.lld.exe)
   # The MSVC target links with the platform's runtime (the package has no compiler-rt for
   # it): config files that clang and clang++ (--target=x86_64-pc-windows-msvc) and clang-cl
   # read.
