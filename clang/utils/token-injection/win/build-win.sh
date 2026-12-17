@@ -283,7 +283,11 @@ package() {
   cp $SYSROOT/bin/libc++.dll $SYSROOT/bin/libunwind.dll $P/bin/   # for clang.exe itself
   echo "$SHA $(git -C "$SRC" log -1 --format=%cI)" > $P/VERSION
   rm -f $ZIP
-  cd $W && zip -qr $ZIP $PFX                            # symlinks are stored as copies
+  # A zip entry's time is a local time with no zone, and Windows' unzip (Expand-Archive, Explorer) reads it as the
+  # user's local time: zipped in UTC (CI) and unpacked at UTC-7, the files were 7 hours in the future, and CMake's
+  # build.ninja then regenerated forever ("still dirty after 100 tries", t234 on D:). Zipped at UTC-12, no zone on
+  # earth reads a time later than the real one.
+  cd $W && TZ=Etc/GMT+12 zip -qr $ZIP $PFX              # symlinks are stored as copies
   ls -l $ZIP
 }
 
