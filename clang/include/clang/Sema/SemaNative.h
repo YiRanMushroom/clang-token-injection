@@ -66,7 +66,11 @@ public:
 
   /// TokenInjectionSema::nativeCall.
   bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
-            SourceLocation Loc, InjectionSource Source = {});
+            SourceLocation Loc, InjectionSource Source = {},
+            const FunctionDecl *Caller = nullptr);
+  /// TokenInjectionSema::nativeCallCaller: the caller of the function of the
+  /// native call being made.
+  const FunctionDecl *callCaller() const { return CallCaller; }
 
   /// TokenInjectionSema::nativeTypeNamed.
   QualType typeNamed(StringRef Name);
@@ -325,6 +329,7 @@ private:
   /// call() without the notes of noteOutOfDate.
   bool runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                SourceLocation Loc, InjectionSource Source);
+  const FunctionDecl *CallCaller = nullptr;
   /// After a failed call: the native module files that are out of date, and
   /// the module of \p FD if no native module file of it was given.
   void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);

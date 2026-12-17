@@ -213,6 +213,15 @@ public:
     return Caller->getCallee();
   }
 
+  const FunctionDecl *getCallerOfCallingFunction() const override {
+    const InterpFrame *Meta = getMetafunctionFrame(S.Current);
+    const InterpFrame *Caller = Meta ? Meta->Caller : nullptr;
+    if (!Caller || Caller->isBottomFrame() || !Caller->Caller ||
+        Caller->Caller->isBottomFrame())
+      return nullptr;
+    return Caller->Caller->getCallee();
+  }
+
   SourceRange getCallingFunctionCallRange() const override {
     const InterpFrame *Meta = getMetafunctionFrame(S.Current);
     const InterpFrame *Caller = Meta ? Meta->Caller : nullptr;
