@@ -17,6 +17,14 @@
 
 namespace gtl::__detail {
 
+// A 128-bit unsigned integer: unsigned _BitInt(128) on a target without
+// __int128 (i686, armv7).
+#ifdef __SIZEOF_INT128__
+using __u128 = unsigned __int128;
+#else
+using __u128 = unsigned _BitInt(128);
+#endif
+
 template <class _Tp>
 concept __arithmetic = __is_arithmetic(_Tp);
 template <class _Tp>
