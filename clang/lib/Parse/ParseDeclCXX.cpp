@@ -29,6 +29,7 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -4097,6 +4098,11 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
       ParseCXXClassMemberDeclarationWithPragmas(
           CurAS, AccessAttrs, static_cast<DeclSpec::TST>(TagType), TagDecl);
       MaybeDestroyTemplateIds();
+      // Spec 15.1: what code outside the class injected into it while the
+      // member was read, right after it.
+      if (getLangOpts().TokenInjection)
+        if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
+          Actions.OpenEntity().injectQueuedFromOutside(RD, CurAS);
     }
     T.consumeClose();
   } else {

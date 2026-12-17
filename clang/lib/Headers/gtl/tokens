@@ -159,9 +159,38 @@ struct __pattern_piece {
   std::string __text;
 };
 
+/// Whether __spelling is one piece as written (A19: is, accept and the
+/// finds take a spelling at each call, and most are one word or one
+/// punctuator): a word of letters, digits and _ not beginning with a digit;
+/// or punctuator characters only, written together, without a digraph (whose
+/// characters are its punctuator's).
+constexpr int __single_piece(std::string_view __spelling) {
+  if (__spelling.empty())
+    return 0;
+  auto __word = [](char __c) {
+    return (__c >= 'a' && __c <= 'z') || (__c >= 'A' && __c <= 'Z') ||
+           (__c >= '0' && __c <= '9') || __c == '_';
+  };
+  bool __all_word = !(__spelling[0] >= '0' && __spelling[0] <= '9');
+  for (char __c : __spelling)
+    __all_word = __all_word && __word(__c);
+  if (__all_word)
+    return 1;
+  for (char __c : __spelling)
+    if (std::string_view("!%&*+,-./:;<=>?^|~()[]{}").find(__c) ==
+        std::string_view::npos)
+      return 0;
+  for (std::string_view __d : {"<:", ":>", "<%", "%>", "%:"})
+    if (__spelling.find(__d) != std::string_view::npos)
+      return 0;
+  return 2;
+}
+
 /// The pieces of __spelling.
 template <class _Ops>
 constexpr std::vector<__pattern_piece> __pattern(std::string_view __spelling) {
+  if (int __k = __single_piece(__spelling))
+    return {{__k == 2, std::string(__spelling)}};
   std::vector<__pattern_piece> __r;
   bool __joined = false;
   for (auto __t : _Ops::tokenize(__spelling)) {
@@ -368,7 +397,7 @@ __split_commas(const typename _Ops::sequence &__s, split_options __o) {
   };
   std::size_t __start = 0;
   for (std::size_t __i = 0; __i != __n; ++__i) {
-    // The punctuator characters of the token, its only query (a digraph
+    // The punctuator characters of the token, once per token (a digraph
     // has those of its punctuator; [: and :] are no brackets).
     std::string __c = _Ops::punct_chars(__s[__i]);
     if (__c == "(" || __c == "[" || __c == "{") {

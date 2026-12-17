@@ -2010,10 +2010,11 @@ static bool MoveUpTranslationUnitIncludeHierarchy(FileIDAndOffset &Loc,
                                                   const SourceManager &SM) {
   FileIDAndOffset UpperLoc = SM.getDecomposedIncludedLoc(Loc.first);
   // An expansion at a site in an AST file goes up from where its tokens were
-  // inserted (InsertionPoints).
-  if (UpperLoc.first.isValid() &&
-      !SM.isInTheSameTranslationUnitImpl(UpperLoc, Loc))
-    if (SourceLocation At = SM.getInsertionPoint(Loc.first); At.isValid())
+  // inserted (InsertionPoints; asked first: without token injection the map
+  // is empty and nothing else is asked).
+  if (UpperLoc.first.isValid())
+    if (SourceLocation At = SM.getInsertionPoint(Loc.first);
+        At.isValid() && !SM.isInTheSameTranslationUnitImpl(UpperLoc, Loc))
       UpperLoc = SM.getDecomposedLoc(At);
   if (UpperLoc.first.isInvalid() ||
       !SM.isInTheSameTranslationUnitImpl(UpperLoc, Loc))

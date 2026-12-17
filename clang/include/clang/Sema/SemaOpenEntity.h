@@ -29,6 +29,7 @@
 
 #include "clang/AST/DeclCXX.h"
 #include "clang/Basic/Specifiers.h"
+#include "clang/Lex/Token.h"
 #include "clang/Sema/SemaBase.h"
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
@@ -109,6 +110,14 @@ private:
   /// A specialization: the field list of Sema::InstantiateClassImpl.
   SmallVectorImpl<Decl *> *InstantiatedFields = nullptr;
   std::unique_ptr<LateParts> Late;
+  /// Spec 15.1: tokens injected by code outside the class while it is being
+  /// defined, for right after the member being read
+  /// (SemaOpenEntity::injectFromOutside).
+  struct OutsideInjection {
+    SmallVector<Token, 16> Toks;
+    SourceLocation Loc;
+  };
+  SmallVector<OutsideInjection, 0> Outside;
 };
 
 } // namespace sema
@@ -159,6 +168,24 @@ public:
   /// and record it in the effect journal if it is an effect of a constant
   /// evaluation.
   ///@{
+
+  /// Spec 15.1: \p Toks, relocated to \p Loc, injected into \p RD by code
+  /// outside it (queue_injection(^^RD, ...) from a consteval block, or from a
+  /// decorator or hook of another entity). A class being defined gets them
+  /// right after the member being read (injectQueuedFromOutside, at its end);
+  /// a complete one as an addition to a complete class; one that cannot be
+  /// added to is an error.
+  void injectFromOutside(CXXRecordDecl *RD, ArrayRef<Token> Toks,
+                         SourceLocation Loc);
+  /// After a member-declaration of \p RD: what injectFromOutside queued,
+  /// parsed as member-declarations with the access \p AS in effect there.
+  void injectQueuedFromOutside(CXXRecordDecl *RD, AccessSpecifier AS) {
+    if (NumOutside)
+      injectQueuedFromOutsideImpl(RD, AS);
+  }
+  /// The error that \p RD cannot get members injected at \p Loc, with a note
+  /// saying why.
+  void diagnoseCannotInjectInto(const CXXRecordDecl *RD, SourceLocation Loc);
 
   /// Parses \p Toks as member-declarations of the open class, starting with
   /// access \p AS, at \p Site (its template-parameter frames). Returns false
@@ -373,6 +400,11 @@ public:
     DeclarationName Name;
   };
   ///@}
+
+private:
+  void injectQueuedFromOutsideImpl(CXXRecordDecl *RD, AccessSpecifier AS);
+  /// The number of open classes with tokens injected from outside waiting.
+  unsigned NumOutside = 0;
 
 private:
   sema::OpenClass &create(CXXRecordDecl *RD, sema::LatePartsMode Mode);

@@ -23,7 +23,7 @@
 #include "clang/AST/DeclarationName.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/RecursiveASTVisitor.h"
-#include "clang/AST/TokenInjectionStandIn.h"
+#include "clang/AST/TokenInjectionStandInVisitor.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
@@ -536,35 +536,14 @@ std::optional<HighlightingModifier> scopeModifier(const Type *T) {
 
 /// Produces highlightings, which are not captured by findExplicitReferences,
 /// e.g. highlights dependent names and 'auto' as the underlying type.
+// (gcpp: code the parser kept or rewrote is visited in the parsed code that
+// stands for it, TokenInjectionStandInVisitor.)
 class CollectExtraHighlightings
-    : public RecursiveASTVisitor<CollectExtraHighlightings> {
+    : public TokenInjectionStandInVisitor<CollectExtraHighlightings> {
   using Base = RecursiveASTVisitor<CollectExtraHighlightings>;
 
 public:
   CollectExtraHighlightings(HighlightingsBuilder &H) : H(H) {}
-
-  // gcpp: code the parser kept or rewrote is visited in the parsed code that
-  // stands for it (clang/AST/TokenInjectionStandIn.h).
-  bool TraverseStmt(Stmt *S, DataRecursionQueue *Queue = nullptr) {
-    if (Stmt *StandIn = getKeptBodyStandIn(S))
-      S = StandIn;
-    return Base::TraverseStmt(S, Queue);
-  }
-  bool TraverseDecl(Decl *D) {
-    if (D)
-      if (Stmt *Block = getStaticBlockCode(D))
-        return TraverseStmt(Block);
-    return Base::TraverseDecl(D);
-  }
-  bool TraverseCXXRecordDecl(CXXRecordDecl *RD) {
-    if (!Base::TraverseCXXRecordDecl(RD))
-      return false;
-    if (CXXRecordDecl *StandIn = getKeptMembersStandIn(RD))
-      for (Decl *D : StandIn->decls())
-        if (!TraverseDecl(D))
-          return false;
-    return true;
-  }
 
   bool VisitCXXConstructExpr(CXXConstructExpr *E) {
     highlightMutableReferenceArguments(E->getConstructor(),

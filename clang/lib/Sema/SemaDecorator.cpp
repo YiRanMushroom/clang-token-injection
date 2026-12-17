@@ -2473,9 +2473,11 @@ bool SemaDecorator::queuedOperations(Decl *D,
           Op.MemberOf = Parent;
         }
       if (!Own || Own->getCanonicalDecl() != RD->getCanonicalDecl()) {
-        // GCC cp_injections_to_ops: complete or not.
-        S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
-        OK = false;
+        // Spec 15.1: another class, from anywhere, at once.
+        SmallVector<Token, 32> Toks(P.Seq->tokens());
+        S.getPreprocessor().relocateInjectedTokens(
+            Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
+        S.OpenEntity().injectFromOutside(RD, Toks, Op.Site);
         continue;
       }
       Op.Kind = AddMembers;
@@ -3451,9 +3453,9 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
     return;
   // Only for specializations made from the primary template (review
   // [3.11]): not for one made from a partial specialization, nor for an
-  // explicit specialization (spec 12.5), named or being declared.
-  if (Spec && madeFromPartial(Spec))
-    return;
+  // explicit specialization (spec 12.5), named or being declared. (Whether
+  // a partial specialization matches is asked last: it deduces against each
+  // partial specialization, and this runs at every naming.)
   if (MatchingExplicitSpecialization)
     return;
   if (auto *CTS = dyn_cast_or_null<ClassTemplateSpecializationDecl>(Spec);
@@ -3469,6 +3471,12 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
     return;
   if (auto *FD = dyn_cast_or_null<FunctionDecl>(Spec);
       FD && FD->getType()->isInstantiationDependentType())
+    return;
+  if (llvm::all_of(It->second, [&](const auto &H) {
+        return SubstitutionsRun.contains({H.first, Key});
+      }))
+    return;
+  if (Spec && madeFromPartial(Spec))
     return;
   // The hooks may attach more while they run.
   SmallVector<std::pair<const Decl *, SourceLocation>, 2> Hooks(
@@ -3643,7 +3651,7 @@ void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
     return false;
   };
   for (unsigned I = 0; I != Finals.size();) {
-    if (!InClass(Finals[I].D)) {
+    if (!Finals[I].D || !InClass(Finals[I].D)) {
       ++I;
       continue;
     }
@@ -3784,7 +3792,7 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
     return;
   }
   if (!SemaOpenEntity::canAddToCompleteClass(RD)) {
-    S.Diag(Op.Site, diag::err_ti_inject_into_class) << RD;
+    S.OpenEntity().diagnoseCannotInjectInto(RD, Op.Site);
     return;
   }
   if (Op.Tokens->empty() || !generatedDepthOk(Op.Tokens, Op.Site))
@@ -3803,7 +3811,7 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
 void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
                                         const Operation &Op) {
   if (!SemaOpenEntity::canAddToCompleteClass(Spec)) {
-    S.Diag(Op.Site, diag::err_ti_inject_into_class) << Spec;
+    S.OpenEntity().diagnoseCannotInjectInto(Spec, Op.Site);
     return;
   }
   if (!generatedDepthOk(Op.Tokens, Op.Site))
@@ -4015,11 +4023,14 @@ void SemaDecorator::flushFinal() {
     return;
   // Running may queue more (decorated declarations in the tokens, results
   // of on_finalize); it runs in this loop.
+  // A cursor, the run entries emptied (D null) and the queue cleared at the
+  // end: taking each from the front is quadratic in what one class queues.
   Flushing = true;
-  while (!Finals.empty()) {
-    Final F = std::move(Finals.front());
-    Finals.erase(Finals.begin());
+  for (size_t I = 0; I != Finals.size(); ++I) {
+    Final F = std::move(Finals[I]);
+    Finals[I].D = nullptr;
     runFinal(F);
   }
+  Finals.clear();
   Flushing = false;
 }

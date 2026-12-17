@@ -141,10 +141,10 @@ def note_ti_added_base_init_fix : Note<
   "only user-provided constructors use it%select{; declare a user-provided "
   "default constructor, or a deleted one|}0">;
 def err_ti_inject_into_class : Error<
-  "'queue_injection' into the class %0 is allowed only from a decorator of "
-  "that class">;
-def err_ti_inject_into_complete_class : Error<
-  "%0 is complete; only its own decorators can still add to it">;
+  "cannot inject declarations into class %0">;
+def note_ti_cannot_inject_into_class : Note<
+  "%0 %select{has no definition|is a lambda's closure type|is a local class|"
+  "is a template or a member of one|has no name}1">;
 def err_ti_injection_closes_definition : Error<
   "injected tokens close the %select{class|function|namespace}0 definition "
   "in which they are injected">;

@@ -494,6 +494,23 @@ struct ParamReads {
 };
 } // namespace
 
+bool SemaTokenInjection::hasAddedMember(const CXXRecordDecl *RD,
+                                        const CXXRecordDecl *Pattern,
+                                        DeclarationName Name) {
+  // While the class is instantiated its members are still coming.
+  if (RD->isBeingDefined())
+    return !RD->lookup(Name).empty() && Pattern->lookup(Name).empty();
+  auto [It, New] = AddedMemberNames.try_emplace(RD);
+  if (New)
+    for (const Decl *D : RD->decls())
+      if (const auto *ND = dyn_cast<NamedDecl>(D);
+          ND && ND->getDeclName().isIdentifier() &&
+          Pattern->lookup(ND->getDeclName()).empty() &&
+          !llvm::is_contained(It->second, ND->getDeclName()))
+        It->second.push_back(ND->getDeclName());
+  return llvm::is_contained(It->second, Name);
+}
+
 void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
                                                    SourceLocation Loc) {
   Sema &SR = SemaRef;
@@ -502,28 +519,42 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
     return;
   if (!Bound->getDeclName().isIdentifier())
     return;
-  // The class of the member function being instantiated.
   const auto *FD = dyn_cast_or_null<FunctionDecl>(SR.getFunctionLevelDeclContext());
   if (!FD)
     return;
-  const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(FD->getParent());
-  if (!Spec || Spec == BoundDC)
-    return;
-  const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
-  if (!Pattern)
-    return;
-  // A member of the class itself: of its pattern, or of the copy of its
-  // member list read for this specialization (-fexperimental-macro-support,
-  // where what a block adds is a member before the bodies are read).
-  if (const auto *BR = dyn_cast<CXXRecordDecl>(BoundDC);
-      BR && BR->getDescribedClassTemplate() &&
-      BR->getDescribedClassTemplate()->getCanonicalDecl() ==
-          Spec->getSpecializedTemplate()->getCanonicalDecl())
-    return;
   DeclarationName Name = Bound->getDeclName();
-  DeclContextLookupResult Own = Spec->lookup(Name);
-  if (Own.empty() || !Pattern->lookup(Name).empty())
+  const auto *BR = dyn_cast<CXXRecordDecl>(BoundDC);
+  // The classes the name was looked up in before it was found, innermost
+  // first: that of the member function being instantiated and those it is
+  // nested in, up to the one whose base declares it.
+  const CXXRecordDecl *Spec = nullptr, *Pattern = nullptr;
+  for (const DeclContext *DC = FD->getParent(); DC->isRecord();
+       DC = DC->getParent()) {
+    const auto *RD = cast<CXXRecordDecl>(DC);
+    if (RD == BoundDC)
+      return;
+    const CXXRecordDecl *P = RD->getTemplateInstantiationPattern();
+    if (!P)
+      return;
+    // A member of the class itself: of the copy of its member list read
+    // for this specialization (-fexperimental-macro-support, where what a
+    // block adds is a member before the bodies are read).
+    if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(RD);
+        CTS && BR && BR->getDescribedClassTemplate() &&
+        BR->getDescribedClassTemplate()->getCanonicalDecl() ==
+            CTS->getSpecializedTemplate()->getCanonicalDecl())
+      return;
+    if (hasAddedMember(RD, P, Name)) {
+      Spec = RD;
+      Pattern = P;
+      break;
+    }
+    if (BR && RD->isDerivedFrom(BR))
+      return;
+  }
+  if (!Spec)
     return;
+  DeclContextLookupResult Own = Spec->lookup(Name);
   const NamedDecl *Added = Own.front();
   // A virtual function the added member overrides: the call dispatches to it.
   if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);

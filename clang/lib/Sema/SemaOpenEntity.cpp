@@ -915,6 +915,63 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
   markRemovedMember(D);
 }
 
+void SemaOpenEntity::diagnoseCannotInjectInto(const CXXRecordDecl *RD,
+                                              SourceLocation Loc) {
+  Diag(Loc, diag::err_ti_inject_into_class) << RD;
+  unsigned Why = !RD->hasDefinition()           ? 0
+                 : RD->isLambda()               ? 1
+                 : RD->isLocalClass()           ? 2
+                 : RD->isDependentContext()     ? 3
+                 : RD->isAnonymousStructOrUnion() ||
+                         !(RD->getIdentifier() ||
+                           RD->getTypedefNameForAnonDecl())
+                     ? 4
+                     : 5;
+  if (Why != 5)
+    Diag(RD->getLocation(), diag::note_ti_cannot_inject_into_class)
+        << RD << Why;
+}
+
+void SemaOpenEntity::injectFromOutside(CXXRecordDecl *RD, ArrayRef<Token> Toks,
+                                       SourceLocation Loc) {
+  if (Toks.empty())
+    return;
+  if (OpenClass *OC = getOpenClass(RD)) {
+    OC->Outside.push_back({SmallVector<Token, 16>(Toks.begin(), Toks.end()),
+                           Loc});
+    ++NumOutside;
+    return;
+  }
+  if (!canAddToCompleteClass(RD)) {
+    diagnoseCannotInjectInto(RD, Loc);
+    return;
+  }
+  InjectionSite Site;
+  Site.Loc = Loc;
+  Site.Context = RD;
+  addMembersToCompleteClass(RD, Toks, Site,
+                            RD->isClass() ? AS_private : AS_public);
+}
+
+void SemaOpenEntity::injectQueuedFromOutsideImpl(CXXRecordDecl *RD,
+                                                 AccessSpecifier AS) {
+  OpenClass *OC = getOpenClass(RD);
+  // (What the parse injects from outside again waits for the next member.)
+  if (!OC || OC->Outside.empty())
+    return;
+  SmallVector<OpenClass::OutsideInjection, 1> Queued(
+      std::make_move_iterator(OC->Outside.begin()),
+      std::make_move_iterator(OC->Outside.end()));
+  OC->Outside.clear();
+  NumOutside -= Queued.size();
+  for (OpenClass::OutsideInjection &E : Queued) {
+    InjectionSite Site;
+    Site.Loc = E.Loc;
+    Site.Context = RD;
+    addMembers(*OC, E.Toks, Site, AS);
+  }
+}
+
 bool SemaOpenEntity::canAddToCompleteClass(const CXXRecordDecl *RD) {
   // A class template specialization qualifies if it is not dependent; a
   // template pattern and the members of a dependent class are dependent

@@ -49,7 +49,7 @@ int use_h() { return H{}.from_member(); }
 #ifndef CODEGEN
 consteval decorator_result plain(info) { return keep(); }
 @plain struct K { int x; };
-consteval { queue_injection(^^K, ^^{ void more(); }); }   // expected-error {{'K' is complete; only its own decorators can still add to it}}
+consteval { queue_injection(^^K, ^^{ void more(); }); }   // OK: from anywhere (spec 15.1)
 
 consteval void bad(info c) {
   queue_injection(c, ^^{ int y; });                           // expected-error {{cannot add a non-static data member to the complete class}}

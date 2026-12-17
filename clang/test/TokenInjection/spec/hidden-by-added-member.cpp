@@ -41,3 +41,10 @@ template <class T> @addo struct T3 : OBase {
   int f(T t) { return o(t) + p(t); } // expected-warning {{'o' refers to 'OBase::o', found at the definition; 'T3<int>' has its own 'o'}} expected-warning {{'p' refers to 'OBase::p', found at the definition; 'T3<int>' has its own 'p'}}
 };
 int y = T3<int>{}.f(1);
+
+// A member function of a nested class: the name is looked up in the enclosing
+// specialization too (review O9).
+template <class T> @addq struct T4 : Base {
+  struct N { const char* g() { return q(); } }; // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T4<int>' has its own 'q', added by decorator 'addq'}}
+};
+int z = T4<int>::N{}.g()[0];
