@@ -367,6 +367,10 @@ def warn_native_policy_not_granted : Warning<
   "-fnative-calls=isolated grants only with -fnative-calls-override=permissive;"
   " they run in the helper process">,
   InGroup<DiagGroup<"native-policy-not-granted">>;
+def warn_native_policy_unused : Warning<
+  "module '%0' has no native code: its request of an execution policy has "
+  "no effect">,
+  InGroup<DiagGroup<"native-policy-unused">>;
 def err_native_policy_outside_interface : Error<
   "'std::meta::native::request_execution_policy' is called outside a module "
   "interface unit">;

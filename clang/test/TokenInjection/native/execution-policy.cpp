@@ -7,7 +7,8 @@
 //   helper process;
 // - isolated with -fnative-calls-override=permissive: b runs in the compiler.
 // Two different requests in one module, also across its partitions, are an
-// error; so is a request outside a module interface.
+// error; so is a request outside a module interface. A module without native
+// code gets a warning (-Wnative-policy-unused).
 
 // REQUIRES: cxx-stdlib, plugins
 // UNSUPPORTED: system-windows
@@ -43,6 +44,7 @@
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile -fmodule-file=q:p1=q-p1.pcm q.cppm -o q.pcm 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=PART
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only out.cpp 2>&1 | FileCheck %s --check-prefix=OUT
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile u.cppm -o u.pcm 2>&1 | FileCheck %s --check-prefix=UNUSED
 
 // WARN: main.cpp:9:15: warning: module 'b' asks that its native calls run in-process, which -fnative-calls=isolated grants only with -fnative-calls-override=permissive; they run in the helper process [-Wnative-policy-not-granted]
 // WARN: 1 warning generated.
@@ -52,6 +54,7 @@
 // PART: q.cppm:5:20: error: module 'q' asks for the execution policy 'isolated', and also for 'in_process'
 // PART: p1.cppm:4:20: note: 'isolated' asked for here
 // OUT: out.cpp:2:20: error: 'std::meta::native::request_execution_policy' is called outside a module interface unit
+// UNUSED: u.cppm:4:20: warning: module 'u' has no native code: its request of an execution policy has no effect [-Wnative-policy-unused]
 
 //--- a.cppm
 native target module;
@@ -106,9 +109,9 @@ static_assert(b::pid() != c::pid());
 int main() {}
 
 //--- k.cppm
-module;
+native target module;
 #include <meta>
-export module k;
+export target native module k;
 using enum std::meta::native::execution_policy;
 std::meta::native::request_execution_policy!(isolated);
 std::meta::native::request_execution_policy!(isolated);
@@ -121,11 +124,17 @@ export module q:p1;
 std::meta::native::request_execution_policy!(std::meta::native::execution_policy::isolated);
 
 //--- q.cppm
-module;
+native target module;
 #include <meta>
-export module q;
+export target native module q;
 export import :p1;
 std::meta::native::request_execution_policy!(std::meta::native::execution_policy::in_process);
+
+//--- u.cppm
+module;
+#include <meta>
+export module u;
+std::meta::native::request_execution_policy!(std::meta::native::execution_policy::isolated);
 
 //--- out.cpp
 #include <meta>
@@ -164,3 +173,4 @@ std::meta::native::request_execution_policy!(std::meta::native::execution_policy
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile -fmodule-file=q:p1=q-p1.pcm q.cppm -o q.pcm 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=PART
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only out.cpp 2>&1 | FileCheck %s --check-prefix=OUT
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile u.cppm -o u.pcm 2>&1 | FileCheck %s --check-prefix=UNUSED
