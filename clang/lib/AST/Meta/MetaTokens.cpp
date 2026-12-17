@@ -855,7 +855,8 @@ static bool evaluateQueueResumeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
 
 DeclOfResult clang::declOfTokens(
     ASTContext &C, const APValue &V, SmallVectorImpl<Token> &Toks,
-    llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex) {
+    llvm::function_ref<bool(StringRef, SmallVectorImpl<Token> &)> Lex,
+    llvm::function_ref<const TokenSequence *(const ParmVarDecl *)> Unparsed) {
   if (!V.isReflection())
     return DeclOfResult::NotDeclaration;
   ReflectionValue RV = V.getReflection();
@@ -1078,14 +1079,20 @@ DeclOfResult clang::declOfTokens(
       if (const IdentifierInfo *II = PVD->getIdentifier())
         Ident(II);
       // A default argument this declaration wrote (one it inherits from an
-      // earlier declaration may not be written again). One not parsed yet
-      // (in its class) is not known here (FIX-DECL-OF-DEFAULT-ARGS).
+      // earlier declaration may not be written again); one not parsed yet
+      // (in its class, or waiting for the function's decorators) as written.
       if (PVD->hasDefaultArg() && !PVD->hasInheritedDefaultArg() &&
           !PVD->hasUnparsedDefaultArg()) {
         Key(tok::equal);
         ExprText(PVD->hasUninstantiatedDefaultArg()
                      ? PVD->getUninstantiatedDefaultArg()
                      : PVD->getDefaultArg());
+      } else if (const TokenSequence *Written =
+                     !PVD->hasInheritedDefaultArg() && Unparsed
+                         ? Unparsed(PVD)
+                         : nullptr) {
+        Key(tok::equal);
+        Toks.append(Written->tokens().begin(), Written->tokens().end());
       }
     }
     if (FD->isVariadic()) {
@@ -1205,11 +1212,15 @@ DeclOfResult clang::declOfTokens(
 static bool evaluateDeclOf(MetaContext &Ctx, const MetaArg &Arg,
                            APValue &Result) {
   SmallVector<Token, 16> Toks;
-  switch (declOfTokens(Ctx.getASTContext(), Arg.getValue(), Toks,
-                       [&](StringRef Text, SmallVectorImpl<Token> &Out) {
-                         return meta::lexTextAtCall(Ctx, Text, "<decl_of>",
-                                                    Out);
-                       })) {
+  TokenInjectionSema *TIS = getInputHost(Ctx);
+  switch (declOfTokens(
+      Ctx.getASTContext(), Arg.getValue(), Toks,
+      [&](StringRef Text, SmallVectorImpl<Token> &Out) {
+        return meta::lexTextAtCall(Ctx, Text, "<decl_of>", Out);
+      },
+      [&](const ParmVarDecl *P) {
+        return TIS ? TIS->unparsedDefaultArgument(P) : nullptr;
+      })) {
   case DeclOfResult::NotDeclaration:
     Ctx.failHard(diag::note_ti_decl_of_kind);
     return false;

@@ -1032,6 +1032,18 @@ bool TokenInjectionParser::defersDefaultArguments(const Declarator &D) {
   return DD->DefaultArgumentsDeferred;
 }
 
+void TokenInjectionParser::recordUnparsedDefaultArgument(
+    Decl *Param, const CachedTokens &Toks) {
+  auto *PVD = dyn_cast_or_null<ParmVarDecl>(Param);
+  if (!PVD || Toks.empty())
+    return;
+  ArrayRef<Token> After(Toks);
+  if (After.front().is(tok::equal))
+    After = After.drop_front();
+  P.Actions.TokenInjection().decorators().recordUnparsedDefaultArgument(
+      PVD, TokenSequence::create(P.Actions.Context, After));
+}
+
 void TokenInjectionParser::deferDefaultArgument(
     Decl *Param, std::unique_ptr<CachedTokens> Toks) {
   if (DecoratedDeclaration *DD = PendingDecorated)

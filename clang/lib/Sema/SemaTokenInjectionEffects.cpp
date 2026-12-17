@@ -480,6 +480,11 @@ bool EffectJournal::nativeCall(const FunctionDecl *FD, StringRef In,
   return S.TokenInjection().native().call(FD, In, Out, Loc, Source, Caller);
 }
 
+const TokenSequence *
+EffectJournal::unparsedDefaultArgument(const ParmVarDecl *P) {
+  return S.TokenInjection().decorators().getUnparsedDefaultArgument(P);
+}
+
 const FunctionDecl *EffectJournal::nativeCallCaller() const {
   return S.TokenInjection().native().callCaller();
 }

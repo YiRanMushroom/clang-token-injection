@@ -8104,6 +8104,8 @@ void Parser::ParseParameterDeclarationClause(
           ArgStartLoc = NextToken().getLocation();
           ConsumeAndStoreInitializer(*DefArgToks,
                                      CachedInitKind::DefaultArgument);
+          if (getLangOpts().Decorators)
+            TokenInjection->recordUnparsedDefaultArgument(Param, *DefArgToks);
           // Those of a decorated function declared outside a class are not
           // part of its declaration until its decorators have run (T4-SELF).
           if (DeferDefaultArgs)

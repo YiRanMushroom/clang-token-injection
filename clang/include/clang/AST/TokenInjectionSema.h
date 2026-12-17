@@ -36,6 +36,7 @@ class Decl;
 class DeclaratorDecl;
 class Expr;
 class FunctionDecl;
+class ParmVarDecl;
 class Token;
 class TokenInjectionDump;
 class TokenSequence;
@@ -159,6 +160,12 @@ public:
   }
   /// The token at \p Offset of the session \p Session: Token, the end of
   /// the input, or Gone (the session is over or cannot be read here).
+  /// The tokens (after '=') of the default argument \p Param wrote, not
+  /// parsed yet while its function's decorators run (std::meta::decl_of,
+  /// spec 12.2), or null.
+  virtual const TokenSequence *unparsedDefaultArgument(const ParmVarDecl *) {
+    return nullptr;
+  }
   virtual InputRead inputToken(unsigned Session, unsigned Offset, Token &Tok) {
     return InputRead::Gone;
   }
