@@ -448,7 +448,7 @@ template <class _Tp, class _Up> consteval _Tp __as(std::meta::info __v) {
     if constexpr (__is_floating_point(_Up)) {
       // A value out of the range of _Tp does not fit; rounding does.
       if (__u == __u && __u - __u == __u - __u &&
-          !__detail::__in_range<_Tp>(__u))
+          !__detail::__in_range_of<_Tp>(__u))
         std::meta::library_error(
             "literal_value: the value does not fit the type");
     }
@@ -684,7 +684,7 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
       // The value in the literal's type, then in _Tp if it is in range.
       auto __from = [&]<class _Lp>() -> _Tp {
         _Lp __v = std::meta::native::extract<_Lp>(__r);
-        if (!__detail::__in_range<_Tp>(__v))
+        if (!__detail::__in_range_of<_Tp>(__v))
           __fail("the value does not fit the type");
         return static_cast<_Tp>(__v);
       };
@@ -714,11 +714,11 @@ _Tp __value(std::string_view __s, const std::meta::native::token &__t) {
   // The suffix (u, l, __wb, ...) ends the digits. An integral _Tp is read at
   // its own width (a bit-precise literal can be wider than any other type).
   if constexpr (__is_integral(_Tp) && !__is_same(_Tp, bool)) {
-    constexpr _Tp __max = __detail::__max_of<_Tp>;
+    constexpr _Tp __maxv = __detail::__max_of<_Tp>;
     _Tp __v = 0;
     for (; __i < __d.size() && __digit(__d[__i]) < __base; ++__i) {
       _Tp __g = static_cast<_Tp>(__digit(__d[__i]));
-      if (__v > static_cast<_Tp>((__max - __g) / static_cast<_Tp>(__base)))
+      if (__v > static_cast<_Tp>((__maxv - __g) / static_cast<_Tp>(__base)))
         __fail("the value does not fit the type");
       __v = static_cast<_Tp>(__v * static_cast<_Tp>(__base) + __g);
     }
