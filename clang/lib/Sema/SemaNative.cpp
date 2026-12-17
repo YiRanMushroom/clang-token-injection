@@ -1354,6 +1354,11 @@ void SemaNative::requestPolicy(unsigned Policy, SourceLocation Loc) {
     S.Diag(Loc, diag::err_native_policy_outside_interface);
     return;
   }
+  // A module without native code (declared without `native`): the request
+  // has no effect (4.1). A partition does not know about its module.
+  if (!M->getVersionWords().hasNative() && !M->isModulePartition())
+    S.Diag(Loc, diag::warn_native_policy_unused)
+        << M->getPrimaryModuleInterfaceName();
   if (addPolicy(M->getPrimaryModuleInterfaceName(), {Policy, Loc}) &&
       !OwnPolicy)
     OwnPolicy = PolicyRequest{Policy, Loc};
