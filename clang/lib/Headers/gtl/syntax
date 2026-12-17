@@ -60,7 +60,7 @@ consteval std::size_t __closing(const token_sequence &__s, std::size_t __i) {
              --__depth == 0)
       return __i;
   }
-  __error(__s, __s.size(), "gtl::conditional_compile: unpaired bracket");
+  __error(__s, __s.size(), "unpaired bracket");
 }
 
 /// The tokens __bracket ... matching bracket from __i: the ones inside;
@@ -70,8 +70,8 @@ consteval token_sequence __group(const token_sequence &__s, std::size_t &__i,
   if (!__is(__s, __i, __bracket))
     __error(__s, __i,
             __bracket == "("
-                ? "gtl::conditional_compile: expected '(' and a condition"
-                : "gtl::conditional_compile: expected '{' and a block");
+                ? "expected '(' and a condition"
+                : "expected '{' and a block");
   std::size_t __end = __closing(__s, __i);
   token_sequence __contents = __s.subseq(__i + 1, __end - __i - 1);
   __i = __end + 1;
@@ -102,7 +102,7 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
   std::size_t __i = 0, __n = __a.size();
   while (true) {
     if (!__is(__a, __i, "if"))
-      __error(__a, __i, "gtl::conditional_compile: expected 'if'");
+      __error(__a, __i, "expected 'if'");
     ++__i;
     token_sequence __cond = __group(__a, __i, "(");
     token_sequence __block = __group(__a, __i, "{");
@@ -110,7 +110,7 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
     if (__i == __n)
       break;
     if (!__is(__a, __i, "else"))
-      __error(__a, __i, "gtl::conditional_compile: expected 'else' or the end");
+      __error(__a, __i, "expected 'else' or the end");
     ++__i;
     __chain += ^^{ else };
     if (__is(__a, __i, "if"))
@@ -118,7 +118,7 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
     __chain += __queue(__group(__a, __i, "{"));
     if (__i != __n)
       __error(__a, __i,
-              "gtl::conditional_compile: nothing may follow the 'else' block");
+              "nothing may follow the 'else' block");
     break;
   }
   return ^^{ (consteval { \(__chain) }) };
@@ -143,7 +143,7 @@ consteval token_sequence __declared_call(token_sequence, token_sequence __a) {
   for (auto __t : __a)
     __name += __text_of(__t);
   if (__name.empty())
-    std::meta::library_error("gtl::declared: expected a name");
+    std::meta::library_error("expected a name");
   return std::meta::tokenize("::gtl::__conditional::__declared(\"", __name,
                              "\")");
 }

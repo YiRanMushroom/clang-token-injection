@@ -119,16 +119,15 @@ static_assert(chk::check("long one") == 0); // expected-error {{not an integral 
 // The type does not cross: an error of the compiler, not an exception.
 consteval int handled(int x) {
   try {
-    return chk::fails(x); // expected-error {{an exception that cannot cross left the native function 'chk::fails'}}
+    return chk::fails(x); // expected-error {{cannot throw exception out of native function 'chk::fails'}}
   } catch (...) {
     return -1;
   }
 }
-static_assert(handled(1) == -1); // expected-error {{not an integral constant expression}}
+static_assert(handled(1) == -1);
 
 // Only the type itself crosses, not a base of it.
-static_assert(chk::derived(1) == 0); // expected-error {{not an integral constant expression}} \
-  // expected-error {{an exception that cannot cross left the native function 'chk::derived'}}
+static_assert(chk::derived(1) == 0); // expected-error {{cannot throw exception of type 'worse' out of native function 'chk::derived'}}
 
 // expected-note@*:* 0+ {{}}
 // The same with -fexperimental-macro-support:

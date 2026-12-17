@@ -99,6 +99,11 @@ public:
     return interp::evaluateNested(S, E, Kind, Result);
   }
 
+  bool failReported() override {
+    S.ConstexprErroneous = true;
+    return MetaContext::failReported();
+  }
+
   bool allocateRaw(uint64_t Bytes, uint64_t &Address) override {
     void *P = interp::allocateRaw(S, getCall(), Bytes);
     Address = uint64_t(uintptr_t(P));

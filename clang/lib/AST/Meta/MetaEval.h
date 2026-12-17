@@ -172,6 +172,10 @@ public:
   OptionalDiagnostic note(SourceLocation Loc, unsigned DiagID);
   /// failHard(note_meta_not_implemented) << this builtin.
   bool failNotImplemented();
+  /// Ends the evaluation at an error the metafunction reported itself
+  /// (spec 20: no "not a constant expression" after it), as
+  /// std::consteval_error_str does. Returns false.
+  virtual bool failReported();
   /// failHard(note_meta_unsupported_by_evaluator) << this builtin.
   bool failUnsupported();
   /// Makes fail() record its error for the adapter to throw.

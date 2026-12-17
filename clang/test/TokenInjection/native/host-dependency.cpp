@@ -27,7 +27,7 @@
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   app.cpp -Ldeps -lb -Wl,-rpath,%t/deps -o app
 // RUN: ./app | FileCheck %s
-// CHECK: std::meta::native: this library is not running inside the compiler
+// CHECK: not running inside the compiler: no module of the program exports '__gcpp_native_host'
 
 //--- b.h
 #include <meta>

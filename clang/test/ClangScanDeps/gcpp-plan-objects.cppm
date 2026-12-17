@@ -20,10 +20,10 @@
 // RUN: sed -e "s|DIR|%/t|g" %t/noobj.json.in > %t/noobj.json
 // RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
 // RUN:   -gcpp-targets=%t/missing.json -gcpp-dir=%t/g2 2>&1 | FileCheck %s --check-prefix=MISSING -DPREFIX=%/t
-// MISSING: target 'lib': no entry with object [[PREFIX]]/missing.o in '[[PREFIX]]/compile_commands.json'
+// MISSING: compilation database '[[PREFIX]]/compile_commands.json' has no entry for object '[[PREFIX]]/missing.o' of target 'lib'
 // RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
 // RUN:   -gcpp-targets=%t/file.json -gcpp-dir=%t/g3 2>&1 | FileCheck %s --check-prefix=FILE -DPREFIX=%/t
-// FILE: target 'lib': no entry with object [[PREFIX]]/use.o for [[PREFIX]]/cfg.cppm in
+// FILE: has no entry for object '[[PREFIX]]/use.o' (source '[[PREFIX]]/cfg.cppm') of target 'lib'
 // RUN: not clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
 // RUN:   -gcpp-targets=%t/noobj.json -gcpp-dir=%t/g4 2>&1 | FileCheck %s --check-prefix=NOOBJ
 // NOOBJ: target 'lib': a source without "object"

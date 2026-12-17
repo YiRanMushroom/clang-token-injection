@@ -86,18 +86,18 @@ static_assert(text::len_of("abc") == 30);   // T = const char*
 #include "ptr.hpp"
 
 namespace text {
-  // expected-error@*:* {{the return type 'const char *' is a pointer: a pointer cannot be returned}}
+  // expected-error@*:* {{cannot return value of type 'const char *' from native function 'text::name'}}
   @native_consteval consteval const char *name();
-  // expected-error@*:* {{the parameter type 'int *' is a pointer: it crosses only through std::meta::translate_wire<int *>, which is not defined}}
+  // expected-error@*:* {{cannot pass argument of type 'int *' to native function 'text::first'}}
   @native_consteval consteval int first(int *p);
   @native_consteval template <class T> consteval T echo(int);
-  // expected-error@*:* {{the return type 'const shape &' is a reference: a reference cannot be returned}}
+  // expected-error@*:* {{cannot return value of type 'const shape &' from native function 'text::first'}}
   @native_consteval consteval const shape &first();
-  // expected-error@*:* {{the parameter type 'const other &' is a reference: it crosses only through std::meta::translate_wire<const other &>, which is not defined}}
+  // expected-error@*:* {{cannot pass argument of type 'const other &' to native function 'text::size'}}
   @native_consteval consteval int size(const other &o);
 }
 // A specialization: the same error, at the call.
-constexpr auto e = text::echo<const char *>(1); // expected-error {{the return type 'const char *' is a pointer: a pointer cannot be returned}}
+constexpr auto e = text::echo<const char *>(1); // expected-error {{cannot return value of type 'const char *' from native function 'text::echo'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

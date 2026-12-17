@@ -129,23 +129,19 @@ consteval { geo::reset(); }
 static_assert(geo::count() == 1);
 static_assert(geo::count() == 2);
 
-static_assert(geo::fails(1)); // expected-error {{not an integral constant expression}} \
-  // expected-error {{an exception that cannot cross left the native function 'geo::fails'}} \
+static_assert(geo::fails(1)); // expected-error {{cannot throw exception out of native function 'geo::fails'}} \
   // expected-note 0+ {{in call}}
 
 // The same name, another type: the native code lists what it has.
-static_assert(geo::twice(1) == 2); // expected-error {{not an integral constant expression}} \
-  // expected-error {{does not compile}} \
-  // expected-note-re {{has no function 'geo::twice' of type 'long (int)'{{(.|[[:space:]])*}}it has 'geo::twice' of type 'int (int)'}} \
+static_assert(geo::twice(1) == 2); // expected-error {{failed to compile the native code generated for 'geo::twice'}} \
+  // expected-note-re {{native function 'geo::twice' has no definition of type 'long (int)' in the native code{{(.|[[:space:]])*}}'geo::twice' is defined with type 'int (int)'}} \
   // expected-note 0+ {{in call}}
 
 // Only functions decorated with native_consteval_implementation_as count.
-static_assert(geo::not_native(1) == 1); // expected-error {{not an integral constant expression}} \
-  // expected-error {{does not compile}} \
-  // expected-note {{the native code has no function known as 'geo::not_native'}} expected-note 0+ {{in call}}
-static_assert(geo::missing(1) == 1); // expected-error {{not an integral constant expression}} \
-  // expected-error {{does not compile}} \
-  // expected-note {{the native code has no function known as 'geo::missing'}} expected-note 0+ {{in call}}
+static_assert(geo::not_native(1) == 1); // expected-error {{failed to compile the native code generated for 'geo::not_native'}} \
+  // expected-note {{native function 'geo::not_native' has no definition in the native code}} expected-note 0+ {{in call}}
+static_assert(geo::missing(1) == 1); // expected-error {{failed to compile the native code generated for 'geo::missing'}} \
+  // expected-note {{native function 'geo::missing' has no definition in the native code}} expected-note 0+ {{in call}}
 
 // A native call that fails: "the native call of 'f' failed", with the error.
 // expected-note@*:* 0+ {{}}

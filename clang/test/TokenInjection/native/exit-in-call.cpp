@@ -21,8 +21,8 @@
 // RUN:   -c main.cpp -o main.o 2>&1 | FileCheck %s --check-prefix=ISOLATED
 // RUN: not ls main.o
 
-// INPROC: main.cpp:12:19: error: the native call of 'bye::bye' ended the compiler (the native code exited)
-// ISOLATED: main.cpp:12:19: error: the native call of 'bye::bye' ended the helper process (the native code crashed or exited)
+// INPROC: main.cpp:12:19: error: call of native function 'bye::bye' exited the compiler
+// ISOLATED: main.cpp:12:19: error: call of native function 'bye::bye' ended the helper process
 
 //--- bye.cppm
 module;

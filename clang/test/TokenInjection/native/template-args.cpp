@@ -121,12 +121,10 @@ static_assert(tq::count<std::list>(2) == -2);
 static_assert(app::sc<int, 3>(5) == 15);
 static_assert(geo::scale<double, 2>(1.5) == 3.0);
 static_assert(tq::sz<tq::pt>() == 16);
-static_assert(tq::sz<app::only_here>() == 4); // expected-error {{not an integral constant expression}} \
-  // expected-error {{the native code has no type '::app::only_here' (a template argument of 'tq::sz')}}
+static_assert(tq::sz<app::only_here>() == 4); // expected-error {{no type named '::app::only_here' in the native code, for a template argument of native function 'tq::sz'}}
 
 constexpr int k = 4;
-static_assert(tq::deref<k>() == 4); // expected-error {{not an integral constant expression}} \
-  // expected-error {{a template argument of type 'const int &' cannot be sent: a pointer or a reference arrives as its translate_wire type, which the native template's parameter of type 'const int &' cannot take}}
+static_assert(tq::deref<k>() == 4); // expected-error {{cannot pass template argument of type 'const int &' to native function 'tq::deref'}}
 
 // expected-note@*:* 0+ {{}}
 // The same with -fexperimental-macro-support:

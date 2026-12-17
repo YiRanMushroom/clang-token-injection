@@ -63,14 +63,11 @@ export int other_one() { return 1; }
 //--- main.cpp
 import cnt;
 static_assert(cnt::add(1, 2) == 3);
-// stale-error@-1 {{the native code generated for 'cnt::add' does not compile}}
-// stale-note-re@-2 {{the native module file 'cnt-native.pcm' is out of date: '{{.*}}cnt.cppm' changed since it was built; build the project to update it}}
-// stale-error@-3 {{static assertion expression is not an integral constant expression}}
-// none-error@-4 {{the native code generated for 'cnt::add' does not compile}}
-// none-note@-5 {{no native module file of module 'cnt' was given (-fnative-module-file=, -fnative-module-dir=); build the project to make it}}
-// none-error@-6 {{static assertion expression is not an integral constant expression}}
-// mode-error@-7 {{the native module file 'cnt2-native.pcm' (-fnative-module-file=) was built with -std=c++2c, and this compilation uses -std=gnu++2c; build it with -std=gnu++2c}}
-// mode-error@-8 {{static assertion expression is not an integral constant expression}}
+// stale-error@-1 {{failed to compile the native code generated for 'cnt::add'}}
+// stale-note-re@-2 {{native module file 'cnt-native.pcm' is older than '{{.*}}cnt.cppm'}}
+// none-error@-3 {{failed to compile the native code generated for 'cnt::add'}}
+// none-note@-4 {{no native module file was given for module 'cnt'}}
+// mode-error@-5 {{native module file 'cnt2-native.pcm' was built with '-std=c++2c' but this compilation uses '-std=gnu++2c'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

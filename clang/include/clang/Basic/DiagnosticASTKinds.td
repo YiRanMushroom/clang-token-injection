@@ -63,6 +63,10 @@ def warn_constexpr_message_tag : Warning<
   "constexpr message with tag '%0': %1">,
   InGroup<ConstexprMessages>, ShowInSystemHeader;
 def err_constexpr_message : Error<"constexpr message: %0">;
+// The errors <meta> and gtl raise themselves (__builtin_constexpr_diag kind
+// | 32), written as the compiler writes its own (spec 20): the text as given.
+def err_meta_library : Error<"%0">;
+def note_meta_library : Note<"%0">;
 def err_constexpr_message_tag : Error<
   "constexpr message with tag '%0': %1">;
 def note_constexpr_erroneous : Note<
@@ -71,7 +75,8 @@ def note_constexpr_diag_bad_tag : Note<
   "tag of a constexpr message may only contain letters, digits, '_', '-', "
   "and '='">;
 def note_constexpr_diag_bad_kind : Note<
-  "kind of a constexpr message must be 0, 1, 2, 3, 16, 17, 18 or 19, not %0">;
+  "kind of a constexpr message must be 0, 1, 2 or 3, plus 16 and 32 or not, "
+  "not %0">;
 def note_constexpr_no_return : Note<
   "control reached end of constexpr function">;
 def note_constexpr_virtual_call : Note<

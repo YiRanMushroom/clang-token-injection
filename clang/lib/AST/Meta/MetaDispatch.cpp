@@ -95,6 +95,11 @@ void MetaContext::reportThrownFailure() {
     (*Notes)[0].second = *Failure;
 }
 
+bool MetaContext::failReported() {
+  failHard(diag::note_constexpr_erroneous);
+  return false;
+}
+
 bool MetaContext::failNotImplemented() {
   failHard(diag::note_meta_not_implemented) << getBuiltinName();
   return false;

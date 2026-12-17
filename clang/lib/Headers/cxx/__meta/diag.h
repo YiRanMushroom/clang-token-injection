@@ -129,6 +129,27 @@ constexpr void constexpr_error_str(__tag_string __tag,
   __CLANG_META_DIAG(2, __tag, __msg);
   __builtin_unreachable();
 }
+
+// The errors <meta> and gtl raise themselves, written as the compiler
+// writes its own (spec 20): the error __msg and, if given, the note __note,
+// at the program's call (the first outside system headers). __meta_report
+// goes on (more errors may follow); __meta_error, and __meta_end after
+// reports, end the evaluation there.
+constexpr void __meta_report(string_view __msg,
+                             string_view __note = {}) noexcept {
+  __CLANG_META_DIAG(3 | 32, __tag_string(""), __msg);
+  if (!__note.empty())
+    __CLANG_META_DIAG(0 | 32, __tag_string(""), __note);
+}
+[[noreturn]] consteval void __meta_end() noexcept {
+  __CLANG_META_DIAG(2 | 32, __tag_string(""), string_view());
+  __builtin_unreachable();
+}
+[[noreturn]] consteval void __meta_error(string_view __msg,
+                                         string_view __note = {}) noexcept {
+  __meta_report(__msg, __note);
+  __meta_end();
+}
 #else
 constexpr void constexpr_print_str(const char *__msg) noexcept {
   __CLANG_META_DIAG(0, __tag_string(""), __msg);

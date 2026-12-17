@@ -237,8 +237,10 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
 
   // kind: 0 print, 1 warning, 2 error that ends the evaluation
   // (consteval_error_str), 3 error that returns (constexpr_error_str);
-  // | 16: at the caller's call.
-  if (Negative || Kind > 19 || (Kind & 15) > 3 || (Kind & ~uint64_t(31)) != 0) {
+  // | 16: at the caller's call; | 32: <meta>'s and gtl's own (spec 20): the
+  // text as the message, an error (2, 3) or a note to it (0), and kind 2
+  // with no text ends the evaluation at an error reported already.
+  if (Negative || (Kind & 15) > 3 || (Kind & ~uint64_t(63)) != 0) {
     S.FFDiag(Call, diag::note_constexpr_diag_bad_kind)
         << (Negative ? -1 : static_cast<int>(std::min<uint64_t>(Kind, 1000)));
     return false;
@@ -249,6 +251,7 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
       return false;
     }
   bool AtCaller = Kind & 16;
+  bool Library = Kind & 32;
   Kind &= 15;
 
   // Only an evaluation that requires a constant expression reports; an error
@@ -265,6 +268,19 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
   }
 
   DiagnosticsEngine &Diags = S.getASTContext().getDiagnostics();
+  if (Library) {
+    if (Kind == 0) {
+      Diags.Report(Loc, diag::note_meta_library) << Msg;
+      return true;
+    }
+    if (!Msg.empty())
+      Diags.Report(Loc, diag::err_meta_library) << Msg;
+    if (Kind == 3)
+      return true;
+    S.ConstexprErroneous = true;
+    S.FFDiag(Call, diag::note_constexpr_erroneous);
+    return false;
+  }
   bool HasTag = !Tag.empty();
   switch (Kind) {
   case 0:

@@ -308,6 +308,15 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   if (Callee.isInvalid())
     return ExprError();
   SmallVector<Expr *, 4> Args;
+  // The function's qualified name, for the errors of its types (spec 20).
+  {
+    std::string Name = FD->getQualifiedNameAsString();
+    QualType StrTy = S.Context.getStringLiteralArrayType(S.Context.CharTy,
+                                                         Name.size());
+    Args.push_back(StringLiteral::Create(S.Context, Name,
+                                         StringLiteralKind::Ordinary,
+                                         /*Pascal=*/false, StrTy, Loc));
+  }
   // The values of the non-type template parameters, in order (4.3: a value
   // argument is sent like a function argument).
   LookupResult VR(S, &S.Context.Idents.get("__native_values"), Loc,
@@ -1066,6 +1075,7 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
         return false;
       S.Diag(Loc, diag::err_native_msvc_runtime)
           << 0 << PPOpts.NativeModuleFiles[I];
+      S.Diag(Loc, diag::note_native_msvc_runtime) << 0;
       return false;
     }
     if (Debug && *Debug != Builds[I].DebugRuntime) {
@@ -1074,6 +1084,7 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
       S.Diag(Loc, diag::err_native_msvc_runtime_mixed)
           << 0 << PPOpts.NativeModuleFiles[I] << Builds[I].DebugRuntime
           << *Debug;
+      S.Diag(Loc, diag::note_native_msvc_runtime) << 1;
       return false;
     }
     Debug = Builds[I].DebugRuntime;
@@ -1663,6 +1674,8 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       Add(A, Add);
     if (!Ok) {
       S.Diag(Loc, diag::err_native_targ) << Name << Bad;
+      S.Diag(Loc, diag::note_native_targ)
+          << Bad << (Bad->isPointerType() ? 0 : Bad->isReferenceType() ? 1 : 2);
       return false;
     }
   }
@@ -1790,7 +1803,7 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     auto OnCatchError = [&](unsigned Line) {
       if (Line != ThrownLine)
         return false;
-      S.Diag(Loc, diag::err_native_exception) << Name;
+      S.Diag(Loc, diag::err_native_exception) << Name << 1 << Thrown;
       return true;
     };
     Entry C = Load(CatchText, OnCatchError);
@@ -1817,11 +1830,23 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
     return true;
   }
-  case 1:
-    S.Diag(Loc, diag::err_native_wire) << Out;
+  case 1: {
+    // A std::meta::bad_wire in the native code (__native_thunk): 'a' (reading
+    // an argument), 'r' (writing the result), 'x' (writing an exception) or
+    // '-', the type, its what().
+    SmallVector<StringRef, 3> Parts;
+    StringRef(Out).split(Parts, '\x1f', 2);
+    Parts.resize(3);
+    unsigned Which = Parts[0] == "a"   ? 0
+                     : Parts[0] == "r" ? 1
+                     : Parts[0] == "x" ? 2
+                                       : 3;
+    S.Diag(Loc, diag::err_native_wire) << Which << Parts[1] << Name;
+    S.Diag(Loc, diag::note_native_wire) << Which << Parts[1] << Parts[2];
     return false;
+  }
   default:
-    S.Diag(Loc, diag::err_native_exception) << Name;
+    S.Diag(Loc, diag::err_native_exception) << Name << 0 << "";
     return false;
   }
 }

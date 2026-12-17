@@ -70,8 +70,7 @@ static_assert(st::count() == 1);
 static_assert(st::count() == 2);
 static_assert(st::crash(0) == 0);
 
-static_assert(st::crash(1) == 1); // expected-error {{not an integral constant expression}} \
-  // expected-error {{the native call of 'st::crash' ended the helper process}}
+static_assert(st::crash(1) == 1); // expected-error {{call of native function 'st::crash' ended the helper process}}
 
 // A new helper: the state starts again.
 static_assert(st::count() == 1);

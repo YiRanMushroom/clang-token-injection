@@ -189,8 +189,9 @@ consteval std::meta::token_sequence import_macro(std::meta::info __defs,
     if (__head.substr(0, __head.find('(')) == __pp_name)
       return __import_macro(__defs, __pp_name, __new_name, __exported, {},
                             __head.find('(') != std::string_view::npos);
-  std::meta::library_error(
-      "gtl::import_macro: the macro definitions have no such macro");
+  std::meta::library_error(std::string("cannot import macro '") +
+                           std::string(__pp_name) +
+                           "': the macro definitions have no such macro");
 }
 
 } // namespace gtl

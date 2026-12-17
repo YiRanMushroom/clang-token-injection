@@ -355,10 +355,10 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
           continue;
         if (__what == 1)
           std::meta::library_error(
-              ::gtl::cat("gtl::import_c_macros: '", __name,
-                         "' is already a different macro without '!', so the "
-                         "macro ",
-                         __macro, " cannot be imported as ", __name));
+              ::gtl::cat("cannot import macro '", __macro, "' as '", __name,
+                         "': '", __name,
+                         "' is already a different macro declared without "
+                         "'!'"));
       }
     }
     // The names its expansion uses: an object-like macro preprocessed by its

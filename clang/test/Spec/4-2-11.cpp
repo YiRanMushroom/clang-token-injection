@@ -29,4 +29,4 @@ template <> struct std::meta::translate_wire<const char*> { using type = std::st
 
 @native_consteval consteval int count(const char* s);                 // compiler side
 static_assert(count("abcd") == 4);
-@native_consteval consteval const char* name();                       // expected-error {{a pointer cannot be returned}}
+@native_consteval consteval const char* name();                       // expected-error {{cannot return value of type 'const char *' from native function 'name'}}
