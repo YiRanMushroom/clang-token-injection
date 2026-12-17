@@ -366,13 +366,20 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
   // Spec 3a.8: on a friend that names an entity not depending on the
   // template's parameters, in a member list read at each instantiation, the
   // decorators run once, when the list is first read.
-  if (A && !R && Before.empty() && S.TokenInjection().isReadingKeptClassCode() &&
-      isIndependentFriend(D, Items, S.CurContext) &&
-      !IndependentFriendsRun.insert(A->getLocation().getRawEncoding()).second)
+  // (One that replaces the friend gives each specialization what replaces
+  // it: it runs at each read.)
+  bool Once = A && !R && Before.empty() &&
+              S.TokenInjection().isReadingKeptClassCode() &&
+              isIndependentFriend(D, Items, S.CurContext);
+  unsigned Key = Once ? A->getLocation().getRawEncoding() : 0;
+  if (Once && !IndependentFriendsRun.insert(Key).second)
     return;
   if (!R) {
+    size_t Replaced = Replacements.size();
     if (A || !Before.empty())
       runDecorators(D, decoratedEntity(D), Items, Ctx, Before);
+    if (Once && Replacements.size() != Replaced)
+      IndependentFriendsRun.erase(Key);
     return;
   }
   // The first declaration of a replacement: after what it inherits, the

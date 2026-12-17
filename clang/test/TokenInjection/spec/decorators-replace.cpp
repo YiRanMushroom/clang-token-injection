@@ -1,5 +1,6 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // Spec chapter 11: replace and discard.
 #include <meta>
@@ -179,6 +180,7 @@ HF2<int> hf2; HF2<char> hf2c;
 static_assert(HF2<int>::FX2{}.z == 3 && HF2<char>::FX2{}.z == 3);
 struct FX4;
 template <class T> struct HF4 { @rz friend struct FX4; };   // expected-error {{declared before}}
+HF4<int> hf4;   // (with the option the member list is read here)
 // The old class leaves lookup: the friend declaration in the tokens
 // declares a new one.
 consteval decorator_result rfr(info c) { return replace(^^{ friend struct \(id(identifier_of(c))); }); }
