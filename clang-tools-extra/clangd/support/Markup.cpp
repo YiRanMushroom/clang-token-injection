@@ -528,6 +528,11 @@ void Paragraph::renderEscapedMarkdown(llvm::raw_ostream &OS) const {
       ParagraphTextOS << renderText("*" + C.Contents + "*", !HasChunks,
                                     /*EscapeMarkdown=*/true);
       break;
+    case ChunkKind::Link:
+      ParagraphTextOS << "[" << renderText(C.Contents, !HasChunks,
+                                           /*EscapeMarkdown=*/true)
+                      << "](" << C.Target << ")";
+      break;
     }
     HasChunks = true;
     NeedsSpace = C.SpaceAfter;
@@ -583,6 +588,9 @@ void Paragraph::renderMarkdown(llvm::raw_ostream &OS) const {
                       << renderText(C.Contents, !HasChunks,
                                     /*EscapeMarkdown=*/false)
                       << "*";
+      break;
+    case ChunkKind::Link:
+      ParagraphTextOS << "[" << C.Contents << "](" << C.Target << ")";
       break;
     }
     HasChunks = true;
@@ -720,6 +728,11 @@ void Paragraph::renderPlainText(llvm::raw_ostream &OS) const {
 
     if (C.SpaceBefore || NeedsSpace)
       ParagraphTextOS << ' ';
+    if (C.Kind == ChunkKind::Link) {
+      ParagraphTextOS << C.Contents << " (" << C.Target << ")";
+      NeedsSpace = C.SpaceAfter;
+      continue;
+    }
     llvm::StringRef Marker = "";
     if (C.Preserve && C.Kind == ChunkKind::InlineCode)
       Marker = chooseMarker({"`", "'", "\""}, C.Contents);
@@ -805,6 +818,13 @@ Paragraph &Paragraph::appendEmphasizedText(llvm::StringRef Text) {
 
 Paragraph &Paragraph::appendBoldText(llvm::StringRef Text) {
   return appendChunk(canonicalizeSpaces(std::move(Text)), ChunkKind::Bold);
+}
+
+Paragraph &Paragraph::appendLink(llvm::StringRef Text, llvm::StringRef Target) {
+  appendChunk(canonicalizeSpaces(Text), ChunkKind::Link);
+  if (!Chunks.empty() && Chunks.back().Kind == ChunkKind::Link)
+    Chunks.back().Target = Target.str();
+  return *this;
 }
 
 Paragraph &Paragraph::appendCode(llvm::StringRef Code, bool Preserve) {

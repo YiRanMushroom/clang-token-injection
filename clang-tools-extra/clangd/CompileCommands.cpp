@@ -298,6 +298,11 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
 
   llvm::SmallVector<const char *, 16> UnknownArgs;
 
+  // gcpp's generated view is written by the background index only (spec
+  // 18.3), not by every parse of the file.
+  for (auto *A : ArgList.filtered(options::OPT_fprint_generated_EQ))
+    IndicesToDrop.push_back(A->getIndex());
+
   for (auto *UnknownArg : ArgList.filtered(options::OPT_UNKNOWN)) {
     UnknownArgs.push_back(UnknownArg->getValue());
     IndicesToDrop.push_back(UnknownArg->getIndex());

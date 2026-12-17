@@ -21,6 +21,8 @@
 #include "llvm/ADT/StringRef.h"
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace llvm::vfs {
 class FileSystem;
@@ -34,12 +36,19 @@ class Sema;
 /// The generated view of the translation unit \p S parsed, laid out by
 /// clang-format with the style that applies to \p SourcePath (the
 /// .clang-format found from its directory in \p FS; LLVM if none). Empty if
-/// token injection is off.
-std::string generatedView(Sema &S, StringRef SourcePath,
-                          llvm::vfs::FileSystem &FS);
+/// token injection is off. \p Lines, if given, gets the line (from 1) of
+/// each generated or changed declaration, with its key
+/// (TokenInjectionDump::viewKey).
+std::string
+generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
+              std::vector<std::pair<unsigned, std::string>> *Lines = nullptr);
 
-/// Writes the view to \p Path (stdout: "-"), creating its directory; a
-/// diagnostic of \p S if it cannot.
+/// The line map written beside a view at \p ViewPath: "<line>\t<key>"
+/// per declaration.
+std::string generatedViewLinesPath(StringRef ViewPath);
+
+/// Writes the view to \p Path (stdout: "-"), creating its directory, and
+/// beside a file its line map; a diagnostic of \p S if it cannot.
 void writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
                         llvm::vfs::FileSystem &FS);
 

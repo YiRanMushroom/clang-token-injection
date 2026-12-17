@@ -6,6 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 #include "XRefs.h"
+#include "GeneratedView.h"
 #include "AST.h"
 #include "FindSymbols.h"
 #include "FindTarget.h"
@@ -468,10 +469,13 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
   const SourceManager &SM = AST.getSourceManager();
   // Results follow the order of Symbols.Decls.
   std::vector<LocatedSymbol> Result;
+  // The declarations found, for their lines in the generated view.
+  std::vector<const NamedDecl *> Found;
 
   static constexpr trace::Metric LocateASTReferentMetric(
       "locate_ast_referent", trace::Metric::Counter, "case");
   auto AddResultDecl = [&](const NamedDecl *D) {
+    Found.push_back(D);
     D = getPreferredDecl(D);
     auto Loc =
         makeLocation(AST.getASTContext(), nameLocation(*D, SM), MainFilePath);
@@ -604,6 +608,21 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
     AddResultDecl(D);
   }
   enhanceLocatedSymbolsFromIndex(Result, Index, MainFilePath);
+  // gcpp (spec 18.3): an entity that was generated or changed is also at its
+  // line in the generated view.
+  if (!AST.generatedView().empty())
+    for (const NamedDecl *D : Found)
+      if (std::optional<unsigned> Line =
+              generatedViewLine(AST.generatedView(), D)) {
+        LocatedSymbol View;
+        View.Name = printName(AST.getASTContext(), *D);
+        View.ID = getSymbolID(D);
+        View.PreferredDeclaration.uri =
+            URIForFile::canonicalize(AST.generatedView(), MainFilePath);
+        View.PreferredDeclaration.range.start = {int(*Line) - 1, 0};
+        View.PreferredDeclaration.range.end = {int(*Line) - 1, 0};
+        Result.push_back(std::move(View));
+      }
 
   auto Overrides = findImplementors(VirtualMethods, RelationKind::OverriddenBy,
                                     Index, MainFilePath);

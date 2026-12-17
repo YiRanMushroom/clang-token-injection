@@ -128,6 +128,10 @@ public:
   /// depends on the native libraries and module files of its command.
   bool usesNativeCode() const { return UsesNativeCode; }
 
+  /// Where the background index writes the generated view of the file
+  /// (GeneratedView.h); empty without token injection or a CMake build.
+  llvm::StringRef generatedView() const { return GeneratedView; }
+
   /// Cache for constructors called through forwarding, e.g. make_unique
   llvm::DenseMap<const FunctionDecl *,
                  SmallVector<const CXXConstructorDecl *, 1>>
@@ -173,6 +177,7 @@ private:
   include_cleaner::PragmaIncludes PI;
   std::unique_ptr<HeuristicResolver> Resolver;
   bool UsesNativeCode = false;
+  std::string GeneratedView;
 };
 
 } // namespace clangd
