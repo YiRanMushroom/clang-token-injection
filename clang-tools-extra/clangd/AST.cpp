@@ -791,6 +791,151 @@ SourceLocation decoratorNameLoc(SourceLocation Loc,
   return Name ? Name->location() : Loc;
 }
 
+/// The token that closes the bracket \p Open, in \p File; null if none.
+static const syntax::Token *closingToken(llvm::ArrayRef<syntax::Token> File,
+                                         const syntax::Token *Open) {
+  tok::TokenKind O = Open->kind(),
+                 C = O == tok::l_paren   ? tok::r_paren
+                     : O == tok::l_brace ? tok::r_brace
+                                         : tok::r_square;
+  unsigned Depth = 0;
+  for (const syntax::Token *T = Open; T != File.end(); ++T) {
+    if (T->kind() == O)
+      ++Depth;
+    else if (T->kind() == C && --Depth == 0)
+      return T;
+  }
+  return nullptr;
+}
+
+std::optional<TokenInjectionOutput>
+tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
+  if (!AST.getLangOpts().TokenInjection)
+    return std::nullopt;
+  const syntax::TokenBuffer &TB = AST.getTokens();
+  const SourceManager &SM = AST.getSourceManager();
+  llvm::ArrayRef<syntax::Token> File =
+      TB.spelledTokens(SM.getFileID(Tok.location()));
+  const syntax::Token *First = &Tok, *Last = nullptr;
+  auto Next = [&](const syntax::Token *T) {
+    return T + 1 == File.end() ? nullptr : T + 1;
+  };
+  TokenInjectionOutput::Kinds Kind;
+  if (Tok.kind() == tok::identifier) {
+    // name!(...)
+    const syntax::Token *Bang = Next(First);
+    const syntax::Token *Open = Bang ? Next(Bang) : nullptr;
+    if (!Open || Bang->kind() != tok::exclaim || Open->kind() != tok::l_paren)
+      return std::nullopt;
+    Kind = TokenInjectionOutput::MacroCall;
+    Last = closingToken(File, Open);
+  } else if (Tok.kind() == tok::kw_consteval) {
+    // consteval { ... }
+    const syntax::Token *Open = Next(First);
+    if (!Open || Open->kind() != tok::l_brace)
+      return std::nullopt;
+    Kind = TokenInjectionOutput::Block;
+    Last = closingToken(File, Open);
+  } else if (Tok.kind() == tok::at) {
+    // @ns::name or @name(...)
+    Kind = TokenInjectionOutput::Decorator;
+    for (const syntax::Token *T = Next(First); T; T = Next(T)) {
+      if (T->kind() != tok::identifier && T->kind() != tok::coloncolon)
+        break;
+      Last = T;
+    }
+    if (const syntax::Token *Open = Last ? Next(Last) : nullptr;
+        Open && Open->kind() == tok::l_paren)
+      Last = closingToken(File, Open);
+  } else {
+    return std::nullopt;
+  }
+  if (!Last)
+    return std::nullopt;
+  FileID FID = SM.getFileID(First->location());
+  unsigned Begin = SM.getFileOffset(First->location()),
+           End = SM.getFileOffset(Last->location());
+  const Preprocessor &PP = AST.getPreprocessor();
+  llvm::ArrayRef<Preprocessor::InjectedSequence> Seqs =
+      PP.getInjectedSequences();
+  // The macro calls read, by the location of their name.
+  llvm::DenseMap<SourceLocation::UIntTy, const Preprocessor::InjectedSequence *>
+      Calls;
+  for (const Preprocessor::InjectedSequence &S : Seqs)
+    if (S.Kind == SrcMgr::ExpansionKind::MacroCall)
+      Calls.try_emplace(S.Site.getBegin().getRawEncoding(), &S);
+  // The text of a sequence, the calls in it replaced by what they expanded to.
+  std::function<void(const Preprocessor::InjectedSequence &,
+                     TokenInjectionOutput::Run &, unsigned)>
+      Spell = [&](const Preprocessor::InjectedSequence &S,
+                  TokenInjectionOutput::Run &R, unsigned Depth) {
+        for (size_t I = 0; I < S.Tokens.size(); ++I) {
+          const Token &T = S.Tokens[I];
+          if (const Preprocessor::InjectedSequence *Inner =
+                  Calls.lookup(T.getLocation().getRawEncoding());
+              Inner && Inner != &S && Depth < 64) {
+            size_t K = I;
+            while (K < S.Tokens.size() &&
+                   S.Tokens[K].getLocation() != Inner->Site.getEnd())
+              ++K;
+            if (K < S.Tokens.size()) {
+              Spell(*Inner, R, Depth + 1);
+              I = K;
+              continue;
+            }
+          }
+          R.Locations.push_back(T.getLocation());
+          if (!R.Text.empty())
+            R.Text += ' ';
+          if (T.isAnnotation())
+            R.Text += Lexer::getSourceText(
+                CharSourceRange::getTokenRange(T.getAnnotationRange()), SM,
+                AST.getLangOpts());
+          else
+            R.Text += PP.getSpelling(T);
+        }
+      };
+  // A decorator's set_body and set_initializer are at the declaration it
+  // decorates (relocateInjectedTokens): the tokens from after the decorator
+  // to the declaration's ';' or body.
+  unsigned DeclEnd = End;
+  if (Kind == TokenInjectionOutput::Decorator)
+    for (const syntax::Token *T = Next(Last); T; T = Next(T)) {
+      if (T->kind() == tok::l_brace)
+        if (const syntax::Token *C = closingToken(File, T))
+          T = C;
+      DeclEnd = SM.getFileOffset(T->location());
+      if (T->kind() == tok::semi || T->kind() == tok::r_brace)
+        break;
+    }
+  auto InRange = [&](SourceLocation L, unsigned To) {
+    SourceLocation E = SM.getExpansionLoc(L);
+    return SM.getFileID(E) == FID && SM.getFileOffset(E) >= Begin &&
+           SM.getFileOffset(E) <= To;
+  };
+  TokenInjectionOutput Out{Kind, First, Last, {}};
+  for (const Preprocessor::InjectedSequence &S : Seqs) {
+    bool Of;
+    if (Kind == TokenInjectionOutput::MacroCall)
+      Of = S.Kind == SrcMgr::ExpansionKind::MacroCall &&
+           S.Site.getBegin() == First->location();
+    else if (S.Kind == SrcMgr::ExpansionKind::SetBody ||
+             S.Kind == SrcMgr::ExpansionKind::SetInitializer)
+      Of = Kind == TokenInjectionOutput::Decorator &&
+           InRange(S.Site.getBegin(), DeclEnd);
+    else
+      Of = S.Kind != SrcMgr::ExpansionKind::MacroCall &&
+           InRange(S.Site.getBegin(), End);
+    if (!Of)
+      continue;
+    TokenInjectionOutput::Run R{S.Kind, "", {}};
+    Spell(S, R, 0);
+    if (!R.Text.empty())
+      Out.Runs.push_back(std::move(R));
+  }
+  return Out;
+}
+
 std::vector<const Attr *> getAttributes(const DynTypedNode &N) {
   std::vector<const Attr *> Result;
   if (const auto *TL = N.get<TypeLoc>()) {

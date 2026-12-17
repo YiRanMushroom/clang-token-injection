@@ -214,6 +214,31 @@ bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc);
 SourceLocation decoratorNameLoc(SourceLocation Loc,
                                 const syntax::TokenBuffer &TB);
 
+/// Token injection (recon/spec/behavior.md 18.2): what a macro call, a
+/// block or a decorator produced, as the parser read it.
+struct TokenInjectionOutput {
+  enum Kinds { MacroCall, Block, Decorator };
+  Kinds Kind;
+  /// Its written tokens: from the macro's name, the 'consteval' of the
+  /// block or the '@' of the decorator, to its last token.
+  const syntax::Token *First, *Last;
+  /// What it produced, one entry for each token sequence read (a macro call
+  /// read for several specializations has one for each), nested macro calls
+  /// expanded: the tokens as text, one space between them, and their
+  /// locations.
+  struct Run {
+    SrcMgr::ExpansionKind Kind;
+    std::string Text;
+    std::vector<SourceLocation> Locations;
+  };
+  std::vector<Run> Runs;
+};
+/// The output of the macro call, block or decorator whose name, 'consteval'
+/// or '@' is \p Tok (a spelled token of the main file); none if it is none.
+std::optional<TokenInjectionOutput>
+tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok);
+
+
 /// Gets the nested name specifier necessary for spelling \p ND in \p
 /// DestContext, at \p InsertionPoint. It selects the shortest suffix of \p ND
 /// such that it is visible in \p DestContext.

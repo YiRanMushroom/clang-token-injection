@@ -29,6 +29,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Lex/ScratchBuffer.h"
 #include "clang/Lex/Token.h"
+#include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/ADT/SmallVector.h"
 #include <memory>
@@ -72,6 +73,11 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   SourceLocation End = Site.getEnd().isValid() ? Site.getEnd() : Begin;
   if (Begin.isInvalid() || Toks.empty())
     return;
+  // For editors: the tokens as relocated.
+  llvm::scope_exit Record([&] {
+    if (RecordTokenSequences)
+      InjectedSequences.push_back({Site, Kind, {Toks.begin(), Toks.end()}});
+  });
   // Tokens written inside the site (the arguments of a macro call) stay where
   // they are, as Revzin's invocation check does. Not those of a body or an
   // initializer given by set_body or set_initializer: their site is the
