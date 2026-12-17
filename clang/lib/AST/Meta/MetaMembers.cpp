@@ -100,6 +100,14 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
       if (MetaSema *Sema = Ctx.getMetaSema())
         Sema->ensureInstantiationOfExceptionSpec(Ctx.getLoc(),
                                                  const_cast<FunctionDecl *>(FD));
+    // A member of a local class in template code read for a specialization
+    // has the type as written, with the parameters unknown.
+    if (VD->getType()->isDependentType()) {
+      Ctx.failHard(diag::note_meta_not_implemented)
+          << "type_of of a member of a local class in a template body read "
+             "for a specialization (GAP-P-DECORATED-LOCAL-KNOWN-ARGS)";
+      return false;
+    }
     T = reportedType(VD->getType());
     break;
   }
