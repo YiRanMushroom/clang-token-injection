@@ -22,6 +22,7 @@ add_clang_library(clangFrontend
   DependencyGraph.cpp
   DiagnosticRenderer.cpp
   FrontendAction.cpp
+  GeneratedView.cpp
   FrontendActions.cpp
   FrontendOptions.cpp
   HeaderIncludeGen.cpp
@@ -54,8 +55,10 @@ add_clang_library(clangFrontend
   clangBasic
   clangOptions
   clangEdit
+  clangFormat
   clangLex
   clangParse
   clangSema
   clangSerialization
+  clangToolingCore
   )

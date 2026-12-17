@@ -16,12 +16,15 @@
 #include "clang/Basic/LLVM.h"
 #include "clang/Basic/LangOptions.h"
 #include "llvm/ADT/STLForwardCompat.h"
+#include <string>
 
 namespace clang {
 
+class Decl;
 class DeclContext;
 class LangOptions;
 class Stmt;
+class TypedefNameDecl;
 
 class PrinterHelper {
 public:
@@ -48,6 +51,21 @@ public:
   /// The printing stops at the first isScopeVisible() == true, so there will
   /// be no calls with outer scopes.
   virtual bool isScopeVisible(const DeclContext *DC) const { return false; }
+
+  /// gcpp's generated view (-fprint-generated, recon/spec/behavior.md 18.3):
+  /// whether the declaration printer leaves out the member or declaration
+  /// \p D (a consteval block); the line it writes before \p D (a comment
+  /// saying what generated it; empty: none); whether a type named by the
+  /// typedef \p D is printed as the type it names (the binding of a template
+  /// parameter in injected tokens); whether the reflection of an entity with
+  /// no name to write (a local one, an unnamed one) is printed as ^^ and a
+  /// comment holding its name.
+  virtual bool skipDecl(const Decl *D) const { return false; }
+  virtual bool commentUnnameable() const { return false; }
+  virtual std::string noteBefore(const Decl *D) const { return {}; }
+  virtual bool printAsUnderlying(const TypedefNameDecl *D) const {
+    return false;
+  }
 };
 
 /// Describes how types, statements, expressions, and declarations should be

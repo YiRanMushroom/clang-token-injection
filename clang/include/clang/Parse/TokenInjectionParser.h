@@ -1474,6 +1474,9 @@ private:
     /// (TokenInjectionDump::originOf).
     std::string DumpWho;
     SourceLocation DumpWhere;
+    /// TokenInjectionDump::Origin::Kind and Decorator.
+    unsigned char DumpKind = 0;
+    std::string DumpDecorator;
     /// Written tokens read again: a kept member list of a class template
     /// (spec 3a.2), whose members are written members, not added ones.
     bool Written = false;
