@@ -122,7 +122,7 @@ static_assert(app::sc<int, 3>(5) == 15);
 static_assert(geo::scale<double, 2>(1.5) == 3.0);
 static_assert(tq::sz<tq::pt>() == 16);
 static_assert(tq::sz<app::only_here>() == 4); // expected-error {{not an integral constant expression}} \
-  // expected-error {{the native code has no type 'app::only_here' (a template argument of 'tq::sz')}}
+  // expected-error {{the native code has no type '::app::only_here' (a template argument of 'tq::sz')}}
 
 constexpr int k = 4;
 static_assert(tq::deref<k>() == 4); // expected-error {{not an integral constant expression}} \

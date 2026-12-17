@@ -503,6 +503,13 @@ std::string SemaNative::printType(QualType T) const {
       OS << ">";
       return R + Quals;
     }
+    // A canonical class type has no written scope, so the global prefix is
+    // not added by getFullyQualifiedName: add it here (::app::plain, 17).
+    std::string N = TypeName::getFullyQualifiedName(
+        T.getUnqualifiedType(), S.Context, P, /*WithGlobalNsPrefix=*/true);
+    if (!StringRef(N).starts_with("::"))
+      N = "::" + N;
+    return N + Quals;
   }
   return TypeName::getFullyQualifiedName(T, S.Context, P,
                                          /*WithGlobalNsPrefix=*/true);
