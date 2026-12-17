@@ -2360,6 +2360,46 @@ static bool lookupParsed(Sema &S, DeclContext *DC, SourceLocation Loc,
   return true;
 }
 
+/// What the template parameter named \p Name of \p Ctx names there, if
+/// \p Ctx is a specialization made from a template (of a class, its partial
+/// specialization, or a function; an explicit specialization has none): its
+/// argument, as template_arguments_of reflects it. Absent otherwise.
+static APValue templateParameterArgument(ASTContext &C, DeclContext *Ctx,
+                                         DeclarationName Name) {
+  const TemplateParameterList *Params = nullptr;
+  ArrayRef<TemplateArgument> Args;
+  if (auto *CTSD = dyn_cast<ClassTemplateSpecializationDecl>(Ctx)) {
+    if (CTSD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return APValue();
+    auto From = CTSD->getSpecializedTemplateOrPartial();
+    if (auto *P = dyn_cast<ClassTemplatePartialSpecializationDecl *>(From)) {
+      Params = P->getTemplateParameters();
+      Args = CTSD->getTemplateInstantiationArgs().asArray();
+    } else {
+      Params = cast<ClassTemplateDecl *>(From)->getTemplateParameters();
+      Args = CTSD->getTemplateArgs().asArray();
+    }
+  } else if (auto *FD = dyn_cast<FunctionDecl>(Ctx)) {
+    FunctionTemplateDecl *FT = FD->getPrimaryTemplate();
+    if (!FT ||
+        FD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return APValue();
+    Params = FT->getTemplateParameters();
+    Args = FD->getTemplateSpecializationArgs()->asArray();
+  }
+  if (!Params)
+    return APValue();
+  for (unsigned I = 0, E = Params->size(); I != E && I != Args.size(); ++I) {
+    if (Params->getParam(I)->getDeclName() != Name)
+      continue;
+    ReflectionValue R;
+    if (!meta::reflectTemplateArgument(C, Args[I], R))
+      return APValue();
+    return APValue(R);
+  }
+  return APValue();
+}
+
 bool SemaNative::lookup(const APValue &Scope, StringRef Name,
                         const TokenSequence *Tokens, SourceLocation Loc,
                         APValue &Result, std::string &Error) {
@@ -2438,24 +2478,47 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       // As written in the scope: the scope, then the enclosing ones. In a
       // function, its own declarations (a local class) declared before the
       // call, the last one (4.4, FIX-NATIVE-4-ACCESS-SCOPE).
-      for (DeclContext *Ctx = DC; Ctx && R.empty(); Ctx = Ctx->getParent()) {
+      // Then, after a specialization's own members, its template
+      // parameters: what they name there (the arguments).
+      APValue Param;
+      for (DeclContext *Ctx = DC; Ctx && R.empty() && Param.isAbsent();
+           Ctx = Ctx->getParent()) {
         if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
           continue;
         if (!Ctx->isFunctionOrMethod()) {
           S.LookupQualifiedName(R, Ctx);
-          continue;
+        } else {
+          NamedDecl *Last = nullptr;
+          for (Decl *D : Ctx->decls())
+            if (auto *ND = dyn_cast<NamedDecl>(D);
+                ND && ND->getDeclName() == R.getLookupName() &&
+                (Loc.isInvalid() ||
+                 S.getSourceManager().isBeforeInTranslationUnit(
+                     ND->getLocation(), Loc)))
+              Last = ND;
+          if (Last) {
+            R.addDecl(Last);
+            R.resolveKind();
+          }
         }
-        NamedDecl *Last = nullptr;
-        for (Decl *D : Ctx->decls())
-          if (auto *ND = dyn_cast<NamedDecl>(D);
-              ND && ND->getDeclName() == R.getLookupName() &&
-              (Loc.isInvalid() || S.getSourceManager().isBeforeInTranslationUnit(
-                                      ND->getLocation(), Loc)))
-            Last = ND;
-        if (Last) {
-          R.addDecl(Last);
-          R.resolveKind();
+        if (R.empty())
+          Param = templateParameterArgument(C, Ctx, R.getLookupName());
+      }
+      if (!Param.isAbsent()) {
+        if (Parts.size() == 1) {
+          Result = Param;
+          return true;
         }
+        // T::member: on in the class T names.
+        const ReflectionValue &PR = Param.getReflection();
+        Found = PR.isType() ? PR.castAsType()->getAsCXXRecordDecl() : nullptr;
+        if (!Found) {
+          Error = ("std::meta::lookup: '" + Parts[0] +
+                   "' is not a namespace or class")
+                      .str();
+          return false;
+        }
+        continue;
       }
     } else {
       DeclContext *In = I == 0 ? C.getTranslationUnitDecl()
