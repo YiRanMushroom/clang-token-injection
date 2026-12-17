@@ -2502,6 +2502,15 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
         Op.Metafn = M->castAsDeclaration();
       else if (M->isTemplate())
         Op.Metafn = M->castAsTemplate().getAsTemplateDecl();
+      // A constant object (spec 9, then(d), decided by main 2026-12-16):
+      // reflect_constant(obj) or of a lambda, the template parameter object
+      // it designates, called through its operator().
+      else if (M->isObject()) {
+        const APValue &O = M->castAsConstant()->getValue();
+        if (O.isLValue() && O.hasLValuePath() &&
+            O.getLValuePath().empty())
+          Op.Metafn = O.getLValueBase().dyn_cast<const ValueDecl *>();
+      }
     }
     if (auto N = Refl(*Cur, NsF)) {
       if (!N->isNamespace()) {
