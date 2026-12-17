@@ -89,6 +89,8 @@ add_clang_library(clangDaemon STATIC
   Format.cpp
   FS.cpp
   FuzzyMatch.cpp
+  GeneratedView.cpp
+  GeneratedView.cpp
   GlobalCompilationDatabase.cpp
   Headers.cpp
   HeaderSourceSwitch.cpp

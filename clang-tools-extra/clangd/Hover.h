@@ -71,6 +71,9 @@ struct HoverInfo {
   std::string Name;
   /// Header providing the symbol (best match). Contains ""<>.
   std::string Provider;
+  /// gcpp (spec 18.3): the line of the entity in the generated view, as a
+  /// file URI with #L<line>.
+  std::optional<std::string> GeneratedView;
   std::optional<Range> SymRange;
   index::SymbolKind Kind = index::SymbolKind::Unknown;
   std::string Documentation;

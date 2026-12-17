@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "ParsedAST.h"
+#include "GeneratedView.h"
 #include "AST.h"
 #include "CollectMacros.h"
 #include "Compiler.h"
@@ -576,6 +577,10 @@ ParsedAST::build(llvm::StringRef Filename, const ParseInputs &Inputs,
                    std::move(Macros), std::move(Marks), std::move(ParsedDecls),
                    std::move(Diags), std::move(Includes), std::move(PI));
   Result.UsesNativeCode = UsesNativeCode;
+  if (Result.getLangOpts().TokenInjection)
+    if (std::optional<std::string> View =
+            generatedViewPath(Inputs.CompileCommand))
+      Result.GeneratedView = std::move(*View);
   llvm::move(getIncludeCleanerDiags(Result, Inputs.Contents, *Inputs.TFS),
              std::back_inserter(Result.Diags));
   return std::move(Result);

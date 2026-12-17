@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Hover.h"
+#include "GeneratedView.h"
 
 #include "AST.h"
 #include "CodeCompletionStrings.h"
@@ -1425,6 +1426,13 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
       if (const auto *DeclToUse = pickDeclToUse(Decls)) {
         HoverCountMetric.record(1, "decl");
         HI = getHoverContents(DeclToUse, PP, Index, TB);
+        if (!AST.generatedView().empty())
+          if (std::optional<unsigned> Line =
+                  generatedViewLine(AST.generatedView(), DeclToUse))
+            HI->GeneratedView =
+                URIForFile::canonicalize(AST.generatedView(), AST.tuPath())
+                    .uri() +
+                "#L" + std::to_string(*Line);
         // A macro declaration (token injection), as on a call of it.
         if (const auto *FD = dyn_cast<FunctionDecl>(DeclToUse);
             FD && FD->hasAttr<TIMacroAttr>()) {
@@ -1724,6 +1732,9 @@ markup::Document HoverInfo::presentDoxygen() const {
     calleeArgInfoToMarkupParagraph(Output.addParagraph());
   }
 
+  if (GeneratedView)
+    Output.addParagraph().appendLink("In the generated view", *GeneratedView);
+
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();
     usedSymbolNamesToMarkup(Output);
@@ -1805,6 +1816,9 @@ markup::Document HoverInfo::presentDefault() const {
     Output.addRuler();
     definitionScopeToMarkup(Output);
   }
+
+  if (GeneratedView)
+    Output.addParagraph().appendLink("In the generated view", *GeneratedView);
 
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();

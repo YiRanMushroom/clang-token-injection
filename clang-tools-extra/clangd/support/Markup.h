@@ -58,6 +58,10 @@ public:
   /// Append bold text, this translates to the ** block in markdown.
   Paragraph &appendBoldText(llvm::StringRef Text);
 
+  /// Append \p Text as a link to \p Target: [Text](Target) in markdown,
+  /// "Text (Target)" in plain text.
+  Paragraph &appendLink(llvm::StringRef Text, llvm::StringRef Target);
+
   /// Append inline code, this translates to the ` block in markdown.
   /// \p Preserve indicates the code span must be apparent even in plaintext.
   Paragraph &appendCode(llvm::StringRef Code, bool Preserve = false);
@@ -67,12 +71,14 @@ public:
   Paragraph &appendSpace();
 
 private:
-  enum ChunkKind { PlainText, InlineCode, Bold, Emphasized };
+  enum ChunkKind { PlainText, InlineCode, Bold, Emphasized, Link };
   struct Chunk {
     ChunkKind Kind = PlainText;
     // Preserve chunk markers in plaintext.
     bool Preserve = false;
     std::string Contents;
+    // The target of a Link.
+    std::string Target;
     // Whether this chunk should be surrounded by whitespace.
     // Consecutive SpaceAfter and SpaceBefore will be collapsed into one space.
     // Code spans don't usually set this: their spaces belong "inside" the span.

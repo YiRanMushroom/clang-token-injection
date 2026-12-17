@@ -21,8 +21,13 @@
 
 using namespace clang;
 
-std::string clang::generatedView(Sema &S, StringRef SourcePath,
-                                 llvm::vfs::FileSystem &FS) {
+std::string clang::generatedViewLinesPath(StringRef ViewPath) {
+  return (ViewPath + ".lines").str();
+}
+
+std::string
+clang::generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
+                     std::vector<std::pair<unsigned, std::string>> *Lines) {
   if (!S.getLangOpts().TokenInjection)
     return {};
   TokenInjectionDump *Dump = S.TokenInjection().getClassFinalDump();
@@ -30,7 +35,8 @@ std::string clang::generatedView(Sema &S, StringRef SourcePath,
     return {};
   std::string Code;
   llvm::raw_string_ostream OS(Code);
-  Dump->printGeneratedView(OS, SourcePath);
+  SmallVector<TokenInjectionDump::ViewEntry, 0> Entries;
+  Dump->printGeneratedView(OS, SourcePath, Lines ? &Entries : nullptr);
   // The layout of the source's .clang-format (LLVM if none).
   llvm::Expected<format::FormatStyle> Style =
       format::getStyle(format::DefaultFormatStyle, SourcePath,
@@ -46,32 +52,58 @@ std::string clang::generatedView(Sema &S, StringRef SourcePath,
       tooling::applyAllReplacements(Code, R);
   if (!Formatted) {
     llvm::consumeError(Formatted.takeError());
-    return Code;
+    R = tooling::Replacements();
+    Formatted = Code;
+  }
+  if (Lines) {
+    // The offsets in the formatted text, then their lines.
+    StringRef Text = *Formatted;
+    for (const TokenInjectionDump::ViewEntry &E : Entries) {
+      unsigned Offset = R.getShiftedCodePosition(E.Offset);
+      // The entry is the start of a line in the unformatted text: the first
+      // character that is not a space.
+      while (Offset < Text.size() && (Text[Offset] == ' ' || Text[Offset] == '\n'))
+        ++Offset;
+      Lines->push_back({1 + unsigned(Text.take_front(Offset).count('\n')),
+                        E.Key});
+    }
   }
   return std::move(*Formatted);
 }
 
 void clang::writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
                                llvm::vfs::FileSystem &FS) {
-  std::string View = generatedView(S, SourcePath, FS);
+  std::vector<std::pair<unsigned, std::string>> Lines;
+  std::string View = generatedView(S, SourcePath, FS, &Lines);
   if (Path == "-") {
     llvm::outs() << View;
     llvm::outs().flush();
     return;
   }
+  std::string Map;
+  for (const auto &[Line, Key] : Lines)
+    Map += (Twine(Line) + "\t" + Key + "\n").str();
   StringRef Dir = llvm::sys::path::parent_path(Path);
   std::error_code EC;
   if (!Dir.empty())
     EC = llvm::sys::fs::create_directories(Dir);
+  std::string Failed = Path.str();
   if (!EC) {
-    llvm::raw_fd_ostream File(Path, EC, llvm::sys::fs::OF_Text);
-    if (!EC) {
-      File << View;
-      return;
+    std::string LinesPath = generatedViewLinesPath(Path);
+    for (auto [P, Text] : {std::pair<StringRef, StringRef>(Path, View),
+                           std::pair<StringRef, StringRef>(LinesPath, Map)}) {
+      llvm::raw_fd_ostream File(P, EC, llvm::sys::fs::OF_Text);
+      if (EC) {
+        Failed = P.str();
+        break;
+      }
+      File << Text;
     }
+    if (!EC)
+      return;
   }
   S.Diag(SourceLocation(), diag::err_fe_unable_to_open_output)
-      << Path << EC.message();
+      << Failed << EC.message();
 }
 
 namespace {

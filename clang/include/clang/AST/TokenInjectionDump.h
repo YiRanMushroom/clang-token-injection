@@ -197,7 +197,18 @@ public:
   /// produced, as C++ source, unformatted. \p Source names the source file
   /// in its first line. Of a dump made by create or createRecorder for the
   /// final class definitions, at the end of the translation unit.
-  void printGeneratedView(llvm::raw_ostream &Out, llvm::StringRef Source);
+  /// \p Entries, if given, gets the offset in \p Out of each declaration
+  /// the view shows as generated or changed, with its viewKey.
+  struct ViewEntry {
+    uint64_t Offset;
+    std::string Key;
+  };
+  void printGeneratedView(llvm::raw_ostream &Out, llvm::StringRef Source,
+                          llvm::SmallVectorImpl<ViewEntry> *Entries = nullptr);
+  /// What names \p D in the line map of a generated view (clangd's
+  /// go-to-definition): its qualified name, with the template arguments of
+  /// a specialization, and for a function its type.
+  static std::string viewKey(const Decl *D);
 
 private:
   TokenInjectionDump(ASTContext &C, std::unique_ptr<llvm::raw_ostream> Owned,

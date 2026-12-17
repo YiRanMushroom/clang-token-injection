@@ -42,6 +42,12 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   SmallString<128> Dir;
   /// The classes printed.
   llvm::DenseSet<const CXXRecordDecl *> Printed;
+  /// Where each generated or changed declaration is (printGeneratedView).
+  SmallVectorImpl<ViewEntry> *Entries = nullptr;
+  void entry(const Decl *X) {
+    if (Entries)
+      Entries->push_back({Out.tell(), viewKey(X)});
+  }
   /// The namespaces open, outermost first: declarations of one namespace
   /// that follow each other share them.
   SmallVector<const NamespaceDecl *, 4> Open;
@@ -231,6 +237,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       comment(Note);
     if (const DeclEdits *CE = D.editsOf(Class); CE && !CE->BaseNotes.empty())
       comment(CE->BaseNotes);
+    entry(Class);
     PrintingPolicy HP = Policy;
     HP.SuppressTagKeyword = true;
     const TemplateParameterList *Params = nullptr;
@@ -311,6 +318,8 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         Group.push_back(M);
         continue;
       }
+      if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
+        entry(M);
       printDecl(M, Policy, declarationOnly(Class, M));
     }
     Flush();
@@ -374,6 +383,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     replacedComment(X);
     for (const std::string &N : Notes)
       comment(N);
+    entry(X);
     printDecl(X, P, /*DeclarationOnly=*/false);
   }
 
@@ -423,11 +433,20 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   }
 };
 
+std::string TokenInjectionDump::viewKey(const Decl *D) {
+  std::string K = entityName(D);
+  if (const FunctionDecl *FD = D->getAsFunction())
+    K += " " + FD->getType().getCanonicalType().getAsString();
+  return K;
+}
+
 void TokenInjectionDump::printGeneratedView(raw_ostream &Out,
-                                            StringRef Source) {
+                                            StringRef Source,
+                                            SmallVectorImpl<ViewEntry> *Entries) {
   Out << "// Generated view of " << Source
       << ": what blocks, macros and decorators produced. Not compiled.\n";
   View V(*this, Out);
+  V.Entries = Entries;
   V.walk(Ctx.getTranslationUnitDecl());
   // The classes changed here that walk does not reach: the specializations
   // of the templates of a module.
