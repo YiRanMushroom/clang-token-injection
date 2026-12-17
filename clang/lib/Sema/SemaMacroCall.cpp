@@ -727,16 +727,30 @@ FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
   Sema &S = SemaRef;
   if (!Sc || SS.isInvalid())
     return nullptr;
-  // A dependent qualifier finds nothing at the definition (3.10).
-  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
-      !S.computeDeclContext(SS, /*EnteringContext=*/false))
-    return nullptr;
   LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
   R.suppressDiagnostics();
-  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
-      !R.isSingleResult())
+  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
+      !S.computeDeclContext(SS, /*EnteringContext=*/false)) {
+    // 3.10: a dependent qualifier (T::X) is looked up with T known in a
+    // part read at the instantiation; at the definition it finds nothing.
+    CXXScopeSpec Known(SS);
+    if (!substituteKnown(Known))
+      return nullptr;
+    bool Found = false;
+    withKnownArguments([&] {
+      DeclContext *DC = S.computeDeclContext(Known);
+      if (!DC || S.RequireCompleteDeclContext(Known, DC))
+        return false;
+      Found = S.LookupQualifiedName(R, DC) && R.isSingleResult();
+      return true;
+    });
+    if (!Found)
+      return nullptr;
+  } else if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
+             !R.isSingleResult()) {
     return nullptr;
+  }
   auto *FD = dyn_cast<FunctionDecl>(R.getFoundDecl()->getUnderlyingDecl());
   const TIMacroAttr *A = FD ? FD->getAttr<TIMacroAttr>() : nullptr;
   return A && A->getMacroForm() == TIMacroAttr::NoBangForm ? FD : nullptr;

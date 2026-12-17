@@ -643,7 +643,12 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
       }
       break;
     case tok::identifier:
-      if (T.getIdentifierInfo()->isTIPlainMacro() || CallBracket())
+      // A name spelled like a macro declared without '!' (3.10), not one
+      // after '::', '.' or '->': T::X alone does not make the part late.
+      if ((T.getIdentifierInfo()->isTIPlainMacro() &&
+           !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period,
+                                      tok::arrow))) ||
+          CallBracket())
         return true;
       break;
     case tok::greater:
