@@ -757,9 +757,10 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
   InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression);
-  // A waiting call (T3-DEPMAC) knows its dependent names at the
-  // instantiation; a kept part says otherwise (BuildKeptTemplateExpression).
-  Placeholder->setRelaxedNames(true);
+  // A waiting call (waitingCall) is read as the template code it is in
+  // (3a.6); a kept part sets its own (BuildKeptTemplateExpression).
+  Placeholder->setRelaxedNames(isParsingTemplateCode() &&
+                               InnermostTemplateCode->RelaxedNames);
   return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
                                     Call);
 }
@@ -1380,6 +1381,34 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   H->ReadTemplateBodyAtInstantiation(FD, Kept->getTokens()->tokens(), Site);
   SR.FunctionScopes.push_back(Specialization);
   return FD->getBody();
+}
+
+void SemaTokenInjection::completeInKeptBody() {
+  FunctionDecl *FD = std::exchange(CompletionBody, nullptr);
+  Sema &SR = SemaRef;
+  if (!FD)
+    return;
+  for (const auto &[D, Loc] : SR.PendingInstantiations)
+    if (auto *Spec = dyn_cast<FunctionDecl>(D)) {
+      const FunctionDecl *Pattern = Spec->getTemplateInstantiationPattern();
+      if (Pattern && Pattern->getCanonicalDecl() == FD->getCanonicalDecl()) {
+        SR.InstantiateFunctionDefinition(Loc, Spec);
+        return;
+      }
+    }
+  InjectedTokensStmt *Kept = keptTemplateBody(FD);
+  if (!Kept)
+    return;
+  sema::TokenInjectionHandler *H =
+      requireTokenInjectionHandler(Kept->getBeginLoc());
+  if (!H)
+    return;
+  // At the site of the definition, with the rules of a part read there (no
+  // template code is being read at an instantiation).
+  FD->setBody(nullptr);
+  LookupMarkScope Mark(*this, CompletionSite.LookupMark);
+  H->ReadTemplateBodyAtInstantiation(FD, Kept->getTokens()->tokens(),
+                                     CompletionSite);
 }
 
 /// Attaches \p D and what it contains to \p M, as declarations injected at

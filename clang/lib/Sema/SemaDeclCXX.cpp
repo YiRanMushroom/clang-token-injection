@@ -19099,7 +19099,7 @@ Decl *Sema::BuildStaticAssertDeclaration(SourceLocation StaticAssertLoc,
         // In a template, a condition that ran a native call keeps its
         // value: every instantiation uses it (4.3).
         if (auto *CE = dyn_cast<ConstantExpr>(Verified.get());
-            CE && TokenInjection().native().TemplateValues.count(CE))
+            CE && CE->isNativeTemplateValue())
           AssertExpr = CE;
       }
     }

@@ -14,9 +14,16 @@
 # (mingw and x86_64-pc-windows-msvc): win/smoke-win.ps1. import-std: CMake's
 # import std (CXX_MODULE_STD), in the program and in native code; it needs a
 # standard library with a module manifest (else it is skipped), which
-# GCPP_STD_ARGS may name (for a GCC: -DCMAKE_CXX_FLAGS=--gcc-toolchain=<gcc>
-# -DCMAKE_CXX_STDLIB_MODULES_JSON=<gcc>/lib64/libstdc++.modules.json
-# -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,<gcc>/lib64). cross-import-std: the
+# GCPP_STD_ARGS and GCPP_STD_CXXFLAGS may name (for a GCC: GCPP_STD_CXXFLAGS=
+# --gcc-toolchain=<gcc>, GCPP_STD_ARGS=
+# "-DCMAKE_CXX_STDLIB_MODULES_JSON=<gcc>/lib64/libstdc++.modules.json
+# -DCMAKE_EXE_LINKER_FLAGS=-Wl,-rpath,<gcc>/lib64"). import-std-toolchain: the
+# same through the toolchain file of a package of CXX, with the CMake
+# GCPP_OLD_CMAKE (skipped without it): one before 4.5, which compiles std once
+# for all targets, and GCPP_OLD_CMAKE_ARGS (its
+# -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> after 3.31);
+# toolchain-msvc-configure: that CMake and toolchain file configure a project
+# for x86_64-pc-windows-msvc (not built). cross-import-std: the
 # program only (the package's libc++); native code gets this machine's
 # default library in a cross build. upgrade: the import-gtl shape built with a
 # package, which is then upgraded in place (its VERSION changes) and built
@@ -63,10 +70,15 @@ EOF
 fi
 
 failed=0
+# run <name> <CMake options> <run it: 1 or 0> [compiler]; RUN_CXXFLAGS,
+# RUN_CMAKE and RUN_GCPP_DIR are given to check.sh as CXXFLAGS, GCPP_CMAKE
+# and GCPP_DIR.
 run() {
-  name=$1 args=$2 runs=$3
+  name=$1 args=$2 runs=$3 cxx=${4:-$CXX}
   rm -rf "$W/$name"
-  if GCPP_RUN=$runs GCPP_CMAKE_ARGS="$args" sh "$HERE/check.sh" "$CXX" "$W/$name" \
+  if CXXFLAGS="${RUN_CXXFLAGS:-${CXXFLAGS:-}}" GCPP_CMAKE="${RUN_CMAKE:-cmake}" \
+     GCPP_DIR="${RUN_GCPP_DIR:-$HERE/../cmake/gcpp}" \
+     GCPP_RUN=$runs GCPP_CMAKE_ARGS="$args" sh "$HERE/check.sh" "$cxx" "$W/$name" \
        > "$W/$name.log" 2>&1; then
     echo "PASS $name"
   else
@@ -87,7 +99,9 @@ if [ -n "${GCPP_STD_ARGS:-}" ] ||
    "$CXX" -print-file-name=libstdc++.modules.json | grep -q / ||
    "$CXX" -print-file-name=libc++.modules.json | grep -q /; then
   # shellcheck disable=SC2086 # a list of options
+  RUN_CXXFLAGS="${GCPP_STD_CXXFLAGS:-}"
   run import-std "-DGCPP_EX_IMPORT_STD=ON ${GCPP_STD_ARGS:-}" 1
+  RUN_CXXFLAGS=
 else
   echo "SKIP import-std (the standard library has no module manifest; GCPP_STD_ARGS)"
 fi
@@ -110,6 +124,42 @@ upgrade() {
   fi
 }
 upgrade upgrade "-DGCPP_EX_IMPORT_GTL=ON" 1
+if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
+  # The package's CMake files, as a package has them.
+  rm -f "$W/pkg/lib"
+  mkdir -p "$W/pkg/lib/cmake"
+  for e in "$(cd "$(dirname "$CXX")/../lib" && pwd)"/*; do
+    [ "$(basename "$e")" = cmake ] || ln -sfn "$e" "$W/pkg/lib/$(basename "$e")"
+  done
+  rm -rf "$W/pkg/lib/cmake/gcpp"
+  cp -r "$HERE/../cmake/gcpp" "$W/pkg/lib/cmake/gcpp"
+  rm -f "$W/pkg/VERSION"
+  RUN_CXXFLAGS="${GCPP_STD_CXXFLAGS:-}" RUN_CMAKE="$GCPP_OLD_CMAKE"
+  RUN_GCPP_DIR="$W/pkg/lib/cmake/gcpp"
+  # shellcheck disable=SC2086 # lists of options
+  run import-std-toolchain "-DCMAKE_TOOLCHAIN_FILE=$W/pkg/lib/cmake/gcpp/gcpp-toolchain.cmake \
+-DGCPP_EX_IMPORT_STD=ON ${GCPP_STD_ARGS:-} ${GCPP_OLD_CMAKE_ARGS:-}" 1 "$W/pkg/bin/$(basename "$CXX")"
+  RUN_CXXFLAGS= RUN_CMAKE= RUN_GCPP_DIR=
+  # toolchain-msvc-configure: the same CMake and toolchain file configure a
+  # project for x86_64-pc-windows-msvc, where CMake finds the compiler's
+  # features by compiling with each older standard (configured, not built).
+  T="$W/toolchain-msvc-configure"
+  rm -rf "$T" && mkdir -p "$T/src"
+  printf 'cmake_minimum_required(VERSION 3.28)\nproject(p LANGUAGES CXX)\nadd_executable(app main.cpp)\n' > "$T/src/CMakeLists.txt"
+  echo 'int main() {}' > "$T/src/main.cpp"
+  if "$GCPP_OLD_CMAKE" -G Ninja -S "$T/src" -B "$T/b" -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc \
+       -DCMAKE_TOOLCHAIN_FILE="$W/pkg/lib/cmake/gcpp/gcpp-toolchain.cmake" > "$T.log" 2>&1 &&
+     grep -q "Detecting CXX compile features - done" "$T.log" &&
+     grep -q -- "-freflection" "$T/b/build.ninja"; then
+    echo "PASS toolchain-msvc-configure"
+  else
+    echo "FAIL toolchain-msvc-configure (log: $T.log)"
+    failed=1
+  fi
+else
+  echo "SKIP import-std-toolchain (GCPP_OLD_CMAKE)"
+  echo "SKIP toolchain-msvc-configure (GCPP_OLD_CMAKE)"
+fi
 if [ -n "$CROSS" ]; then
   upgrade cross-upgrade "$CROSS -DGCPP_EX_IMPORT_GTL=ON" 0
   run cross-import-std "$CROSS -DGCPP_EX_IMPORT_STD=ON -DGCPP_EX_NATIVE_IMPORT_STD=OFF" 0

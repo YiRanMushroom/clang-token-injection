@@ -21,6 +21,7 @@
 #define LLVM_CLANG_SEMA_SEMANATIVE_H
 
 #include "clang/AST/APValue.h"
+#include "clang/AST/DeclID.h"
 #include "clang/AST/SemaProxy.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/LLVM.h"
@@ -158,18 +159,29 @@ public:
   /// run in this thread so far, by which an evaluation tells it ran one; the
   /// values of such evaluations in templates are kept here.
   static uint64_t callsRun();
-  /// Keeps \p CE's value if the evaluation that gave it, begun when
-  /// callsRun() was \p CallsBefore, ran a native call in a template.
+  /// Keeps \p CE's value (ConstantExpr::isNativeTemplateValue) if the
+  /// evaluation that gave it, begun when callsRun() was \p CallsBefore, ran
+  /// a native call in a template.
   static void noteTemplateValue(Sema &S, ConstantExpr *CE,
                                 uint64_t CallsBefore);
-  /// A constant (an immediate invocation, a static_assert condition, an
-  /// instantiation's initializer) that instantiation keeps as it is.
-  llvm::DenseSet<const ConstantExpr *> TemplateValues;
-  /// A templated variable whose constant initializer ran a native call.
-  llvm::DenseSet<const VarDecl *> TemplateInitializers;
+  /// The same for the constant initializer of the templated variable \p Var:
+  /// it becomes such a constant. Not an array, initialized by its list.
+  static void noteTemplateInitializer(Sema &S, VarDecl *Var,
+                                      uint64_t CallsBefore);
+
   /// An enumerator of a template whose value, computed by its first
-  /// instantiation, ran a native call.
-  llvm::DenseMap<const EnumConstantDecl *, ConstantExpr *> TemplateEnumerators;
+  /// instantiation, ran a native call: the value, null if none. Of this
+  /// compilation's instantiations and of those of the modules read.
+  ConstantExpr *keptEnumerator(const EnumConstantDecl *Pattern);
+  /// \p Inst, of the enumerator \p Pattern, computed it.
+  void keepEnumerator(const EnumConstantDecl *Pattern,
+                      const EnumConstantDecl *Inst);
+  /// One of a module read (its record NATIVE_TEMPLATE_ENUMERATORS): read
+  /// when an enumerator is first looked up.
+  void importKeptEnumerator(GlobalDeclID Pattern, GlobalDeclID Inst);
+  /// This compilation's, for its module file: [pattern, instantiation].
+  SmallVector<std::pair<const EnumConstantDecl *, const EnumConstantDecl *>, 0>
+      OwnKeptEnumerators;
 
   /// A call of __builtin_ti_native_ref: what replaces it.
   ExprResult checkRef(CallExpr *Call);
@@ -177,7 +189,16 @@ public:
   /// The qualified name \p FD is known under in native code.
   static std::string knownName(const FunctionDecl *FD);
 
+  /// This compilation's native implementations (@native_consteval_
+  /// implementation): their known names go into the module file (record
+  /// NATIVE_IMPLEMENTATIONS), by which the generated unit of a call declared
+  /// outside any module imports the native version that has the function.
+  SmallVector<const FunctionDecl *, 0> OwnImplementations;
+
 private:
+  /// The values of keptEnumerator, by the pattern's canonical declaration.
+  llvm::DenseMap<const EnumConstantDecl *, ConstantExpr *> KeptEnumerators;
+  SmallVector<std::pair<GlobalDeclID, GlobalDeclID>, 0> ImportedEnumerators;
   using EntryFn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
   using FreeFn = void (*)(char *);

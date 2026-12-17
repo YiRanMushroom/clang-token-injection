@@ -64,6 +64,16 @@ file's own location) and puts the package on `CMAKE_PREFIX_PATH`. It chooses no 
 `-DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc` for the Microsoft ABI, or a target and sysroot for a
 cross build, as usual. Without it, set `CMAKE_CXX_COMPILER` to the package's `clang++` yourself.
 
+CMake's `import std;` (`CXX_MODULE_STD`) works with the toolchain file on any CMake that has it; CMake 4.5 or
+later is recommended. Before 4.5, CMake compiles the standard library's modules once, in a target of its own,
+without the flags of the targets that import them, so the toolchain file then makes gcpp's language options
+every target's (`-std=c++26 -freflection -ftoken-injection -fdecorators` in `CMAKE_CXX_FLAGS_INIT`,
+`CMAKE_CXX_STANDARD` 26 and `CMAKE_CXX_EXTENSIONS` `OFF`; a `CMAKE_CXX_FLAGS` given on the command line
+replaces `CMAKE_CXX_FLAGS_INIT`, so add them there too). Without the toolchain file, on CMake before 4.5, set
+those yourself:
+
+    -DCMAKE_CXX_FLAGS="-std=c++26 -freflection -ftoken-injection -fdecorators" -DCMAKE_CXX_STANDARD=26 -DCMAKE_CXX_EXTENSIONS=OFF
+
 `find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` with the toolchain file, when the package's
 `bin` directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 `-Dgcpp_DIR=<package>/lib/cmake/gcpp`). It provides:

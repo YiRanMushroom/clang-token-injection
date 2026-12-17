@@ -338,6 +338,7 @@ ConstantExpr::ConstantExpr(Expr *SubExpr, ConstantResultStorageKind StorageKind,
   ConstantExprBits.BitWidth = 0;
   ConstantExprBits.HasCleanup = false;
   ConstantExprBits.IsImmediateInvocation = IsImmediateInvocation;
+  ConstantExprBits.IsNativeTemplateValue = false;
 
   if (StorageKind == ConstantResultStorageKind::APValue)
     ::new (getTrailingObjects<APValue>()) APValue();
@@ -368,6 +369,7 @@ ConstantExpr::ConstantExpr(EmptyShell Empty,
                            ConstantResultStorageKind StorageKind)
     : FullExpr(ConstantExprClass, Empty) {
   ConstantExprBits.ResultKind = llvm::to_underlying(StorageKind);
+  ConstantExprBits.IsNativeTemplateValue = false;
 
   if (StorageKind == ConstantResultStorageKind::APValue)
     ::new (getTrailingObjects<APValue>()) APValue();

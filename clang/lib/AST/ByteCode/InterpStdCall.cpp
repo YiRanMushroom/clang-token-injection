@@ -40,11 +40,7 @@ struct CharRange {
   unsigned N = 0;
   PrimType T = PT_Sint8;
 
-  char *at(unsigned I) const {
-    const Descriptor *D = Arr.getFieldDesc();
-    return reinterpret_cast<char *>(Arr.Pointee->data()) + Arr.Base +
-           sizeof(InitMapPtr) + size_t(I) * D->getElemSize();
-  }
+  char *at(unsigned I) const { return Arr.elemAddr(I); }
 };
 
 } // namespace
@@ -196,11 +192,13 @@ template <typename T> static uint64_t bits(const T &V) {
                               : ((uint64_t(1) << T::bitWidth()) - 1));
 }
 
-/// libstdc++'s char_traits (std::char_traits<C> forwards to
-/// __gnu_cxx::char_traits<C> in constant evaluation) fill and copy by
+/// libstdc++'s __gnu_cxx::char_traits<C> fills and copies by
 /// std::construct_at, one character at a time: the characters written may be
 /// ones whose lifetime has not begun, as in the storage a std::string has
-/// just allocated. Other libraries write by assignment.
+/// just allocated. std::char_traits<C> assigns, so its characters must be
+/// alive; libstdc++'s forwards to __gnu_cxx::char_traits<C> in constant
+/// evaluation, and a call the fast path declines reaches that one through
+/// its body.
 static WriteKind writeKind(const FunctionDecl *FD) {
   const DeclContext *DC = FD->getDeclContext()->getParent();
   while (DC && DC->isInlineNamespace())
@@ -208,11 +206,6 @@ static WriteKind writeKind(const FunctionDecl *FD) {
   if (const auto *NS = dyn_cast_or_null<NamespaceDecl>(DC);
       NS && NS->getIdentifier() && NS->getName() == "__gnu_cxx")
     return WriteKind::Construct;
-  ASTContext &C = FD->getASTContext();
-  for (const NamedDecl *D :
-       C.getTranslationUnitDecl()->lookup(&C.Idents.get("__gnu_cxx")))
-    if (isa<NamespaceDecl>(D))
-      return WriteKind::Construct;
   return WriteKind::Assign;
 }
 

@@ -872,6 +872,7 @@ void ASTStmtWriter::VisitConstantExpr(ConstantExpr *E) {
   Record.push_back(E->ConstantExprBits.BitWidth);
   // HasCleanup not serialized since we can just query the APValue.
   Record.push_back(E->ConstantExprBits.IsImmediateInvocation);
+  Record.push_back(E->ConstantExprBits.IsNativeTemplateValue);
 
   switch (E->getResultStorageKind()) {
   case ConstantResultStorageKind::None:

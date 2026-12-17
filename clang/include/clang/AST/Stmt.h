@@ -408,6 +408,11 @@ protected:
     /// True if this ConstantExpr was created for immediate invocation.
     LLVM_PREFERRED_TYPE(bool)
     unsigned IsImmediateInvocation : 1;
+
+    /// True if instantiation keeps this constant as it is (gcpp:
+    /// ConstantExpr::isNativeTemplateValue).
+    LLVM_PREFERRED_TYPE(bool)
+    unsigned IsNativeTemplateValue : 1;
   };
 
   class PredefinedExprBitfields {

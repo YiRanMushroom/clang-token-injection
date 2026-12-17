@@ -1485,7 +1485,8 @@ void ASTWriter::writeUnhashedControlBlock(Preprocessor &PP) {
 }
 
 /// Write the control block.
-void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot) {
+void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot,
+                                  Sema *SemaPtr) {
   using namespace llvm;
 
   SourceManager &SourceMgr = PP.getSourceManager();
@@ -1532,6 +1533,24 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot) {
     unsigned AbbrevCode = Stream.EmitAbbrev(std::move(Abbrev));
     RecordData::value_type Record[] = {MODULE_NAME};
     Stream.EmitRecordWithBlob(AbbrevCode, Record, WritingModule->Name);
+
+    // The names its native implementations are known under: read with the
+    // module's name by a compile that calls native code (4.3).
+    if (SemaPtr &&
+        !SemaPtr->TokenInjection().native().OwnImplementations.empty()) {
+      std::string Names;
+      for (const FunctionDecl *FD :
+           SemaPtr->TokenInjection().native().OwnImplementations) {
+        Names += SemaNative::knownName(FD);
+        Names += '\0';
+      }
+      auto Abbrev = std::make_shared<BitCodeAbbrev>();
+      Abbrev->Add(BitCodeAbbrevOp(NATIVE_IMPLEMENTATIONS));
+      Abbrev->Add(BitCodeAbbrevOp(BitCodeAbbrevOp::Blob));
+      unsigned Code = Stream.EmitAbbrev(std::move(Abbrev));
+      RecordData::value_type R[] = {NATIVE_IMPLEMENTATIONS};
+      Stream.EmitRecordWithBlob(Code, R, Names);
+    }
 
     auto BaseDir = [&]() -> std::optional<SmallString<128>> {
       if (PP.getHeaderSearchInfo().getHeaderSearchOpts().ModuleFileHomeIsCwd) {
@@ -5955,6 +5974,14 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
     writeDecoratorHooks(SemaRef, Ignored);
   }
 
+  // The enumerators of templates that keep values of native calls (record
+  // NATIVE_TEMPLATE_ENUMERATORS): an importer's instantiation uses them.
+  for (auto [Pattern, Inst] :
+       SemaRef.TokenInjection().native().OwnKeptEnumerators) {
+    GetDeclRef(Pattern);
+    GetDeclRef(Inst);
+  }
+
   if (GeneratingReducedBMI)
     return;
 
@@ -6285,6 +6312,17 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
 
+  // The enumerators of templates that keep values of native calls (4.3).
+  if (const auto &Own = SemaRef.TokenInjection().native().OwnKeptEnumerators;
+      !Own.empty()) {
+    RecordData Rec;
+    for (auto [Pattern, Inst] : Own) {
+      AddDeclRef(Pattern, Rec);
+      AddDeclRef(Inst, Rec);
+    }
+    Stream.EmitRecord(NATIVE_TEMPLATE_ENUMERATORS, Rec);
+  }
+
   // Where this module interface asks its native calls to run (4.1).
   if (const auto &R = SemaRef.TokenInjection().native().OwnPolicy) {
     RecordData Rec;
@@ -6510,7 +6548,7 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
     PrepareWritingSpecialDecls(*SemaPtr);
 
   // Write the control block
-  WriteControlBlock(*PP, isysroot);
+  WriteControlBlock(*PP, isysroot, SemaPtr);
 
   // Write the remaining AST contents.
   Stream.FlushToWord();

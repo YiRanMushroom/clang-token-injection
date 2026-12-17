@@ -73,9 +73,10 @@ struct S9 {
 static_assert(__is_same(decltype(fr(S9{}, 1L)), long));
 
 // (10) A dependent macro call in a parameter type: not an expression, so
-// the macro is chosen at the definition; only '...' takes the plain tokens.
+// the macro is chosen at the definition; only '...' takes the plain tokens,
+// a typed macro whose choice needs T is ill-formed (3a.5).
 template <class T> void p10(typ!(T) x);
-template <class T> void p11(pick!(T{}) x);   // expected-error {{no macro 'pick!' accepts the arguments}} expected-error {{}}
+template <class T> void p11(pick!(T{}) x);   // expected-error {{choosing the macro needs a type that depends on a template parameter}} expected-error {{}}
 
 // (11) A dependent call in a class template's base-specifier list: the
 // class body is not entered yet; the declaration rule applies.

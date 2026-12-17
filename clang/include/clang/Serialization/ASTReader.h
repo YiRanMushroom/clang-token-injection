@@ -128,6 +128,9 @@ public:
 
   virtual void ReadModuleName(StringRef ModuleName) {}
   virtual void ReadModuleMapFile(StringRef ModuleMapPath) {}
+  /// The names the module's native implementations are known under (gcpp),
+  /// each ended by a NUL.
+  virtual void ReadNativeImplementations(StringRef Names) {}
 
   /// Receives the language options.
   ///
@@ -1073,6 +1076,9 @@ private:
     SourceLocation Loc;
   };
   SmallVector<PendingNativePolicy, 1> PendingNativePolicies;
+  /// The NATIVE_TEMPLATE_ENUMERATORS read, for UpdateSema.
+  SmallVector<std::pair<GlobalDeclID, GlobalDeclID>, 0>
+      PendingNativeTemplateEnumerators;
   /// The DECORATOR_HOOKS records read, for UpdateSema.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingDecoratorHooks;
   /// TI_DECL_ORDERS records read before Sema was available.

@@ -371,6 +371,11 @@ enum ControlRecordTypes {
   /// Record code for the directories this AST file depends on the listing of.
   /// Only emitted when non-empty.
   MODULE_DIRECTORY_DEPENDENCIES,
+
+  /// The names the native implementations of this module are known under
+  /// (gcpp, recon/spec/behavior.md 4.3), each ended by a NUL, in the blob.
+  /// Only emitted when non-empty.
+  NATIVE_IMPLEMENTATIONS,
 };
 
 /// Record types that occur within the options block inside
@@ -795,6 +800,11 @@ enum ASTRecordTypes {
   /// (std::meta::native::request_execution_policy, recon/spec/behavior.md
   /// 4.1): [policy (0 in_process, 1 isolated), location].
   NATIVE_EXECUTION_POLICY = 89,
+
+  /// The enumerators of templates whose values, computed by their first
+  /// instantiation here, ran a native call (recon/spec/behavior.md 4.3):
+  /// [enumerator of the template, enumerator of the instantiation]...
+  NATIVE_TEMPLATE_ENUMERATORS = 90,
 };
 
 /// Record types used within a source manager block.

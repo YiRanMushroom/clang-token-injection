@@ -1248,14 +1248,10 @@ static bool toRValue(const Context &Ctx, QualType Ty, PtrView Ptr, APValue &R) {
     if (ElemT) {
       size_t NumInits = NumElems;
       if (FillerStart && *FillerStart < NumElems) {
-        // The elements are ElemSize apart (an offset may not fit 32 bits).
-        const char *Elems =
-            reinterpret_cast<const char *>(&Ptr.elem<uint8_t>(0));
-        size_t ElemSize = FieldDesc->getElemSize();
         TYPE_SWITCH(*ElemT, {
           auto IsZero = [&](size_t I) {
             return isZeroElement(
-                *reinterpret_cast<const T *>(Elems + I * ElemSize));
+                *reinterpret_cast<const T *>(Ptr.elemAddr(I)));
           };
           size_t Last = NumElems;
           while (Last != *FillerStart && IsZero(Last - 1))

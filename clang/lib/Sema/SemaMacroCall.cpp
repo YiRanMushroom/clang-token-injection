@@ -70,6 +70,7 @@
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Basic/DiagnosticSema.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Lex/Lexer.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
@@ -601,9 +602,9 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     // the only declaration found that reaches it and takes the call's number
     // of arguments accepts any type: nothing about its type decides, so the
     // call is chosen now (the argument stands as plain tokens, as at '...').
-    // With the option the call waits instead.
-    if (*ChoiceDepends && !F.empty() && !ReceiverDepends &&
-        !S.getLangOpts().ExperimentalMacroSupport) {
+    // The same in both modes: the call is in a part read at the definition
+    // (with the option, a declaration part), where nothing waits.
+    if (*ChoiceDepends && !F.empty() && !ReceiverDepends) {
       bool Binds = true;
       for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
         if (!DependentArgs[I])
@@ -974,13 +975,13 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     } else if (isParsingTemplateCode()) {
       return MacroExpansion::dependent(/*IsExpression=*/true);
     } else {
-      // 3.7: where the template is defined. If the choice depends on a
+      // 3a.5: in a part read at the definition. If the choice depends on a
       // template parameter (a dependent argument meets a parameter that
-      // takes its type into account, or nothing is found), the macro is
-      // chosen at the instantiation, with the actual types. Otherwise the
-      // call is expanded here: a dependent argument or receiver is plain
-      // tokens, which only a parameter that accepts any type takes (an
-      // lvalue of int stands for it).
+      // takes its type into account, or nothing is found), the call is
+      // ill-formed (waitingCall). Otherwise the call is expanded here: a
+      // dependent argument or receiver is plain tokens, which only a
+      // parameter that accepts any type takes (an lvalue of int stands for
+      // it).
       SmallVector<bool, 4> DependentArgs;
       for (const Expr *E : ArgExprs)
         DependentArgs.push_back(E->isTypeDependent());
@@ -1364,6 +1365,38 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   return H->InjectExpressionAtInstantiation(Expansion, Site, At);
 }
 
+void SemaTokenInjection::diagnoseUncapturedInExpansion(
+    SourceLocation Loc, const ValueDecl *Var, SourceLocation LambdaLoc) {
+  // The innermost macro call the expansion at Loc comes from: the called
+  // macro whose name is first within the call (an argument may hold calls).
+  SourceManager &SM = SemaRef.getSourceManager();
+  const FunctionDecl *Macro = nullptr;
+  for (SourceLocation L = Loc; L.isMacroID() && !Macro;
+       L = SM.getImmediateMacroCallerLoc(L)) {
+    if (SM.isMacroArgExpansion(L))
+      continue;
+    const SrcMgr::ExpansionInfo &Expansion =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (Expansion.getKind() != SrcMgr::ExpansionKind::MacroCall)
+      continue;
+    SourceLocation Begin = Expansion.getExpansionLocStart(),
+                   End = Expansion.getExpansionLocEnd(), First;
+    for (const auto &[Raw, M] : CalledMacros) {
+      SourceLocation Name = SourceLocation::getFromRawEncoding(Raw);
+      if (!SM.isPointWithin(Name, Begin, End) ||
+          (First.isValid() && !SM.isBeforeInTranslationUnit(Name, First)))
+        continue;
+      First = Name;
+      Macro = M;
+    }
+  }
+  // (Tokens that an implementation queued are located at the call as an
+  // injection, not as the call's expansion.)
+  Diag(Loc, diag::err_ti_uncaptured_in_expansion)
+      << (Macro ? 0 : 2) << Macro << Var;
+  Diag(LambdaLoc, diag::note_ti_uncaptured_in_expansion) << (Macro ? 0 : 2);
+}
+
 bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
     DeclarationName Name, SourceLocation Loc) {
   Sema &S = SemaRef;
@@ -1384,8 +1417,11 @@ bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
         Found = VD;
     if (!Found)
       continue;
-    Diag(Loc, diag::err_ti_operator_macro_uncaptured)
-        << Found << ExpandingOperatorMacro;
+    Diag(Loc, diag::err_ti_uncaptured_in_expansion)
+        << /*operator macro=*/1 << ExpandingOperatorMacro << Found;
+    Diag(cast<Decl>(S.CurContext->getParent())->getBeginLoc(),
+         diag::note_ti_uncaptured_in_expansion)
+        << 1;
     Diag(Found->getLocation(), diag::note_declared_at);
     return true;
   }

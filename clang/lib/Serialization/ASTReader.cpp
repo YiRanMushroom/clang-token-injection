@@ -3765,6 +3765,10 @@ ASTReader::ReadControlBlock(ModuleFile &F,
       ReadDirectoryDependencies(Record, F);
       break;
 
+    case NATIVE_IMPLEMENTATIONS:
+      // For the compiles that call native code (readASTFileControlBlock).
+      break;
+
     case INPUT_FILE_OFFSETS:
       NumInputs = Record[0];
       NumUserInputs = Record[1];
@@ -4586,6 +4590,14 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
 
     case DECORATOR_HOOKS:
       PendingDecoratorHooks.push_back({&F, Record});
+      break;
+
+    case NATIVE_TEMPLATE_ENUMERATORS:
+      for (unsigned I = 0, N = Record.size(); I + 1 < N; /*in loop*/) {
+        GlobalDeclID Pattern = ReadDeclID(F, Record, I);
+        PendingNativeTemplateEnumerators.push_back(
+            {Pattern, ReadDeclID(F, Record, I)});
+      }
       break;
 
     case TI_DECL_ORDERS:
@@ -6363,6 +6375,9 @@ bool ASTReader::readASTFileControlBlock(
       break;
     case MODULE_NAME:
       Listener.ReadModuleName(Blob);
+      break;
+    case NATIVE_IMPLEMENTATIONS:
+      Listener.ReadNativeImplementations(Blob);
       break;
     case MODULE_DIRECTORY:
       ModuleDir = std::string(Blob);
@@ -9653,6 +9668,11 @@ void ASTReader::UpdateSema() {
   for (const PendingNativePolicy &P : Policies)
     SemaObj->TokenInjection().native().importPolicy(P.Module, P.Policy,
                                                     P.Loc);
+  // The values of enumerators of templates that ran native calls (4.3).
+  auto Enumerators = std::move(PendingNativeTemplateEnumerators);
+  PendingNativeTemplateEnumerators.clear();
+  for (auto [Pattern, Inst] : Enumerators)
+    SemaObj->TokenInjection().native().importKeptEnumerator(Pattern, Inst);
 
   // The order of the declarations of namespace scope of the AST files, for
   // lookup marks.

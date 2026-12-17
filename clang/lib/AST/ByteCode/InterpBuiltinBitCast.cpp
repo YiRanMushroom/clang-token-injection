@@ -872,11 +872,6 @@ static bool plainIntegerElements(const Descriptor *D) {
 }
 
 /// The storage of element \p I of the primitive array \p A.
-static char *elementData(PtrView A, uint64_t I) {
-  return reinterpret_cast<char *>(A.Pointee->data()) + A.Base +
-         sizeof(InitMapPtr) + I * A.getFieldDesc()->getElemSize();
-}
-
 bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
                                     uint64_t N, std::byte *Dst) {
   // An element of a composite array comes narrowed to the element.
@@ -899,7 +894,7 @@ bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
       for (uint64_t I = 0; I != N && OK; ++I) {
         if (!All && (!IM.hasInitMap() || !IM->isElementInitialized(Idx + I)))
           continue;
-        const T &V = *reinterpret_cast<const T *>(elementData(A, Idx + I));
+        const T &V = *reinterpret_cast<const T *>(A.elemAddr(Idx + I));
         if (!V.isNumber())
           OK = false;
         else
@@ -940,7 +935,7 @@ bool clang::interp::readRangeFromRaw(InterpState &S, const std::byte *Src,
     PtrView A = First.view().getArray();
     BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
       for (uint64_t I = 0; I != N; ++I)
-        *reinterpret_cast<T *>(elementData(A, Idx + I)) =
+        *reinterpret_cast<T *>(A.elemAddr(Idx + I)) =
             T::bitcastFromMemory(Src + I * Size, T::bitWidth());
     });
     // Initialized, as initialize() on each one does.

@@ -256,11 +256,16 @@ struct PtrView {
     assert(getFieldDesc()->isPrimitiveArray());
     assert(I < getFieldDesc()->getNumElems());
 
-    unsigned ElemByteOffset = I * getFieldDesc()->getElemSize();
-    unsigned ReadOffset = Base + sizeof(InitMapPtr) + ElemByteOffset;
-    assert(ReadOffset + sizeof(T) <= Pointee->getSize());
+    assert(elemAddr(I) + sizeof(T) <=
+           reinterpret_cast<char *>(Pointee->data()) + Pointee->getSize());
+    return *reinterpret_cast<T *>(elemAddr(I));
+  }
 
-    return *reinterpret_cast<T *>(Pointee->data() + ReadOffset);
+  /// The address of element \p I of this primitive array. The offset may
+  /// not fit 32 bits.
+  char *elemAddr(uint64_t I) const {
+    return reinterpret_cast<char *>(Pointee->data()) + Base +
+           sizeof(InitMapPtr) + I * getFieldDesc()->getElemSize();
   }
 
   [[nodiscard]] PtrView getBase() const {
