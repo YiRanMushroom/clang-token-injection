@@ -2158,7 +2158,12 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
         T.getIdentifierInfo()->isTIPlainMacro() &&
         !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
                                    tok::caretcaret)) &&
-        !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim));
+        !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim)) &&
+        // The name a macro declaration declares (Preprocessor::
+        // expandTIPlainMacro).
+        !(I && Toks[I - 1].is(tok::kw_consteval) && I + 4 < Toks.size() &&
+          Toks[I + 1].is(tok::l_paren) && Toks[I + 2].is(tok::ellipsis) &&
+          Toks[I + 3].is(tok::r_paren) && Toks[I + 4].is(tok::equal));
     FunctionDecl *Macro =
         Candidate ? P.Actions.TokenInjection().findPlainMacro(
                         P.getCurScope(), NoSS, T.getIdentifierInfo(),
@@ -2812,9 +2817,12 @@ void TokenInjectionParser::rewriteMacroDeclaration(
        {tok::kw_decltype, tok::l_paren, tok::kw_auto, tok::r_paren})
     Rewrite.push_back(makeRewriteToken(P.PP, K, NameLoc));
   if (IsOperator || NoBang) {
-    // 3.10: a macro without '!' is declared with its name.
+    // 3.10: a macro without '!' is declared with its name, which is not a
+    // use of a visible macro of the name when it is read again.
     Rewrite.append(Written.begin() + NameIdx,
                    Written.begin() + NameIdx + NameLen);
+    if (NoBang)
+      Rewrite.back().setFlag(Token::DisableExpand);
   } else {
     // The name is the identifier "name!" (3.5), followed by the template
     // arguments of an explicit specialization.

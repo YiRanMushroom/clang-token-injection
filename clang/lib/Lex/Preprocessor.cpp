@@ -1128,6 +1128,28 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
       isNextPPTokenOneOf(tok::exclaim))
     return false;
+  // Spec 3.10: the name a macro declaration declares, consteval X(...) =
+  // impl;, is not a use of a visible macro X, as #define X does not expand X
+  // (the tokens after it are read to see the form, then put back).
+  if (LastLexedKind == tok::kw_consteval && isNextPPTokenOneOf(tok::l_paren)) {
+    SmallVector<Token, 4> Ahead;
+    for (tok::TokenKind K :
+         {tok::l_paren, tok::ellipsis, tok::r_paren, tok::equal}) {
+      Token T;
+      Lex(T);
+      Ahead.push_back(T);
+      if (T.isNot(K))
+        break;
+    }
+    bool Declared = Ahead.size() == 4 && Ahead.back().is(tok::equal);
+    auto Copy = std::make_unique<Token[]>(Ahead.size());
+    std::copy(Ahead.begin(), Ahead.end(), Copy.get());
+    EnterTokenStream(std::move(Copy), Ahead.size(),
+                     /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+    LastLexedKind = tok::kw_consteval;
+    if (Declared)
+      return false;
+  }
   return TIPlainMacros->expandPlainMacro(Tok, isNextPPTokenOneOf(tok::l_paren));
 }
 
