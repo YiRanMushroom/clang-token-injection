@@ -95,12 +95,13 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
 /// the arguments as plain ones (__plain_names, spec 3.10).
 consteval std::meta::token_sequence
 __c_call(std::meta::info __defs, std::meta::info __user, std::string_view __name,
-         std::meta::token_sequence __args, const char *__qualify = nullptr) {
+         std::meta::token_sequence __args, const char *__qualify,
+         std::meta::info __scope) {
   return ::gtl::__qualify_result(
       std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
                             std::meta::evaluation_place_of(__user),
                             std::meta::tokenize(__name) +
-                                ::gtl::__plain_names(__defs, __args)),
+                                ::gtl::__plain_names(__defs, __args, __scope)),
       __qualify);
 }
 
@@ -108,10 +109,11 @@ __c_call(std::meta::info __defs, std::meta::info __user, std::string_view __name
 /// preprocessor macro __name of __defs, called as __c_call does (__qualify:
 /// see __qualify_result).
 template <std::meta::info __defs, const char *__name, const char *__qualify>
-consteval std::meta::token_sequence __c_impl(std::meta::token_sequence,
-                                             std::meta::token_sequence __a) {
+consteval std::meta::token_sequence
+__c_impl(std::meta::token_sequence, std::meta::token_sequence __a,
+         std::meta::access_context __ctx = std::meta::access_context::current()) {
   return __c_call(__defs, std::meta::current_preprocessor_context(), __name,
-                  __a, __qualify);
+                  __a, __qualify, __ctx.scope());
 }
 
 /// The tokens declaring the macro __new_name, called without '!' (3.10),
