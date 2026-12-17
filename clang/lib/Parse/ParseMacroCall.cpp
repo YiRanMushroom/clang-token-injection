@@ -2126,8 +2126,8 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
         !Literals.inLiteralTokens() &&
         T.is(tok::identifier) && !T.isExpandDisabled() &&
         T.getIdentifierInfo()->isTIPlainMacro() &&
-        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow,
-                                   tok::coloncolon)) &&
+        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
+                                   tok::caretcaret)) &&
         !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim));
     FunctionDecl *Macro =
         Candidate ? P.Actions.TokenInjection().findPlainMacro(

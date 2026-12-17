@@ -1124,7 +1124,8 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       Tok.isExpandDisabled() ||
       (CurPPLexer && CurPPLexer->ParsingPreprocessorDirective) ||
       LastLexedKind == tok::period || LastLexedKind == tok::arrow ||
-      LastLexedKind == tok::coloncolon || isNextPPTokenOneOf(tok::exclaim))
+      LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
+      isNextPPTokenOneOf(tok::exclaim))
     return false;
   return TIPlainMacros->expandPlainMacro(Tok, isNextPPTokenOneOf(tok::l_paren));
 }
