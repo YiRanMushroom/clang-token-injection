@@ -53,7 +53,7 @@ int before() { return 1; }
 constexpr int v = bye::bye();
 int main() { return v; }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile bye.cppm -o bye.pcm

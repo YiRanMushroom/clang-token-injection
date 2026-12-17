@@ -10,7 +10,7 @@
 int x;
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && mkdir -p %t/sub && cd %t
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -working-directory=sub -fsyntax-only %s
 // RUN: %clang -std=c++26 -working-directory=sub -include %s -fsyntax-only %s

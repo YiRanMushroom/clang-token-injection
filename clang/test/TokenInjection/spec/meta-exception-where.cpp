@@ -52,5 +52,5 @@ consteval decorator_result only_enums(info r) {
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-5]]:7: note: in call to 'is_enum_type(^^f)'
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-3]]:2: note: in call to 'only_enums(^^f)'
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fno-color-diagnostics -fno-caret-diagnostics %s 2>&1 | FileCheck %s --implicit-check-not=__throw_meta_exception --implicit-check-not=__trait

@@ -32,6 +32,6 @@ struct S {
   void h(int a = X<1, nosuch!() b = 2>::v); // expected-error {{there is no macro 'nosuch!'}}
 };
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify -fti-splice-stress %s

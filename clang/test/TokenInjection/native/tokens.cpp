@@ -254,7 +254,7 @@ static_assert(gen::keep(^^{ a b }) == "kept");
 static_assert(gen::keep(^^{ c }) ==
               "std::meta::native: a std::meta::native::token_sequence used after the native call that obtained it ended");
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile gen.cppm -o gen.pcm

@@ -247,7 +247,7 @@ static_assert(s().v == 4 && S::operator return void().v == 4);
 } // namespace conv
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=expected -Xclang -verify-ignore-unexpected=note %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -fno-experimental-new-constant-interpreter -Xclang -verify=expected -Xclang -verify-ignore-unexpected=note %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-llvm -o - %s -DCODEGEN | FileCheck %s

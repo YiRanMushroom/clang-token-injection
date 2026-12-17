@@ -113,7 +113,7 @@ constexpr std::meta::token_sequence il = {^^{ a }[0], ^^{ b }[0]};   // OK: toke
 static_assert(il == ^^{ a b });
 constexpr auto t = ^^{ a }[5]; // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'token_sequence index out of range'}} expected-note@*:* 3 {{in call to}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %t/no-include.cpp

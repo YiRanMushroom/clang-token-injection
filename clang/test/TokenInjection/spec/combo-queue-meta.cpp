@@ -208,5 +208,5 @@ consteval decorator_result th22(info) { return then(^^t22); }
 struct C22 { int x; /* comment */ };
 consteval { queue_meta_function(^^C22, ^^th22); }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

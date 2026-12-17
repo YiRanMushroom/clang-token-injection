@@ -113,7 +113,7 @@ template <> struct std::meta::wire<twice> {
 };
 gtl::implement_wire<twice>!();                  // expected-error {{}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile geo.cppm -o geo.pcm

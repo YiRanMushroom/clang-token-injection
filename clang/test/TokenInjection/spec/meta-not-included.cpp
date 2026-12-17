@@ -54,7 +54,7 @@ int x = twice!(3);
 make_int!(y);
 consteval auto mine() { return ^^{ 2 }; }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -c %t/m.cppm -fmodule-output=%t/m.pcm -o %t/m.o

@@ -122,5 +122,5 @@ static_assert(display_string_of(^^{ f(\(reflect_constant(1))) }) ==
               "f(std::meta::reflect_constant(1))");
 static_assert(display_string_of(^^{ x , \(ab) }) == "x , a b");
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

@@ -24,7 +24,7 @@ int c = f3(1);
 // CHECK-DAG: define {{.*}}@_Z2f1IiEDTplfp_Li1EET_(
 // CHECK-DAG: define {{.*}}@_Z2f3IiEDTplfp_Lm8EET_(
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -include %s -emit-llvm -o - %s | FileCheck %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-pch -o %t.pch %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -include-pch %t.pch -emit-llvm -o - %s | FileCheck %s

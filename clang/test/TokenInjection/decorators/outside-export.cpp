@@ -37,7 +37,7 @@ int a = make_A() + make_In();
 int b = make_B(); // expected-error {{undeclared identifier}}
 int c = make_C(); // expected-error {{must be imported from module}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile %t/m.cppm -o %t/m.pcm

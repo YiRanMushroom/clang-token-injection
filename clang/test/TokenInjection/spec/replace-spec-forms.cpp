@@ -98,5 +98,5 @@ consteval decorator_result tha(info) { return then(^^as_is); }
 template <class T> @tha struct Y { T v; };
 static_assert(std::is_same_v<decltype(Y<long>{}.v), long>);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

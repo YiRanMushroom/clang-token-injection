@@ -49,7 +49,7 @@ consteval { add_module_export(^^hidden); } // expected-error {{add_module_export
 consteval { add_module_export(^^limit); }  // expected-error {{add_module_export: not a namespace-scope entity of this module that can be exported}}
 consteval { add_module_export(^^up); }     // expected-error {{add_module_export: not a namespace-scope entity of this module that can be exported}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile lib.cppm -o lib.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fmodule-file=lib=lib.pcm user.cpp -Xclang -verify

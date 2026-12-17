@@ -43,7 +43,7 @@ using namespace std::meta;
 static_assert(default_argument_of(parameters_of(^^twice)[1]) == ^^{ 2 });
 static_assert(body_tokens_of(function_body_of(^^twice)) == ^^{ { return x * by; } });
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections --precompile %t/m.cppm -o %t/m.pcm

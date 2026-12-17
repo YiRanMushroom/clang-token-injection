@@ -153,5 +153,5 @@ static_assert(round_trip(std::vector<geo::point>{{1, 2}, {3, 4}}));
 constexpr wire_data d = wire<int>::to(1); // expected-error {{must be initialized by a constant expression}} \
                                           // expected-note {{allocation performed here was not deallocated}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

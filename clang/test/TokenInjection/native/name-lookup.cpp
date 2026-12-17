@@ -50,7 +50,7 @@ static_assert(geo::a(1) == 2);
 static_assert(geo::b(1) == 3);
 static_assert(app::c(1) == 4);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile geo.cppm -o geo.pcm

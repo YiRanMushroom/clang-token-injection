@@ -151,7 +151,7 @@ static_assert(display_string_of(current_module()) == "lib2:p");
 constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}
 // expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection with has_identifier false'}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile other.cppm -o other.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile -fmodule-file=other=other.pcm lib.cppm -o lib.pcm

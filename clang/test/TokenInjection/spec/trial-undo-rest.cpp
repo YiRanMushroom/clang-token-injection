@@ -41,7 +41,7 @@ consteval { std::meta::depends_on("kept.txt"); }
 constexpr int outside = cnt!();
 static_assert(outside == base + 2 && __COUNTER__ == base + 3);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
 // RUN:   -fsyntax-only -Xclang -verify -MD -MF main.d main.cpp

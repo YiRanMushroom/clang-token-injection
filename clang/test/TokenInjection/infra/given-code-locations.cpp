@@ -37,6 +37,6 @@ consteval std::meta::decorator_result init(std::meta::info v) {
 // INIT-NEXT: "offset": {{[0-9]+}},
 // INIT-NEXT: "line": [[@LINE-7]],
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -ast-dump=json -Xclang -ast-dump-filter=withbody %s | FileCheck --check-prefix=BODY %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -ast-dump=json -Xclang -ast-dump-filter=withinit %s | FileCheck --check-prefix=INIT %s

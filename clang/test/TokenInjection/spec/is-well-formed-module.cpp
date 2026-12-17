@@ -38,7 +38,7 @@ consteval {
 int main() {}
 // expected-no-diagnostics
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Wall --precompile -Xclang -verify m.cppm -o m.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Wall -fsyntax-only -Xclang -verify -fmodule-file=m=m.pcm use.cpp

@@ -149,7 +149,7 @@
 
 int x;
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && mkdir -p %t/nm && touch %t/nm/b@native.pcm %t/nm/a@native.pcm %t/x.obj %t/x.cpp
 // RUN: %clang -### -c -std=c++26 -fmodule-version=native %s -o %t/x.o 2>&1 \
 // RUN:   | FileCheck %s --check-prefix=VERSION

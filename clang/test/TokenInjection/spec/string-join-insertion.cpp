@@ -30,5 +30,5 @@ static_assert(sizeof("a" bstr!()) == 3);
 // Where a string literal is not an expression: static_assert's message.
 static_assert(true, "a" bstr!());
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

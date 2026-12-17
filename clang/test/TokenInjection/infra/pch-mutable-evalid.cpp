@@ -42,7 +42,7 @@ static_assert(direct() == sizeof(int));
 mk!()
 static_assert(from_macro == sizeof(long long));
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter \

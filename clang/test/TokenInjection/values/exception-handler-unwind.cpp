@@ -123,5 +123,5 @@ consteval int no_active() {
 static_assert(no_active() == 0); // expected-error {{not an integral constant expression}} \
                                  // expected-note {{in call to}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

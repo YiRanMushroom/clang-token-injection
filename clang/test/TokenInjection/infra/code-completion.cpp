@@ -99,7 +99,7 @@ void defaults(Added *pa, ByDefine *pb) {
 // DEFARG: COMPLETION: added_def : [#int#]added_def({#<#int e = 4#>#})
 // DEFMACRO: COMPLETION: macro_def : [#int#]macro_def({#<#int m = 7#>#})
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -code-completion-at=%s:69:14 %s 2>/dev/null | FileCheck --check-prefix=NS %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -code-completion-at=%s:70:13 %s 2>/dev/null | FileCheck --check-prefix=ORIG %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -code-completion-at=%s:71:18 %s 2>/dev/null | FileCheck --check-prefix=WITH %s

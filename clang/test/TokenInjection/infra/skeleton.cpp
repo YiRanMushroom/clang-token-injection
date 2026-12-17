@@ -26,7 +26,7 @@ int f(int k) {
 }
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -fti-test-hooks -fsyntax-only -verify=hooks %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fno-spell-checking -fsyntax-only -verify=nohooks %s
 // RUN: %clang_cc1 -std=c++26 -fno-spell-checking -fsyntax-only -verify=nohooks %s

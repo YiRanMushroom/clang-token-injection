@@ -131,7 +131,7 @@ std::meta::native::request_execution_policy!(std::meta::native::execution_policy
 #include <meta>
 std::meta::native::request_execution_policy!(std::meta::native::execution_policy::isolated);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -Xclang -fgcpp-native-build --precompile a.cppm -o a-native.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fPIC -c a-native.pcm -o a-native.o

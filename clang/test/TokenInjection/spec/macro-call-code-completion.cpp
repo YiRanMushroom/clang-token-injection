@@ -27,7 +27,7 @@ int f(P p) {
 // RUN:   -code-completion-at=%s:13:17 %s | FileCheck -check-prefix=CC4 %s
 // CC4-NOT: OVERLOAD
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \
 // RUN:   -code-completion-at=%s:13:17 %s | FileCheck -check-prefix=CC1 %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only \

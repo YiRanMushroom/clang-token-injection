@@ -27,5 +27,5 @@ consteval decorator_result loc(info) { return define_outside(^^{ constexpr auto 
 @loc struct D { };
 constexpr const char *file = from_decorator.file_name();
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

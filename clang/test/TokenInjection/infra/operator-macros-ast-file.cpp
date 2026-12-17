@@ -45,7 +45,7 @@ static_assert((a + b).v == 103);
 template <class T> constexpr int sum(T x, T y) { return (x + y).v; }
 static_assert(sum(a, b) == 103);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header %t/h.h -Xclang -emit-pch -o %t/h.pch

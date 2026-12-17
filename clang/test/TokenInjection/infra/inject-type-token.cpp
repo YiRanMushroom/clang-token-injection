@@ -38,5 +38,5 @@ struct Node {
 static_assert(__is_same(decltype(Node::next), Node*));
 static_assert(__is_same(decltype(Node{}.self()), Node*));
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

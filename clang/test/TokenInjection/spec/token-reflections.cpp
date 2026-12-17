@@ -49,5 +49,5 @@ consteval {
 static_assert(body_tokens_of(body) == ^^{ { run(); } });
 static_assert(member_initializers_of(function_body_of(^^compute)).empty());
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

@@ -72,7 +72,7 @@ static_assert(cnt::add(1, 2) == 3);
 // mode-error@-7 {{the native module file 'cnt2-native.pcm' (-fnative-module-file=) was built with -std=c++2c, and this compilation uses -std=gnu++2c; build it with -std=gnu++2c}}
 // mode-error@-8 {{static assertion expression is not an integral constant expression}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: cp cnt-v1.cppm cnt.cppm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \

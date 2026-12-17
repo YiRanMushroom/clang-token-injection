@@ -56,6 +56,6 @@ static_assert(one! + one!(2) == 3 and ns::three! == 3 and ::ns::three! == 3);
 constexpr auto callee = ^^{ one };
 static_assert(callee!(4) == 4);                 // expected-error {{there is no macro 'callee!'}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify -fti-splice-stress %s

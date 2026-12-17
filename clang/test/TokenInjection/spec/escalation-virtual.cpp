@@ -16,6 +16,6 @@ E e;
 struct N { constexpr int g(int x) const { return id(x); } };
 static_assert(N{}.g(4) == 4);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++20 -triple x86_64-linux-gnu -emit-llvm-only -verify %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-linux-gnu -emit-llvm-only -verify %s

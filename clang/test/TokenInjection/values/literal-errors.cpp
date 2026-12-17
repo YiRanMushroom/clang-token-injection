@@ -59,5 +59,5 @@ constexpr auto t3 = ^^{ \("s") };    // expected-error {{not a value of type 'co
 constexpr auto e1 = ^^{ a } b };     // expected-error {{expected ';' after top level declarator}} \
                                      // expected-error {{extraneous closing brace ('}')}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexperimental-new-constant-interpreter -fsyntax-only -verify -verify-ignore-unexpected=note %s

@@ -153,7 +153,7 @@ decltype(auto) undeduced_d();
 int plain_int();
 static_assert(gen::placeholders(^^undeduced, ^^undeduced_d, ^^plain_int) == "PD-");
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -ftoken-reflections --precompile gen.cppm -o gen.pcm

@@ -38,7 +38,7 @@ consteval { again(^^S); }
 // META: error: metafunctions applied with 'queue_meta_function' nested more than 8 deep
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexpansion-depth=8 -fsyntax-only -DMACRO %s 2>&1 | FileCheck %s --check-prefix=MACRO
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexpansion-depth=8 -fsyntax-only -DTRIAL %s 2>&1 | FileCheck %s --check-prefix=TRIAL
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexpansion-depth=8 -fsyntax-only -DMETA %s 2>&1 | FileCheck %s --check-prefix=META

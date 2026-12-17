@@ -58,7 +58,7 @@ namespace m {
 
 static_assert(m::g(1) == 1);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && mkdir -p "%t/d=1" && split-file %s "%t/d=1" && cd "%t/d=1"
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -DV=1 --precompile m.cppm -o m.pcm

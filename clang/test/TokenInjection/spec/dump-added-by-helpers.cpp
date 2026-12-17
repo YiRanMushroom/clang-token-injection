@@ -27,6 +27,6 @@ int use = sizeof(S);
 // CHECK-NEXT:   int c;  // added by <consteval-block> at {{.*}}dump-added-by-helpers.cpp:20
 // CHECK-NEXT: };
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fdump-lang-class-final=%t.class-final %s
 // RUN: FileCheck %s --input-file=%t.class-final

@@ -22,5 +22,5 @@ consteval decorator_result keep_tokens(token_sequence d) { return replace(d); }
 @keep_tokens template <class T> int h(T t) requires requires (T u) { u.x; } && true { return t.x; }
 int use_h = h(X{});
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

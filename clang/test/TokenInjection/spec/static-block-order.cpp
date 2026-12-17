@@ -65,7 +65,7 @@ int main() {
   std::printf("t main\n");
 }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
 // RUN:   --precompile m.cppm -o m.pcm

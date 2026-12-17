@@ -62,7 +62,7 @@ static_assert(cnt::ticks()[0] == 2);
 consteval { const int x = cnt::tick(); (void)x; }
 static_assert(cnt::tick() == 4);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt-native.pcm

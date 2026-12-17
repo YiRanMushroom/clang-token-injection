@@ -27,7 +27,7 @@ static_assert(twice(2) == 4);
 static_assert(twice(3) == 6); // none-error {{static assertion}}
 // none-note@*:* 2 {{the native call of 'twice' failed}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -fnative-macro-lib=./does-not-exist.so -fnative-calls=none -Rnative-calls \
 // RUN:   -fsyntax-only -Xclang -verify=none -Xclang -verify-ignore-unexpected=note %s

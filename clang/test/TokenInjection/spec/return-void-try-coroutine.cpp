@@ -79,6 +79,6 @@ Task<Gone> gone_ok() { // OK: the end cannot be reached
 }
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fcxx-exceptions -fexceptions -I %S/../../SemaCXX/Inputs -fsyntax-only -verify -verify-ignore-unexpected=note %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -fexceptions -I %S/../../SemaCXX/Inputs -triple x86_64-linux-gnu -emit-llvm -o - %s -DCODEGEN | FileCheck %s

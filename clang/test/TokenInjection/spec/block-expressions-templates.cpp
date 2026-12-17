@@ -157,7 +157,7 @@ Status rts() { return noelse(); }
 
 #endif
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -include %s -verify %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -emit-pch -o %t.pch %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -include-pch %t.pch -verify %s

@@ -95,7 +95,7 @@ consteval {
 }
 static_assert(c::ANSWER == 42);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.tokens.cppm -o gtl.tokens.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fprebuilt-module-path=. -Werror=include-angled-in-module-purview --precompile %S/../../../lib/Headers/gtl/modules/gtl.reflect.cppm -o gtl.reflect.pcm

@@ -118,7 +118,7 @@ static_assert(preprocess(legacy_macros, ltu, {}, tokenize("NEXT")) == tokenize("
 static_assert(__COUNTER__ == 0);
 // expected-no-diagnostics
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify legacy.cppm -o legacy.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify plain.cppm -o plain.pcm

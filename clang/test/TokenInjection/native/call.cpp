@@ -150,7 +150,7 @@ static_assert(geo::missing(1) == 1); // expected-error {{not an integral constan
 // A native call that fails: "the native call of 'f' failed", with the error.
 // expected-note@*:* 0+ {{}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile geo.cppm -o geo.pcm

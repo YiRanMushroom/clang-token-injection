@@ -49,7 +49,7 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 static_assert(twice(2) == 4);
 static_assert(twice(3) == 6); // missing-error {{static assertion}} optional-error {{static assertion}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && mkdir -p %t/bin && cd %t
 // RUN: ln -L %clang %t/bin/clang || cp -L %clang %t/bin/clang
 // RUN: %t/bin/clang -resource-dir=%resource_dir/.. %{cxx-stdlib} -std=c++26 \

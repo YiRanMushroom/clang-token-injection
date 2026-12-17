@@ -36,6 +36,6 @@ static_assert(pick!(w + w, 0).v == 2 && pick!(0, w + w).v == 2);
 // Nested, typed around operator around typed: linear (spec 0.1).
 static_assert((id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(id!(w + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w) + w)).v == 31);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify %s

@@ -13,5 +13,5 @@ consteval token_sequence nest(int n) {
 constexpr int ok = (consteval { queue_injection(nest(2)); });
 constexpr int deep = (consteval { queue_injection(nest(6)); }); // expected-error {{nested more than 4 deep}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexpansion-depth=4 -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

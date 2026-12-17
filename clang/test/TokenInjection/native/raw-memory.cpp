@@ -279,7 +279,7 @@ static_assert(bad([] { return wire_data(L<double>::infinity()).as<long long>(); 
 static_assert(bad([] { return wire_data(2.5).as<int>(); }));
 static_assert(bad([] { return wire_data(2.0).as<bool>(); }));
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t && mkdir gnu
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   --precompile nat.cppm -o nat.pcm

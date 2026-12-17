@@ -91,5 +91,5 @@ consteval void cmp_fn(info c) { queue_injection(c, ^^{ int operator+=(int) { ret
 consteval decorator_result cmp(info) { return on_finalize(^^cmp_fn); }
 @cmp struct A4 { };                 // compound assignment: allowed for now
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -ferror-limit=0 -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

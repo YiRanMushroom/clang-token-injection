@@ -37,5 +37,5 @@ consteval void calls() {
   (void)__builtin_ti_token_seq(op);        // expected-error {{must be a constant integer}}
 }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fexperimental-new-constant-interpreter -fsyntax-only -verify -verify-ignore-unexpected=note %s

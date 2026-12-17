@@ -6,5 +6,5 @@
 long long next(long long volatile *p) { return (_InterlockedIncrement64)(p); } // expected-warning {{implicitly declaring library function}} expected-note {{include the header <intrin.h>}}
 int absolute(int v) { return (__builtin_abs)(v); }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -triple x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -fsyntax-only -verify %s

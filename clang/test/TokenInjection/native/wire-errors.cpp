@@ -95,7 +95,7 @@ using namespace std::meta;
 static_assert(twice(1) == 2); // expected-error {{not an integral constant expression}} \
   // expected-error {{no native code was given on the command line (-fnative-module-file=, -fnative-macro-lib=) for the native function 'twice'}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note nocode.cpp

@@ -17,7 +17,7 @@ consteval std::meta::token_sequence interp() { return ^^{ int copy = \(max_u); }
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fsyntax-only -code-completion-at=%s:10:77 %s | FileCheck --check-prefix=INTERP %s
 // INTERP: COMPLETION: max_users : [#int#]max_users
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -code-completion-at=%s:7:80 %s | FileCheck --check-prefix=QUAL %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -code-completion-at=%s:8:77 %s | FileCheck --check-prefix=ORD %s
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -code-completion-at=%s:9:79 %s | FileCheck --check-prefix=MEM %s

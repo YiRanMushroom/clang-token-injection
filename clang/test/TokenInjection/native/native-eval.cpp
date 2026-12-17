@@ -111,7 +111,7 @@ struct S {
   @gtl::native_eval int f() { return 1; } // expected-error {{only a function or function template at namespace scope can be evaluated natively}}
 };
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build --precompile upper.cppm -o upper-native.pcm

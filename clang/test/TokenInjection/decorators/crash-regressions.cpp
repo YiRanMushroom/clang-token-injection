@@ -30,5 +30,5 @@ static_assert(sum() == 3);
 static_assert(body_tokens_of(function_body_of(^^sum)) ==
               ^^{ { int s = 0; template for (constexpr int x : arr) s += x; return s; } });
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

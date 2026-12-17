@@ -59,7 +59,7 @@ static_assert(st::size<char[17]>() == 17);
 static_assert(st::same_dir() == 1);
 int main() {}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build --precompile st.cppm -o st-native.pcm

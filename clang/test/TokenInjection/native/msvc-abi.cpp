@@ -122,7 +122,7 @@ static_assert(chk::derived(1) == 0); // expected-error {{not an integral constan
 
 // expected-note@*:* 0+ {{}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang --target=x86_64-pc-windows-msvc -fms-runtime-lib=dll -std=c++26 \
 // RUN:   -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile chk.cppm -o chk.pcm

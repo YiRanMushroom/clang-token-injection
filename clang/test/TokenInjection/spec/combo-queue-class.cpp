@@ -198,5 +198,5 @@ consteval decorator_result late20(info) { return then(^^t20); }
 @ab17 @late20 struct C20 { int x; };
 static_assert(C20{}.b == 17 && bases_of(^^C20, access_context::unchecked()).size() == 1);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

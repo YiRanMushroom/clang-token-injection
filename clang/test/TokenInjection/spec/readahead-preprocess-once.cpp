@@ -45,6 +45,6 @@ constexpr int c3 = (__COUNTER__
 constexpr int c4 = __COUNTER__;
 static_assert(c3 == 3 && c4 == 4);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support \
 // RUN:   -fsyntax-only -Xclang -verify %s

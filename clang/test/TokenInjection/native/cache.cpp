@@ -73,7 +73,7 @@ namespace m {
 static_assert(m::f() == V);
 static_assert(m::g(1) == 4 * V + 1);
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -DV=1 --precompile m.cppm -o m.pcm

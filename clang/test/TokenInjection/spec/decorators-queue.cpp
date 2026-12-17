@@ -119,5 +119,5 @@ consteval decorator_result rep_hook(info c) { return replace(^^{ struct A11 { };
 consteval decorator_result m11(info) { return on_class_completing(^^rep_hook); }
 struct A11 { @m11 int x; };                          // expected-error@* {{'replace' may be returned only by a decorator of the entity itself}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

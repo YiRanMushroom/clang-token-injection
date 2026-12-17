@@ -44,7 +44,7 @@ void g() { f(0u); } // expected-error {{call to 'f' is ambiguous}}
 // expected-note@h.h:3 {{candidate function}}
 // expected-note@h.h:3 {{in token sequence injected here}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile %t/m.cppm -o %t/m.pcm

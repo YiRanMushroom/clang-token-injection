@@ -55,6 +55,6 @@ template <> struct std::meta::wire<twice> {}; // expected-error {{redefinition}}
 // The reason a decorator fails is given where the metafunction is called.
 // expected-note@*:* 0+ {{}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify %s

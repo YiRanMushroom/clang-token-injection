@@ -45,5 +45,5 @@ int s1 = [: bk :];           // expected-error {{cannot splice a reflection of a
 typename [: de :] s2;        // expected-error {{cannot splice a reflection of a class definition}}
 [: de :]::type s3;           // expected-error {{cannot splice a reflection of a class definition}}
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -ftoken-reflections -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

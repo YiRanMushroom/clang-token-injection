@@ -39,7 +39,7 @@ static_assert(default_argument_of(parameters_of(^^local)[0]) == ^^{ 3 });
 //--- plain.cpp
 int main() { return compute(1) - 21; }
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t
 // RUN: split-file %s %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -ftoken-reflections -x c++-header %t/h.h -o %t/h.pch

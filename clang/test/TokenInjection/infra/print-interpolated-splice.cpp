@@ -19,5 +19,5 @@ consteval { make("answer", 42); }
 // CHECK: int *answer_p = &target;
 // CHECK-NOT: <null expr>
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -ast-print %s | FileCheck %s

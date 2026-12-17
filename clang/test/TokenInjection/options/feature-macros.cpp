@@ -25,7 +25,7 @@
 // SPLICE: #define __CLANG_CXX_REFLECTION__ 1
 // SPLICE-NOT: __cpp_impl_token_injection
 // The same with -fexperimental-macro-support:
-// RUN: cd %S
+// RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -E -dM %s -o - | FileCheck --check-prefix=NONE %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -E -dM %s -o - | FileCheck --check-prefixes=TI,NODEC,NOTR %s
 // RUN: %clang_cc1 -std=c++26 -fproc-macro -E -dM %s -o - | FileCheck --check-prefix=TI %s
