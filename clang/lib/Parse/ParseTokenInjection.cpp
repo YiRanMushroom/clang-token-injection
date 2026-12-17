@@ -3367,13 +3367,13 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         return PVD;
     return nullptr;
   };
-  // The uses of names the tokens declare where they are used (computed when
-  // first needed). (Of a statement: the names declared before it are known
-  // to Sema.)
-  std::optional<llvm::DenseSet<SourceLocation>> LocalUses;
-  auto Local = [&](const Token &T) {
-    if (!LocalUses) {
-      LocalUses.emplace();
+  // The uses of names, with whether the tokens declare the name where it is
+  // used (computed when first needed). (Of a statement: the names declared
+  // before it are known to Sema.)
+  std::optional<llvm::DenseMap<SourceLocation, bool>> Uses;
+  auto Scan = [&]() -> llvm::DenseMap<SourceLocation, bool> & {
+    if (!Uses) {
+      Uses.emplace();
       // The walk only reads (its macro calls are tokens, not yet copied
       // for an element; what it cannot parse is no diagnostic).
       llvm::SaveAndRestore NoCalls(NoSplice, true);
@@ -3398,13 +3398,21 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       }
       scanKeptBody(
           Statement ? ArrayRef<Token>(Block) : ArrayRef<Token>(Toks),
-          [&](const Token &U, bool L) {
-            if (L)
-              LocalUses->insert(U.getLocation());
-          },
+          [&](const Token &U, bool L) { (*Uses)[U.getLocation()] = L; },
           [](SourceLocation) {});
     }
-    return LocalUses->contains(T.getLocation());
+    return *Uses;
+  };
+  auto Local = [&](const Token &T) {
+    auto It = Scan().find(T.getLocation());
+    return It != Uses->end() && It->second;
+  };
+  // Whether a name spelled like a pack is that pack: a use of the name
+  // that the tokens do not declare there (a lambda parameter, a local of the
+  // pattern hides it; a declarator-id is no use).
+  auto NamesPack = [&](const Token &T) {
+    auto It = Scan().find(T.getLocation());
+    return It != Uses->end() && !It->second;
   };
   auto Lookup = [&](LookupResult &R, DeclContext *DC) {
     R.suppressDiagnostics();
@@ -3661,7 +3669,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
                                         tok::coloncolon))
         continue;
-      if (const NamedDecl *D = PackOf(T)) {
+      if (const NamedDecl *D = PackOf(T); D && NamesPack(T)) {
         UnsignedOrNone N = TI.packSizeAtInstantiation(D);
         if (!N || (Found && *Found != *N))
           return false;
@@ -3704,7 +3712,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
                                         tok::coloncolon))
         continue;
-      if (!PackOf(T))
+      if (!PackOf(T) || !NamesPack(T))
         continue;
       SourceLocation Loc = T.getLocation();
       Out.push_back(Punct(tok::ellipsis, Loc));
