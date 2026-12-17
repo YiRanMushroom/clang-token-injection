@@ -51,6 +51,17 @@ define_property(TARGET PROPERTY GCPP_NATIVE_TARGET
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
+# The macro mode (4.6), for the whole build, since every module file must be
+# built in the same mode: gcpp::gcpp gives it to every gcpp target,
+# gcpp::std_all and gcpp::gtl, and the native versions. Set before
+# find_package(gcpp) or with -DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON.
+if(NOT DEFINED GCPP_EXPERIMENTAL_MACRO_SUPPORT)
+  set(GCPP_EXPERIMENTAL_MACRO_SUPPORT OFF CACHE BOOL
+    "Compile gcpp code with -fexperimental-macro-support (the permissive version)")
+endif()
+if(GCPP_EXPERIMENTAL_MACRO_SUPPORT)
+  list(APPEND GCPP_COMPILE_OPTIONS -fexperimental-macro-support)
+endif()
 # The compiler stamp (gcppCompiler.cmake) in every compile's dependency file:
 # a new compiler reruns the compile. Through gcpp::gcpp it reaches every
 # compile of gcpp code, those of the imported modules CMake compiles for the

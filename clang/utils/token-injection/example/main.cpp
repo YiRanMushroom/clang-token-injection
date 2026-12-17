@@ -4,6 +4,9 @@
 #ifdef APP_IMPORT_STD
 import std; // CMake's import std (check-matrix.sh)
 #endif
+#ifdef APP_IMPORT_STD_ALL
+import std.all; // gcpp::std_all, compiled in the program's macro mode
+#endif
 #ifdef APP_IMPORT_GTL
 // A module of an imported library (gcpp::gtl), whose BMI CMake compiles for
 // the program (check-matrix.sh).
@@ -18,6 +21,9 @@ constexpr int p = geo::perimeter(2, 4);
 static_assert(p == 12);
 #ifdef APP_IMPORT_STD
 static_assert(std::string_view("geo").size() == 3);
+#endif
+#ifdef APP_IMPORT_STD_ALL
+static_assert(std::string_view("std.all").size() == 7);
 #endif
 static_assert(twice_perimeter_2_4() == 24);
 // units' target version, compiled for the native machine, called from native
