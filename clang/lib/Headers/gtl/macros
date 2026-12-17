@@ -91,14 +91,16 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
 /// What a use of a macro made by __plain_macro gives: the preprocessor macro
 /// __name of __defs followed by the arguments of the use (3.10: the brackets
 /// included, or nothing), preprocessed with the translation unit and the
-/// place of the use __user.
+/// place of the use __user; qualified names of the other imported macros in
+/// the arguments as plain ones (__plain_names, spec 3.10).
 consteval std::meta::token_sequence
 __c_call(std::meta::info __defs, std::meta::info __user, std::string_view __name,
          std::meta::token_sequence __args, const char *__qualify = nullptr) {
   return ::gtl::__qualify_result(
       std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
                             std::meta::evaluation_place_of(__user),
-                            std::meta::tokenize(__name) + __args),
+                            std::meta::tokenize(__name) +
+                                ::gtl::__plain_names(__defs, __args)),
       __qualify);
 }
 
@@ -415,7 +417,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
                                             __exported, __qualify)
                   : gtl::__import_macro(__defs, __im.macro, __im.name,
                                         __exported, __qualify,
-                                        __l.function_like);
+                                        __l.function_like, true);
   }
   // The record of this call, for a later one.
   if (!__result.empty()) {
