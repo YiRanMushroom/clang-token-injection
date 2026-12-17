@@ -4281,52 +4281,40 @@ bool Sema::InstantiateClassImpl(
   // FIXME: This loses the as-written tag kind for an explicit instantiation.
   Instantiation->setTagKind(Pattern->getTagKind());
 
-  // Do substitution on the base class specifiers.
-  // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
-  // (with a base clause that uses macros) is read for this specialization,
-  // as template code with its arguments known, into a copy of the pattern;
-  // the bases and members are instantiated from it. (The option first: a
-  // fast path for every class instantiation; the attribute exists only with
-  // it.)
-  if (getLangOpts().ExperimentalMacroSupport &&
-      Pattern->hasAttr<TIKeptMembersAttr>()) {
-    Pattern = TokenInjection().readClassMembersAt(Instantiation, Pattern,
-                                                  TemplateArgs,
-                                                  PointOfInstantiation);
-    if (!Pattern)
-      return true;
-  }
-
-  if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
-    Instantiation->setInvalidDecl();
-
+  // Do substitution on the base class specifiers, then instantiate the
+  // members.
   TemplateDeclInstantiator Instantiator(*this, Instantiation, TemplateArgs);
   Instantiator.setEvaluateConstraints(false);
   SmallVector<Decl*, 4> Fields;
-  // Token injection: members injected during the member walk add their
-  // fields to Fields; their late-parsed parts are parsed at completion.
-  sema::OpenClass *OpenClass =
-      getLangOpts().TokenInjection
-          ? &OpenEntity().beginInstantiatedClass(Instantiation, Fields)
-          : nullptr;
-  if (getLangOpts().TokenInjectionVerifyOpenReads)
-    OpenEntity().beginReadTracking(Instantiation);
+  sema::OpenClass *OpenClass = nullptr;
   // Token injection: the consteval blocks of the pattern inject members
   // (T3-INST).
   std::optional<SemaTokenInjection::InstantiationScope> InjectionScope;
-  if (getLangOpts().TokenInjection)
-    InjectionScope.emplace(TokenInjection(), Instantiation, Pattern,
-                           TemplateArgs);
   // Delay instantiation of late parsed attributes.
   LateInstantiatedAttrVec LateAttrs;
-  Instantiator.enableLateAttributeInstantiation(&LateAttrs);
-
   bool MightHaveConstexprVirtualFunctions = false;
   // Token injection (T4-SPEC): the members whose decorators run on each
   // specialization, with their instantiations.
   SmallVector<std::pair<Decl *, Decl *>, 2> DecoratedMembers;
   bool DecoratedMembersRun = false;
-  for (auto *Member : Pattern->decls()) {
+  bool Begun = false;
+  auto Begin = [&] {
+    Begun = true;
+    if (SubstBaseSpecifiers(Instantiation, Pattern, TemplateArgs))
+      Instantiation->setInvalidDecl();
+    // Token injection: members injected during the member walk add their
+    // fields to Fields; their late-parsed parts are parsed at completion.
+    if (getLangOpts().TokenInjection)
+      OpenClass = &OpenEntity().beginInstantiatedClass(Instantiation, Fields);
+    if (getLangOpts().TokenInjectionVerifyOpenReads)
+      OpenEntity().beginReadTracking(Instantiation);
+    if (getLangOpts().TokenInjection)
+      InjectionScope.emplace(TokenInjection(), Instantiation, Pattern,
+                             TemplateArgs);
+    Instantiator.enableLateAttributeInstantiation(&LateAttrs);
+  };
+  // One member of the pattern; false: stop instantiating members.
+  auto InstantiateMember = [&](Decl *Member) -> bool {
     // Don't instantiate members not belonging in this semantic context.
     // e.g. for:
     // @code
@@ -4337,7 +4325,7 @@ bool Sema::InstantiateClassImpl(
     // 'class B' has the template as lexical context but semantically it is
     // introduced in namespace scope.
     if (Member->getDeclContext() != Pattern)
-      continue;
+      return true;
 
     // BlockDecls can appear in a default-member-initializer. They must be the
     // child of a BlockExpr, so we only know how to instantiate them from there.
@@ -4345,7 +4333,7 @@ bool Sema::InstantiateClassImpl(
     // corresponding LambdaExpr.
     if (isa<BlockDecl>(Member) ||
         (isa<CXXRecordDecl>(Member) && cast<CXXRecordDecl>(Member)->isLambda()))
-      continue;
+      return true;
 
     if (Member->isInvalidDecl()) {
       Instantiation->setInvalidDecl();
@@ -4354,7 +4342,7 @@ bool Sema::InstantiateClassImpl(
       // is required for partial specialization lookup. Keeping it is safe from
       // cascading errors due to the parser's type recovery.
       if (!isa<VarTemplateDecl>(Member))
-        continue;
+        return true;
     }
 
     Decl *NewMember = Instantiator.Visit(Member);
@@ -4384,7 +4372,7 @@ bool Sema::InstantiateClassImpl(
           // A static_assert failed. Bail out; instantiating this
           // class is probably not meaningful.
           Instantiation->setInvalidDecl();
-          break;
+          return false;
         }
       } else if (CXXMethodDecl *MD = dyn_cast<CXXMethodDecl>(NewMember)) {
         if (MD->isConstexpr() && !MD->getFriendObjectKind() &&
@@ -4411,7 +4399,47 @@ bool Sema::InstantiateClassImpl(
         TokenInjection().decorators().runMemberAtClassInstantiation(
             Member, NewMember, TemplateArgs))
       DecoratedMembersRun = true;
+    return true;
+  };
+  // The members not instantiated yet, in order.
+  Decl *LastDone = nullptr;
+  bool Stopped = false;
+  auto CatchUp = [&] {
+    if (!Begun)
+      Begin();
+    for (Decl *Member = LastDone ? LastDone->getNextDeclInContext()
+                                 : (Pattern->decls_empty()
+                                        ? nullptr
+                                        : *Pattern->decls_begin());
+         Member && !Stopped; Member = Member->getNextDeclInContext()) {
+      LastDone = Member;
+      Stopped = !InstantiateMember(Member);
+    }
+  };
+  // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
+  // (with a base clause that uses macros) is read for this specialization,
+  // as template code with its arguments known, into a copy of the pattern;
+  // the bases and members are instantiated from it. A block of the member
+  // list runs as in the class's definition: before it, the specialization is
+  // opened and the members read so far are instantiated, in the read's order
+  // (GAP-P-READ-CLASS-BLOCK-OPEN). (The option first: a fast path for every
+  // class instantiation; the attribute exists only with it.)
+  if (getLangOpts().ExperimentalMacroSupport &&
+      Pattern->hasAttr<TIKeptMembersAttr>()) {
+    Pattern = TokenInjection().readClassMembersAt(
+        Instantiation, Pattern, TemplateArgs, PointOfInstantiation,
+        [&](CXXRecordDecl *Copy) {
+          Pattern = Copy;
+          // In the specialization, as after the read: what names the copy
+          // (the name of a constructor) is mapped to it.
+          ContextRAII InSpecialization(*this, Instantiation,
+                                       /*NewThisContext=*/false);
+          CatchUp();
+        });
+    if (!Pattern)
+      return true;
   }
+  CatchUp();
 
   // Token injection (T4-SPEC): on the open specialization, the decorators of
   // its members and its own that run per specialization, then its work
