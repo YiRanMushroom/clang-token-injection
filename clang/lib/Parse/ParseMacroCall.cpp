@@ -387,6 +387,8 @@ private:
   /// Whether the template arguments written in the call depend on a template
   /// parameter (name<T>!()).
   bool dependentTemplateArgs() const;
+  /// Whether a name and ')' or ',' follow the call, as in a parameter.
+  bool namesParameter() const;
 
   /// The parsed call depends on a template parameter: the expression that
   /// waits for the instantiation as the call's tokens, or an error
@@ -921,6 +923,13 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   return Failed();
 }
 
+bool TokenInjectionParser::MacroCallParser::namesParameter() const {
+  // The call's closing bracket may be the current token.
+  unsigned I = P.Tok.getLocation() == CallRange.getEnd() ? 1 : 0;
+  return P.GetLookAheadToken(I).is(tok::identifier) &&
+         P.GetLookAheadToken(I + 1).isOneOf(tok::r_paren, tok::comma);
+}
+
 bool TokenInjectionParser::MacroCallParser::dependentTemplateArgs() const {
   return HasTemplateArgs &&
          llvm::any_of(TemplateArgs.arguments(), [](const TemplateArgumentLoc &A) {
@@ -1221,6 +1230,23 @@ void TokenInjectionParser::MacroCallParser::splice(
     // The stream goes on after the last replaced token (receiver tokens).
     if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
       TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
+  } else if (Value.isInvalid() &&
+             (Site == MacroCallSite::DeclSpecifier ||
+              (Site == MacroCallSite::DeclSpecifierScan &&
+               namesParameter()))) {
+    // Where a type is read, an erroneous call is 'int', as for an invalid
+    // type specifier, so that the error does not cascade (an expression
+    // there would make a declarator of a function a variable). Where the
+    // parser only tries whether a declaration starts, only before a name and
+    // ')' or ',', as in a parameter.
+    Token Placeholder;
+    Placeholder.startToken();
+    Placeholder.setKind(tok::annot_typename);
+    Placeholder.setLocation(NameLoc);
+    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
+    Parser::setTypeAnnotation(Placeholder,
+                              ParsedType::make(P.Actions.Context.IntTy));
+    Expansion.push_back(Placeholder);
   } else if (Site != MacroCallSite::Declaration &&
              Site != MacroCallSite::MemberDeclaration) {
     // Where an expression can stand, an erroneous call is an invalid one, so

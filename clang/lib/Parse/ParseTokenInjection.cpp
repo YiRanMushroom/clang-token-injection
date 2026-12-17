@@ -2952,6 +2952,20 @@ bool TokenInjectionParser::keepInjectedBody(FunctionDecl *FD,
   // member of a nested class is read with its class.
   // One used already (by a member read before the bodies, the initializer of
   // a static block's variable) is read now.
+  // With -fexperimental-macro-support (3a.1, 3a.7): a member injected into a
+  // member list read for a specialization (the copy, template code; its
+  // tokens are deeper in injections than the class) keeps its body as
+  // template code, read when the member is instantiated.
+  auto *Class = dyn_cast<CXXRecordDecl>(FD->getDeclContext());
+  if (P.getLangOpts().ExperimentalMacroSupport && Class &&
+      Class->isDependentContext() &&
+      P.Actions.TokenInjection().isReadingKeptClassCode() &&
+      !FD->getDescribedFunctionTemplate() && !Toks.empty() &&
+      nestingDepth(FD->getLocation()) > nestingDepth(Class->getLocation())) {
+    keepTemplateBody(FD, Toks, P.getCurScope());
+    FD->setWillHaveBody(false);
+    return true;
+  }
   if (!KeepBodiesOf || !isa<ClassTemplateSpecializationDecl>(KeepBodiesOf) ||
       FD->getDeclContext() != KeepBodiesOf || FD->isTemplated() ||
       Toks.empty() || FD->isUsed(/*CheckUsedAttr=*/false))
