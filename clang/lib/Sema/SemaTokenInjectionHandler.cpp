@@ -1092,10 +1092,12 @@ bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
       break;
     Work.append(S->child_begin(), S->child_end());
   }
-  if (!Lambda)
-    return false;
+  return Lambda && diagnoseFirstDependence(Lambda->getBody());
+}
+
+bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
   FirstDependenceFinder F;
-  F.TraverseStmt(const_cast<Stmt *>(Lambda->getBody()));
+  F.TraverseStmt(const_cast<Stmt *>(S0));
   if (!F.Found)
     return false;
   // The expression as written; in injected tokens, which have no source

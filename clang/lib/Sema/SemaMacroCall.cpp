@@ -354,8 +354,9 @@ std::optional<ExprResult>
 SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
                                      SourceRange Range,
                                      const LookupResult &Found) {
-  // 3.3: a macro cannot be reflected (only operator macros are found by the
-  // lookup of a name; name! is declared as "name!").
+  // 3.3, 3.10: a macro is reflected only through members_of: an operator
+  // macro or one declared without '!' found by the lookup of a name (name!
+  // is declared as "name!"); right after '^^' the latter is no call.
   if (!llvm::any_of(Found, isExpressionMacro))
     return std::nullopt;
   Diag(Found.getNameLoc(), diag::err_ti_macro_reflected) << Range;

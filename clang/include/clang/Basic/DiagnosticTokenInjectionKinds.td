@@ -502,7 +502,8 @@ def note_ti_macro_impl : Note<"implementation of macro %0 declared here">;
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter: a macro is found "
   "where the template is defined">;
-def err_ti_macro_reflected : Error<"a macro cannot be reflected">;
+def err_ti_macro_reflected : Error<
+  "a macro is reflected only through members_of">;
 def note_ti_macro_of_name : Note<
   "there is a macro %0, but macros cannot be reflected">;
 

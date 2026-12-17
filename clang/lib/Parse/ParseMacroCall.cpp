@@ -2126,8 +2126,8 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
         !Literals.inLiteralTokens() &&
         T.is(tok::identifier) && !T.isExpandDisabled() &&
         T.getIdentifierInfo()->isTIPlainMacro() &&
-        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow,
-                                   tok::coloncolon)) &&
+        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
+                                   tok::caretcaret)) &&
         !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim));
     FunctionDecl *Macro =
         Candidate ? P.Actions.TokenInjection().findPlainMacro(
@@ -2447,19 +2447,8 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     P.ConsumeParen();
     P.SkipUntil(tok::r_paren, Parser::StopAtSemi | Parser::StopBeforeMatch);
     if (P.Tok.is(tok::r_paren)) {
-      // An invalid expression stands for the construct, so that nothing more
-      // is reported about it.
       SmallVector<Token, 1> Expansion;
-      if (Site != MacroCallSite::Declaration &&
-          Site != MacroCallSite::MemberDeclaration) {
-        Token Placeholder;
-        Placeholder.startToken();
-        Placeholder.setKind(tok::annot_primary_expr);
-        Placeholder.setLocation(Start);
-        Placeholder.setAnnotationEndLoc(P.Tok.getLocation());
-        Parser::setExprAnnotation(Placeholder, ExprError());
-        Expansion.push_back(Placeholder);
-      }
+      addErrorPlaceholder(Site, Start, Expansion);
       spliceTokens(Begin, Expansion);
     }
     return true;
@@ -2477,6 +2466,7 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
   SourceLocation DeclEnd;
   InParenBlock = true;
   ParenBlockTokens.clear();
+  unsigned Errors = P.PP.getDiagnostics().getNumErrors();
   P.ParseConstevalBlockDeclaration(DeclEnd);
   // An invalid block does not reach onAfterConstevalBlock.
   InParenBlock = false;
@@ -2488,10 +2478,30 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     if (!P.SkipUntil(tok::r_paren, Parser::StopAtSemi | Parser::StopBeforeMatch))
       return true;
   }
+  // A block with an error that queued nothing: as for too deep a nesting.
+  if (Expansion.empty() && P.PP.getDiagnostics().getNumErrors() != Errors)
+    addErrorPlaceholder(Site, Start, Expansion);
   // The construct, brackets included, is replaced by what the block queued;
   // reading goes on from the first of these tokens.
   spliceTokens(Begin, Expansion);
   return true;
+}
+
+void TokenInjectionParser::addErrorPlaceholder(MacroCallSite Site,
+                                               SourceLocation Start,
+                                               SmallVectorImpl<Token> &Toks) {
+  // An invalid expression stands for the construct, so that nothing more is
+  // reported about it.
+  if (Site == MacroCallSite::Declaration ||
+      Site == MacroCallSite::MemberDeclaration)
+    return;
+  Token Placeholder;
+  Placeholder.startToken();
+  Placeholder.setKind(tok::annot_primary_expr);
+  Placeholder.setLocation(Start);
+  Placeholder.setAnnotationEndLoc(P.Tok.getLocation());
+  Parser::setExprAnnotation(Placeholder, ExprError());
+  Toks.push_back(Placeholder);
 }
 
 //===----------------------------------------------------------------------===//

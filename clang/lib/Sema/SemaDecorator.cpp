@@ -166,6 +166,13 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
           VarTemplatePartialSpecializationDecl>(D)) {
     PerSpecialization = false;
     AfterTemplateHead = false;
+    // Spec 12.5: its own parameters are not known where they run.
+    bool Dependent = false;
+    for (Expr *E : Decorators)
+      if (E->isInstantiationDependent())
+        Dependent |= S.TokenInjection().diagnoseFirstDependence(E);
+    if (Dependent)
+      return false;
   }
   // Spec 12.5 (12.1): a decorator before the head of a member template of a
   // templated class works on the template, a declaration of the class: it
