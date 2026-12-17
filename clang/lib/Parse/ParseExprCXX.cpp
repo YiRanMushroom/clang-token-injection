@@ -600,9 +600,9 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
 
       // Spec 3a.6 (-fexperimental-macro-support): in template code read with
       // the arguments known, the name is a template or not as the known
-      // scope says; 'template' may be left out.
+      // scope says; 'template' may be left out, after 'typename' too.
       bool KnownTemplate = false;
-      if (MemberOfUnknownSpecialization && !Disambiguation && !IsTypename) {
+      if (MemberOfUnknownSpecialization && !Disambiguation) {
         std::optional<bool> Known =
             ObjectType ? Actions.TokenInjection().isKnownMemberTemplate(
                              Actions.GetTypeFromParser(ObjectType), &II,
