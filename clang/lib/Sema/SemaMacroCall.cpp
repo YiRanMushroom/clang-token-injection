@@ -727,16 +727,30 @@ FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
   Sema &S = SemaRef;
   if (!Sc || SS.isInvalid())
     return nullptr;
-  // A dependent qualifier finds nothing at the definition (3.10).
-  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
-      !S.computeDeclContext(SS, /*EnteringContext=*/false))
-    return nullptr;
   LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
   R.suppressDiagnostics();
-  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
-      !R.isSingleResult())
+  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
+      !S.computeDeclContext(SS, /*EnteringContext=*/false)) {
+    // 3.10: a dependent qualifier (T::X) is looked up with T known in a
+    // part read at the instantiation; at the definition it finds nothing.
+    CXXScopeSpec Known(SS);
+    if (!substituteKnown(Known))
+      return nullptr;
+    bool Found = false;
+    withKnownArguments([&] {
+      DeclContext *DC = S.computeDeclContext(Known);
+      if (!DC || S.RequireCompleteDeclContext(Known, DC))
+        return false;
+      Found = S.LookupQualifiedName(R, DC) && R.isSingleResult();
+      return true;
+    });
+    if (!Found)
+      return nullptr;
+  } else if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
+             !R.isSingleResult()) {
     return nullptr;
+  }
   auto *FD = dyn_cast<FunctionDecl>(R.getFoundDecl()->getUnderlyingDecl());
   const TIMacroAttr *A = FD ? FD->getAttr<TIMacroAttr>() : nullptr;
   return A && A->getMacroForm() == TIMacroAttr::NoBangForm ? FD : nullptr;
@@ -859,6 +873,39 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
       R.isAmbiguous())
     return {};
+  // 3.2, 12.4: a macro that a member's decorator declares in a class
+  // template (@std::meta::macro on a static member function) is declared in
+  // each specialization, not in the template. In template code read with
+  // the arguments known, a name the template's class does not have is
+  // looked up in the specialization, the qualifier's or, unqualified, that
+  // of each enclosing class.
+  if (R.empty() && isParsingTemplateCode()) {
+    auto InSpecialization = [&](DeclContext *DC) {
+      auto *RD = dyn_cast_or_null<CXXRecordDecl>(DC);
+      if (!RD || !RD->isDependentContext())
+        return false;
+      CXXRecordDecl *Spec = nullptr;
+      withKnownArguments([&] {
+        QualType T = S.SubstType(S.Context.getCanonicalTagType(RD),
+                                 *InnermostTemplateCode->Args, NameLoc,
+                                 DeclarationName());
+        Spec = T.isNull() || T->isDependentType() ? nullptr
+                                                   : T->getAsCXXRecordDecl();
+        return Spec != nullptr;
+      });
+      if (!Spec || !Spec->isCompleteDefinition())
+        return false;
+      S.LookupQualifiedName(R, Spec);
+      return !R.empty();
+    };
+    if (SS.isNotEmpty()) {
+      InSpecialization(S.computeDeclContext(SS, /*EnteringContext=*/false));
+    } else {
+      for (Scope *X = Sc; X && R.empty(); X = X->getParent())
+        if (auto *DC = X->getEntity(); DC && DC->isRecord())
+          InSpecialization(DC);
+    }
+  }
 
   // 3.10: name!(args) of a macro declared without '!' passes '( args )'.
   if (R.empty() && !Receiver && !TemplateArgs)

@@ -2493,6 +2493,12 @@ bool Parser::ParseUnqualifiedIdTemplateId(
           TokenInjection->DropAsIfBody();
         }
       }
+      // The same for a member of an unknown specialization named with a
+      // dependent qualifier (T::g<6>()).
+      if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
+          !ObjectType && SS.isSet() && TemplateKWLoc.isInvalid() &&
+          isTemplateArgumentList(0) != TPResult::False)
+        TokenInjection->DropAsIfBody();
 
       if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
           ObjectType && isTemplateArgumentList(0) == TPResult::True) {

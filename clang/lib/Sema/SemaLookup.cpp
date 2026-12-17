@@ -1154,6 +1154,11 @@ static bool LookupDirect(Sema &S, LookupResult &R, const DeclContext *DC) {
     DeclareImplicitMemberFunctionsWithName(S, R.getLookupName(), R.getNameLoc(),
                                            DC);
 
+  // Spec 3a: in template code read at an instantiation, also what the
+  // template's module does not export.
+  if (S.getLangOpts().TokenInjection)
+    S.TokenInjection().loadTemplateModuleNames(DC, R.getLookupName());
+
   // Perform lookup into this declaration context.
   DeclContext::lookup_result DR = DC->lookup(R.getLookupName());
   for (NamedDecl *D : DR) {

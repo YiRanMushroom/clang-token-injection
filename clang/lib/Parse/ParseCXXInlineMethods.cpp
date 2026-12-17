@@ -634,6 +634,11 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
 
   assert(!LM.Toks.empty() && "Empty body!");
   Token LastBodyToken = LM.Toks.back();
+  // Spec 3a.6: a templated member's body read as if at the instantiation.
+  bool AsIf = false;
+  if (getLangOpts().ExperimentalMacroSupport && LM.D)
+    if (FunctionDecl *FD = LM.D->getAsFunction())
+      AsIf = TokenInjection->beginAsIfMemberBody(FD, LM.Toks);
   Token BodyEnd = Token::createEof(LastBodyToken.getEndLoc(), LM.D);
   LM.Toks.push_back(BodyEnd);
   // Append the current token at the end of the new token stream so that it
@@ -655,6 +660,11 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
   Actions.ActOnStartOfFunctionDef(getCurScope(), LM.D);
 
   llvm::scope_exit _([&]() {
+    // Past the marker of a body read as if at the instantiation; kept if
+    // the read was dropped.
+    if (AsIf)
+      TokenInjection->finishAsIfBody(LM.D);
+
     while (Tok.isNot(tok::eof))
       ConsumeAnyToken();
 

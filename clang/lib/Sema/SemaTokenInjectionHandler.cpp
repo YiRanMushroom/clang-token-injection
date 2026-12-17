@@ -1182,6 +1182,38 @@ uint64_t SemaTokenInjection::getOperatorDefinitionMark() const {
 }
 
 
+void SemaTokenInjection::loadTemplateModuleNames(const DeclContext *DC,
+                                                 DeclarationName Name) {
+  if (!DC->isFileContext())
+    return;
+  const DeclContext *Primary = DC->getPrimaryContext();
+  ExternalASTSource *Source = getASTContext().getExternalSource();
+  if (!Source || !Primary->hasExternalVisibleStorage())
+    return;
+  // The outermost function or class of Sema's context, as its template's
+  // pattern.
+  const Decl *Pattern = nullptr;
+  for (const DeclContext *C = SemaRef.CurContext; C && !C->isFileContext();
+       C = C->getParent())
+    if (C->isFunctionOrMethod() || C->isRecord())
+      Pattern = cast<Decl>(C);
+  if (const auto *FD = dyn_cast_or_null<FunctionDecl>(Pattern)) {
+    if (const FunctionDecl *P = FD->getTemplateInstantiationPattern())
+      Pattern = P;
+  } else if (const auto *RD = dyn_cast_or_null<CXXRecordDecl>(Pattern)) {
+    if (const CXXRecordDecl *P = RD->getTemplateInstantiationPattern())
+      Pattern = P;
+  }
+  if (!Pattern || !Pattern->isFromASTFile() ||
+      !cast<DeclContext>(Pattern)->isDependentContext())
+    return;
+  Module *M = Pattern->getTopLevelOwningNamedModule();
+  if (!M || M == getASTContext().getCurrentNamedModule())
+    return;
+  Source->FindExternalVisibleDeclsByName(Primary, Name,
+                                         cast<DeclContext>(Pattern));
+}
+
 bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
   // Class and block scopes are not limited (block scope is rebuilt from the
   // names recorded at the site).
