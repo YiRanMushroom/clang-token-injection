@@ -1760,6 +1760,18 @@ bool Sema::CheckRedeclarationModuleOwnership(NamedDecl *New, NamedDecl *Old) {
     return false;
   }
 
+  // Token injection (spec 0.3, 3a.2): kept code of a class template of
+  // another module, read again for a specialization in this translation unit
+  // (an out-of-class member definition), belongs to the module of what it
+  // declares again, as at an instantiation: attached to it where this
+  // translation unit tracks the owner of each declaration (a module unit).
+  if (getLangOpts().TokenInjection &&
+      TokenInjection().isReadingKeptClassCode() && Old->getOwningModule()) {
+    if (getLangOpts().trackLocalOwningModule() && New->hasOwningModule())
+      New->setLocalOwningModule(Old->getOwningModule());
+    return false;
+  }
+
   // Although we have questions for the module ownership of implicit
   // instantiations, it should be sure that we shouldn't diagnose the
   // redeclaration of incorrect module ownership for different implicit
