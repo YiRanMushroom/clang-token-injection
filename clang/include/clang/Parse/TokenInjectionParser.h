@@ -1085,6 +1085,40 @@ private:
   void parseMemberSpecification(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                                 const InjectionContext &Ctx,
                                 InjectedResult &Result);
+  /// Parses member declarations from the current token into \p Class, with
+  /// the access \p AS until an access specifier changes it (the access at
+  /// the end goes into \p Result). \p Complete: \p Class is complete, and
+  /// each member is added before the next is parsed.
+  void parseInjectedMembers(InjectedParseScope &IPS, CXXRecordDecl *Class,
+                            AccessSpecifier AS, bool Complete,
+                            InjectedResult &Result);
+  /// At a 'namespace' among injected members: diagnoses it and skips it.
+  void skipInjectedNamespace();
+  /// Parses the late-parsed parts collected in \p PC except the member
+  /// function bodies, in the order of Parser::ParseCXXMemberSpecification;
+  /// \p FinishMemberDecls: with the end of the member declarations before
+  /// the member initializers.
+  void parseLateDeclarationParts(Parser::ParsingClass &PC,
+                                 bool FinishMemberDecls);
+  /// Members injected into a complete class: a member-specification of
+  /// their own, whose late-parsed parts are parsed at once.
+  void injectIntoCompleteClass(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                               const InjectionContext &Ctx,
+                               InjectedResult &Result);
+  /// Members injected into the class being defined (an open class): their
+  /// late-parsed parts are parsed with the class's.
+  void injectIntoOpenClass(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                           const InjectionContext &Ctx, InjectedResult &Result);
+  /// The ParsingClass that collects the late-parsed parts of the members
+  /// injected into Ctx's open class; null (diagnosed) if they cannot be
+  /// injected now.
+  Parser::ParsingClass *latePartsCollector(InjectedParseScope &IPS,
+                                           const InjectionContext &Ctx);
+  /// In a well-formedness trial: parses the late-parsed parts that the
+  /// trial's members added to \p PC (from \p LateBefore) now, and takes them
+  /// out of \p PC.
+  void parseTrialLateParts(Parser::ParsingClass &PC, size_t LateBefore,
+                           CXXRecordDecl *Class);
   void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx,
                            bool ReachConsumerWithEnclosing);
