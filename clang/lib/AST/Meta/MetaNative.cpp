@@ -58,27 +58,38 @@ static std::string pathAtCall(MetaContext &Ctx, StringRef Path) {
   return std::string(P.str());
 }
 
-/// error_in_file and error_at(info) (4.4): like error_at on tokens, an error
-/// at \p At (the call the program made if invalid) in an evaluation that
-/// reports; the program is ill-formed and the evaluation goes on.
-static bool reportErrorAt(MetaContext &Ctx, SourceLocation At, StringRef Msg,
-                          APValue &Result) {
+/// error_in_file, error_at(info) and note_at(info): like error_at and
+/// note_at on tokens, an error (\p Note false) or a note at \p At (the call
+/// the program made if invalid) in an evaluation that reports. After an
+/// error the program is ill-formed; the evaluation goes on.
+static bool reportAt(MetaContext &Ctx, SourceLocation At, bool Note,
+                     StringRef Msg, APValue &Result) {
   ASTContext &C = Ctx.getASTContext();
+  Result = Ctx.makeStaticString("", C.CharTy);
   SourceLocation Loc;
   switch (Ctx.getRecoverableErrorMode(Loc)) {
   case MetaContext::RecoverableErrorMode::Report:
     break;
   case MetaContext::RecoverableErrorMode::Silent:
-    Result = Ctx.makeStaticString("", C.CharTy);
     return true;
   case MetaContext::RecoverableErrorMode::Fail:
+    // An evaluation that does not report: an error ends it (the one that
+    // reports follows), a note is dropped.
+    if (Note)
+      return true;
     Ctx.failHard(diag::note_ti_meta_diag_at) << Msg;
     return false;
   }
   if (At.isValid())
     Loc = At;
-  C.getDiagnostics().Report(Loc, diag::err_ti_meta_diag_at) << Msg;
-  Result = Ctx.makeStaticString("", C.CharTy);
+  DiagnosticsEngine &Diags = C.getDiagnostics();
+  if (Note) {
+    // A note of its own, not one trailing an ignored diagnostic.
+    Diags.setLastDiagnosticIgnored(false);
+    Diags.Report(Loc, diag::note_ti_meta_diag_at) << Msg;
+  } else {
+    Diags.Report(Loc, diag::err_ti_meta_diag_at) << Msg;
+  }
   return true;
 }
 
@@ -370,8 +381,8 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     // lookup(r, p[0, n)) fails, null if it does not; 14 (r, t): the same
     // for the token sequence t. 11 (p, n):
     // depends_on(p[0, n)). 12 (p, n, line, column, mp, mn):
-    // error_in_file(p[0, n), line, column, mp[0, mn]). 13 (r, mp, mn):
-    // error_at(r, mp[0, mn]).
+    // error_in_file(p[0, n), line, column, mp[0, mn]). 13 (r, k, mp, mn):
+    // error_at(r, mp[0, mn]) (k 0) or note_at(r, mp[0, mn]) (k 2).
     ASTContext &C = Ctx.getASTContext();
     TokenInjectionSema *TIS = Ctx.getEffectsHost();
     if (!TIS) {
@@ -433,15 +444,16 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
         // A file the compiler cannot open: the place in the message.
         Msg = Path + ":" + std::to_string(Line) + ":" + std::to_string(Col) +
               ": " + Msg;
-      return reportErrorAt(Ctx, At, Msg, Result);
+      return reportAt(Ctx, At, /*Note=*/false, Msg, Result);
     }
     std::string Msg;
-    if (!readText(Ctx, 2, Args, Msg))
+    if (!readText(Ctx, 3, Args, Msg))
       return false;
     const APValue &R = Args[1].getValue();
-    return reportErrorAt(
-        Ctx, R.isReflection() ? declarationLoc(R.getReflection()) : SourceLocation(),
-        Msg, Result);
+    SourceLocation At =
+        R.isReflection() ? declarationLoc(R.getReflection()) : SourceLocation();
+    bool Note = Args[2].getInt().getZExtValue() == 2;
+    return reportAt(Ctx, At, Note, Msg, Result);
   }
   if (Op == 15) {
     // (p): std::meta::native::request_execution_policy(p) (4.1), p 0
