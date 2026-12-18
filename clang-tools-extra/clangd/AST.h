@@ -232,6 +232,9 @@ struct TokenInjectionOutput {
     std::vector<SourceLocation> Locations;
   };
   std::vector<Run> Runs;
+  /// Of a macro call: what the blocks and decorators of its expansion
+  /// injected, one entry for each token sequence.
+  std::vector<Run> Injected;
 };
 /// The output of the macro call, block or decorator whose name, 'consteval'
 /// or '@' is \p Tok (a spelled token of the main file); none if it is none.
