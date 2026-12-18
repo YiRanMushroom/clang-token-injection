@@ -262,6 +262,16 @@ public:
     return true;
   }
 
+  /// Returns true if this \c ASTReaderListener wants the content hash of
+  /// each input file it visits (visitInputFileContentHash).
+  virtual bool needsInputFileContentHashes() { return false; }
+
+  /// Called after \c visitInputFileAsRequested, when
+  /// \c needsInputFileContentHashes returns true, with the hash of the
+  /// content the input file had when the AST file was written (0 if none
+  /// was recorded).
+  virtual void visitInputFileContentHash(uint64_t ContentHash) {}
+
   /// Returns true if this \c ASTReaderListener wants to receive the
   /// imports of the AST file via \c visitImport, false otherwise.
   virtual bool needsImportVisitation() const { return false; }
