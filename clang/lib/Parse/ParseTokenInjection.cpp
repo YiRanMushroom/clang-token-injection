@@ -42,6 +42,25 @@
 
 using namespace clang;
 
+static bool isOpenBracket(const Token &T) {
+  return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+}
+
+static bool isCloseBracket(const Token &T) {
+  return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+}
+
+/// A punctuator token of kind \p K at \p Loc.
+static Token punctuatorAt(tok::TokenKind K, SourceLocation Loc) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLocation(Loc);
+  const char *Spelling = tok::getPunctuatorSpelling(K);
+  T.setLength(Spelling ? strlen(Spelling) : 0);
+  return T;
+}
+
 TokenInjectionParser::TokenInjectionParser(Parser &P) : P(P) {
   P.getActions().TokenInjection().setTokenInjectionHandler(this);
   P.getPreprocessor().setTIPlainMacroHandler(this);
@@ -382,40 +401,121 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   AtRuntimeVariable = nullptr;
 }
 
+void TokenInjectionParser::enterTokensBeforeCurrent(
+    SmallVectorImpl<Token> &Toks) {
+  Toks.push_back(P.Tok);
+  auto Buf = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Buf.get());
+  P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+}
+
+std::optional<unsigned>
+TokenInjectionParser::staticBlockForbiddenScope() const {
+  for (const DeclContext *DC = P.Actions.CurContext; DC; DC = DC->getParent()) {
+    if (DC->isFunctionOrMethod())
+      return 0;
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && !RD->getDeclName())
+      return 1;
+  }
+  return std::nullopt;
+}
+
+IdentifierInfo *TokenInjectionParser::nextStaticBlockName(std::string &Name) {
+  const DeclContext *DC =
+      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
+  // A namespace may have blocks from an AST file already.
+  IdentifierInfo *Var;
+  do {
+    Name = ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
+    Var = &P.PP.getIdentifierTable().get(Name);
+  } while (DC->isFileContext() && !DC->lookup(Var).empty());
+  return Var;
+}
+
+/// A token of kind \p K at \p Loc with no spelling of its own: \p II, or the
+/// keyword's identifier.
+static Token unspelledToken(Preprocessor &PP, tok::TokenKind K,
+                            SourceLocation Loc, IdentifierInfo *II = nullptr) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLocation(Loc);
+  if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
+    II = &PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
+  if (II)
+    T.setIdentifierInfo(II);
+  return T;
+}
+
+/// Appends the tokens of a static block \p Block of a class, named \p Name
+/// (identifier \p Var), at 'static' \p StaticLoc and '}' \p End: in a
+/// complete-class context, the body of a static member function, which the
+/// variable calls.
+///   static void __static_block.N() { BLOCK }
+///   inline static bool __static_block.N.run = (__static_block.N(), true);
+static void appendMemberStaticBlock(Preprocessor &PP,
+                                    SmallVectorImpl<Token> &Toks,
+                                    const CachedTokens &Block,
+                                    IdentifierInfo *Var, StringRef Name,
+                                    SourceLocation StaticLoc,
+                                    SourceLocation End) {
+  for (tok::TokenKind K : {tok::kw_static, tok::kw_void})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::identifier, StaticLoc, Var));
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.append(Block.begin(), Block.end());
+  for (tok::TokenKind K : {tok::kw_inline, tok::kw_static, tok::kw_bool})
+    Toks.push_back(unspelledToken(PP, K, End));
+  Toks.push_back(
+      unspelledToken(PP, tok::identifier, End,
+                     &PP.getIdentifierTable().get(Name.str() + ".run")));
+  for (tok::TokenKind K : {tok::equal, tok::l_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+  Toks.push_back(unspelledToken(PP, tok::identifier, End, Var));
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+}
+
+/// Appends the tokens of a static block \p Block of a namespace or a block
+/// scope (\p InBlock: it captures by reference), as the initializer of a
+/// variable \p Var at 'static' \p StaticLoc and '}' \p End:
+///   static bool __static_block.N = ([] { BLOCK } ()
+static void appendVariableStaticBlock(Preprocessor &PP,
+                                      SmallVectorImpl<Token> &Toks,
+                                      const CachedTokens &Block,
+                                      IdentifierInfo *Var, bool InBlock,
+                                      SourceLocation StaticLoc,
+                                      SourceLocation End) {
+  for (tok::TokenKind K : {tok::kw_static, tok::kw_bool})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::identifier, StaticLoc, Var));
+  for (tok::TokenKind K : {tok::equal, tok::l_paren, tok::l_square})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  if (InBlock)
+    Toks.push_back(unspelledToken(PP, tok::amp, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::r_square, StaticLoc));
+  Toks.append(Block.begin(), Block.end());
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+}
+
 TokenInjectionParser::StaticBlock
 TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
   if (P.NextToken().isNot(tok::l_brace))
     return StaticBlock::None;
   SourceLocation StaticLoc = P.ConsumeToken();
-  SmallVector<Token, 80> Toks;
-  auto Enter = [&] {
-    Toks.push_back(P.Tok);
-    auto Buf = std::make_unique<Token[]>(Toks.size());
-    std::copy(Toks.begin(), Toks.end(), Buf.get());
-    P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
-                          /*DisableMacroExpansion=*/true,
-                          /*IsReinject=*/true);
-    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
-  };
-  // Not in a local class or an unnamed class, nor in a class
-  // nested in one, where standard C++ has no static data member.
-  if (Site == StaticBlockSite::Member) {
-    std::optional<unsigned> Kind;
-    for (const DeclContext *DC = P.Actions.CurContext; DC && !Kind;
-         DC = DC->getParent()) {
-      if (DC->isFunctionOrMethod())
-        Kind = 0;
-      else if (const auto *RD = dyn_cast<CXXRecordDecl>(DC);
-               RD && !RD->getDeclName())
-        Kind = 1;
-    }
-    if (Kind) {
+  // Not in a local class or an unnamed class, nor in a class nested in one,
+  // where standard C++ has no static data member.
+  if (Site == StaticBlockSite::Member)
+    if (std::optional<unsigned> Kind = staticBlockForbiddenScope()) {
       P.Diag(StaticLoc, diag::err_ti_static_block_local_class) << *Kind;
       P.ConsumeBrace();
       P.SkipUntil(tok::r_brace);
       return StaticBlock::Dropped;
     }
-  }
   P.Actions.TokenInjection().noteStaticBlock(StaticLoc);
   CachedTokens Block;
   Block.push_back(P.Tok);
@@ -424,71 +524,22 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
     P.Diag(P.Tok, diag::err_expected) << tok::r_brace;
     return StaticBlock::Dropped;
   }
-  const DeclContext *DC =
-      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
-  // A namespace may have blocks from an AST file already.
   std::string Name;
-  IdentifierInfo *Var;
-  do {
-    Name = ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
-    Var = &P.PP.getIdentifierTable().get(Name);
-  } while (DC->isFileContext() && !DC->lookup(Var).empty());
-  // The tokens around the block have no spelling of their own: they stand
-  // at the 'static' and at the '}'.
-  auto Add = [&](tok::TokenKind K, SourceLocation Loc,
-                 IdentifierInfo *II = nullptr) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Loc);
-    if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
-      II = &P.PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
-    if (II)
-      T.setIdentifierInfo(II);
-    Toks.push_back(T);
-  };
+  IdentifierInfo *Var = nextStaticBlockName(Name);
+  // The tokens around the block have no spelling of their own: they stand at
+  // the 'static' and at the '}'.
   SourceLocation End = Block.back().getLocation();
+  SmallVector<Token, 80> Toks;
   if (Site == StaticBlockSite::Member) {
-    // A complete-class context: the block is the body of a static member
-    // function, which the variable calls.
-    //   static void __static_block.N() { BLOCK }
-    //   inline static bool __static_block.N.run = (__static_block.N(), true);
     StaticBlockFunction = Var;
-    Add(tok::kw_static, StaticLoc);
-    Add(tok::kw_void, StaticLoc);
-    Add(tok::identifier, StaticLoc, Var);
-    Add(tok::l_paren, StaticLoc);
-    Add(tok::r_paren, StaticLoc);
-    Toks.append(Block.begin(), Block.end());
-    Add(tok::kw_inline, End);
-    Add(tok::kw_static, End);
-    Add(tok::kw_bool, End);
-    Add(tok::identifier, End,
-        &P.PP.getIdentifierTable().get(Name + ".run"));
-    Add(tok::equal, End);
-    Add(tok::l_paren, End);
-    Add(tok::identifier, End, Var);
-    Add(tok::l_paren, End);
-    Add(tok::r_paren, End);
+    appendMemberStaticBlock(P.PP, Toks, Block, Var, Name, StaticLoc, End);
   } else {
-    Add(tok::kw_static, StaticLoc);
-    Add(tok::kw_bool, StaticLoc);
-    Add(tok::identifier, StaticLoc, Var);
-    Add(tok::equal, StaticLoc);
-    Add(tok::l_paren, StaticLoc);
-    Add(tok::l_square, StaticLoc);
-    if (Site == StaticBlockSite::Block)
-      Add(tok::amp, StaticLoc);
-    Add(tok::r_square, StaticLoc);
-    Toks.append(Block.begin(), Block.end());
-    Add(tok::l_paren, End);
-    Add(tok::r_paren, End);
+    appendVariableStaticBlock(P.PP, Toks, Block, Var,
+                              Site == StaticBlockSite::Block, StaticLoc, End);
   }
-  Add(tok::comma, End);
-  Add(tok::kw_true, End);
-  Add(tok::r_paren, End);
-  Add(tok::semi, End);
-  Enter();
+  for (tok::TokenKind K : {tok::comma, tok::kw_true, tok::r_paren, tok::semi})
+    Toks.push_back(unspelledToken(P.PP, K, End));
+  enterTokensBeforeCurrent(Toks);
   return StaticBlock::Entered;
 }
 
@@ -1181,24 +1232,43 @@ struct KeptConstructor {
 };
 } // namespace
 
-/// The constructor declarations at the top level
-/// of the member list \p Toks of the class \p Name. Nothing is expanded. A
-/// declaration may start at the start, after ';', after a '{...}' group,
-/// after an access specifier, or after a macro call or block (one opaque
-/// item); 'explicit', 'constexpr', 'consteval', 'inline', 'template <...>',
-/// attributes and decorators are skipped, then the class name followed by
-/// '(' is a constructor declaration, which ends after its parameters and a
-/// trailing noexcept, attributes and requires-clause.
-static void findKeptConstructors(ArrayRef<Token> Toks,
-                                 const IdentifierInfo *Name,
-                                 AccessSpecifier AS,
-                                 SmallVectorImpl<KeptConstructor> &Out) {
-  size_t N = Toks.size();
-  auto Is = [&](size_t I, tok::TokenKind K) {
-    return I < N && Toks[I].is(K);
-  };
-  // The index after the bracket group that starts at I.
-  auto SkipGroup = [&](size_t I) {
+namespace {
+/// Walks a member list kept as tokens for the constructor declarations at its
+/// top level (findKeptConstructors).
+class KeptConstructorFinder {
+public:
+  KeptConstructorFinder(ArrayRef<Token> Toks, const IdentifierInfo *Name)
+      : Toks(Toks), N(Toks.size()), Name(Name) {}
+
+  void find(AccessSpecifier AS, SmallVectorImpl<KeptConstructor> &Out) {
+    bool AtStart = true;
+    for (size_t I = 0; I < N;) {
+      if (AtStart) {
+        AtStart = false;
+        if (std::optional<AccessSpecifier> Access = accessSpecifierAt(I)) {
+          AS = *Access;
+          I += 2;
+          AtStart = true;
+          continue;
+        }
+        size_t J = afterDeclarationPrefix(I);
+        if (is(J, tok::identifier) && Toks[J].getIdentifierInfo() == Name &&
+            is(J + 1, tok::l_paren)) {
+          size_t E = constructorDeclaratorEnd(J);
+          Out.push_back({I, J, E, AS});
+          I = E;
+          continue;
+        }
+      }
+      I = afterItemToken(I, AtStart);
+    }
+  }
+
+private:
+  bool is(size_t I, tok::TokenKind K) const { return I < N && Toks[I].is(K); }
+
+  /// The index after the bracket group that starts at \p I.
+  size_t afterGroup(size_t I) const {
     tok::TokenKind Open = Toks[I].getKind();
     tok::TokenKind Close = Open == tok::l_paren    ? tok::r_paren
                            : Open == tok::l_square ? tok::r_square
@@ -1211,13 +1281,14 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
         return I + 1;
     }
     return N;
-  };
-  // The index after the template argument list whose '<' is at I.
-  auto SkipAngles = [&](size_t I) {
+  }
+
+  /// The index after the template argument list whose '<' is at \p I.
+  size_t afterAngles(size_t I) const {
     unsigned Depth = 0;
     while (I != N) {
-      if (Toks[I].isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
-        I = SkipGroup(I);
+      if (isOpenBracket(Toks[I])) {
+        I = afterGroup(I);
         continue;
       }
       if (Toks[I].is(tok::less))
@@ -1231,92 +1302,109 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
       ++I;
     }
     return N;
-  };
-  auto IsCall = [&](size_t I) {
-    return Is(I, tok::identifier) && Is(I + 1, tok::exclaim) &&
-           Is(I + 2, tok::l_paren);
-  };
-  bool AtStart = true;
-  for (size_t I = 0; I < N;) {
-    if (AtStart) {
-      AtStart = false;
-      if (Toks[I].isOneOf(tok::kw_public, tok::kw_protected,
-                          tok::kw_private) &&
-          Is(I + 1, tok::colon)) {
-        AS = Toks[I].is(tok::kw_public)      ? AS_public
-             : Toks[I].is(tok::kw_protected) ? AS_protected
-                                             : AS_private;
-        I += 2;
-        AtStart = true;
-        continue;
-      }
-      size_t J = I;
-      while (J < N) {
-        if (Toks[J].isOneOf(tok::kw_constexpr, tok::kw_consteval,
-                            tok::kw_inline)) {
-          ++J;
-        } else if (Toks[J].is(tok::kw_explicit)) {
-          J = Is(J + 1, tok::l_paren) ? SkipGroup(J + 1) : J + 1;
-        } else if (Toks[J].is(tok::kw_template) && Is(J + 1, tok::less)) {
-          J = SkipAngles(J + 1);
-        } else if (Toks[J].is(tok::l_square) && Is(J + 1, tok::l_square)) {
-          J = SkipGroup(J);
-        } else if (Toks[J].is(tok::at)) {
-          // A decorator: '@' and a postfix-expression.
-          ++J;
-          while (Is(J, tok::identifier) || Is(J, tok::coloncolon))
-            ++J;
-          if (Is(J, tok::less))
-            J = SkipAngles(J);
-          if (Is(J, tok::l_paren))
-            J = SkipGroup(J);
-        } else {
-          break;
-        }
-      }
-      if (Is(J, tok::identifier) && Toks[J].getIdentifierInfo() == Name &&
-          Is(J + 1, tok::l_paren)) {
-        size_t E = SkipGroup(J + 1);
-        while (E < N) {
-          if (Toks[E].is(tok::kw_noexcept)) {
-            E = Is(E + 1, tok::l_paren) ? SkipGroup(E + 1) : E + 1;
-          } else if (Toks[E].is(tok::l_square) && Is(E + 1, tok::l_square)) {
-            E = SkipGroup(E);
-          } else if (Toks[E].is(tok::kw_requires)) {
-            for (++E; E < N && !Toks[E].isOneOf(tok::colon, tok::l_brace,
-                                                tok::equal, tok::semi,
-                                                tok::kw_try);)
-              E = Toks[E].isOneOf(tok::l_paren, tok::l_square)
-                      ? SkipGroup(E)
-                      : E + 1;
-          } else {
-            break;
-          }
-        }
-        Out.push_back({I, J, E, AS});
-        I = E;
-        continue;
-      }
-    }
-    const Token &T = Toks[I];
-    if (IsCall(I)) {
-      I = SkipGroup(I + 2);
-      AtStart = true;
-    } else if (T.is(tok::kw_consteval) && Is(I + 1, tok::l_brace)) {
-      I = SkipGroup(I + 1);
-      AtStart = true;
-    } else if (T.is(tok::l_brace)) {
-      I = SkipGroup(I);
-      AtStart = true;
-    } else if (T.isOneOf(tok::l_paren, tok::l_square)) {
-      I = SkipGroup(I);
-    } else if (T.is(tok::semi)) {
-      ++I;
-      AtStart = true;
-    } else {
-      ++I;
-    }
   }
+
+  /// The access an access specifier at \p I gives, if there is one.
+  std::optional<AccessSpecifier> accessSpecifierAt(size_t I) const {
+    if (!Toks[I].isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) ||
+        !is(I + 1, tok::colon))
+      return std::nullopt;
+    return Toks[I].is(tok::kw_public)      ? AS_public
+           : Toks[I].is(tok::kw_protected) ? AS_protected
+                                           : AS_private;
+  }
+
+  /// The index after what may come before a constructor's name at \p I:
+  /// 'explicit', 'constexpr', 'consteval', 'inline', 'template <...>',
+  /// attributes and decorators.
+  size_t afterDeclarationPrefix(size_t J) const {
+    while (J < N) {
+      if (Toks[J].isOneOf(tok::kw_constexpr, tok::kw_consteval,
+                          tok::kw_inline)) {
+        ++J;
+      } else if (Toks[J].is(tok::kw_explicit)) {
+        J = is(J + 1, tok::l_paren) ? afterGroup(J + 1) : J + 1;
+      } else if (Toks[J].is(tok::kw_template) && is(J + 1, tok::less)) {
+        J = afterAngles(J + 1);
+      } else if (Toks[J].is(tok::l_square) && is(J + 1, tok::l_square)) {
+        J = afterGroup(J);
+      } else if (Toks[J].is(tok::at)) {
+        // A decorator: '@' and a postfix-expression.
+        ++J;
+        while (is(J, tok::identifier) || is(J, tok::coloncolon))
+          ++J;
+        if (is(J, tok::less))
+          J = afterAngles(J);
+        if (is(J, tok::l_paren))
+          J = afterGroup(J);
+      } else {
+        break;
+      }
+    }
+    return J;
+  }
+
+  /// The end of the constructor declarator whose name is at \p J: after its
+  /// parameters and a trailing noexcept, attributes and requires-clause.
+  size_t constructorDeclaratorEnd(size_t J) const {
+    size_t E = afterGroup(J + 1);
+    while (E < N) {
+      if (Toks[E].is(tok::kw_noexcept)) {
+        E = is(E + 1, tok::l_paren) ? afterGroup(E + 1) : E + 1;
+      } else if (Toks[E].is(tok::l_square) && is(E + 1, tok::l_square)) {
+        E = afterGroup(E);
+      } else if (Toks[E].is(tok::kw_requires)) {
+        for (++E;
+             E < N && !Toks[E].isOneOf(tok::colon, tok::l_brace, tok::equal,
+                                       tok::semi, tok::kw_try);)
+          E = Toks[E].isOneOf(tok::l_paren, tok::l_square) ? afterGroup(E)
+                                                           : E + 1;
+      } else {
+        break;
+      }
+    }
+    return E;
+  }
+
+  /// The index after the token (or the group, macro call or block it starts)
+  /// at \p I; \p AtStart is set when a declaration may start there.
+  size_t afterItemToken(size_t I, bool &AtStart) const {
+    const Token &T = Toks[I];
+    if (is(I, tok::identifier) && is(I + 1, tok::exclaim) &&
+        is(I + 2, tok::l_paren)) {
+      AtStart = true;
+      return afterGroup(I + 2);
+    }
+    if (T.is(tok::kw_consteval) && is(I + 1, tok::l_brace)) {
+      AtStart = true;
+      return afterGroup(I + 1);
+    }
+    if (T.is(tok::l_brace)) {
+      AtStart = true;
+      return afterGroup(I);
+    }
+    if (T.isOneOf(tok::l_paren, tok::l_square))
+      return afterGroup(I);
+    if (T.is(tok::semi))
+      AtStart = true;
+    return I + 1;
+  }
+
+  ArrayRef<Token> Toks;
+  size_t N;
+  const IdentifierInfo *Name;
+};
+} // namespace
+
+/// The constructor declarations at the top level of the member list \p Toks
+/// of the class \p Name, the first with the access \p AS. Nothing is
+/// expanded. A declaration may start at the start, after ';', after a
+/// '{...}' group, after an access specifier, or after a macro call or block
+/// (one opaque item).
+static void findKeptConstructors(ArrayRef<Token> Toks,
+                                 const IdentifierInfo *Name, AccessSpecifier AS,
+                                 SmallVectorImpl<KeptConstructor> &Out) {
+  KeptConstructorFinder(Toks, Name).find(AS, Out);
 }
 
 namespace {
@@ -1352,6 +1440,91 @@ private:
 };
 } // namespace
 
+/// Whether the kept constructor declaration \p K has a decorator.
+static bool isDecorated(ArrayRef<Token> Toks, const KeptConstructor &K) {
+  return llvm::any_of(Toks.slice(K.Begin, K.Name - K.Begin),
+                      [](const Token &T) { return T.is(tok::at); });
+}
+
+/// The kept constructor declaration \p K as it is shown: from its name to
+/// its parameters' end, with a space only between words.
+static std::string shownSignature(Preprocessor &PP, ArrayRef<Token> Toks,
+                                  const KeptConstructor &K) {
+  auto IsWord = [](const Token &T) {
+    return T.isAnyIdentifier() || T.isLiteral() ||
+           tok::getKeywordSpelling(T.getKind());
+  };
+  std::string Shown;
+  for (size_t I = K.Name; I != K.End; ++I) {
+    const Token &T = Toks[I];
+    if (T.is(tok::kw_noexcept) || T.is(tok::kw_requires))
+      break;
+    if (!Shown.empty() && IsWord(T) && IsWord(Toks[I - 1]))
+      Shown += ' ';
+    Shown += PP.getSpelling(T);
+  }
+  return Shown;
+}
+
+void TokenInjectionParser::enterKeptDeclaration(ArrayRef<Token> Toks,
+                                                const void *EndMark) {
+  SmallVector<Token, 32> Decl(Toks.begin(), Toks.end());
+  Token Semi = punctuatorAt(tok::semi, Decl.back().getEndLoc());
+  Decl.push_back(Semi);
+  Decl.push_back(Token::createEof(Semi.getLocation(), EndMark));
+  enterTokensBeforeCurrent(Decl);
+}
+
+Parser::DeclGroupPtrTy TokenInjectionParser::readKeptConstructor(
+    Decl *TagDecl, CXXRecordDecl *RD, DeclSpec::TST TagType,
+    ArrayRef<Token> Toks, AccessSpecifier AS,
+    SmallVectorImpl<SemaTokenInjection::OnceExpansion> &OnceOut) {
+  enterKeptDeclaration(Toks, RD);
+  // Errors other than those KeptConstructorDiagnostics keeps are withheld:
+  // such a declaration gives no guide.
+  DiagnosticsEngine &Diags = P.Diags;
+  KeptConstructorDiagnostics Withheld;
+  DiagnosticConsumer *PrevClient = Diags.getClient();
+  std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
+  auto Errors = Diags.getErrorState();
+  Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
+  SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
+  P.Actions.TokenInjection().collectOnceExpansions(&Once);
+  ParsedAttributes AccessAttrs(P.AttrFactory);
+  auto &Late = P.getCurrentClass().LateParsedDeclarations;
+  size_t LateBefore = Late.size();
+  Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+      AS, AccessAttrs, TagType, TagDecl);
+  while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
+    P.ConsumeAnyToken();
+  P.ConsumeAnyToken();
+  // Its default arguments and exception specification, now: the other
+  // members are not declared (they come with each read of the member list),
+  // so what they name is withheld too, and a guide does not depend on them.
+  bool DeclError = Withheld.Error;
+  for (size_t I = LateBefore; I != Late.size(); ++I) {
+    Late[I]->ParseLexedMethodDeclarations();
+    delete Late[I];
+  }
+  Late.truncate(LateBefore);
+  Withheld.Error = DeclError;
+  P.Actions.TokenInjection().collectOnceExpansions(nullptr);
+  if (!Withheld.Error)
+    OnceOut.append(Once.begin(), Once.end());
+  if (PrevOwner)
+    Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
+  else
+    Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
+  Diags.setErrorState(Errors);
+  for (const StoredDiagnostic &D : Withheld.Kept)
+    Diags.Report(D);
+  if (Withheld.Error && G)
+    for (clang::Decl *D : G.get())
+      if (D->getDeclContext() == RD)
+        RD->removeDecl(D);
+  return Withheld.Error ? nullptr : G;
+}
+
 void TokenInjectionParser::readKeptConstructors(
     Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
     SmallVectorImpl<SemaTokenInjection::OnceExpansion> &OnceOut) {
@@ -1365,93 +1538,20 @@ void TokenInjectionParser::readKeptConstructors(
                                            : DeclSpec::TST_class;
   llvm::SaveAndRestore Reading(ReadingKeptConstructors, true);
   for (const KeptConstructor &K : Found) {
-    // The declaration alone, then ';' and an eof that ends it; then the
-    // current token, which the stream goes on with.
-    SmallVector<Token, 32> Decl(Toks.begin() + K.Begin, Toks.begin() + K.End);
-    Token Semi;
-    Semi.startToken();
-    Semi.setKind(tok::semi);
-    Semi.setLocation(Decl.back().getEndLoc());
-    Semi.setLength(1);
-    Decl.push_back(Semi);
-    Decl.push_back(Token::createEof(Semi.getLocation(), RD));
-    Decl.push_back(P.Tok);
-    auto Back = std::make_unique<Token[]>(Decl.size());
-    llvm::copy(Decl, Back.get());
-    P.PP.EnterTokenStream(std::move(Back), Decl.size(),
-                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
-    // Errors other than 3a.5 are withheld: such a declaration gives no guide.
-    DiagnosticsEngine &Diags = P.Diags;
-    KeptConstructorDiagnostics Withheld;
-    DiagnosticConsumer *PrevClient = Diags.getClient();
-    std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
-    auto Errors = Diags.getErrorState();
-    Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
-    SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
-    P.Actions.TokenInjection().collectOnceExpansions(&Once);
-    AccessSpecifier AS = K.Access;
-    ParsedAttributes AccessAttrs(P.AttrFactory);
-    auto &Late = P.getCurrentClass().LateParsedDeclarations;
-    size_t LateBefore = Late.size();
-    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
-        AS, AccessAttrs, TagType, TagDecl);
-    while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
-      P.ConsumeAnyToken();
-    P.ConsumeAnyToken();
-    // Its default arguments and exception specification, now: the other
-    // members are not declared (they come with each read of the member
-    // list), so what they name is withheld too, and a guide does not depend
-    // on them.
-    bool DeclError = Withheld.Error;
-    for (size_t I = LateBefore; I != Late.size(); ++I) {
-      Late[I]->ParseLexedMethodDeclarations();
-      delete Late[I];
-    }
-    Late.truncate(LateBefore);
-    Withheld.Error = DeclError;
-    P.Actions.TokenInjection().collectOnceExpansions(nullptr);
-    if (!Withheld.Error)
-      OnceOut.append(Once.begin(), Once.end());
-    if (PrevOwner)
-      Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
-    else
-      Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
-    Diags.setErrorState(Errors);
-    for (const StoredDiagnostic &D : Withheld.Kept)
-      Diags.Report(D);
-    if (Withheld.Error && G)
-      for (clang::Decl *D : G.get())
-        if (D->getDeclContext() == RD)
-          RD->removeDecl(D);
-    if (Withheld.Error || !G)
-      continue;
+    Parser::DeclGroupPtrTy G = readKeptConstructor(
+        TagDecl, RD, TagType, Toks.slice(K.Begin, K.End - K.Begin), K.Access,
+        OnceOut);
     // A constructor that gave a guide: each read of the member list must
     // read it as found. One with a decorator may be replaced by it.
-    bool Decorated = llvm::any_of(
-        Toks.slice(K.Begin, K.Name - K.Begin),
-        [](const Token &T) { return T.is(tok::at); });
-    if (Decorated)
+    if (!G || isDecorated(Toks, K))
       continue;
-    std::string Shown;
-    for (size_t I = K.Name; I != K.End; ++I) {
-      const Token &T = Toks[I];
-      if (T.is(tok::kw_noexcept) || T.is(tok::kw_requires))
-        break;
-      if (!Shown.empty() && (T.isAnyIdentifier() || T.isLiteral() ||
-                             tok::getKeywordSpelling(T.getKind())) &&
-          (Toks[I - 1].isAnyIdentifier() || Toks[I - 1].isLiteral() ||
-           tok::getKeywordSpelling(Toks[I - 1].getKind())))
-        Shown += ' ';
-      Shown += P.PP.getSpelling(T);
-    }
+    std::string Shown = shownSignature(P.PP, Toks, K);
     for (clang::Decl *D : G.get()) {
       if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
         D = FTD->getTemplatedDecl();
       if (isa<CXXConstructorDecl>(D))
-        D->addAttr(TIGuideConstructorAttr::CreateImplicit(P.Actions.Context,
-                                                          Shown,
-                                                          D->getLocation()));
+        D->addAttr(TIGuideConstructorAttr::CreateImplicit(
+            P.Actions.Context, Shown, D->getLocation()));
     }
   }
 }
@@ -1526,14 +1626,6 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
     S.tryCaptureVariable(V, T.getLocation());
   };
   scanKeptBody(Toks, Capture, CaptureThis);
-}
-
-static bool isOpenBracket(const Token &T) {
-  return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-}
-
-static bool isCloseBracket(const Token &T) {
-  return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
 }
 
 /// Whether a name after \p Prev is a member or a qualified name.
@@ -3586,17 +3678,6 @@ private:
   llvm::DenseSet<SourceLocation> &CopyEnds;
 };
 } // namespace
-
-/// A punctuator token of kind \p K at \p Loc.
-static Token punctuatorAt(tok::TokenKind K, SourceLocation Loc) {
-  Token T;
-  T.startToken();
-  T.setKind(K);
-  T.setLocation(Loc);
-  const char *Spelling = tok::getPunctuatorSpelling(K);
-  T.setLength(Spelling ? strlen(Spelling) : 0);
-  return T;
-}
 
 static PatternToken patternPunctuator(tok::TokenKind K, SourceLocation Loc) {
   return {punctuatorAt(K, Loc)};

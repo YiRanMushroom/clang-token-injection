@@ -228,6 +228,16 @@ public:
   void readKeptConstructors(
       Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
       SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
+  /// Reads \p Toks, one kept constructor declaration of \p TagDecl with the
+  /// access \p AS, as readKeptConstructors does; its declarations, or null
+  /// if it failed (and was dropped).
+  Parser::DeclGroupPtrTy readKeptConstructor(
+      Decl *TagDecl, CXXRecordDecl *RD, DeclSpec::TST TagType,
+      ArrayRef<Token> Toks, AccessSpecifier AS,
+      SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
+  /// Makes \p Toks, then ';' and an eof marked with \p EndMark, the next
+  /// tokens, before the current one.
+  void enterKeptDeclaration(ArrayRef<Token> Toks, const void *EndMark);
   /// The constructor declarations of a kept member list are being read.
   bool ReadingKeptConstructors = false;
 
@@ -628,6 +638,15 @@ public:
   }
   /// tryEnterStaticBlock after 'static'.
   StaticBlock enterStaticBlock(StaticBlockSite Site);
+  /// Makes \p Toks, then the current token, the next tokens, and goes to the
+  /// first.
+  void enterTokensBeforeCurrent(SmallVectorImpl<Token> &Toks);
+  /// Where a static block may not be a member: 0 in a local class, 1 in an
+  /// unnamed class (or in a class nested in one); none elsewhere.
+  std::optional<unsigned> staticBlockForbiddenScope() const;
+  /// A name for the next static block here, in \p Name and as an
+  /// identifier, that names nothing yet.
+  IdentifierInfo *nextStaticBlockName(std::string &Name);
   /// After the declaration of a static block's variable: it declares no
   /// name (implicit, so members_of leaves it out), and in a class it is
   /// emitted (and instantiated with a specialization) though not used.
