@@ -1316,6 +1316,8 @@ void TypePrinter::printTypeSpec(NamedDecl *D, raw_ostream &OS) {
     D->printNestedNameSpecifier(OS, Policy);
 
   IdentifierInfo *II = D->getIdentifier();
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, D);
   OS << II->getName();
   spaceBeforePlaceHolder(OS);
 }
@@ -1332,6 +1334,8 @@ void TypePrinter::printUnresolvedUsingBefore(const UnresolvedUsingType *T,
   } else {
     T->getQualifier().print(OS, Policy);
   }
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, D);
   OS << D->getIdentifier()->getName();
   spaceBeforePlaceHolder(OS);
 }
@@ -1349,6 +1353,8 @@ void TypePrinter::printUsingBefore(const UsingType *T, raw_ostream &OS) {
   } else {
     T->getQualifier().print(OS, Policy);
   }
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, D);
   OS << D->getIdentifier()->getName();
   spaceBeforePlaceHolder(OS);
 }
@@ -1365,6 +1371,8 @@ void TypePrinter::printTypedefBefore(const TypedefType *T, raw_ostream &OS) {
   } else {
     T->getQualifier().print(OS, Policy);
   }
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, D);
   OS << D->getIdentifier()->getName();
   spaceBeforePlaceHolder(OS);
 }
@@ -1667,6 +1675,8 @@ void TypePrinter::printTagType(const TagType *T, raw_ostream &OS) {
     D->printNestedNameSpecifier(OS, Policy);
   }
 
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, D);
   if (const IdentifierInfo *II = D->getIdentifier())
     OS << II->getName();
   else {
@@ -1845,6 +1855,8 @@ void TypePrinter::printTemplateId(const TemplateSpecializationType *T,
     if (!Policy.SuppressScope)
       TD->printNestedNameSpecifier(OS, Policy);
 
+    if (Policy.Callbacks)
+      Policy.Callbacks->printingName(OS, TD);
     OS << TD->getName();
   } else {
     T->getTemplateName().print(OS, Policy,

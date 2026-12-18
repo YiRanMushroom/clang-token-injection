@@ -192,7 +192,8 @@ generatedViewKeys(llvm::StringRef ViewPath) {
     Text = Rest;
     auto [Number, Key] = Line.split('\t');
     unsigned N;
-    if (!Number.getAsInteger(10, N))
+    // "<line>\t<column>\t=<key>" is the place of a name, not a declaration.
+    if (!Number.getAsInteger(10, N) && !Key.contains("\t="))
       Keys.emplace_back(N, Key.str());
   }
   return Keys;

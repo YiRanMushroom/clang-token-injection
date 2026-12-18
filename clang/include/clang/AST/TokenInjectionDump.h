@@ -201,10 +201,13 @@ public:
   /// in its first line. Of a dump made by create or createRecorder for the
   /// final class definitions, at the end of the translation unit.
   /// \p Entries, if given, gets the offset in \p Out of each declaration
-  /// the view shows as generated or changed, with its viewKey.
+  /// the view shows as generated or changed, and of each name the view
+  /// writes that refers to a declaration (Reference), with the viewKey of
+  /// the declaration.
   struct ViewEntry {
     uint64_t Offset;
     std::string Key;
+    bool Reference = false;
   };
   void printGeneratedView(llvm::raw_ostream &Out, llvm::StringRef Source,
                           llvm::SmallVectorImpl<ViewEntry> *Entries = nullptr);
