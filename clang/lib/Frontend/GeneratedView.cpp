@@ -22,6 +22,91 @@
 
 using namespace clang;
 
+namespace {
+/// The end of the string or character literal or comment at \p I of \p S,
+/// or \p I if none starts there.
+size_t skipLiteralOrComment(StringRef S, size_t I) {
+  if (S[I] == '"' || S[I] == '\'') {
+    char Quote = S[I];
+    for (size_t J = I + 1; J < S.size(); ++J) {
+      if (S[J] == '\\')
+        ++J;
+      else if (S[J] == Quote)
+        return J + 1;
+    }
+    return S.size();
+  }
+  if (S.substr(I).starts_with("//"))
+    return std::min(S.find('\n', I), S.size());
+  if (S.substr(I).starts_with("/*")) {
+    size_t E = S.find("*/", I + 2);
+    return E == StringRef::npos ? S.size() : E + 2;
+  }
+  return I;
+}
+
+/// The '}' that closes the '{' at \p Open of \p S (npos if none).
+size_t matchingBrace(StringRef S, size_t Open) {
+  unsigned Depth = 0;
+  for (size_t I = Open; I < S.size();) {
+    if (size_t E = skipLiteralOrComment(S, I); E != I) {
+      I = E;
+      continue;
+    }
+    if (S[I] == '{')
+      ++Depth;
+    else if (S[I] == '}' && --Depth == 0)
+      return I;
+    ++I;
+  }
+  return StringRef::npos;
+}
+
+/// Spec 18.3: each token sequence printed as a value ("^^{ ... }", on one
+/// line) laid out like the code it holds: "^^{" ends its line, the tokens
+/// follow in the layout of \p Style, "}" is on a line of its own. The whole
+/// file is formatted afterwards, which indents them.
+tooling::Replacements layOutTokenSequences(StringRef Code,
+                                           const format::FormatStyle &Style,
+                                           StringRef File) {
+  tooling::Replacements R;
+  for (size_t I = 0; I + 3 <= Code.size();) {
+    if (size_t E = skipLiteralOrComment(Code, I); E != I) {
+      I = E;
+      continue;
+    }
+    if (!Code.substr(I).starts_with("^^{")) {
+      ++I;
+      continue;
+    }
+    size_t Close = matchingBrace(Code, I + 2);
+    if (Close == StringRef::npos)
+      break;
+    StringRef Inner = Code.slice(I + 3, Close).trim();
+    if (!Inner.empty()) {
+      // The sequences inside first.
+      std::string Text = Inner.str();
+      if (llvm::Expected<std::string> T = tooling::applyAllReplacements(
+              Text, layOutTokenSequences(Text, Style, File)))
+        Text = std::move(*T);
+      else
+        llvm::consumeError(T.takeError());
+      if (llvm::Expected<std::string> T = tooling::applyAllReplacements(
+              Text, format::reformat(Style, Text,
+                                     {tooling::Range(0, Text.size())}, File)))
+        Text = std::move(*T);
+      else
+        llvm::consumeError(T.takeError());
+      llvm::cantFail(R.add(tooling::Replacement(
+          File, I, Close + 1 - I,
+          "^^{\n" + StringRef(Text).trim().str() + "\n}")));
+    }
+    I = Close + 1;
+  }
+  return R;
+}
+} // namespace
+
 std::string clang::generatedViewLinesPath(StringRef ViewPath) {
   return (ViewPath + ".lines").str();
 }
@@ -47,6 +132,18 @@ clang::generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
     Style = format::getLLVMStyle();
   }
   Style->Language = format::FormatStyle::LK_Cpp;
+  if (!Style->DisableFormat) {
+    tooling::Replacements Layout =
+        layOutTokenSequences(Code, *Style, SourcePath);
+    if (llvm::Expected<std::string> Laid =
+            tooling::applyAllReplacements(Code, Layout)) {
+      for (TokenInjectionDump::ViewEntry &E : Entries)
+        E.Offset = Layout.getShiftedCodePosition(E.Offset);
+      Code = std::move(*Laid);
+    } else {
+      llvm::consumeError(Laid.takeError());
+    }
+  }
   tooling::Replacements R = format::reformat(
       *Style, Code, {tooling::Range(0, Code.size())}, SourcePath);
   llvm::Expected<std::string> Formatted =
