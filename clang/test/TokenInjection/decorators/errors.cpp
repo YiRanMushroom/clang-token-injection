@@ -15,7 +15,7 @@ consteval decorator_result throws(info) { throw 1; }
 struct Obj { int k; };
 
 // One entity per decorated declaration.
-@keeps int a1, a2; // expected-error {{a decorated declaration must declare a single entity; split it into separate declarations}}
+@keeps int a1, a2; // expected-error {{a decorated declaration must declare a single entity}}
 @keeps struct S1 { } s1; // expected-error {{a decorated declaration must declare a single entity}}
 struct Holder {
   @keeps int m1, m2; // expected-error {{a decorated declaration must declare a single entity}}
@@ -38,7 +38,7 @@ static_assert(sizeof(B4) == 1);
 
 // Grammar.
 @1 struct G1 { }; // expected-error {{expected a name or '(' after '@'}}
-@keeps.x struct G2 { }; // expected-error {{a decorator is a name, possibly qualified and with template arguments, and at most one call of it}}
+@keeps.x struct G2 { }; // expected-error {{invalid decorator}} expected-note {{a decorator is a name}}
 @(keeps) struct G3 { };
 
 // Declarations that declare no entity.

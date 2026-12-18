@@ -32,5 +32,5 @@ static_assert(pick!(1) == 'c');
 consteval amb!(long, int) = impl_d;
 consteval amb!(int, long) = impl_e;
 void use2() {
-amb!(1, 2);                  // expected-error {{call of macro 'amb!' is ambiguous}}
+amb!(1, 2);                  // expected-error {{call to macro 'amb!' is ambiguous}}
 }

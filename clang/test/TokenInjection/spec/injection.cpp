@@ -77,7 +77,7 @@ int ok() {
   return 1;
 }
 void bad1() {
-  consteval { queue_injection(tokenize("}")); } // expected-error {{this '}' pairs with a '{' written in the source}}
+  consteval { queue_injection(tokenize("}")); } // expected-error {{this '}' cannot pair with a '{' written in the source}}
 } // expected-error {{extraneous closing brace}}
 
 // 2.6: (consteval { }) anywhere; the construct is replaced by the tokens.

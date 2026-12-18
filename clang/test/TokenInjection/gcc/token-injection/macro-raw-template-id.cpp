@@ -66,7 +66,7 @@ static_assert (!g);
 // Errors.
 // clang: Clang's wording; the reasons (template argument mismatch, the
 // uncaught exception) are notes.
-lib::declare_size<42>!(bad1);          // expected-error {{no macro 'declare_size!' accepts the arguments}}
+lib::declare_size<42>!(bad1);          // expected-error {{no matching macro for call to 'declare_size!'}}
 lib::declare_size<int>!(bad2);         // expected-error {{expansion of macro 'declare_size!' is not a constant expression}}
-int bad3 = lib::two<int>!();           // expected-error {{no macro 'two!' accepts the arguments}}
+int bad3 = lib::two<int>!();           // expected-error {{no matching macro for call to 'two!'}}
 // dg2lit: was { dg-prune-output "uncaught exception" }

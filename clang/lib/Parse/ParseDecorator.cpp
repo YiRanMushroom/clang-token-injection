@@ -127,7 +127,6 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
       if (P.GetLookAheadToken(N + 1).hasLeadingSpace()) {
         P.Diag(P.GetLookAheadToken(N + 1),
                diag::err_ti_decorator_scope_continues);
-        P.Diag(Start, diag::note_ti_decorator_parenthesize);
         for (unsigned I = 0; I <= N; ++I)
           P.ConsumeAnyToken();
         return false;
@@ -176,6 +175,7 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
   if (!canFollowDecorator(P, Tok, P.NextToken())) {
     P.Diag(Start, diag::err_ti_decorator_grammar)
         << SourceRange(Start, Tok.getLocation());
+    P.Diag(Start, diag::note_ti_decorator_grammar);
     skipBadDecorator(P, Tok);
     return false;
   }

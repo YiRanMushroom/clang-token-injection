@@ -62,7 +62,7 @@ consteval { queue_meta_function(^^third::G, ^^grow); }   // expected-error {{can
 
 consteval decorator_result rep(info) { return replace(^^{ struct G { }; }); }
 namespace third { struct H { }; }
-consteval { queue_meta_function(^^third::H, ^^rep); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'replace': the entity is settled}}
+consteval { queue_meta_function(^^third::H, ^^rep); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'replace'}}
 
 // Not in a consteval block: no effects allowed.
 constexpr int bad = (queue_meta_function(^^third::F, ^^with_tag), 0);   // expected-error {{must be initialized by a constant expression}}
@@ -96,7 +96,7 @@ static_assert(T2<long>::s == 1 && T2<int>::s == 1);
 // discard is an error, as replace.
 consteval decorator_result dis(info) { return discard(); }
 namespace third { struct D { }; }
-consteval { queue_meta_function(^^third::D, ^^dis); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'discard': the entity is settled}}
+consteval { queue_meta_function(^^third::D, ^^dis); }    // expected-error {{a metafunction applied with 'queue_meta_function' cannot return 'discard'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

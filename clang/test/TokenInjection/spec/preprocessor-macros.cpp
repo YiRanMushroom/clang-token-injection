@@ -146,9 +146,9 @@ consteval { queue_injection(q); }                                // the pragmas 
 static_assert(sizeof(v) == sizeof(int));
 constexpr auto r = preprocess(macro_definitions_of(pp2), translation_unit_of(pp2), evaluation_place_of(pp2), tokenize("SAVE"));
 static_assert(r == tokenize("_Pragma(\"push_macro(\\\"N\\\")\")")); // only a token so far
-consteval { queue_injection(r); }                                // expected-error {{'#pragma push_macro' cannot be injected: it would change the preprocessor's macros}}
-consteval { queue_injection(tokenize("_Pragma(\"pop_macro(\\\"N\\\")\")")); } // expected-error {{'#pragma pop_macro' cannot be injected}}
-consteval { queue_injection(tokenize("_Pragma(\"GCC poison N2\")")); } // expected-error {{'#pragma poison' cannot be injected}}
+consteval { queue_injection(r); }                                // expected-error {{cannot inject '#pragma push_macro', which changes macros}}
+consteval { queue_injection(tokenize("_Pragma(\"pop_macro(\\\"N\\\")\")")); } // expected-error {{cannot inject '#pragma pop_macro', which changes macros}}
+consteval { queue_injection(tokenize("_Pragma(\"GCC poison N2\")")); } // expected-error {{cannot inject '#pragma poison', which changes macros}}
 int N2;                                                          // not poisoned
 
 // A pragma in injected tokens acts where they are injected.

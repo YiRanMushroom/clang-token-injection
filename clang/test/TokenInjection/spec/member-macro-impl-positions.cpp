@@ -12,11 +12,11 @@ using seq = std::meta::token_sequence;
 template <class T> struct Box {
   static consteval seq m_impl(seq, seq) { return ^^{ 42 }; }
   consteval m!(...) = m_impl;
-  T f() { return Box::m!(); }                   // def-error {{macro 'm!' depends on a template parameter through its implementation 'Box<T>::m_impl'}}
-  T g() { return m!(); }                        // unqualified; def-error {{macro 'm!' depends}}
-  T x = Box::m!();                              // a default member initializer; def-error {{macro 'm!' depends}}
-  static constexpr T s = Box::m!();             // a static member initializer; def-error {{macro 'm!' depends}} def-error {{constexpr variable 's' must be initialized by a constant expression}}
-  struct In { T h() { return Box::m!(); } };    // a nested class; def-error {{macro 'm!' depends}}
+  T f() { return Box::m!(); }                   // def-error {{call to macro 'm!' cannot be expanded in a template definition}}
+  T g() { return m!(); }                        // unqualified; def-error {{call to macro 'm!' cannot be expanded in a template definition}}
+  T x = Box::m!();                              // a default member initializer; def-error {{call to macro 'm!' cannot be expanded in a template definition}}
+  static constexpr T s = Box::m!();             // a static member initializer; def-error {{call to macro 'm!' cannot be expanded in a template definition}} def-error {{constexpr variable 's' must be initialized by a constant expression}}
+  struct In { T h() { return Box::m!(); } };    // a nested class; def-error {{call to macro 'm!' cannot be expanded in a template definition}}
 };
 template <class T> struct D : Box<T> {
   T k() { return Box<T>::m!(); }                // through a dependent base; def-error {{the name of macro 'm!' depends on a template parameter}}

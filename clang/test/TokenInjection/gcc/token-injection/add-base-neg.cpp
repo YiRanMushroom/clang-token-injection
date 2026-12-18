@@ -18,8 +18,8 @@ struct Done { };	// expected-note {{'Done' is complete since its definition}}
 struct Declared;
 
 struct S1 {
-  consteval { add_base(^^Done, ^^B); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{cannot add a base to 'Done': class is already complete}}
-  consteval { add_base(^^Declared, ^^B); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{cannot add a base to 'Declared': class is not being defined}}
+  consteval { add_base(^^Done, ^^B); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{class 'Done' is already complete}}
+  consteval { add_base(^^Declared, ^^B); }	// expected-error {{could not evaluate consteval block}} expected-note@*:* {{class 'Declared' is not being defined}}
   consteval { add_base(^^int, ^^B); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{first argument of 'add_base' does not represent a class}}
   consteval { add_base(^^S1, ^^int); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{base type 'int' fails to be a struct or class type}}
   consteval { add_base(^^S1, ^^U); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{base type 'U' fails to be a struct or class type}}
@@ -57,7 +57,7 @@ static_assert(later() != info{});	// expected-error {{not an integral constant e
 // From a member function body: the class is complete there.
 struct S5 {
   void f() {
-    consteval { add_base(^^S5, ^^B); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{class is already complete}}
+    consteval { add_base(^^S5, ^^B); }		// expected-error {{could not evaluate consteval block}} expected-note@*:* {{is already complete}}
   }
 };
 

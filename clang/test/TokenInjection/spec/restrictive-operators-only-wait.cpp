@@ -71,7 +71,7 @@ template <class T> struct S {
 };
 template <class T> int S<T>::f() { return 1; }
 static_assert(sizeof(S<long>{}.count) == sizeof(int));
-template <class T> void bad() { later!(1); } // expected-error {{there is no macro 'later!'}}
+template <class T> void bad() { later!(1); } // expected-error {{no macro named 'later!'}}
 
 // A written type that meets a dependent argument or receiver.
 consteval seq show_int(seq r, seq) { return ^^{ (void)(\(r)) }; }
@@ -87,8 +87,8 @@ template <class T> void d(T t, int i) {
   i.show!();
   t.dump!(k);
   raw!(t + 1);
-  t.show!();  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
-  pick!(t);   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+  t.show!();  // expected-error {{call to macro 'show!' cannot be expanded where the choice of the macro depends on a template parameter}}
+  pick!(t);   // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
   mt<T>!(1);  // expected-error {{its template arguments depend on a template parameter}}
 }
 template <class T> typ!(T) fv(T);

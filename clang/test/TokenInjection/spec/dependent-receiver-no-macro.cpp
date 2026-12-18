@@ -9,7 +9,7 @@
 #include <meta>
 using seq = std::meta::token_sequence;
 template <class T> constexpr int dump(T t) { return t.showd!(); }
-// def-error@-1 {{there is no macro 'showd!'}}
+// def-error@-1 {{no macro named 'showd!'}}
 namespace geo {
   struct Pt3 { int x; };
   consteval seq sd(seq r, seq) { return ^^{ (\(r)).x }; }

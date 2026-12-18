@@ -90,7 +90,7 @@ consteval bad!(...) = bad_impl;
 constexpr int f = twice!(bad!());    // expected-error 2 {{expansion of macro 'bad!' is not a constant expression}}
 consteval only!(int) = s1;
 constexpr int g = only!(bad!());     // expected-error {{expansion of macro 'bad!' is not a constant expression}} \
-                                     // expected-error {{no macro 'only!' accepts the arguments}}
+                                     // expected-error {{no matching macro for call to 'only!'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \

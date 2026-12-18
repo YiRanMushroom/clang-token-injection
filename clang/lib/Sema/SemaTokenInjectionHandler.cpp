@@ -1162,15 +1162,17 @@ bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
   if (const auto *R = dyn_cast_or_null<CXXReflectExpr>(F.Dependent))
     if (const TypeSourceInfo *TSI = R->getTypeSourceInfo())
       Entity = TSI->getType()->getAsTagDecl();
+  Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+      << Text << F.Range;
   if (F.Param && F.Param->getIdentifier())
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 0 << F.Param << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << F.Param << 0;
   else if (Entity && Entity->getIdentifier())
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 2 << Entity << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << Entity << 2;
   else
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 1 << 0 << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << 0 << 1;
   return true;
 }
 

@@ -27,6 +27,6 @@ template <class T> struct W {
 // for each specialization in order, and the block comes first.
 template <class T> struct U {
   consteval { queue_injection(^^{ int near(const U &) const { return 1; } }); }
-  int same(const U &o) const { return near(o); } // def-error {{explicit qualification required to use member 'near': a consteval block of the class template adds it, so it is named as a member of a dependent base (write 'this->')}}
+  int same(const U &o) const { return near(o); } // def-error {{use of undeclared identifier 'near'}}
 };
 int c = U<int>{}.same(U<int>{});

@@ -9,9 +9,9 @@
 using seq = std::meta::token_sequence;
 template <class T>
 struct Box {
-  static consteval seq m_impl(seq, seq) { return ^^{ 42 }; } // def-note {{implementation of macro 'm!' declared here}}
+  static consteval seq m_impl(seq, seq) { return ^^{ 42 }; } // def-note {{the implementation of macro 'm!' depends on a template parameter}}
   consteval m!(...) = m_impl;
-  constexpr T f() const { return Box::m!(); } // def-error {{macro 'm!' depends on a template parameter through its implementation 'Box<T>::m_impl', so it cannot be expanded at the definition}}
+  constexpr T f() const { return Box::m!(); } // def-error {{call to macro 'm!' cannot be expanded in a template definition}}
 };
 consteval seq n_impl(seq, seq) { return ^^{ 7 }; }
 template <class T>

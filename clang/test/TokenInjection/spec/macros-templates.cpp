@@ -26,7 +26,7 @@ consteval seq show_long(seq, seq) { return ^^{ 3 }; }
 consteval show!(int) = show_int;
 consteval show!(long) = show_long;
 template <class T>
-constexpr int dump(T t) { return show!(t); }    // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+constexpr int dump(T t) { return show!(t); }    // expected-error {{call to macro 'show!' cannot be expanded where the choice of the macro depends on a template parameter}}
 struct Pt2 { int x; };
 consteval seq show_pt2(seq, seq) { return ^^{ 2 }; }
 consteval show!(Pt2) = show_pt2;
@@ -45,8 +45,8 @@ static_assert(k(1) == 10);
 // No macro of that name where the template is defined: an error there, also
 // with a dependent argument (nothing can find one later: no
 // argument-dependent lookup for name!(...)).
-template <class T> void none(T t) { no_such!(1); }   // expected-error {{there is no macro 'no_such!'}}
-template <class T> void later_only(T t) { no_such!(t); } // expected-error {{there is no macro 'no_such!'}}
+template <class T> void none(T t) { no_such!(1); }   // expected-error {{no macro named 'no_such!'}}
+template <class T> void later_only(T t) { no_such!(t); } // expected-error {{no macro named 'no_such!'}}
 
 // A macro name that depends on a template parameter: an error where the
 // template is defined, in every position.
@@ -104,7 +104,7 @@ template <class T> struct Sized {
 };
 static_assert(Sized<double>::size == sizeof(double));
 template <class T> struct SizedNow {
-  (consteval { queue_injection(^^{ static constexpr int size = \(reflect_constant((int)sizeof(T))); }); }) // expected-error {{'sizeof(T)' is not a constant expression: 'T' is a template parameter}}
+  (consteval { queue_injection(^^{ static constexpr int size = \(reflect_constant((int)sizeof(T))); }); }) // expected-error {{'sizeof(T)' is not a constant expression}}
 };
 }
 
@@ -123,8 +123,8 @@ consteval seq pick_int(seq, seq) { return ^^{ int }; }
 consteval seq pick_long(seq, seq) { return ^^{ long }; }
 consteval pick!(int) = pick_int;
 consteval pick!(long) = pick_long;
-template <class T> decltype(pick!(T{})) gpick(T);  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
-template <class T> pick!(T{}) hpick(T);    // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> decltype(pick!(T{})) gpick(T);  // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
+template <class T> pick!(T{}) hpick(T);    // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}}
 consteval seq pick_any(seq, seq) { return ^^{ char }; }
 consteval raw!(...) = pick_any;
 template <class T> raw!(T{}) kpick(T);
@@ -174,7 +174,7 @@ struct NB { consteval which!(...) = at_base; };
 template <class T> struct D : B<T> {
   constexpr int out(T t) const;
   constexpr int f(T t) { return which!(t); }
-  constexpr int g(T t) { return D::only_base!(t); }   // expected-error {{there is no macro 'only_base!'}}
+  constexpr int g(T t) { return D::only_base!(t); }   // expected-error {{no macro named 'only_base!'}}
   template <class V> constexpr int h(V v) { return which!(v); }
   consteval { queue_injection(^^{ constexpr int inj() const { return which!(1); } }); }
 };
@@ -241,5 +241,5 @@ template <class T> constexpr int vt = size_of<T>!();  // expected-error {{its te
 template <class U> struct S {
   static constexpr decltype(size_of<U>!()) h() { return 0; }  // expected-error {{its template arguments depend on a template parameter}}
 };
-template <class T> size_of<T>!() bad(T);   // expected-error {{cannot be expanded here}}
+template <class T> size_of<T>!() bad(T);   // expected-error {{call to macro 'size_of!' cannot be expanded where its template arguments depend on a template parameter}}
 }

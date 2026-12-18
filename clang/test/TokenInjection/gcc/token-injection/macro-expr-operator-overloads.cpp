@@ -74,4 +74,4 @@ static_assert((m + m + m).v == 18);             // args of the outer `+`: m + m 
 // clang: Clang's wording.
 // expected-error@-24 {{invalid operands to binary expression ('const lib::Seconds' and 'const lib::Meters')}}
 // expected-error@-24 {{invalid operands to binary expression ('const lib::Meters' and 'const lib::Meters')}}
-// expected-error-re@-10 {{'operator=={{.*}}' is an operator macro: it is used by its operator}}
+// expected-error@-10 {{operator macro 'operator==<lib::Meters>' cannot be used by name}}

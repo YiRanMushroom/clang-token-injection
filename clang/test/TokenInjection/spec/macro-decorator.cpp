@@ -14,7 +14,7 @@ static_assert(twice!(3) == 6);
 static_assert(twice(^^{ }, ^^{ 4 }) == ^^{ (4) * 2 });   // still a function
 
 consteval seq plain(seq, seq) { return ^^{ 0 }; }
-int a0 = plain!(1);                  // expected-error {{there is no macro 'plain!'}}
+int a0 = plain!(1);                  // expected-error {{no macro named 'plain!'}}
 
 @std::meta::macro        consteval seq ma(seq, seq) { return ^^{ 1 }; }
 @std::meta::macro(true)  consteval seq mb(seq, seq) { return ^^{ 2 }; }
@@ -45,7 +45,7 @@ consteval int notimpl(int);
 template <class T>
 consteval seq size_of_type(seq, seq) { return ^^{ sizeof(\(^^T)) }; }
 static_assert(size_of_type<long>!() == sizeof(long));
-auto s2 = size_of_type!();           // expected-error {{no macro 'size_of_type!' accepts the arguments}}
+auto s2 = size_of_type!();           // expected-error {{no matching macro for call to 'size_of_type!'}}
 
 // 3.3: the receiver.
 @std::meta::macro
@@ -66,7 +66,7 @@ namespace lib {
   @std::meta::macro consteval seq qlen(seq r, seq) { return ^^{ (\(r)).size() }; }
 }
 auto b1 = str.lib::qlen!();
-auto b0 = str.qlen!();               // expected-error {{there is no macro 'qlen!'}}
+auto b0 = str.qlen!();               // expected-error {{no macro named 'qlen!'}}
 using lib::qlen;
 auto b2 = str.qlen!();
 

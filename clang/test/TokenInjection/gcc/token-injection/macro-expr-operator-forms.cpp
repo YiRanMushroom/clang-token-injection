@@ -93,4 +93,4 @@ static_assert(c(1) == 11);
 bool e3 = c != c;                               // expected-error {{invalid operands to binary expression}} expected-warning {{self-comparison always evaluates to false}}
 
 // clang: Clang's wording.
-// expected-error@-12 {{'operator%' is an operator macro: it is used by its operator}}
+// expected-error@-12 {{operator macro 'operator%' cannot be used by name}}

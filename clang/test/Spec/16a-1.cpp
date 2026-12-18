@@ -21,7 +21,7 @@ int f(int c) {
   });
   int r = ({ if (c > 9) { c } else { return -1 } });             // OK: the else branch returns from f
   int q = c ? c : return 0;                                       // OK: like `c ? c : throw 0`
-  int w = ({ if (c) { 1 } });                                    // expected-error {{an 'if' with a value needs an 'else'}}
+  int w = ({ if (c) { 1 } });                                    // expected-error {{an 'if' with a value has no 'else'}}
   int u = ({ if (c) { 1; } else { 2; } });                       // expected-error {{cannot initialize a variable of type 'int' with an rvalue of type 'void'}} expected-warning 2 {{expression result unused}}
   return v;
 }

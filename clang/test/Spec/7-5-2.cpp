@@ -17,7 +17,7 @@ struct HF {
   @same friend constexpr int twice(HF h) { return 2 * h.v; }   // receives ^^twice
   @same friend int other(HF);                                  // receives ^^other
   @same friend class X;                                        // as  @same class X;
-  @same friend Y;                                              // expected-error {{it names a type, it declares nothing}}
+  @same friend Y;                                              // expected-error {{a friend declaration without a class-key cannot be decorated}}
 };
 
 // Declared again at namespace scope so that they can be named.

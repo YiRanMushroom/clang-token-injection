@@ -21,7 +21,7 @@ struct HF {
   @want_fn @tag friend constexpr int twice(HF h) { return 2 * h.v; }   // receives ^^twice
   @want_fn friend int other(HF);                                       // receives ^^other
   @want_class friend class X;                                          // as  @want_class class X;
-  @tag friend Y;                                                       // expected-error {{declares nothing}}
+  @tag friend Y;                                                       // expected-error {{a friend declaration without a class-key cannot be decorated}}
 };
 static_assert(twice(HF{2}) == 4);
 // X is declared, not defined: define_outside waits for its definition (spec 9.2).

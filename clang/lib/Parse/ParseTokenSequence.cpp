@@ -251,10 +251,7 @@ void TokenInjectionParser::LiteralParser::handleBackslash(unsigned Depth) {
     skipOperand(tok::r_paren);
     return;
   }
-  unsigned Errors = P.Diags.getNumErrors();
   ExprResult Piece = parseParenOperand(Loc);
-  if (Level != 0 && P.Diags.getNumErrors() != Errors)
-    P.Diag(Loc, diag::note_ti_interp_level_lookup);
   addSlot(Loc, LeadingSpace, Piece);
 }
 

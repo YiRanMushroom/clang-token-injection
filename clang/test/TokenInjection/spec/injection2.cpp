@@ -116,6 +116,6 @@ void use_reg() { reg(1); }
 // 2.5
 void bad2() {
   consteval { queue_injection(tokenize("{")); }
-  } // expected-error {{pairs with a '{' introduced}}
+  } // expected-error {{this '}' cannot pair with a '{' introduced by a consteval block or a macro}}
 }
 consteval { queue_injection(^^{ import std; }); }      // expected-error {{}}

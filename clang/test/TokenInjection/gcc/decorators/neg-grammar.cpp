@@ -13,16 +13,15 @@ consteval result same(std::meta::info p) { return std::meta::keep(); }
 consteval auto f() { return same; }
 struct T { };
 
-@a.b int x1; // expected-error {{a decorator is a name, possibly qualified}}
-@same + 1 int x2; // expected-error {{a decorator is a name, possibly qualified}}
-@f()() int x3; // expected-error {{a decorator is a name, possibly qualified}}
-@ns::same ::T x4(); // expected-error-re {{after {{.}}@{{.}}, {{.}}::{{.}} continues the qualified name}}
-// expected-note@-1 {{follows a parenthesized decorator}}
+@a.b int x1; // expected-error {{invalid decorator}}
+@same + 1 int x2; // expected-error {{invalid decorator}} expected-note {{a decorator is a name, possibly qualified and with template arguments, followed by at most one call or one braced-init-list}}
+@f()() int x3; // expected-error {{invalid decorator}} expected-note {{a decorator is a name}}
+@ns::same ::T x4(); // expected-error {{'::' after the decorator continues its qualified name, which does not name anything}}
 @1 int x5; // expected-error {{expected a name or '(' after '@'}}
 struct D { consteval result operator()(std::meta::info p) const { return std::meta::keep(); } };
-@D{}{} int x6; // expected-error {{a decorator is a name, possibly qualified}}
-@D{}() int x7; // expected-error {{a decorator is a name, possibly qualified}}
-@f(){} int x8; // expected-error {{a decorator is a name, possibly qualified}}
+@D{}{} int x6; // expected-error {{invalid decorator}}
+@D{}() int x7; // expected-error {{invalid decorator}}
+@f(){} int x8; // expected-error {{invalid decorator}}
 @(a.b) int ok1;
 @(D{}) int ok4;
 @(f()) int ok2;

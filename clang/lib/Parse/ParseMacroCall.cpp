@@ -2783,6 +2783,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   }
   if (BadKeywordName) {
     P.Diag(NameTok, diag::err_ti_macro_keyword_name) << NameII->getName();
+    P.Diag(NameTok, diag::note_ti_macro_keyword_name) << NameII->getName();
     Erroneous = true;
   }
   // Take the tokens.

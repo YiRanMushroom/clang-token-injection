@@ -63,7 +63,7 @@ consteval decorator_result five(info v) {
   return keep();
 }
 struct NI {
-  @five static int d;	// expected-error {{the call of the decorator is not a constant expression}} expected-note {{declared here}} expected-note@*:* {{is not open: it is declared in its class without 'inline'}}
+  @five static int d;	// expected-error {{the call of the decorator is not a constant expression}} expected-note {{declared here}} expected-note@*:* {{is declared in its class without 'inline'}}
 };
 
 struct Late {
@@ -128,11 +128,11 @@ consteval {	// expected-error {{could not evaluate consteval block}}
 }
 
 // Per-specialization default arguments: not supported.
-template <class T> @spec_arg T g(T a) { return a; }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{on a parameter of the specialization}}
+template <class T> @spec_arg T g(T a) { return a; }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{the default arguments of the specialization}}
 int gi = g(1);
 template <class T>
 struct C {
-  @spec_arg void m(int a) { }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{on a parameter of the specialization}}
+  @spec_arg void m(int a) { }	// expected-error {{the call of the decorator is not a constant expression}} expected-note@*:* {{the default arguments of the specialization}}
 };
 C<int> ci;
 

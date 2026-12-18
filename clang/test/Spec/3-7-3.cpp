@@ -22,7 +22,7 @@ template <class T> using A = typ!(T);              // OK
 
 consteval pick!(int)  = pick_int;
 consteval pick!(long) = pick_long;
-template <class T> decltype(pick!(T{})) g(T);      // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
+template <class T> decltype(pick!(T{})) g(T);      // expected-error {{call to macro 'pick!' cannot be expanded where the choice of the macro depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
 template <class T> pick!(T{}) h(T);                // expected-error {{pick!}}
 
 consteval raw!(...) = raw_impl;
@@ -40,7 +40,7 @@ consteval log!(int level, ...) = log_impl;
 template <class T> constexpr int logged(T t) { return log!(1, t); }   // expanded here
 consteval seq lvl_impl(seq, seq) { return ^^{ 6 }; }
 consteval lvl!(int level, ...) = lvl_impl;
-template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> constexpr int leveled(T t) { return lvl!(t, 1); }  // expected-error {{call to macro 'lvl!' cannot be expanded where the choice of the macro depends on a template parameter}}
 static_assert(logged(1) == 5 && logged(2.5) == 5);
 
 // Added (prose, 752f217 and 387f79e): the receiver is the argument in position 0 for a 'this' parameter; a
@@ -48,7 +48,7 @@ static_assert(logged(1) == 5 && logged(2.5) == 5);
 struct Sz { int n; };
 consteval seq sz_typed(seq r, seq) { return ^^{ (\(r)).n }; }
 consteval szt!(this const Sz&) = sz_typed;
-template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}}
+template <class T> constexpr int szt_of(T t) { return t.szt!(); }   // expected-error {{call to macro 'szt!' cannot be expanded where the choice of the macro depends on a template parameter}}
 consteval seq sz_raw(seq r, seq) { return ^^{ (\(r)).n * 2 }; }
 consteval szr!(this auto&&, ...) = sz_raw;
-template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expected-error {{choosing the macro needs a type that depends on a template parameter}} ('this auto&&' is a written type, P3294 bb3efe0)
+template <class T> constexpr int szr_of(T t) { return t.szr!(); }   // expected-error {{call to macro 'szr!' cannot be expanded where the choice of the macro depends on a template parameter}} ('this auto&&' is a written type, P3294 bb3efe0)

@@ -29,4 +29,4 @@ consteval seq size_of_type(seq, seq) { return ^^{ sizeof(\(^^T)) }; }
 
 auto s1 = size_of_type<long>!();     // OK
 static_assert(size_of_type<long>!() == sizeof(long) && size_of_type<char>!() == 1);
-auto s2 = size_of_type!();           // expected-error {{no macro 'size_of_type!' accepts the arguments}}
+auto s2 = size_of_type!();           // expected-error {{no matching macro for call to 'size_of_type!'}}
