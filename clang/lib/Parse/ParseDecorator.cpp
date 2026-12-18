@@ -864,15 +864,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   // for a specialization runs where it is read, with the arguments known,
   // so what it declares or replaces is what the code after it means.
   // (The decorator is named as the callee of a constant call:
-  // nameMetafunctionIn.) A variable is instantiated in the specialization at
-  // the end of its init-declarator, and its decorators run there, as in an
-  // instantiation (onInitDeclaratorEnd; a class is at its end).
+  // nameMetafunctionIn.)
   SmallVector<Expr *, 2> KnownDecorators;
   if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      Owner->getDeclContext()->isFunctionOrMethod() &&
-      (!isa<VarDecl>(Owner) || isa<ParmVarDecl>(Owner) ||
-       !P.Actions.TokenInjection().isParsingTemplateCode()) &&
-      [&] {
+      Owner->getDeclContext()->isFunctionOrMethod() && [&] {
         EnterExpressionEvaluationContext Eval(
             P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
         return P.Actions.TokenInjection().substituteKnown(
@@ -1488,8 +1483,6 @@ void TokenInjectionParser::onInitializerEnd(Decl *D, SourceLocation InitStart,
 }
 
 void TokenInjectionParser::onInitDeclaratorEnd(Decl *D) {
-  if (auto *VD = dyn_cast_or_null<VarDecl>(D))
-    P.Actions.TokenInjection().instantiateDecoratedLocalVarInRead(VD);
   DecoratedDeclaration *DD = PendingDecorated;
   if (!DD || DD->Taken || !D)
     return;

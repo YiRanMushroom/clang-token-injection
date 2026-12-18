@@ -934,10 +934,6 @@ public:
   /// rest of the code; the instantiation of the code takes it
   /// (TemplateInstantiator::TransformDefinition).
   void instantiateDecoratedLocalInRead(CXXRecordDecl *RD);
-  /// The same for a decorated local variable, at the end of its
-  /// init-declarator: its decorators run on the instantiation, before its
-  /// initializer, as in an instantiation (GAP-P-DECORATED-LOCAL-KNOWN-ARGS).
-  void instantiateDecoratedLocalVarInRead(VarDecl *VD);
   /// While such a class is instantiated: a local of the code read before it
   /// that it uses, instantiated then too (FindInstantiatedDecl); otherwise
   /// null.
