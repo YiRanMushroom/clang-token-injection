@@ -228,6 +228,16 @@ public:
   void readKeptConstructors(
       Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
       SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
+  /// Reads \p Toks, one kept constructor declaration of \p TagDecl with the
+  /// access \p AS, as readKeptConstructors does; its declarations, or null
+  /// if it failed (and was dropped).
+  Parser::DeclGroupPtrTy readKeptConstructor(
+      Decl *TagDecl, CXXRecordDecl *RD, DeclSpec::TST TagType,
+      ArrayRef<Token> Toks, AccessSpecifier AS,
+      SmallVectorImpl<std::pair<SourceLocation, const TokenSequence *>> &Once);
+  /// Makes \p Toks, then ';' and an eof marked with \p EndMark, the next
+  /// tokens, before the current one.
+  void enterKeptDeclaration(ArrayRef<Token> Toks, const void *EndMark);
   /// The constructor declarations of a kept member list are being read.
   bool ReadingKeptConstructors = false;
 
@@ -628,6 +638,15 @@ public:
   }
   /// tryEnterStaticBlock after 'static'.
   StaticBlock enterStaticBlock(StaticBlockSite Site);
+  /// Makes \p Toks, then the current token, the next tokens, and goes to the
+  /// first.
+  void enterTokensBeforeCurrent(SmallVectorImpl<Token> &Toks);
+  /// Where a static block may not be a member: 0 in a local class, 1 in an
+  /// unnamed class (or in a class nested in one); none elsewhere.
+  std::optional<unsigned> staticBlockForbiddenScope() const;
+  /// A name for the next static block here, in \p Name and as an
+  /// identifier, that names nothing yet.
+  IdentifierInfo *nextStaticBlockName(std::string &Name);
   /// After the declaration of a static block's variable: it declares no
   /// name (implicit, so members_of leaves it out), and in a class it is
   /// emitted (and instantiated with a specialization) though not used.
@@ -1085,6 +1104,40 @@ private:
   void parseMemberSpecification(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                                 const InjectionContext &Ctx,
                                 InjectedResult &Result);
+  /// Parses member declarations from the current token into \p Class, with
+  /// the access \p AS until an access specifier changes it (the access at
+  /// the end goes into \p Result). \p Complete: \p Class is complete, and
+  /// each member is added before the next is parsed.
+  void parseInjectedMembers(InjectedParseScope &IPS, CXXRecordDecl *Class,
+                            AccessSpecifier AS, bool Complete,
+                            InjectedResult &Result);
+  /// At a 'namespace' among injected members: diagnoses it and skips it.
+  void skipInjectedNamespace();
+  /// Parses the late-parsed parts collected in \p PC except the member
+  /// function bodies, in the order of Parser::ParseCXXMemberSpecification;
+  /// \p FinishMemberDecls: with the end of the member declarations before
+  /// the member initializers.
+  void parseLateDeclarationParts(Parser::ParsingClass &PC,
+                                 bool FinishMemberDecls);
+  /// Members injected into a complete class: a member-specification of
+  /// their own, whose late-parsed parts are parsed at once.
+  void injectIntoCompleteClass(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                               const InjectionContext &Ctx,
+                               InjectedResult &Result);
+  /// Members injected into the class being defined (an open class): their
+  /// late-parsed parts are parsed with the class's.
+  void injectIntoOpenClass(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                           const InjectionContext &Ctx, InjectedResult &Result);
+  /// The ParsingClass that collects the late-parsed parts of the members
+  /// injected into Ctx's open class; null (diagnosed) if they cannot be
+  /// injected now.
+  Parser::ParsingClass *latePartsCollector(InjectedParseScope &IPS,
+                                           const InjectionContext &Ctx);
+  /// In a well-formedness trial: parses the late-parsed parts that the
+  /// trial's members added to \p PC (from \p LateBefore) now, and takes them
+  /// out of \p PC.
+  void parseTrialLateParts(Parser::ParsingClass &PC, size_t LateBefore,
+                           CXXRecordDecl *Class);
   void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx,
                            bool ReachConsumerWithEnclosing);

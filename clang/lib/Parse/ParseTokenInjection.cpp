@@ -42,6 +42,25 @@
 
 using namespace clang;
 
+static bool isOpenBracket(const Token &T) {
+  return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+}
+
+static bool isCloseBracket(const Token &T) {
+  return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+}
+
+/// A punctuator token of kind \p K at \p Loc.
+static Token punctuatorAt(tok::TokenKind K, SourceLocation Loc) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLocation(Loc);
+  const char *Spelling = tok::getPunctuatorSpelling(K);
+  T.setLength(Spelling ? strlen(Spelling) : 0);
+  return T;
+}
+
 TokenInjectionParser::TokenInjectionParser(Parser &P) : P(P) {
   P.getActions().TokenInjection().setTokenInjectionHandler(this);
   P.getPreprocessor().setTIPlainMacroHandler(this);
@@ -100,7 +119,7 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
   if (!DS || !DS->isSingleDecl() || DS->getSingleDecl() != Block)
     return;
   // In a function template: the block is evaluated, and what it injects
-  // parsed, once per instantiation (T3-INST); its statement becomes the
+  // parsed, once per instantiation; its statement becomes the
   // placeholder, which records the names visible here.
   SmallVector<Stmt *, 8> Placed;
   PlaceholderBlock = nullptr;
@@ -129,7 +148,7 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
 }
 
 void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
-  // Spec 2.1: what the block queued with queue_injection is put into the
+  // What the block queued with queue_injection is put into the
   // source at the position of the block, in the order of the calls, and the
   // parser goes on from it as if it had been written there (it continues
   // with the tokens after the block). Tokens queued for a namespace are
@@ -139,13 +158,13 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   if (!Block)
     return;
   DeclContext *DC = Block->getDeclContext();
-  // Template code parsed at an instantiation (T3-DEPMAC) is in the context
+  // Template code parsed at an instantiation is in the context
   // of the pattern, but its names are bound: the block has run.
   if (DC->isDependentContext() &&
       !(Paren && P.Actions.TokenInjection().isParsingTemplateCode())) {
     // In a template, the block is evaluated once per instantiation, also if
-    // it depends on no template parameter (GCC), and what it injects is
-    // parsed there (T3-INST). A member of a class template is found by the
+    // it depends on no template parameter, and what it injects is
+    // parsed there. A member of a class template is found by the
     // instantiation of the class; in a function, onStatementEnd makes the
     // block's statement a placeholder with the names visible here.
     if (DC->isFunctionOrMethod() && !Paren) {
@@ -156,7 +175,7 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     }
     return;
   }
-  // Spec 0.1: a block in injected tokens that injects a block, nested more
+  // A block in injected tokens that injects a block, nested more
   // than -fexpansion-depth deep, is an error.
   unsigned Depth = nestingDepth(Block->getLocation());
   if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth >= Max) {
@@ -262,7 +281,7 @@ bool TokenInjectionParser::emitAtRuntime() {
         Site = E.Source.Decorated->getLocation();
       else if (E.Source.Block && E.Source.Block->getLocation().isValid())
         Site = E.Source.Block->getLocation();
-      // Spec 14: queued in a template specialization (the decorated one, or
+      // Queued in a template specialization (the decorated one, or
       // one that encloses the block or the decorated declaration).
       const Decl *Spec = nullptr;
       const Decl *D = E.Source.Decorated;
@@ -292,7 +311,7 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
                                          const TokenSequence *Stmts,
                                          SourceRange Site,
                                          const Decl *Specialization) {
-  // As GCC (cp_emit_at_runtime), at the end of the translation unit, in the
+  // At the end of the translation unit, in the
   // namespace of the code that queued them:
   //   [[maybe_unused]] static const bool __at_runtime.N
   //     = ([] { STMTS } (), true);
@@ -382,40 +401,121 @@ void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
   AtRuntimeVariable = nullptr;
 }
 
+void TokenInjectionParser::enterTokensBeforeCurrent(
+    SmallVectorImpl<Token> &Toks) {
+  Toks.push_back(P.Tok);
+  auto Buf = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Buf.get());
+  P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
+                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+}
+
+std::optional<unsigned>
+TokenInjectionParser::staticBlockForbiddenScope() const {
+  for (const DeclContext *DC = P.Actions.CurContext; DC; DC = DC->getParent()) {
+    if (DC->isFunctionOrMethod())
+      return 0;
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && !RD->getDeclName())
+      return 1;
+  }
+  return std::nullopt;
+}
+
+IdentifierInfo *TokenInjectionParser::nextStaticBlockName(std::string &Name) {
+  const DeclContext *DC =
+      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
+  // A namespace may have blocks from an AST file already.
+  IdentifierInfo *Var;
+  do {
+    Name = ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
+    Var = &P.PP.getIdentifierTable().get(Name);
+  } while (DC->isFileContext() && !DC->lookup(Var).empty());
+  return Var;
+}
+
+/// A token of kind \p K at \p Loc with no spelling of its own: \p II, or the
+/// keyword's identifier.
+static Token unspelledToken(Preprocessor &PP, tok::TokenKind K,
+                            SourceLocation Loc, IdentifierInfo *II = nullptr) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLocation(Loc);
+  if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
+    II = &PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
+  if (II)
+    T.setIdentifierInfo(II);
+  return T;
+}
+
+/// Appends the tokens of a static block \p Block of a class, named \p Name
+/// (identifier \p Var), at 'static' \p StaticLoc and '}' \p End: in a
+/// complete-class context, the body of a static member function, which the
+/// variable calls.
+///   static void __static_block.N() { BLOCK }
+///   inline static bool __static_block.N.run = (__static_block.N(), true);
+static void appendMemberStaticBlock(Preprocessor &PP,
+                                    SmallVectorImpl<Token> &Toks,
+                                    const CachedTokens &Block,
+                                    IdentifierInfo *Var, StringRef Name,
+                                    SourceLocation StaticLoc,
+                                    SourceLocation End) {
+  for (tok::TokenKind K : {tok::kw_static, tok::kw_void})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::identifier, StaticLoc, Var));
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.append(Block.begin(), Block.end());
+  for (tok::TokenKind K : {tok::kw_inline, tok::kw_static, tok::kw_bool})
+    Toks.push_back(unspelledToken(PP, K, End));
+  Toks.push_back(
+      unspelledToken(PP, tok::identifier, End,
+                     &PP.getIdentifierTable().get(Name.str() + ".run")));
+  for (tok::TokenKind K : {tok::equal, tok::l_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+  Toks.push_back(unspelledToken(PP, tok::identifier, End, Var));
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+}
+
+/// Appends the tokens of a static block \p Block of a namespace or a block
+/// scope (\p InBlock: it captures by reference), as the initializer of a
+/// variable \p Var at 'static' \p StaticLoc and '}' \p End:
+///   static bool __static_block.N = ([] { BLOCK } ()
+static void appendVariableStaticBlock(Preprocessor &PP,
+                                      SmallVectorImpl<Token> &Toks,
+                                      const CachedTokens &Block,
+                                      IdentifierInfo *Var, bool InBlock,
+                                      SourceLocation StaticLoc,
+                                      SourceLocation End) {
+  for (tok::TokenKind K : {tok::kw_static, tok::kw_bool})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::identifier, StaticLoc, Var));
+  for (tok::TokenKind K : {tok::equal, tok::l_paren, tok::l_square})
+    Toks.push_back(unspelledToken(PP, K, StaticLoc));
+  if (InBlock)
+    Toks.push_back(unspelledToken(PP, tok::amp, StaticLoc));
+  Toks.push_back(unspelledToken(PP, tok::r_square, StaticLoc));
+  Toks.append(Block.begin(), Block.end());
+  for (tok::TokenKind K : {tok::l_paren, tok::r_paren})
+    Toks.push_back(unspelledToken(PP, K, End));
+}
+
 TokenInjectionParser::StaticBlock
 TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
   if (P.NextToken().isNot(tok::l_brace))
     return StaticBlock::None;
   SourceLocation StaticLoc = P.ConsumeToken();
-  SmallVector<Token, 80> Toks;
-  auto Enter = [&] {
-    Toks.push_back(P.Tok);
-    auto Buf = std::make_unique<Token[]>(Toks.size());
-    std::copy(Toks.begin(), Toks.end(), Buf.get());
-    P.PP.EnterTokenStream(std::move(Buf), Toks.size(),
-                          /*DisableMacroExpansion=*/true,
-                          /*IsReinject=*/true);
-    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
-  };
-  // Spec 16d: not in a local class or an unnamed class, nor in a class
-  // nested in one, where standard C++ has no static data member.
-  if (Site == StaticBlockSite::Member) {
-    std::optional<unsigned> Kind;
-    for (const DeclContext *DC = P.Actions.CurContext; DC && !Kind;
-         DC = DC->getParent()) {
-      if (DC->isFunctionOrMethod())
-        Kind = 0;
-      else if (const auto *RD = dyn_cast<CXXRecordDecl>(DC);
-               RD && !RD->getDeclName())
-        Kind = 1;
-    }
-    if (Kind) {
+  // Not in a local class or an unnamed class, nor in a class nested in one,
+  // where standard C++ has no static data member.
+  if (Site == StaticBlockSite::Member)
+    if (std::optional<unsigned> Kind = staticBlockForbiddenScope()) {
       P.Diag(StaticLoc, diag::err_ti_static_block_local_class) << *Kind;
       P.ConsumeBrace();
       P.SkipUntil(tok::r_brace);
       return StaticBlock::Dropped;
     }
-  }
   P.Actions.TokenInjection().noteStaticBlock(StaticLoc);
   CachedTokens Block;
   Block.push_back(P.Tok);
@@ -424,71 +524,22 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
     P.Diag(P.Tok, diag::err_expected) << tok::r_brace;
     return StaticBlock::Dropped;
   }
-  const DeclContext *DC =
-      P.Actions.CurContext->getRedeclContext()->getPrimaryContext();
-  // A namespace may have blocks from an AST file already.
   std::string Name;
-  IdentifierInfo *Var;
-  do {
-    Name = ("__static_block." + Twine(StaticBlockCounts[DC]++)).str();
-    Var = &P.PP.getIdentifierTable().get(Name);
-  } while (DC->isFileContext() && !DC->lookup(Var).empty());
-  // The tokens around the block have no spelling of their own: they stand
-  // at the 'static' and at the '}'.
-  auto Add = [&](tok::TokenKind K, SourceLocation Loc,
-                 IdentifierInfo *II = nullptr) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Loc);
-    if (!II && (K == tok::identifier || tok::getKeywordSpelling(K)))
-      II = &P.PP.getIdentifierTable().get(tok::getKeywordSpelling(K));
-    if (II)
-      T.setIdentifierInfo(II);
-    Toks.push_back(T);
-  };
+  IdentifierInfo *Var = nextStaticBlockName(Name);
+  // The tokens around the block have no spelling of their own: they stand at
+  // the 'static' and at the '}'.
   SourceLocation End = Block.back().getLocation();
+  SmallVector<Token, 80> Toks;
   if (Site == StaticBlockSite::Member) {
-    // A complete-class context: the block is the body of a static member
-    // function, which the variable calls.
-    //   static void __static_block.N() { BLOCK }
-    //   inline static bool __static_block.N.run = (__static_block.N(), true);
     StaticBlockFunction = Var;
-    Add(tok::kw_static, StaticLoc);
-    Add(tok::kw_void, StaticLoc);
-    Add(tok::identifier, StaticLoc, Var);
-    Add(tok::l_paren, StaticLoc);
-    Add(tok::r_paren, StaticLoc);
-    Toks.append(Block.begin(), Block.end());
-    Add(tok::kw_inline, End);
-    Add(tok::kw_static, End);
-    Add(tok::kw_bool, End);
-    Add(tok::identifier, End,
-        &P.PP.getIdentifierTable().get(Name + ".run"));
-    Add(tok::equal, End);
-    Add(tok::l_paren, End);
-    Add(tok::identifier, End, Var);
-    Add(tok::l_paren, End);
-    Add(tok::r_paren, End);
+    appendMemberStaticBlock(P.PP, Toks, Block, Var, Name, StaticLoc, End);
   } else {
-    Add(tok::kw_static, StaticLoc);
-    Add(tok::kw_bool, StaticLoc);
-    Add(tok::identifier, StaticLoc, Var);
-    Add(tok::equal, StaticLoc);
-    Add(tok::l_paren, StaticLoc);
-    Add(tok::l_square, StaticLoc);
-    if (Site == StaticBlockSite::Block)
-      Add(tok::amp, StaticLoc);
-    Add(tok::r_square, StaticLoc);
-    Toks.append(Block.begin(), Block.end());
-    Add(tok::l_paren, End);
-    Add(tok::r_paren, End);
+    appendVariableStaticBlock(P.PP, Toks, Block, Var,
+                              Site == StaticBlockSite::Block, StaticLoc, End);
   }
-  Add(tok::comma, End);
-  Add(tok::kw_true, End);
-  Add(tok::r_paren, End);
-  Add(tok::semi, End);
-  Enter();
+  for (tok::TokenKind K : {tok::comma, tok::kw_true, tok::r_paren, tok::semi})
+    Toks.push_back(unspelledToken(P.PP, K, End));
+  enterTokensBeforeCurrent(Toks);
   return StaticBlock::Entered;
 }
 
@@ -576,7 +627,7 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
   if (Seq->empty())
     return false;
   Toks.assign(Seq->tokens().begin(), Seq->tokens().end());
-  // The site is a point (as GCC's note): tokens written in the arguments of
+  // The site is a point: tokens written in the arguments of
   // the call, a literal passed to it, are injected tokens too, not macro
   // call arguments that keep their place.
   P.PP.relocateInjectedTokens(Toks, SourceRange(Site.getBegin()), Kind);
@@ -597,13 +648,13 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
   }
   if (!Target)
     return true;
-  // Spec 2.7: of the tokens is_well_formed checks, nothing remains; what a
+  // Of the tokens is_well_formed checks, nothing remains; what a
   // block or a macro in them queues into another scope is dropped.
   if (CheckingWellFormed)
     return false;
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
-  // Spec 15.1: into a class from anywhere: right after the member being
+  // Into a class from anywhere: right after the member being
   // read while it is being defined, as an addition once it is complete.
   if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
     P.Actions.OpenEntity().injectFromOutside(RD, Toks, Ctx.Loc);
@@ -1181,24 +1232,43 @@ struct KeptConstructor {
 };
 } // namespace
 
-/// Spec 3a.2 (P3294 668be8e): the constructor declarations at the top level
-/// of the member list \p Toks of the class \p Name. Nothing is expanded. A
-/// declaration may start at the start, after ';', after a '{...}' group,
-/// after an access specifier, or after a macro call or block (one opaque
-/// item); 'explicit', 'constexpr', 'consteval', 'inline', 'template <...>',
-/// attributes and decorators are skipped, then the class name followed by
-/// '(' is a constructor declaration, which ends after its parameters and a
-/// trailing noexcept, attributes and requires-clause.
-static void findKeptConstructors(ArrayRef<Token> Toks,
-                                 const IdentifierInfo *Name,
-                                 AccessSpecifier AS,
-                                 SmallVectorImpl<KeptConstructor> &Out) {
-  size_t N = Toks.size();
-  auto Is = [&](size_t I, tok::TokenKind K) {
-    return I < N && Toks[I].is(K);
-  };
-  // The index after the bracket group that starts at I.
-  auto SkipGroup = [&](size_t I) {
+namespace {
+/// Walks a member list kept as tokens for the constructor declarations at its
+/// top level (findKeptConstructors).
+class KeptConstructorFinder {
+public:
+  KeptConstructorFinder(ArrayRef<Token> Toks, const IdentifierInfo *Name)
+      : Toks(Toks), N(Toks.size()), Name(Name) {}
+
+  void find(AccessSpecifier AS, SmallVectorImpl<KeptConstructor> &Out) {
+    bool AtStart = true;
+    for (size_t I = 0; I < N;) {
+      if (AtStart) {
+        AtStart = false;
+        if (std::optional<AccessSpecifier> Access = accessSpecifierAt(I)) {
+          AS = *Access;
+          I += 2;
+          AtStart = true;
+          continue;
+        }
+        size_t J = afterDeclarationPrefix(I);
+        if (is(J, tok::identifier) && Toks[J].getIdentifierInfo() == Name &&
+            is(J + 1, tok::l_paren)) {
+          size_t E = constructorDeclaratorEnd(J);
+          Out.push_back({I, J, E, AS});
+          I = E;
+          continue;
+        }
+      }
+      I = afterItemToken(I, AtStart);
+    }
+  }
+
+private:
+  bool is(size_t I, tok::TokenKind K) const { return I < N && Toks[I].is(K); }
+
+  /// The index after the bracket group that starts at \p I.
+  size_t afterGroup(size_t I) const {
     tok::TokenKind Open = Toks[I].getKind();
     tok::TokenKind Close = Open == tok::l_paren    ? tok::r_paren
                            : Open == tok::l_square ? tok::r_square
@@ -1211,13 +1281,14 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
         return I + 1;
     }
     return N;
-  };
-  // The index after the template argument list whose '<' is at I.
-  auto SkipAngles = [&](size_t I) {
+  }
+
+  /// The index after the template argument list whose '<' is at \p I.
+  size_t afterAngles(size_t I) const {
     unsigned Depth = 0;
     while (I != N) {
-      if (Toks[I].isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
-        I = SkipGroup(I);
+      if (isOpenBracket(Toks[I])) {
+        I = afterGroup(I);
         continue;
       }
       if (Toks[I].is(tok::less))
@@ -1231,92 +1302,109 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
       ++I;
     }
     return N;
-  };
-  auto IsCall = [&](size_t I) {
-    return Is(I, tok::identifier) && Is(I + 1, tok::exclaim) &&
-           Is(I + 2, tok::l_paren);
-  };
-  bool AtStart = true;
-  for (size_t I = 0; I < N;) {
-    if (AtStart) {
-      AtStart = false;
-      if (Toks[I].isOneOf(tok::kw_public, tok::kw_protected,
-                          tok::kw_private) &&
-          Is(I + 1, tok::colon)) {
-        AS = Toks[I].is(tok::kw_public)      ? AS_public
-             : Toks[I].is(tok::kw_protected) ? AS_protected
-                                             : AS_private;
-        I += 2;
-        AtStart = true;
-        continue;
-      }
-      size_t J = I;
-      while (J < N) {
-        if (Toks[J].isOneOf(tok::kw_constexpr, tok::kw_consteval,
-                            tok::kw_inline)) {
-          ++J;
-        } else if (Toks[J].is(tok::kw_explicit)) {
-          J = Is(J + 1, tok::l_paren) ? SkipGroup(J + 1) : J + 1;
-        } else if (Toks[J].is(tok::kw_template) && Is(J + 1, tok::less)) {
-          J = SkipAngles(J + 1);
-        } else if (Toks[J].is(tok::l_square) && Is(J + 1, tok::l_square)) {
-          J = SkipGroup(J);
-        } else if (Toks[J].is(tok::at)) {
-          // A decorator: '@' and a postfix-expression.
-          ++J;
-          while (Is(J, tok::identifier) || Is(J, tok::coloncolon))
-            ++J;
-          if (Is(J, tok::less))
-            J = SkipAngles(J);
-          if (Is(J, tok::l_paren))
-            J = SkipGroup(J);
-        } else {
-          break;
-        }
-      }
-      if (Is(J, tok::identifier) && Toks[J].getIdentifierInfo() == Name &&
-          Is(J + 1, tok::l_paren)) {
-        size_t E = SkipGroup(J + 1);
-        while (E < N) {
-          if (Toks[E].is(tok::kw_noexcept)) {
-            E = Is(E + 1, tok::l_paren) ? SkipGroup(E + 1) : E + 1;
-          } else if (Toks[E].is(tok::l_square) && Is(E + 1, tok::l_square)) {
-            E = SkipGroup(E);
-          } else if (Toks[E].is(tok::kw_requires)) {
-            for (++E; E < N && !Toks[E].isOneOf(tok::colon, tok::l_brace,
-                                                tok::equal, tok::semi,
-                                                tok::kw_try);)
-              E = Toks[E].isOneOf(tok::l_paren, tok::l_square)
-                      ? SkipGroup(E)
-                      : E + 1;
-          } else {
-            break;
-          }
-        }
-        Out.push_back({I, J, E, AS});
-        I = E;
-        continue;
-      }
-    }
-    const Token &T = Toks[I];
-    if (IsCall(I)) {
-      I = SkipGroup(I + 2);
-      AtStart = true;
-    } else if (T.is(tok::kw_consteval) && Is(I + 1, tok::l_brace)) {
-      I = SkipGroup(I + 1);
-      AtStart = true;
-    } else if (T.is(tok::l_brace)) {
-      I = SkipGroup(I);
-      AtStart = true;
-    } else if (T.isOneOf(tok::l_paren, tok::l_square)) {
-      I = SkipGroup(I);
-    } else if (T.is(tok::semi)) {
-      ++I;
-      AtStart = true;
-    } else {
-      ++I;
-    }
   }
+
+  /// The access an access specifier at \p I gives, if there is one.
+  std::optional<AccessSpecifier> accessSpecifierAt(size_t I) const {
+    if (!Toks[I].isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) ||
+        !is(I + 1, tok::colon))
+      return std::nullopt;
+    return Toks[I].is(tok::kw_public)      ? AS_public
+           : Toks[I].is(tok::kw_protected) ? AS_protected
+                                           : AS_private;
+  }
+
+  /// The index after what may come before a constructor's name at \p I:
+  /// 'explicit', 'constexpr', 'consteval', 'inline', 'template <...>',
+  /// attributes and decorators.
+  size_t afterDeclarationPrefix(size_t J) const {
+    while (J < N) {
+      if (Toks[J].isOneOf(tok::kw_constexpr, tok::kw_consteval,
+                          tok::kw_inline)) {
+        ++J;
+      } else if (Toks[J].is(tok::kw_explicit)) {
+        J = is(J + 1, tok::l_paren) ? afterGroup(J + 1) : J + 1;
+      } else if (Toks[J].is(tok::kw_template) && is(J + 1, tok::less)) {
+        J = afterAngles(J + 1);
+      } else if (Toks[J].is(tok::l_square) && is(J + 1, tok::l_square)) {
+        J = afterGroup(J);
+      } else if (Toks[J].is(tok::at)) {
+        // A decorator: '@' and a postfix-expression.
+        ++J;
+        while (is(J, tok::identifier) || is(J, tok::coloncolon))
+          ++J;
+        if (is(J, tok::less))
+          J = afterAngles(J);
+        if (is(J, tok::l_paren))
+          J = afterGroup(J);
+      } else {
+        break;
+      }
+    }
+    return J;
+  }
+
+  /// The end of the constructor declarator whose name is at \p J: after its
+  /// parameters and a trailing noexcept, attributes and requires-clause.
+  size_t constructorDeclaratorEnd(size_t J) const {
+    size_t E = afterGroup(J + 1);
+    while (E < N) {
+      if (Toks[E].is(tok::kw_noexcept)) {
+        E = is(E + 1, tok::l_paren) ? afterGroup(E + 1) : E + 1;
+      } else if (Toks[E].is(tok::l_square) && is(E + 1, tok::l_square)) {
+        E = afterGroup(E);
+      } else if (Toks[E].is(tok::kw_requires)) {
+        for (++E;
+             E < N && !Toks[E].isOneOf(tok::colon, tok::l_brace, tok::equal,
+                                       tok::semi, tok::kw_try);)
+          E = Toks[E].isOneOf(tok::l_paren, tok::l_square) ? afterGroup(E)
+                                                           : E + 1;
+      } else {
+        break;
+      }
+    }
+    return E;
+  }
+
+  /// The index after the token (or the group, macro call or block it starts)
+  /// at \p I; \p AtStart is set when a declaration may start there.
+  size_t afterItemToken(size_t I, bool &AtStart) const {
+    const Token &T = Toks[I];
+    if (is(I, tok::identifier) && is(I + 1, tok::exclaim) &&
+        is(I + 2, tok::l_paren)) {
+      AtStart = true;
+      return afterGroup(I + 2);
+    }
+    if (T.is(tok::kw_consteval) && is(I + 1, tok::l_brace)) {
+      AtStart = true;
+      return afterGroup(I + 1);
+    }
+    if (T.is(tok::l_brace)) {
+      AtStart = true;
+      return afterGroup(I);
+    }
+    if (T.isOneOf(tok::l_paren, tok::l_square))
+      return afterGroup(I);
+    if (T.is(tok::semi))
+      AtStart = true;
+    return I + 1;
+  }
+
+  ArrayRef<Token> Toks;
+  size_t N;
+  const IdentifierInfo *Name;
+};
+} // namespace
+
+/// The constructor declarations at the top level of the member list \p Toks
+/// of the class \p Name, the first with the access \p AS. Nothing is
+/// expanded. A declaration may start at the start, after ';', after a
+/// '{...}' group, after an access specifier, or after a macro call or block
+/// (one opaque item).
+static void findKeptConstructors(ArrayRef<Token> Toks,
+                                 const IdentifierInfo *Name, AccessSpecifier AS,
+                                 SmallVectorImpl<KeptConstructor> &Out) {
+  KeptConstructorFinder(Toks, Name).find(AS, Out);
 }
 
 namespace {
@@ -1352,6 +1440,91 @@ private:
 };
 } // namespace
 
+/// Whether the kept constructor declaration \p K has a decorator.
+static bool isDecorated(ArrayRef<Token> Toks, const KeptConstructor &K) {
+  return llvm::any_of(Toks.slice(K.Begin, K.Name - K.Begin),
+                      [](const Token &T) { return T.is(tok::at); });
+}
+
+/// The kept constructor declaration \p K as it is shown: from its name to
+/// its parameters' end, with a space only between words.
+static std::string shownSignature(Preprocessor &PP, ArrayRef<Token> Toks,
+                                  const KeptConstructor &K) {
+  auto IsWord = [](const Token &T) {
+    return T.isAnyIdentifier() || T.isLiteral() ||
+           tok::getKeywordSpelling(T.getKind());
+  };
+  std::string Shown;
+  for (size_t I = K.Name; I != K.End; ++I) {
+    const Token &T = Toks[I];
+    if (T.is(tok::kw_noexcept) || T.is(tok::kw_requires))
+      break;
+    if (!Shown.empty() && IsWord(T) && IsWord(Toks[I - 1]))
+      Shown += ' ';
+    Shown += PP.getSpelling(T);
+  }
+  return Shown;
+}
+
+void TokenInjectionParser::enterKeptDeclaration(ArrayRef<Token> Toks,
+                                                const void *EndMark) {
+  SmallVector<Token, 32> Decl(Toks.begin(), Toks.end());
+  Token Semi = punctuatorAt(tok::semi, Decl.back().getEndLoc());
+  Decl.push_back(Semi);
+  Decl.push_back(Token::createEof(Semi.getLocation(), EndMark));
+  enterTokensBeforeCurrent(Decl);
+}
+
+Parser::DeclGroupPtrTy TokenInjectionParser::readKeptConstructor(
+    Decl *TagDecl, CXXRecordDecl *RD, DeclSpec::TST TagType,
+    ArrayRef<Token> Toks, AccessSpecifier AS,
+    SmallVectorImpl<SemaTokenInjection::OnceExpansion> &OnceOut) {
+  enterKeptDeclaration(Toks, RD);
+  // Errors other than those KeptConstructorDiagnostics keeps are withheld:
+  // such a declaration gives no guide.
+  DiagnosticsEngine &Diags = P.Diags;
+  KeptConstructorDiagnostics Withheld;
+  DiagnosticConsumer *PrevClient = Diags.getClient();
+  std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
+  auto Errors = Diags.getErrorState();
+  Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
+  SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
+  P.Actions.TokenInjection().collectOnceExpansions(&Once);
+  ParsedAttributes AccessAttrs(P.AttrFactory);
+  auto &Late = P.getCurrentClass().LateParsedDeclarations;
+  size_t LateBefore = Late.size();
+  Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+      AS, AccessAttrs, TagType, TagDecl);
+  while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
+    P.ConsumeAnyToken();
+  P.ConsumeAnyToken();
+  // Its default arguments and exception specification, now: the other
+  // members are not declared (they come with each read of the member list),
+  // so what they name is withheld too, and a guide does not depend on them.
+  bool DeclError = Withheld.Error;
+  for (size_t I = LateBefore; I != Late.size(); ++I) {
+    Late[I]->ParseLexedMethodDeclarations();
+    delete Late[I];
+  }
+  Late.truncate(LateBefore);
+  Withheld.Error = DeclError;
+  P.Actions.TokenInjection().collectOnceExpansions(nullptr);
+  if (!Withheld.Error)
+    OnceOut.append(Once.begin(), Once.end());
+  if (PrevOwner)
+    Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
+  else
+    Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
+  Diags.setErrorState(Errors);
+  for (const StoredDiagnostic &D : Withheld.Kept)
+    Diags.Report(D);
+  if (Withheld.Error && G)
+    for (clang::Decl *D : G.get())
+      if (D->getDeclContext() == RD)
+        RD->removeDecl(D);
+  return Withheld.Error ? nullptr : G;
+}
+
 void TokenInjectionParser::readKeptConstructors(
     Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
     SmallVectorImpl<SemaTokenInjection::OnceExpansion> &OnceOut) {
@@ -1365,93 +1538,20 @@ void TokenInjectionParser::readKeptConstructors(
                                            : DeclSpec::TST_class;
   llvm::SaveAndRestore Reading(ReadingKeptConstructors, true);
   for (const KeptConstructor &K : Found) {
-    // The declaration alone, then ';' and an eof that ends it; then the
-    // current token, which the stream goes on with.
-    SmallVector<Token, 32> Decl(Toks.begin() + K.Begin, Toks.begin() + K.End);
-    Token Semi;
-    Semi.startToken();
-    Semi.setKind(tok::semi);
-    Semi.setLocation(Decl.back().getEndLoc());
-    Semi.setLength(1);
-    Decl.push_back(Semi);
-    Decl.push_back(Token::createEof(Semi.getLocation(), RD));
-    Decl.push_back(P.Tok);
-    auto Back = std::make_unique<Token[]>(Decl.size());
-    llvm::copy(Decl, Back.get());
-    P.PP.EnterTokenStream(std::move(Back), Decl.size(),
-                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-    P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
-    // Errors other than 3a.5 are withheld: such a declaration gives no guide.
-    DiagnosticsEngine &Diags = P.Diags;
-    KeptConstructorDiagnostics Withheld;
-    DiagnosticConsumer *PrevClient = Diags.getClient();
-    std::unique_ptr<DiagnosticConsumer> PrevOwner = Diags.takeClient();
-    auto Errors = Diags.getErrorState();
-    Diags.setClient(&Withheld, /*ShouldOwnClient=*/false);
-    SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
-    P.Actions.TokenInjection().collectOnceExpansions(&Once);
-    AccessSpecifier AS = K.Access;
-    ParsedAttributes AccessAttrs(P.AttrFactory);
-    auto &Late = P.getCurrentClass().LateParsedDeclarations;
-    size_t LateBefore = Late.size();
-    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
-        AS, AccessAttrs, TagType, TagDecl);
-    while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
-      P.ConsumeAnyToken();
-    P.ConsumeAnyToken();
-    // Its default arguments and exception specification, now: the other
-    // members are not declared (they come with each read of the member
-    // list), so what they name is withheld too, and a guide does not depend
-    // on them.
-    bool DeclError = Withheld.Error;
-    for (size_t I = LateBefore; I != Late.size(); ++I) {
-      Late[I]->ParseLexedMethodDeclarations();
-      delete Late[I];
-    }
-    Late.truncate(LateBefore);
-    Withheld.Error = DeclError;
-    P.Actions.TokenInjection().collectOnceExpansions(nullptr);
-    if (!Withheld.Error)
-      OnceOut.append(Once.begin(), Once.end());
-    if (PrevOwner)
-      Diags.setClient(PrevOwner.release(), /*ShouldOwnClient=*/true);
-    else
-      Diags.setClient(PrevClient, /*ShouldOwnClient=*/false);
-    Diags.setErrorState(Errors);
-    for (const StoredDiagnostic &D : Withheld.Kept)
-      Diags.Report(D);
-    if (Withheld.Error && G)
-      for (clang::Decl *D : G.get())
-        if (D->getDeclContext() == RD)
-          RD->removeDecl(D);
-    if (Withheld.Error || !G)
-      continue;
+    Parser::DeclGroupPtrTy G = readKeptConstructor(
+        TagDecl, RD, TagType, Toks.slice(K.Begin, K.End - K.Begin), K.Access,
+        OnceOut);
     // A constructor that gave a guide: each read of the member list must
     // read it as found. One with a decorator may be replaced by it.
-    bool Decorated = llvm::any_of(
-        Toks.slice(K.Begin, K.Name - K.Begin),
-        [](const Token &T) { return T.is(tok::at); });
-    if (Decorated)
+    if (!G || isDecorated(Toks, K))
       continue;
-    std::string Shown;
-    for (size_t I = K.Name; I != K.End; ++I) {
-      const Token &T = Toks[I];
-      if (T.is(tok::kw_noexcept) || T.is(tok::kw_requires))
-        break;
-      if (!Shown.empty() && (T.isAnyIdentifier() || T.isLiteral() ||
-                             tok::getKeywordSpelling(T.getKind())) &&
-          (Toks[I - 1].isAnyIdentifier() || Toks[I - 1].isLiteral() ||
-           tok::getKeywordSpelling(Toks[I - 1].getKind())))
-        Shown += ' ';
-      Shown += P.PP.getSpelling(T);
-    }
+    std::string Shown = shownSignature(P.PP, Toks, K);
     for (clang::Decl *D : G.get()) {
       if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
         D = FTD->getTemplatedDecl();
       if (isa<CXXConstructorDecl>(D))
-        D->addAttr(TIGuideConstructorAttr::CreateImplicit(P.Actions.Context,
-                                                          Shown,
-                                                          D->getLocation()));
+        D->addAttr(TIGuideConstructorAttr::CreateImplicit(
+            P.Actions.Context, Shown, D->getLocation()));
     }
   }
 }
@@ -1484,7 +1584,7 @@ bool TokenInjectionParser::keepMemberBody(FunctionDecl *FD,
   return true;
 }
 
-/// Spec 3a.2: each identifier of the body, macro calls' arguments and
+/// Each identifier of the body, macro calls' arguments and
 /// receivers included, except one right after '.', '->' or '::' and one the
 /// body declares where that declaration is in scope, is looked up here; a
 /// variable of an enclosing function is captured, 'this' or a non-static
@@ -1526,14 +1626,6 @@ void TokenInjectionParser::captureNamedInKeptBody(ArrayRef<Token> Toks) {
     S.tryCaptureVariable(V, T.getLocation());
   };
   scanKeptBody(Toks, Capture, CaptureThis);
-}
-
-static bool isOpenBracket(const Token &T) {
-  return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-}
-
-static bool isCloseBracket(const Token &T) {
-  return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
 }
 
 /// Whether a name after \p Prev is a member or a qualified name.
@@ -2040,7 +2132,7 @@ public:
 
   /// A '}' that matches nothing in the tokens tries to close what they are
   /// injected into (it must not end anything of the outer parse): diagnoses
-  /// it by that context and skips the rest of the tokens, as GCC does.
+  /// it by that context and skips the rest of the tokens.
   /// Returns true if there was one.
   ///
   /// The rule for stuck items (finishItem) is adapted (not copied) from
@@ -2275,7 +2367,7 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
       return;
     TemplateFramesDone = true;
     // A frame of template parameters bound to their arguments at
-    // instantiation (T3-INST) names no template parameter: an ordinary
+    // instantiation names no template parameter: an ordinary
     // scope, so that the tokens are parsed as non-dependent code.
     for (const InjectionSite::Frame &F : Site.Frames)
       if (F.IsTemplateParams)
@@ -2470,8 +2562,7 @@ void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
   }
 }
 
-/// Writes \p In to \p Out as the parser reads it, as GCC does when it
-/// materializes injected tokens (parser.cc, cp_materialize_injection).
+/// Writes \p In to \p Out as the parser reads it.
 ///
 /// A value token is a fresh expression for its constant (freshBoundToken);
 /// An entity token, the interpolation \(r) of a reflection, is exactly the
@@ -2493,7 +2584,7 @@ void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
 /// is the operand of a splice, not an entity token, so when the same tokens
 /// are materialized again (an entity token put into a nested literal by
 /// '\^(r)' is injected with the outer tokens and again with the inner
-/// literal's) the splice stays '[: r :]' (GCC cp_token::splice_operand_p).
+/// literal's) the splice stays '[: r :]'.
 static void materializeBoundTokens(Sema &S, Preprocessor &PP,
                                    ArrayRef<Token> In,
                                    SmallVectorImpl<Token> &Out) {
@@ -2584,7 +2675,7 @@ void TokenInjectionParser::prepareInjectedTokens(
   }
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
-  // Spec 3.1: a keyword that names a macro, in the tokens (as the lexer
+  // A keyword that names a macro, in the tokens (as the lexer
   // decides it for a file).
   for (size_t I = 0, N = Mat.size(); I + 2 < N; ++I)
     if (const IdentifierInfo *II =
@@ -2634,8 +2725,8 @@ void TokenInjectionParser::InjectedParseScope::enterTokens(
 bool TokenInjectionParser::InjectedParseScope::skipStrayCloseBrace() {
   if (P.Tok.isNot(tok::r_brace))
     return false;
-  // What the tokens are injected into (GCC: class, function, a namespace
-  // other than the global one).
+  // What the tokens are injected into: a class, a function, a namespace
+  // other than the global one.
   enum { Class, Function, Namespace, None } What = None;
   const DeclContext *DC = P.Actions.CurContext;
   if (isa<RecordDecl>(DC))
@@ -2782,7 +2873,7 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
       Into.Owner = cast<Decl>(Into.Context);
     }
-    // Spec 3a.8: tokens put into a namespace from elsewhere are declarations
+    // Tokens put into a namespace from elsewhere are declarations
     // at this point of the translation unit, whatever template code is being
     // read: what was declared before is seen (a second definition is a
     // redefinition), not only the names of the template's definition.
@@ -2898,112 +2989,142 @@ void TokenInjectionParser::parseMemberSpecification(
   assert((Complete ? Class == P.Actions.OpenEntity().getCompleteClassAddition()
                    : Class == Ctx.OpenClass->getClass()) &&
          "members are injected into an open class or added to a complete one");
-  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
-                          : Class->isStruct()    ? DeclSpec::TST_struct
-                          : Class->isInterface() ? DeclSpec::TST_interface
-                                                 : DeclSpec::TST_class;
-  AccessSpecifier AS = Ctx.Access;
-  auto ParseMembers = [&] {
-    IPS.parseItems([&] {
-      if (P.Tok.is(tok::kw_namespace)) {
-        // Not a member. The parser's recovery for it (a '}' of the class
-        // forgotten before the namespace) does not apply: the class does not
-        // end in injected tokens, and the '};' it pushes would come back
-        // before the namespace for ever. GCC: expected unqualified-id.
-        P.Diag(P.Tok, diag::err_expected_unqualified_id) << /*C++*/ 1;
-        P.ConsumeToken();
-        P.SkipUntil(tok::l_brace, Parser::StopAtSemi | Parser::StopBeforeMatch);
-        if (P.Tok.is(tok::l_brace)) {
-          P.ConsumeBrace();
-          P.SkipUntil(tok::r_brace);
-        }
-        return true;
-      }
-      ParsedAttributes AccessAttrs(P.AttrFactory);
-      Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
-          AS, AccessAttrs, TagType, Class);
-      // A static data member of a class instantiated from a template: the
-      // consumer sees those of the template through their instantiation,
-      // this one only here (a class not instantiated is walked by the
-      // consumer with its members).
-      if (G && !CheckingWellFormed &&
-          Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
-        for (Decl *D : G.get())
-          if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
-            P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
-      // Before the next one, which may name what it declared.
-      if (Complete)
-        P.Actions.OpenEntity().checkCompleteClassAddition();
-      return bool(G);
-    });
-    Result.Access = AS;
-  };
-
   if (Ctx.InPlace) {
     // The member-specification of Class goes on: its scope, ParsingClass
     // (which collects the late-parsed parts) and Sema state are current.
-    assert(!P.ClassStack.empty() &&
-           P.getCurrentClass().TagOrTemplate &&
+    assert(!P.ClassStack.empty() && P.getCurrentClass().TagOrTemplate &&
            "in place, the class is being parsed");
     EnterExpressionEvaluationContext EvalContext(
         P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
     IPS.enterTokens(Toks);
-    ParseMembers();
+    parseInjectedMembers(IPS, Class, Ctx.Access, Complete, Result);
     return;
   }
+  if (Complete)
+    injectIntoCompleteClass(IPS, Toks, Ctx, Result);
+  else
+    injectIntoOpenClass(IPS, Toks, Ctx, Result);
+}
 
-  if (Complete) {
-    // A member-specification of its own, as if the class were reopened
-    // (GCC cp_inject_into_named_class), whose late-parsed parts are parsed
-    // at once, in the order of Parser::ParseCXXMemberSpecification.
-    Sema::ContextRAII SavedContext(P.Actions, Class);
-    EnterExpressionEvaluationContext EvalContext(
-        P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
-    IPS.enterSite(Class, Ctx, /*LocalFrames=*/false);
-    auto *PC = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
-                                        /*IsInterface=*/false);
-    P.ClassStack.push(PC);
-    Sema::ParsingClassState State = P.Actions.PushParsingClass();
-    IPS.enterTokens(Toks);
-    ParseMembers();
-    P.ParseLexedPragmas(*PC);
-    P.ParseLexedAttributes(*PC);
-    P.ParseLexedMethodDeclarations(*PC);
+void TokenInjectionParser::parseInjectedMembers(InjectedParseScope &IPS,
+                                                CXXRecordDecl *Class,
+                                                AccessSpecifier AS,
+                                                bool Complete,
+                                                InjectedResult &Result) {
+  DeclSpec::TST TagType = Class->isUnion()       ? DeclSpec::TST_union
+                          : Class->isStruct()    ? DeclSpec::TST_struct
+                          : Class->isInterface() ? DeclSpec::TST_interface
+                                                 : DeclSpec::TST_class;
+  IPS.parseItems([&] {
+    if (P.Tok.is(tok::kw_namespace)) {
+      skipInjectedNamespace();
+      return true;
+    }
+    ParsedAttributes AccessAttrs(P.AttrFactory);
+    Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
+        AS, AccessAttrs, TagType, Class);
+    // A static data member of a class instantiated from a template: the
+    // consumer sees those of the template through their instantiation, this
+    // one only here (a class not instantiated is walked by the consumer with
+    // its members).
+    if (G && !CheckingWellFormed &&
+        Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
+      for (Decl *D : G.get())
+        if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
+          P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
+    // Before the next one, which may name what it declared.
+    if (Complete)
+      P.Actions.OpenEntity().checkCompleteClassAddition();
+    return bool(G);
+  });
+  Result.Access = AS;
+}
+
+void TokenInjectionParser::skipInjectedNamespace() {
+  // Not a member. The parser's recovery for it (a '}' of the class forgotten
+  // before the namespace) does not apply: the class does not end in injected
+  // tokens, and the '};' it pushes would come back before the namespace for
+  // ever.
+  P.Diag(P.Tok, diag::err_expected_unqualified_id) << /*C++*/ 1;
+  P.ConsumeToken();
+  P.SkipUntil(tok::l_brace, Parser::StopAtSemi | Parser::StopBeforeMatch);
+  if (P.Tok.is(tok::l_brace)) {
+    P.ConsumeBrace();
+    P.SkipUntil(tok::r_brace);
+  }
+}
+
+void TokenInjectionParser::parseLateDeclarationParts(Parser::ParsingClass &PC,
+                                                     bool FinishMemberDecls) {
+  P.ParseLexedPragmas(PC);
+  P.ParseLexedAttributes(PC);
+  P.ParseLexedMethodDeclarations(PC);
+  if (FinishMemberDecls)
     P.Actions.ActOnFinishCXXMemberDecls();
-    P.ParseLexedMemberInitializers(*PC);
-    P.ParseLexedMethodDefs(*PC);
-    P.Actions.PopParsingClass(State);
-    P.ClassStack.pop();
-    P.DeallocateParsedClasses(PC);
-    return;
-  }
+  P.ParseLexedMemberInitializers(PC);
+}
 
+void TokenInjectionParser::injectIntoCompleteClass(InjectedParseScope &IPS,
+                                                   ArrayRef<Token> Toks,
+                                                   const InjectionContext &Ctx,
+                                                   InjectedResult &Result) {
+  // A member-specification of its own, as if the class were reopened, whose
+  // late-parsed parts are parsed at once.
+  CXXRecordDecl *Class = cast<CXXRecordDecl>(Ctx.Owner);
+  Sema::ContextRAII SavedContext(P.Actions, Class);
+  EnterExpressionEvaluationContext EvalContext(
+      P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  IPS.enterSite(Class, Ctx, /*LocalFrames=*/false);
+  auto *PC = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
+                                      /*IsInterface=*/false);
+  P.ClassStack.push(PC);
+  Sema::ParsingClassState State = P.Actions.PushParsingClass();
+  IPS.enterTokens(Toks);
+  parseInjectedMembers(IPS, Class, Ctx.Access, /*Complete=*/true, Result);
+  parseLateDeclarationParts(*PC, /*FinishMemberDecls=*/true);
+  P.ParseLexedMethodDefs(*PC);
+  P.Actions.PopParsingClass(State);
+  P.ClassStack.pop();
+  P.DeallocateParsedClasses(PC);
+}
+
+Parser::ParsingClass *
+TokenInjectionParser::latePartsCollector(InjectedParseScope &IPS,
+                                         const InjectionContext &Ctx) {
   sema::OpenClass &OC = *Ctx.OpenClass;
-  // The ParsingClass that collects the late-parsed parts of the members.
-  Parser::ParsingClass *PC = nullptr;
+  CXXRecordDecl *Class = OC.getClass();
   switch (OC.getLatePartsMode()) {
   case sema::LatePartsMode::JoinOuter: {
     // The class's own, parsed at the end of the class. Not while the
     // definition of a class nested in it is being parsed.
     CXXRecordDecl *Innermost;
-    PC = IPS.findOuterClass(Class, Innermost);
+    Parser::ParsingClass *PC = IPS.findOuterClass(Class, Innermost);
     assert(PC && "the outer parse is parsing the class");
     if (Innermost != Class) {
       P.Diag(Ctx.Loc, diag::err_ti_inject_into_enclosing_class)
           << Class << Innermost;
-      return;
+      return nullptr;
     }
-    break;
+    return PC;
   }
   case sema::LatePartsMode::AtCompletion:
     // One per specialization, parsed after its completion
     // (finishInjectedClass).
     if (!OC.getLateParts())
       OC.setLateParts(std::make_unique<InjectedLateParts>(P, Class, Ctx));
-    PC = static_cast<InjectedLateParts *>(OC.getLateParts())->PC;
-    break;
+    return static_cast<InjectedLateParts *>(OC.getLateParts())->PC;
   }
+  llvm_unreachable("unknown late parts mode");
+}
 
+void TokenInjectionParser::injectIntoOpenClass(InjectedParseScope &IPS,
+                                               ArrayRef<Token> Toks,
+                                               const InjectionContext &Ctx,
+                                               InjectedResult &Result) {
+  Parser::ParsingClass *PC = latePartsCollector(IPS, Ctx);
+  if (!PC)
+    return;
+  CXXRecordDecl *Class = Ctx.OpenClass->getClass();
   Sema::ContextRAII SavedContext(P.Actions, Class);
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
@@ -3013,37 +3134,37 @@ void TokenInjectionParser::parseMemberSpecification(
   // finishes as a non-nested class.
   P.ClassStack.push(PC);
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
-
   size_t LateBefore = PC->LateParsedDeclarations.size();
   IPS.enterTokens(Toks);
-  ParseMembers();
-
-  // Spec 2.7: a trial in a class being defined parses the complete-class
-  // contexts of the members it added now (the members are undone after it);
-  // what later members could still make well-formed is not counted
-  // (WellFormedDiagnostics).
-  if (CheckingWellFormed && PC->LateParsedDeclarations.size() > LateBefore) {
-    auto *Trial = new Parser::ParsingClass(Class, /*TopLevelClass=*/true,
-                                           /*IsInterface=*/false);
-    Trial->LateParsedDeclarations.append(
-        PC->LateParsedDeclarations.begin() + LateBefore,
-        PC->LateParsedDeclarations.end());
-    PC->LateParsedDeclarations.truncate(LateBefore);
-    llvm::SaveAndRestore<const CXXRecordDecl *> InLate(TrialLateClass, Class);
-    P.ClassStack.push(Trial);
-    P.ParseLexedPragmas(*Trial);
-    P.ParseLexedAttributes(*Trial);
-    P.ParseLexedMethodDeclarations(*Trial);
-    P.ParseLexedMemberInitializers(*Trial);
-    P.ParseLexedMethodDefs(*Trial);
-    P.ClassStack.pop();
-    P.DeallocateParsedClasses(Trial);
-  }
-
+  parseInjectedMembers(IPS, Class, Ctx.Access, /*Complete=*/false, Result);
+  if (CheckingWellFormed && PC->LateParsedDeclarations.size() > LateBefore)
+    parseTrialLateParts(*PC, LateBefore, Class);
   // Not Parser::PopParsingClass: the ParsingClass keeps the late-parsed
   // parts.
   P.Actions.PopParsingClass(State);
   P.ClassStack.pop();
+}
+
+void TokenInjectionParser::parseTrialLateParts(Parser::ParsingClass &PC,
+                                               size_t LateBefore,
+                                               CXXRecordDecl *Class) {
+  // A trial in a class being defined parses the complete-class contexts of
+  // the members it added now (the members are undone after it); what later
+  // members could still make well-formed is not counted
+  // (WellFormedDiagnostics).
+  auto *Trial = new Parser::ParsingClass(Class,
+                                         /*TopLevelClass=*/true,
+                                         /*IsInterface=*/false);
+  Trial->LateParsedDeclarations.append(PC.LateParsedDeclarations.begin() +
+                                           LateBefore,
+                                       PC.LateParsedDeclarations.end());
+  PC.LateParsedDeclarations.truncate(LateBefore);
+  llvm::SaveAndRestore<const CXXRecordDecl *> InLate(TrialLateClass, Class);
+  P.ClassStack.push(Trial);
+  parseLateDeclarationParts(*Trial, /*FinishMemberDecls=*/false);
+  P.ParseLexedMethodDefs(*Trial);
+  P.ClassStack.pop();
+  P.DeallocateParsedClasses(Trial);
 }
 
 void TokenInjectionParser::finishInjectedClass(sema::OpenClass &OC) {
@@ -3065,12 +3186,7 @@ void TokenInjectionParser::finishInjectedClass(sema::OpenClass &OC) {
   IPS.enterTokens({});
   P.ClassStack.push(L.PC);
   Sema::ParsingClassState State = P.Actions.PushParsingClass();
-  // The order of Parser::ParseCXXMemberSpecification.
-  P.ParseLexedPragmas(*L.PC);
-  P.ParseLexedAttributes(*L.PC);
-  P.ParseLexedMethodDeclarations(*L.PC);
-  P.Actions.ActOnFinishCXXMemberDecls();
-  P.ParseLexedMemberInitializers(*L.PC);
+  parseLateDeclarationParts(*L.PC, /*FinishMemberDecls=*/true);
   {
     // The bodies of its member functions are read when they are used, as
     // those of a class template's members (keepInjectedBody).
@@ -3287,7 +3403,7 @@ void TokenInjectionParser::parseDecorators(InjectedParseScope &IPS,
                                            ArrayRef<Token> Toks,
                                            const InjectionContext &Ctx,
                                            InjectedResult &Result) {
-  // GCC cp_decorator_expand: decorators (macros among them stay unexpanded:
+  // Decorators (macros among them stay unexpanded:
   // the caller expands them) and attribute-specifiers, in any order.
   IPS.enterTokens(Toks);
   ParsedAttributes Attrs(P.AttrFactory);
@@ -3562,17 +3678,6 @@ private:
   llvm::DenseSet<SourceLocation> &CopyEnds;
 };
 } // namespace
-
-/// A punctuator token of kind \p K at \p Loc.
-static Token punctuatorAt(tok::TokenKind K, SourceLocation Loc) {
-  Token T;
-  T.startToken();
-  T.setKind(K);
-  T.setLocation(Loc);
-  const char *Spelling = tok::getPunctuatorSpelling(K);
-  T.setLength(Spelling ? strlen(Spelling) : 0);
-  return T;
-}
 
 static PatternToken patternPunctuator(tok::TokenKind K, SourceLocation Loc) {
   return {punctuatorAt(K, Loc)};
@@ -4572,7 +4677,7 @@ public:
     if (TIP.atCutOffToken() && (ID == diag::err_undeclared_var_use ||
                                 ID == diag::err_undeclared_var_use_suggest))
       return;
-    // Spec 2.7, in the complete-class contexts of a class being defined: an
+    // In the complete-class contexts of a class being defined: an
     // error that members declared later could remove (a name not declared
     // yet, an overload set or the class still incomplete, the class and its
     // members) does not count; when unsure, it does not.
@@ -4787,7 +4892,7 @@ TokenInjectionParser::RunWellFormedTrial(
     SourceRange Site) {
   Sema &S = P.Actions;
   TrialSession &T = *TrialSessions.back();
-  // Spec 0.1: a check nested in the tokens of a check counts toward
+  // A check nested in the tokens of a check counts toward
   // -fexpansion-depth.
   unsigned Depth = nestingDepth(Site.getBegin()) + TrialSessions.size();
   if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth > Max) {
