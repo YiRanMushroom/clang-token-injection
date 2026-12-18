@@ -543,6 +543,7 @@ void ClangdLSPServer::onInitialize(const InitializeParams &Params,
   SupportsOffsetsInSignatureHelp = Params.capabilities.OffsetsInSignatureHelp;
   if (Params.capabilities.WorkDoneProgress)
     BackgroundIndexProgressState = BackgroundIndexProgress::Empty;
+  SupportsWorkDoneProgress = Params.capabilities.WorkDoneProgress;
   BackgroundIndexSkipCreate = Params.capabilities.ImplicitProgressCreation;
   Opts.ImplicitCancellation = !Params.capabilities.CancelsStaleRequests;
   Opts.PublishInactiveRegions = Params.capabilities.InactiveRegions;
@@ -771,6 +772,7 @@ void ClangdLSPServer::onDocumentDidChange(
 void ClangdLSPServer::onDocumentDidSave(
     const DidSaveTextDocumentParams &Params) {
   Server->reparseOpenFilesIfNeeded([](llvm::StringRef) { return true; });
+  Server->fileSaved(Params.textDocument.uri.file());
 }
 
 void ClangdLSPServer::onFileEvent(const DidChangeWatchedFilesParams &Params) {
@@ -1856,6 +1858,65 @@ void ClangdLSPServer::onInactiveRegionsReady(
   Notification.InactiveRegions = std::move(InactiveRegions);
 
   PublishInactiveRegions(Notification);
+}
+
+void ClangdLSPServer::onWorkBegin(llvm::StringRef Token,
+                                  llvm::StringRef Title) {
+  if (!SupportsWorkDoneProgress)
+    return;
+  auto Begin = [this, Token = Token.str(), Title = Title.str()] {
+    WorkDoneProgressBegin B;
+    B.title = Title;
+    BeginWorkDoneProgress({Token, std::move(B)});
+  };
+  std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+  if (BackgroundIndexSkipCreate) {
+    WorkProgresses[Token].Created = true;
+    Begin();
+    return;
+  }
+  WorkProgresses[Token];
+  WorkDoneProgressCreateParams Create;
+  Create.token = Token.str();
+  CreateWorkDoneProgress(
+      Create, [this, Token = Token.str(),
+               Begin](llvm::Expected<std::nullptr_t> E) {
+        std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+        auto It = WorkProgresses.find(Token);
+        if (It == WorkProgresses.end())
+          return;
+        if (!E) {
+          llvm::consumeError(E.takeError());
+          WorkProgresses.erase(It);
+          return;
+        }
+        Begin();
+        It->second.Created = true;
+        if (It->second.Ended) {
+          WorkDoneProgressEnd End;
+          if (!It->second.Ended->empty())
+            End.message = *It->second.Ended;
+          EndWorkDoneProgress({Token, std::move(End)});
+          WorkProgresses.erase(It);
+        }
+      });
+}
+
+void ClangdLSPServer::onWorkEnd(llvm::StringRef Token,
+                                llvm::StringRef Failure) {
+  std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+  auto It = WorkProgresses.find(Token);
+  if (It == WorkProgresses.end())
+    return;
+  if (!It->second.Created) {
+    It->second.Ended = Failure.str();
+    return;
+  }
+  WorkDoneProgressEnd End;
+  if (!Failure.empty())
+    End.message = Failure.str();
+  EndWorkDoneProgress({Token.str(), std::move(End)});
+  WorkProgresses.erase(It);
 }
 
 void ClangdLSPServer::onBackgroundIndexProgress(

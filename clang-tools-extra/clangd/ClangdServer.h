@@ -92,6 +92,12 @@ public:
     /// ready.
     virtual void onInactiveRegionsReady(PathRef File,
                                         std::vector<Range> InactiveRegions) {}
+
+    /// gcpp (spec 18.3): clangd began work for the user's build (a native
+    /// library, a generated view), shown as \p Title; onWorkEnd with the same
+    /// \p Token ends it, \p Failure empty when it succeeded. From any thread.
+    virtual void onWorkBegin(llvm::StringRef Token, llvm::StringRef Title) {}
+    virtual void onWorkEnd(llvm::StringRef Token, llvm::StringRef Failure) {}
   };
   /// Creates a context provider that loads and installs config.
   /// Errors in loading config are reported as diagnostics via Callbacks.
@@ -259,6 +265,11 @@ public:
 
   void reparseOpenFilesIfNeeded(
       llvm::function_ref<bool(llvm::StringRef File)> Filter);
+
+  /// \p File was saved. gcpp (spec 18.3): a file with native code has its
+  /// native library built in the background (NativeBuild.h); NativeWatcher
+  /// then rebuilds the files that use it.
+  void fileSaved(PathRef File);
 
   /// Run code completion for \p File at \p Pos.
   ///
@@ -534,6 +545,11 @@ private:
   std::optional<TUScheduler> WorkScheduler;
   // Rebuilds open files whose native code changed (NativeWatcher.h).
   std::unique_ptr<NativeWatcher> NativeDeps;
+  Callbacks *ServerCallbacks = nullptr;
+  // Native library builds after a save (fileSaved), one at a time.
+  std::mutex NativeBuildMutex;
+  std::atomic<unsigned> WorkTokens{0};
+  std::optional<AsyncTaskRunner> NativeBuilds;
   // Where the last full parse of each file injected its token sequence
   // literals, for completion in them (TokenSequenceCompletion.h).
   std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;

@@ -15,6 +15,7 @@
 #include "Format.h"
 #include "HeaderSourceSwitch.h"
 #include "InlayHints.h"
+#include "NativeBuild.h"
 #include "NativeWatcher.h"
 #include "ParsedAST.h"
 #include "Preamble.h"
@@ -282,6 +283,8 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
   });
   if (Opts.AsyncThreadsCount != 0)
     IndexTasks.emplace();
+  ServerCallbacks = Callbacks;
+  NativeBuilds.emplace();
   // Pass a callback into `WorkScheduler` to extract symbols from a newly
   // parsed file and rebuild the file index synchronously each time an AST
   // is parsed.
@@ -344,6 +347,7 @@ ClangdServer::~ClangdServer() {
   // (Nobody can be using TUScheduler because we're on the main thread).
   // The native watcher stops first: it calls TUScheduler from its thread.
   NativeDeps->stop();
+  NativeBuilds.reset();
   WorkScheduler.reset();
   // Now requests have stopped, we can shut down feature modules.
   if (FeatureModules) {
@@ -411,6 +415,31 @@ void ClangdServer::nativeDependenciesChanged(
                                             Draft->Version,
                                             /*ForceRebuild=*/true),
                             WantDiagnostics::Auto);
+}
+
+void ClangdServer::fileSaved(PathRef File) {
+  std::optional<tooling::CompileCommand> Cmd = CDB.getCompileCommand(File);
+  if (!Cmd)
+    return;
+  std::optional<NativeBuild> B = nativeBuildFor(File, *Cmd);
+  if (!B)
+    return;
+  NativeBuilds->runAsync("gcpp native build", [this, B = std::move(*B)] {
+    std::lock_guard<std::mutex> Lock(NativeBuildMutex);
+    std::string Token = llvm::formatv("gcpp/native/{0}", ++WorkTokens);
+    if (ServerCallbacks)
+      ServerCallbacks->onWorkBegin(
+          Token,
+          llvm::formatv("Building native code for module '{0}'", B.Name).str());
+    std::string Failure;
+    if (llvm::Error E = runNativeBuild(B))
+      Failure = llvm::toString(std::move(E));
+    if (!Failure.empty())
+      elog("gcpp: building native code for module '{0}' failed: {1}", B.Name,
+           Failure);
+    if (ServerCallbacks)
+      ServerCallbacks->onWorkEnd(Token, Failure);
+  });
 }
 
 void ClangdServer::reparseOpenFilesIfNeeded(
@@ -1263,6 +1292,8 @@ ClangdServer::blockUntilIdleForTest(std::optional<double> TimeoutSeconds) {
     return false;
   // TUScheduler is the only thing that starts background indexing work.
   if (IndexTasks && !IndexTasks->wait(timeoutSeconds(TimeoutSeconds)))
+    return false;
+  if (NativeBuilds && !NativeBuilds->wait(timeoutSeconds(TimeoutSeconds)))
     return false;
 
   // Unfortunately we don't have strict topological order between the rest of
