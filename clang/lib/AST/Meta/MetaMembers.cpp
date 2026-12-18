@@ -100,9 +100,10 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
       if (MetaSema *Sema = Ctx.getMetaSema())
         Sema->ensureInstantiationOfExceptionSpec(Ctx.getLoc(),
                                                  const_cast<FunctionDecl *>(FD));
-    // A decorated local declaration (not a class) in template code read for
-    // a specialization is passed to its decorators as read, with the
-    // parameters unknown.
+    // A decorated local function declaration in template code read for a
+    // specialization is passed to its decorators as read, with the
+    // parameters unknown (a class or variable is instantiated first:
+    // SemaTokenInjection::instantiateDecoratedLocalInRead).
     if (VD->getType()->isDependentType()) {
       Ctx.failHard(diag::note_meta_not_implemented)
           << "type_of of a decorated local declaration in a template body "
