@@ -97,6 +97,7 @@ BackgroundIndex::BackgroundIndex(
     : SwapIndex(std::make_unique<MemIndex>()), TFS(TFS), CDB(CDB),
       IndexingPriority(Opts.IndexingPriority),
       ContextProvider(std::move(Opts.ContextProvider)),
+      OnIncludes(std::move(Opts.OnIncludes)),
       IndexedSymbols(IndexContents::All, Opts.SupportContainedRefs),
       Rebuilder(this, &IndexedSymbols, Opts.ThreadPoolSize),
       IndexStorageFactory(std::move(IndexStorageFactory)),
@@ -351,6 +352,19 @@ llvm::Error BackgroundIndex::index(tooling::CompileCommand Cmd) {
     for (auto &It : *Index.Sources)
       It.second.Flags |= IncludeGraphNode::SourceFlag::HadErrors;
   }
+  if (OnIncludes) {
+    std::vector<std::string> Headers;
+    for (const auto &It : *Index.Sources) {
+      auto Path = URI::resolve(It.getValue().URI, AbsolutePath);
+      if (!Path) {
+        llvm::consumeError(Path.takeError());
+        continue;
+      }
+      if (*Path != AbsolutePath)
+        Headers.push_back(std::move(*Path));
+    }
+    OnIncludes(AbsolutePath, Headers);
+  }
   update(AbsolutePath, std::move(Index), ShardVersionsSnapshot, HadErrors);
 
   Rebuilder.indexedTU();
@@ -404,6 +418,14 @@ BackgroundIndex::loadProject(std::vector<std::string> MainFiles) {
   }
   Rebuilder.loadedShard(LoadedShards);
   Rebuilder.doneLoading();
+  if (OnIncludes) {
+    llvm::StringMap<std::vector<std::string>> Includes;
+    for (const LoadedShard &LS : Result)
+      if (LS.AbsolutePath != LS.DependentTU)
+        Includes[LS.DependentTU].push_back(LS.AbsolutePath);
+    for (const auto &It : Includes)
+      OnIncludes(It.getKey(), It.getValue());
+  }
 
   auto FS = TFS.view(/*CWD=*/std::nullopt);
   llvm::DenseSet<PathRef> TUsToIndex;

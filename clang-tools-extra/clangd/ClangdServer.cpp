@@ -323,6 +323,11 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
     };
     BGOpts.ContextProvider = Opts.ContextProvider;
     BGOpts.SupportContainedRefs = Opts.EnableOutgoingCalls;
+    // A header without a command takes that of a file that includes it.
+    BGOpts.OnIncludes = [&CDB](PathRef MainFile,
+                               llvm::ArrayRef<std::string> Headers) {
+      CDB.noteIncluders(MainFile, Headers);
+    };
     BackgroundIdx = std::make_unique<BackgroundIndex>(
         TFS, CDB,
         BackgroundIndexStorage::createDiskBackedStorageFactory(

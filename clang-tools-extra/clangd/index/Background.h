@@ -152,6 +152,10 @@ public:
     // Whether the index needs to support the containedRefs() operation.
     // May use extra memory.
     bool SupportContainedRefs = true;
+    // Called with a main file and the files it includes, when it is indexed
+    // and when its shards are loaded (the includes it had then).
+    std::function<void(PathRef MainFile, llvm::ArrayRef<std::string> Headers)>
+        OnIncludes = nullptr;
   };
 
   /// Creates a new background index and starts its threads.
@@ -206,6 +210,7 @@ private:
   const GlobalCompilationDatabase &CDB;
   llvm::ThreadPriority IndexingPriority;
   std::function<Context(PathRef)> ContextProvider;
+  std::function<void(PathRef, llvm::ArrayRef<std::string>)> OnIncludes;
 
   llvm::Error index(tooling::CompileCommand);
 

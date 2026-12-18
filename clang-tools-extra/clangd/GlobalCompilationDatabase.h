@@ -64,6 +64,12 @@ public:
   /// For use in tests.
   virtual bool blockUntilIdle(Deadline D) const { return true; }
 
+  /// \p MainFile, which has a command, includes \p Headers (the background
+  /// index saw it): a header without a command of its own may take its
+  /// command rather than a guess (OverlayCDB).
+  virtual void noteIncluders(PathRef MainFile,
+                             llvm::ArrayRef<std::string> Headers) const {}
+
   using CommandChanged = Event<std::vector<std::string>>;
   /// The callback is notified when files may have new compile commands.
   /// The argument is a list of full file paths.
@@ -97,6 +103,9 @@ public:
   tooling::CompileCommand getFallbackCommand(PathRef File) const override;
 
   bool blockUntilIdle(Deadline D) const override;
+
+  void noteIncluders(PathRef MainFile,
+                     llvm::ArrayRef<std::string> Headers) const override;
 
 private:
   const GlobalCompilationDatabase *Base;
@@ -228,9 +237,21 @@ public:
   std::unique_ptr<ProjectModules>
   getProjectModules(PathRef File) const override;
 
+  /// A header noted here that has no command of its own (or only a guess)
+  /// gets the command of the first file noted to include it, transferred to
+  /// it: its -I and -D are what the header is compiled with, unlike those of
+  /// a file next to it that the guess would take.
+  void noteIncluders(PathRef MainFile,
+                     llvm::ArrayRef<std::string> Headers) const override;
+
 private:
+  /// The command of \p File before the mangler: set for it, or the base's.
+  std::optional<tooling::CompileCommand> commandOf(PathRef File) const;
+
   mutable std::mutex Mutex;
   llvm::StringMap<tooling::CompileCommand> Commands; /* GUARDED_BY(Mut) */
+  /// noteIncluders: a header and the file that includes it.
+  mutable llvm::StringMap<std::string> Includers; /* GUARDED_BY(Mut) */
   CommandMangler Mangler;
   std::vector<std::string> FallbackFlags;
 };
