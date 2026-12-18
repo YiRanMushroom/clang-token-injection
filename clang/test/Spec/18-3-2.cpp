@@ -24,8 +24,8 @@ consteval {
   });
 }
 
-//      CHECK:template <> struct members<circle> {
-// CHECK-NEXT:  static constexpr std::meta::token_sequence body = ^^{
+//      CHECK:template <> struct members<::circle> {
+// CHECK-NEXT:  static constexpr ::std::meta::token_sequence body = ^^{
 // CHECK-NEXT:    double area() const { return 2.0 * 3.0; }
 // CHECK-NEXT:    int radius() const {
 // CHECK-NEXT:      static const int r = 3;

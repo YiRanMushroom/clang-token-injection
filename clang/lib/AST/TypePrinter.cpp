@@ -1326,7 +1326,8 @@ void TypePrinter::printUnresolvedUsingBefore(const UnresolvedUsingType *T,
   if (T->getKeyword() != ElaboratedTypeKeyword::None)
     OS << ' ';
   auto *D = T->getDecl();
-  if (Policy.FullyQualifiedName || T->isCanonicalUnqualified()) {
+  if (Policy.FullyQualifiedName || Policy.GlobalScopeQualifiedNames ||
+      T->isCanonicalUnqualified()) {
     D->printNestedNameSpecifier(OS, Policy);
   } else {
     T->getQualifier().print(OS, Policy);
@@ -1343,7 +1344,7 @@ void TypePrinter::printUsingBefore(const UsingType *T, raw_ostream &OS) {
   if (T->getKeyword() != ElaboratedTypeKeyword::None)
     OS << ' ';
   auto *D = T->getDecl();
-  if (Policy.FullyQualifiedName) {
+  if (Policy.FullyQualifiedName || Policy.GlobalScopeQualifiedNames) {
     D->printNestedNameSpecifier(OS, Policy);
   } else {
     T->getQualifier().print(OS, Policy);
@@ -1359,7 +1360,7 @@ void TypePrinter::printTypedefBefore(const TypedefType *T, raw_ostream &OS) {
   if (T->getKeyword() != ElaboratedTypeKeyword::None)
     OS << ' ';
   auto *D = T->getDecl();
-  if (Policy.FullyQualifiedName) {
+  if (Policy.FullyQualifiedName || Policy.GlobalScopeQualifiedNames) {
     D->printNestedNameSpecifier(OS, Policy);
   } else {
     T->getQualifier().print(OS, Policy);
@@ -1656,7 +1657,8 @@ void TypePrinter::printTagType(const TagType *T, raw_ostream &OS) {
     }
   }
 
-  if (!Policy.FullyQualifiedName && !T->isCanonicalUnqualified()) {
+  if (!Policy.FullyQualifiedName && !Policy.GlobalScopeQualifiedNames &&
+      !T->isCanonicalUnqualified()) {
     T->getQualifier().print(OS, Policy);
   } else if (!Policy.SuppressScope) {
     // Compute the full nested-name-specifier for this type.
@@ -1860,7 +1862,8 @@ void TypePrinter::printTemplateId(const TemplateSpecializationType *T,
 void TypePrinter::printTemplateSpecializationBefore(
                                             const TemplateSpecializationType *T,
                                             raw_ostream &OS) {
-  printTemplateId(T, OS, Policy.FullyQualifiedName);
+  printTemplateId(
+      T, OS, Policy.FullyQualifiedName || Policy.GlobalScopeQualifiedNames);
 }
 
 void TypePrinter::printTemplateSpecializationAfter(

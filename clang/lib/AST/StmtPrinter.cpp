@@ -1446,7 +1446,10 @@ void StmtPrinter::VisitDeclRefExpr(DeclRefExpr *Node) {
   bool CleanUglifiedParameter = Policy.CleanUglifiedParameters &&
                                 isa<ParmVarDecl, NonTypeTemplateParmDecl>(VD);
 
-  if (Policy.FullyQualifiedName && !ForceAnonymous && !CleanUglifiedParameter &&
+  if ((Policy.FullyQualifiedName ||
+       (Policy.GlobalScopeQualifiedNames &&
+        !VD->getDeclContext()->isFunctionOrMethod())) &&
+      !ForceAnonymous && !CleanUglifiedParameter &&
       !VD->isTemplateParameter()) {
     VD->printQualifiedName(OS, Policy);
   } else {
