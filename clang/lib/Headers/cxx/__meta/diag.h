@@ -138,7 +138,7 @@ constexpr void constexpr_error_str(__tag_string __tag,
 constexpr void __meta_report(string_view __msg,
                              string_view __note = {}) noexcept {
   __CLANG_META_DIAG(3 | 32, __tag_string(""), __msg);
-  if (!__note.empty())
+  if (__note.size())
     __CLANG_META_DIAG(0 | 32, __tag_string(""), __note);
 }
 [[noreturn]] consteval void __meta_end() noexcept {

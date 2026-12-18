@@ -83,7 +83,7 @@ constexpr bool bad_tag() {
 static_assert(bad_tag()); // expected-error {{static assertion expression is not an integral constant expression}} \
                           // expected-note {{in call to 'bad_tag()'}}
 constexpr bool bad_kind() {
-  __builtin_constexpr_diag(4, "", "x"); // expected-note {{kind of a constexpr message must be 0, 1, 2, 3, 16, 17, 18 or 19, not 4}}
+  __builtin_constexpr_diag(4, "", "x"); // expected-note {{kind of a constexpr message must be 0, 1, 2 or 3, plus 16 and 32 or not, not 4}}
   return true;
 }
 static_assert(bad_kind()); // expected-error {{static assertion expression is not an integral constant expression}} \
