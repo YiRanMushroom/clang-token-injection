@@ -1,0 +1,35 @@
+# gcpp: the symbol id of a member of a class template whose member list is kept
+# as tokens, under -fexperimental-macro-support (spec 3a.2;
+# FIX-CLANGD-P-KEPT-MEMBER-USR): the template member's, as in the default mode,
+# whatever specialization the translation unit read first (S<int> in main.cpp,
+# S<long> in other.cpp), so references across files find each other.
+#
+# RUN: clangd -compile_args_from=lsp -lit-test < %s | FileCheck %s
+# UNSUPPORTED: system-windows
+{"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"processId": 123, "rootPath": "clangd", "capabilities": {}, "trace": "off"}}
+---
+{"jsonrpc": "2.0", "method": "workspace/didChangeConfiguration", "params": {"settings": {"compilationDatabaseChanges": {"/clangd-test/main.cpp": {"workingDirectory": "/clangd-test", "compilationCommand": ["clang", "-std=c++26", "-freflection", "-ftoken-injection", "-fexperimental-macro-support", "-c", "main.cpp"]}, "/clangd-test/other.cpp": {"workingDirectory": "/clangd-test", "compilationCommand": ["clang", "-std=c++26", "-freflection", "-ftoken-injection", "-fexperimental-macro-support", "-c", "other.cpp"]}}}}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "test:///main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nconsteval std::meta::token_sequence id_impl(std::meta::token_sequence, std::meta::token_sequence a) { return a; }\nconsteval id!(...) = id_impl;\ntemplate <class T> struct S {\n  int get() const { return id!(1); }\n  void set(T) {}\n};\nint a() { S<int> s; s.set(1); return s.get(); }\n"}}}
+---
+{"jsonrpc": "2.0", "id": 10, "method": "textDocument/symbolInfo", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 7, "character": 39}}}
+#      CHECK:  "id": 10,
+#      CHECK:      "usr": "c:@ST>1#T@S@F@get#1"
+---
+{"jsonrpc": "2.0", "id": 11, "method": "textDocument/symbolInfo", "params": {"textDocument": {"uri": "test:///main.cpp"}, "position": {"line": 7, "character": 22}}}
+#      CHECK:  "id": 11,
+#      CHECK:      "usr": "c:@ST>1#T@S@F@set#t0.0#"
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "test:///other.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nconsteval std::meta::token_sequence id_impl(std::meta::token_sequence, std::meta::token_sequence a) { return a; }\nconsteval id!(...) = id_impl;\ntemplate <class T> struct S {\n  int get() const { return id!(1); }\n  void set(T) {}\n};\nint b() { S<long> s; s.set(1); return s.get(); }\n"}}}
+---
+{"jsonrpc": "2.0", "id": 20, "method": "textDocument/symbolInfo", "params": {"textDocument": {"uri": "test:///other.cpp"}, "position": {"line": 7, "character": 40}}}
+#      CHECK:  "id": 20,
+#      CHECK:      "usr": "c:@ST>1#T@S@F@get#1"
+---
+{"jsonrpc": "2.0", "id": 21, "method": "textDocument/symbolInfo", "params": {"textDocument": {"uri": "test:///other.cpp"}, "position": {"line": 7, "character": 23}}}
+#      CHECK:  "id": 21,
+#      CHECK:      "usr": "c:@ST>1#T@S@F@set#t0.0#"
+---
+{"jsonrpc":"2.0","id":99,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
