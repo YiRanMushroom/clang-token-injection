@@ -5192,7 +5192,11 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
     } else if (auto *Field = dyn_cast<FieldDecl>(D)) {
       // No need to instantiate in-class initializers during explicit
       // instantiation.
-      if (Field->hasInClassInitializer() && TSK == TSK_ImplicitInstantiation) {
+      // Token injection: a member parsed from tokens (a decorator's, or the
+      // class's replacement, spec 11.1) has the initializer it was parsed
+      // with; an instantiated one gets it here.
+      if (Field->hasInClassInitializer() && !Field->getInClassInitializer() &&
+          TSK == TSK_ImplicitInstantiation) {
         // Handle local classes which could have substituted template params.
         CXXRecordDecl *ClassPattern =
             Instantiation->isLocalClass()
