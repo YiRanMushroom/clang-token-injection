@@ -151,6 +151,7 @@ public:
   void scanKeptBody(ArrayRef<Token> Toks,
                     llvm::function_ref<void(const Token &, bool Local)> Name,
                     llvm::function_ref<void(SourceLocation)> This);
+  struct KeptBodyScanner;
   /// At a statement of a compound statement: if the as-if body being read
   /// was dropped, the rest of it is skipped (the statement loops end).
   void skipDroppedAsIfBody();
