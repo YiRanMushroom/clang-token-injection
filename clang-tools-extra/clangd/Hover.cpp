@@ -1001,6 +1001,8 @@ void addTokenInjectionOutput(HoverInfo &HI, ParsedAST &AST,
             !In.empty())
           Heading = "In " + In + ", expands to";
       Add(Heading, Layout(Out.Runs.front().Text));
+      for (const TokenInjectionOutput::Run &Run : Out.Injected)
+        Add(injectionHeading(AST, Run), Layout(Run.Text));
       return;
     }
     // The expansion failed: its first error.
