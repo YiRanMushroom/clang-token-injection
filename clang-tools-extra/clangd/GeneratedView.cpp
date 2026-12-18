@@ -10,7 +10,7 @@
 #include "FindTarget.h"
 #include "ParsedAST.h"
 #include "SourceCode.h"
-#include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Frontend/FrontendActions.h"
@@ -18,8 +18,6 @@
 #include "clang/Lex/Lexer.h"
 #include "clang/Tooling/Syntax/Tokens.h"
 #include "llvm/ADT/SmallString.h"
-#include "llvm/ADT/StringMap.h"
-#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -236,25 +234,53 @@ static std::vector<ViewWord> viewIdentifiers(llvm::StringRef Text,
   return Words;
 }
 
-/// The declarations of \p AST's main file whose view keys are in \p Keys,
-/// specializations included: the view shows each of them.
-static llvm::StringMap<const Decl *>
-declarationsByKey(ParsedAST &AST, const llvm::StringSet<> &Keys) {
-  struct Collector : RecursiveASTVisitor<Collector> {
-    const llvm::StringSet<> &Keys;
-    llvm::StringMap<const Decl *> Found;
-    explicit Collector(const llvm::StringSet<> &Keys) : Keys(Keys) {}
-    bool shouldVisitTemplateInstantiations() const { return true; }
-    bool VisitDecl(Decl *D) {
-      std::string Key = TokenInjectionDump::viewKey(D);
-      if (Keys.contains(Key))
-        Found.try_emplace(Key, D);
-      return true;
+/// \p D and, for a template, its pattern and specializations: the
+/// declarations a view may show for \p D.
+static llvm::SmallVector<const Decl *> withSpecializations(const Decl *D) {
+  llvm::SmallVector<const Decl *> Result{D};
+  if (const auto *CT = dyn_cast<ClassTemplateDecl>(D)) {
+    Result.push_back(CT->getTemplatedDecl());
+    llvm::append_range(Result, CT->specializations());
+  } else if (const auto *FT = dyn_cast<FunctionTemplateDecl>(D)) {
+    Result.push_back(FT->getTemplatedDecl());
+    llvm::append_range(Result, FT->specializations());
+  }
+  return Result;
+}
+
+/// Whether the names of declarations in \p D may leave \p D out.
+static bool isTransparentScope(const Decl *D) {
+  if (isa<LinkageSpecDecl, ExportDecl>(D))
+    return true;
+  const auto *NS = dyn_cast<NamespaceDecl>(D);
+  return NS && (NS->isInline() || NS->isAnonymousNamespace());
+}
+
+/// The declaration in \p DC, or in a namespace or class in it, whose view key
+/// is \p Key. Only the scopes whose names start the key are searched.
+static const Decl *findDeclarationByKey(const DeclContext &DC,
+                                        llvm::StringRef Key) {
+  for (const Decl *X : DC.decls()) {
+    if (isTransparentScope(X)) {
+      if (const Decl *Found = findDeclarationByKey(*cast<DeclContext>(X), Key))
+        return Found;
+      continue;
     }
-  } C(Keys);
-  for (Decl *D : AST.getLocalTopLevelDecls())
-    C.TraverseDecl(D);
-  return std::move(C.Found);
+    const auto *ND = dyn_cast<NamedDecl>(X);
+    if (!ND ||
+        (ND->getDeclName().isIdentifier() && !Key.contains(ND->getName())))
+      continue;
+    for (const Decl *C : withSpecializations(X)) {
+      std::string CKey = TokenInjectionDump::viewKey(C);
+      if (CKey == Key)
+        return C;
+      if (isa<NamespaceDecl, RecordDecl>(C) && Key.starts_with(CKey + "::"))
+        if (const Decl *Found =
+                findDeclarationByKey(*cast<DeclContext>(C), Key))
+          return Found;
+    }
+  }
+  return nullptr;
 }
 
 /// The \p N-th (from 0) reference named \p Name in \p D, in the order the
@@ -321,15 +347,11 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
     return std::nullopt;
   // The word is in the nearest declaration above it that has a reference
   // with its name at its place.
-  std::vector<std::pair<unsigned, std::string>> Keys =
-      generatedViewKeysAbove(ViewPath, Pos.line + 1);
-  llvm::StringSet<> KeySet;
-  for (const auto &Entry : Keys)
-    KeySet.insert(Entry.second);
-  llvm::StringMap<const Decl *> Decls = declarationsByKey(AST, KeySet);
-  for (const auto &[Line, Key] : Keys) {
-    auto D = Decls.find(Key);
-    if (D == Decls.end())
+  for (const auto &[Line, Key] :
+       generatedViewKeysAbove(ViewPath, Pos.line + 1)) {
+    const Decl *D = findDeclarationByKey(
+        *AST.getASTContext().getTranslationUnitDecl(), Key);
+    if (!D)
       continue;
     llvm::Expected<size_t> Start =
         positionToOffset(ViewText, Position{int(Line) - 1, 0});
@@ -338,7 +360,7 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
       continue;
     }
     std::optional<ReferenceLoc> Ref =
-        referenceOfWord(AST, *D->second, Words, *Word, *Start);
+        referenceOfWord(AST, *D, Words, *Word, *Start);
     if (!Ref)
       continue;
     const SourceManager &SM = AST.getSourceManager();
@@ -352,6 +374,58 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
     return Result;
   }
   return std::nullopt;
+}
+
+/// The view's modification time.
+static llvm::sys::TimePoint<> modificationTime(PathRef View) {
+  llvm::sys::fs::file_status Status;
+  if (llvm::sys::fs::status(View, Status))
+    return {};
+  return Status.getLastModificationTime();
+}
+
+/// The full AST of \p Inputs' file, with the module files it imports built in
+/// \p Modules.
+static std::optional<ParsedAST>
+buildFullAST(const ParseInputs &Inputs,
+             std::unique_ptr<PrerequisiteModules> &Modules) {
+  IgnoreDiagnostics IgnoreDiags;
+  std::unique_ptr<CompilerInvocation> CI =
+      buildCompilerInvocation(Inputs, IgnoreDiags);
+  if (!CI)
+    return std::nullopt;
+  PathRef File = Inputs.CompileCommand.Filename;
+  if (Inputs.ModulesManager) {
+    Modules =
+        Inputs.ModulesManager->buildPrerequisiteModulesFor(File, *Inputs.TFS);
+    if (Modules)
+      Modules->adjustHeaderSearchOptions(CI->getHeaderSearchOpts());
+  }
+  return ParsedAST::build(File, Inputs, std::move(CI), {},
+                          /*Preamble=*/nullptr);
+}
+
+void ViewSourceASTs::withAST(PathRef View, const ParseInputs &Inputs,
+                             llvm::function_ref<void(ParsedAST *)> Action) {
+  std::lock_guard<std::mutex> Lock(Mutex);
+  Entry &E = Entries[View];
+  llvm::sys::TimePoint<> ViewTime = modificationTime(View);
+  if (!E.AST || E.Contents != Inputs.Contents ||
+      E.Command != Inputs.CompileCommand.CommandLine ||
+      E.ViewTime != ViewTime) {
+    E.AST.reset();
+    E.Modules.reset();
+    E.Contents = Inputs.Contents;
+    E.Command = Inputs.CompileCommand.CommandLine;
+    E.ViewTime = ViewTime;
+    E.AST = buildFullAST(Inputs, E.Modules);
+  }
+  Action(E.AST ? &*E.AST : nullptr);
+}
+
+void ViewSourceASTs::forget(PathRef View) {
+  std::lock_guard<std::mutex> Lock(Mutex);
+  Entries.erase(View);
 }
 
 } // namespace clangd
