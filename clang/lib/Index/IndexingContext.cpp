@@ -11,6 +11,7 @@
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclObjC.h"
 #include "clang/AST/DeclTemplate.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Index/IndexDataConsumer.h"
@@ -160,7 +161,12 @@ bool IndexingContext::importedModule(const ImportDecl *ImportD) {
 bool IndexingContext::isTemplateImplicitInstantiation(const Decl *D) {
   // gcpp spec 3a.2: the members of a specialization of a class template whose
   // member list is kept as tokens are read from those tokens, not instantiated
-  // from members of the template (it has none).
+  // from members of the template (it has none); those of the stand-in stand
+  // for the template's, and the others are reported as they are
+  // (adjustTemplateImplicitInstantiation).
+  if (const auto *ND = dyn_cast<NamedDecl>(D))
+    if (const NamedDecl *StandIn = getKeptMemberStandIn(ND))
+      return StandIn != ND;
   if (const auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
           D->getDeclContext());
       Spec && Spec->getSpecializedTemplate()
@@ -227,6 +233,10 @@ getDeclContextForTemplateInstationPattern(const Decl *D) {
 }
 
 static const Decl *adjustTemplateImplicitInstantiation(const Decl *D) {
+  // gcpp spec 3a.2 (isTemplateImplicitInstantiation).
+  if (const auto *ND = dyn_cast<NamedDecl>(D))
+    if (const NamedDecl *StandIn = getKeptMemberStandIn(ND))
+      return StandIn;
   if (const ClassTemplateSpecializationDecl *
       SD = dyn_cast<ClassTemplateSpecializationDecl>(D)) {
     const auto *Template = SD->getTemplateInstantiationPattern();

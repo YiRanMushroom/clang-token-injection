@@ -20,6 +20,7 @@ namespace clang {
 
 class CXXRecordDecl;
 class Decl;
+class NamedDecl;
 class Stmt;
 
 /// Spec 2.4a (-fexperimental-macro-support): \p Body, the body of a template
@@ -36,6 +37,14 @@ Stmt *getKeptBodyStandIn(const Stmt *Body);
 /// complete one that is not an explicit specialization. Null if \p RD's member
 /// list is not kept or no such specialization exists.
 CXXRecordDecl *getKeptMembersStandIn(const CXXRecordDecl *RD);
+
+/// Spec 3a.2: \p D, a member of a specialization of a class template whose
+/// member list is kept as tokens, read from those tokens: the member of the
+/// stand-in (getKeptMembersStandIn) spelled by the same tokens, which stands
+/// for the template's member, as the pattern's member does for a member
+/// instantiated from it (it may be \p D itself). Null if \p D is not such a
+/// member.
+const NamedDecl *getKeptMemberStandIn(const NamedDecl *D);
 
 /// Spec 16d: the code written in a `static { }` block, if \p D is the
 /// implicit declaration made for it (`__static_block.N`: a static member

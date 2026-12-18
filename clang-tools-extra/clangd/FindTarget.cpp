@@ -63,6 +63,10 @@ namespace {
 }
 
 const NamedDecl *getTemplatePattern(const NamedDecl *D) {
+  // gcpp spec 3a.2: a member of a class template whose member list is kept
+  // as tokens stands for itself in the stand-in, else is that member.
+  if (const NamedDecl *StandIn = getKeptMemberStandIn(D))
+    return StandIn == D ? nullptr : StandIn;
   if (const CXXRecordDecl *CRD = dyn_cast<CXXRecordDecl>(D)) {
     if (const auto *Result = CRD->getTemplateInstantiationPattern())
       return Result;
