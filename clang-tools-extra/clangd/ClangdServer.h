@@ -17,6 +17,7 @@
 #include "GlobalCompilationDatabase.h"
 #include "Hover.h"
 #include "ModulesBuilder.h"
+#include "NativeBuild.h"
 #include "Protocol.h"
 #include "SemanticHighlighting.h"
 #include "TUScheduler.h"
@@ -270,6 +271,10 @@ public:
   /// native library built in the background (NativeBuild.h); NativeWatcher
   /// then rebuilds the files that use it.
   void fileSaved(PathRef File);
+  /// gcpp (spec 18.3): builds the native library of module \p Module, which
+  /// \p File uses, as fileSaved does (the quick fix of "native library for
+  /// module '...' is out of date").
+  void buildNativeModule(PathRef File, llvm::StringRef Module);
 
   /// Run code completion for \p File at \p Pos.
   ///
@@ -550,6 +555,7 @@ private:
   std::mutex NativeBuildMutex;
   std::atomic<unsigned> WorkTokens{0};
   std::optional<AsyncTaskRunner> NativeBuilds;
+  void startNativeBuild(NativeBuild B);
   // Where the last full parse of each file injected its token sequence
   // literals, for completion in them (TokenSequenceCompletion.h).
   std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;

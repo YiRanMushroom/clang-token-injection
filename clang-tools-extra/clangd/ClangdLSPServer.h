@@ -36,6 +36,13 @@ namespace clangd {
 /// MessageHandler binds the implemented LSP methods (e.g. onInitialize) to
 /// corresponding JSON-RPC methods ("initialize").
 /// The server also supports $/cancelRequest (MessageHandler provides this).
+/// gcpp (spec 18.3): the argument of the command "Build native code".
+struct BuildNativeArgs {
+  URIForFile file;
+  std::string module;
+};
+bool fromJSON(const llvm::json::Value &, BuildNativeArgs &, llvm::json::Path);
+
 class ClangdLSPServer : private ClangdServer::Callbacks,
                         private LSPBinder::RawOutgoing {
 public:
@@ -188,6 +195,8 @@ private:
   void onCommandApplyEdit(const WorkspaceEdit &, Callback<llvm::json::Value>);
   void onCommandApplyTweak(const TweakArgs &, Callback<llvm::json::Value>);
   void onCommandApplyRename(const RenameParams &, Callback<llvm::json::Value>);
+  void onCommandBuildNative(const BuildNativeArgs &,
+                            Callback<llvm::json::Value>);
 
   /// Outgoing LSP calls.
   LSPBinder::OutgoingMethod<ApplyWorkspaceEditParams,

@@ -333,6 +333,10 @@ private:
   /// After a failed call: the native module files that are out of date, and
   /// the module of \p FD if no native module file of it was given.
   void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
+  /// Spec 18.3: the native library of the module that owns \p FD is missing
+  /// or older than the module's source (its native module file is older than
+  /// an input): reported at \p Loc, the call is not run.
+  bool diagnoseOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
   /// What noteOutOfDate said (files; ":" and a module name).
   llvm::StringSet<> NotedOutOfDate;
   /// The libraries, in this process ([0]) and in the helper ([1]).

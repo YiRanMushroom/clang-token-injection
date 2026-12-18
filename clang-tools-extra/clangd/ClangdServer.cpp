@@ -421,10 +421,20 @@ void ClangdServer::fileSaved(PathRef File) {
   std::optional<tooling::CompileCommand> Cmd = CDB.getCompileCommand(File);
   if (!Cmd)
     return;
-  std::optional<NativeBuild> B = nativeBuildFor(File, *Cmd);
-  if (!B)
+  if (std::optional<NativeBuild> B = nativeBuildFor(File, *Cmd))
+    startNativeBuild(std::move(*B));
+}
+
+void ClangdServer::buildNativeModule(PathRef File, llvm::StringRef Module) {
+  std::optional<tooling::CompileCommand> Cmd = CDB.getCompileCommand(File);
+  if (!Cmd)
     return;
-  NativeBuilds->runAsync("gcpp native build", [this, B = std::move(*B)] {
+  if (std::optional<NativeBuild> B = nativeBuildForModule(Module, *Cmd))
+    startNativeBuild(std::move(*B));
+}
+
+void ClangdServer::startNativeBuild(NativeBuild B) {
+  NativeBuilds->runAsync("gcpp native build", [this, B = std::move(B)] {
     std::lock_guard<std::mutex> Lock(NativeBuildMutex);
     std::string Token = llvm::formatv("gcpp/native/{0}", ++WorkTokens);
     if (ServerCallbacks)
