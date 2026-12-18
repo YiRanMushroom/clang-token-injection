@@ -491,6 +491,49 @@ TEST(GlobalCompilationDatabaseTest, InferenceWithResponseFile) {
   // File not in CDB, use inference.
   EXPECT_THAT(Command("foo.h"), Contains("-DXYZZY"));
 }
+
+// A header that is not in the database, included only by a file in another
+// directory that needs a -I for it, takes that file's command, not the guess
+// from a file next to it (CLANGD-HEADER-FLAGS-FROM-INCLUDER).
+TEST(GlobalCompilationDatabaseTest, HeaderTakesIncludersCommand) {
+  MockFS FS;
+  const char *const CDB =
+      R"cdb(
+      [
+        {
+          "file": "{0}/src/next.cc",
+          "command": "clang -DNEXT {0}/src/next.cc",
+          "directory": "{0}",
+        },
+        {
+          "file": "{0}/cmp/user.cc",
+          "command": "clang -I{0}/jdk -DUSER {0}/cmp/user.cc",
+          "directory": "{0}",
+        }
+      ]
+      )cdb";
+  FS.Files[testPath("compile_commands.json")] = llvm::formatv(
+      CDB, llvm::sys::path::convert_to_slash(testRoot()));
+  DirectoryBasedGlobalCompilationDatabase::Options Opts(FS);
+  DirectoryBasedGlobalCompilationDatabase Base(Opts);
+  OverlayCDB Overlay(&Base);
+  std::string Header = testPath("src/rt.h");
+  // No includer known: the guess, from the file next to it.
+  EXPECT_THAT(Overlay.getCompileCommand(Header)->CommandLine,
+              AllOf(Contains("-DNEXT"), Not(Contains("-DUSER"))));
+  // The background index saw user.cc include it.
+  Overlay.noteIncluders(testPath("cmp/user.cc"), {Header});
+  auto Cmd = Overlay.getCompileCommand(Header);
+  ASSERT_TRUE(Cmd);
+  EXPECT_THAT(Cmd->CommandLine,
+              AllOf(Contains("-DUSER"), Contains("-I" + testPath("jdk")),
+                    Contains(Header), Not(Contains("-DNEXT"))));
+  EXPECT_FALSE(Cmd->Heuristic.empty()); // still not the header's own command
+  // A file with a command of its own keeps it.
+  Overlay.noteIncluders(testPath("cmp/user.cc"), {testPath("src/next.cc")});
+  EXPECT_THAT(Overlay.getCompileCommand(testPath("src/next.cc"))->CommandLine,
+              Contains("-DNEXT"));
+}
 } // namespace
 
 // Friend test has access to internals.
