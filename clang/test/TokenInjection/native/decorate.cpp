@@ -54,7 +54,7 @@ consteval int defined(int) { return 0; } // expected-error {{redefinition}}
 // The native side.
 @nci double impl_area(shape s) { return s.n; }       // OK
 @nci template <class T> T impl_t(T t) { return t; }  // OK
-@nci double impl_decl(shape);            // expected-error@20 {{decorator 'native_consteval_implementation' requires a function with a body}}
+@nci double impl_decl(shape);                        // OK: defined elsewhere
 @nci consteval int impl_ce(int x) { return x; } // expected-error@20 {{decorator 'native_consteval_implementation' requires a function that is not 'consteval'}}
 @nci int impl_ref(int &x) { return x; } // expected-error@20 {{cannot pass argument of type 'int &' to native function 'impl_ref'}}
 @nci int impl_ptr(int *x) { return *x; } // expected-error@20 {{cannot pass argument of type 'int *' to native function 'impl_ptr'}}

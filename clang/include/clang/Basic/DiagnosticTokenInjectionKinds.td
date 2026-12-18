@@ -273,7 +273,7 @@ def err_native_decorate_kind : Error<
   "decorator '%select{native_consteval|native_consteval_implementation}0' "
   "%select{cannot be applied to a member function|requires a 'consteval' "
   "function|requires a function that is not 'consteval'|requires a function "
-  "declared without a body|requires a function with a body|only applies to "
+  "declared without a body|only applies to "
   "functions}1">;
 def err_native_no_code : Error<"no native code was given for native function '%0'">;
 def err_native_library_out_of_date : Error<
