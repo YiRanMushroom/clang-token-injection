@@ -92,6 +92,8 @@ private:
   void onFileUpdated(PathRef File, const TUStatus &Status) override;
   void onBackgroundIndexProgress(const BackgroundQueue::Stats &Stats) override;
   void onSemanticsMaybeChanged(PathRef File) override;
+  void onWorkBegin(llvm::StringRef Token, llvm::StringRef Title) override;
+  void onWorkEnd(llvm::StringRef Token, llvm::StringRef Failure) override;
   void onInactiveRegionsReady(PathRef File,
                               std::vector<Range> InactiveRegions) override;
 
@@ -308,6 +310,14 @@ private:
   /// Whether the client supports change annotations on text edits.
   bool SupportsChangeAnnotation = false;
 
+  // gcpp's work for the user's build (onWorkBegin): a progress bar each.
+  std::mutex WorkProgressMutex;
+  bool SupportsWorkDoneProgress = false;
+  struct WorkProgress {
+    bool Created = false;
+    std::optional<std::string> Ended;
+  };
+  llvm::StringMap<WorkProgress> WorkProgresses;
   std::mutex BackgroundIndexProgressMutex;
   enum class BackgroundIndexProgress {
     // Client doesn't support reporting progress. No transitions possible.

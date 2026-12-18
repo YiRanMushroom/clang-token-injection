@@ -1037,8 +1037,12 @@ function(_gcpp_setup)
       list(APPEND nlibs "${dir}/native/lib${t}.native.so")
     endif()
   endforeach()
+  # Holding ${dir}/build.lock, which clangd takes when it builds native code
+  # after a save (18.3).
   add_custom_target(gcpp-native
-    COMMAND "${CMAKE_MAKE_PROGRAM}" -f "${dir}/native.ninja" ${jobs}
+    COMMAND "${CMAKE_COMMAND}" "-DGCPP_LOCK=${dir}/build.lock"
+            "-DGCPP_COMMAND=${CMAKE_MAKE_PROGRAM};-f;${dir}/native.ninja;${jobs}"
+            -P "${pkg}/gcppLock.cmake"
     DEPENDS "${dir}/plan.json"
     BYPRODUCTS ${nlibs}
     COMMENT "gcpp: building native code"

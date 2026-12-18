@@ -515,6 +515,7 @@ endif()
 add_custom_target(gcpp-package
   DEPENDS utils/token-injection/cmake/gcpp/gcppConfig.cmake
           utils/token-injection/cmake/gcpp/gcppNinja.cmake
+          utils/token-injection/cmake/gcpp/gcppLock.cmake
           utils/token-injection/cmake/gcpp/gcppCompiler.cmake
           utils/token-injection/cmake/gcpp/gcppCompiler.bat
           utils/token-injection/cmake/gcpp/gcppCompiler.sh
