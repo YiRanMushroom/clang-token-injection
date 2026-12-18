@@ -294,6 +294,15 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
 
 /// The entity a decorator of the declaration \p D receives: the template
 /// that \p D is the pattern of, or what \p D declares.
+/// The function a block-scope declaration \p FD names, as ^^ names it at
+/// namespace scope: its declaration there, or \p FD if it has none.
+static FunctionDecl *namespaceScopeDeclaration(FunctionDecl *FD) {
+  for (FunctionDecl *R : FD->redecls())
+    if (!R->isLocalExternDecl())
+      return R;
+  return FD;
+}
+
 static Decl *decoratedEntity(Decl *D) {
   if (auto *RD = dyn_cast<CXXRecordDecl>(D))
     if (ClassTemplateDecl *CT = RD->getDescribedClassTemplate())
@@ -2358,8 +2367,11 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   QualType ResultTy;
   {
     // Called where the declaration is written, outside the entity (whose
-    // definition may be in progress).
-    Sema::ContextRAII Context(S, D->getDeclContext());
+    // definition may be in progress): in its block for a block-scope
+    // function declaration.
+    Sema::ContextRAII Context(S, D->isLocalExternDecl()
+                                     ? D->getLexicalDeclContext()
+                                     : D->getDeclContext());
     EnterExpressionEvaluationContext Eval(
         S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
     Sema::NonSFINAEContext Reported(S);
@@ -2376,6 +2388,14 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
         : EntityType
             ? S.BuildCXXReflectExpr(
                   Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc))
+        // Spec 7.5: a block-scope function declaration passes the function
+        // it names, as ^^ names it after a declaration at namespace scope
+        // (^^ of the block-scope one is ill-formed, P2996 [expr.reflect]).
+        : isa<FunctionDecl>(Entity) && Entity->isLocalExternDecl()
+            ? CXXReflectExpr::Create(
+                  S.Context, Loc, SourceRange(Loc),
+                  ReflectionValue::makeDeclaration(
+                      namespaceScopeDeclaration(cast<FunctionDecl>(Entity))))
             : S.Reflection().BuildCXXReflectExpr(
                   Loc, SourceRange(Loc), cast<NamedDecl>(Entity),
                   /*IsReflectionName=*/false, /*IsQualified=*/true);
@@ -3181,7 +3201,7 @@ void SemaDecorator::runFinal(const Final &F) {
         Outer = RD;
       // In the block it was declared in: the one being parsed, or the one
       // being instantiated (TransformInjectedTokens, Declaration form).
-      if (Outer->getDeclContext()->isFunctionOrMethod()) {
+      if (Outer->getLexicalDeclContext()->isFunctionOrMethod()) {
         sema::TokenInjectionHandler *H =
             S.TokenInjection().requireTokenInjectionHandler(Op.Site);
         if (H && !Op.Tokens->empty() && generatedDepthOk(Op.Tokens, Op.Site)) {

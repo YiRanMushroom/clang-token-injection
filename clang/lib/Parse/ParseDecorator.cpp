@@ -640,7 +640,7 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   // runs now, in the block (spec 9.2).
   if (P.ClassStack.empty())
     SD.flushFinal();
-  else if (Taken && Taken->getDeclContext()->isFunctionOrMethod())
+  else if (Taken && Taken->getLexicalDeclContext()->isFunctionOrMethod())
     SD.flushLocalFinals();
 }
 
@@ -867,7 +867,7 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   // nameMetafunctionIn.)
   SmallVector<Expr *, 2> KnownDecorators;
   if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      Owner->getDeclContext()->isFunctionOrMethod() && [&] {
+      Owner->getLexicalDeclContext()->isFunctionOrMethod() && [&] {
         EnterExpressionEvaluationContext Eval(
             P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
         return P.Actions.TokenInjection().substituteKnown(
