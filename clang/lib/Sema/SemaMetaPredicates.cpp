@@ -41,6 +41,10 @@ QualType MetaSemaImpl::knownTypeOfReadLocal(const ValueDecl *D) {
   return S.TokenInjection().knownTypeOf(D);
 }
 
+void MetaSemaImpl::noteSourceLocationOf(SourceLocation Loc) {
+  S.TokenInjection().noteSourceLocationOf(Loc);
+}
+
 void MetaSemaImpl::deduceReturnType(SourceLocation Loc, FunctionDecl *FD) {
   if (!FD->getReturnType()->isUndeducedType())
     return;

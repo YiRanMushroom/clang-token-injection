@@ -62,6 +62,24 @@ consteval { check(nonstatic_data_members_of(^^T, access_context::unchecked())[1]
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-4]]:48: note: expanded from here
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-5]]:3: note: in token sequence injected here
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-4]]:13: note: in call to 'check(^^T::b)'
+// where() names an injected member; from() names the decorator: the error
+// is at the member, with the levels of its injection, and a note at the
+// decorator (GAP-META-EXCEPTION-WHERE-OTHER-ENTITY).
+consteval decorator_result checked2(info c) {
+  for (info m : nonstatic_data_members_of(c, access_context::unchecked()))
+    if (type_of(m) == ^^Tag)
+      throw exception(u8"injected member is not serializable", ^^checked2, source_location_of(m));
+  return keep();
+}
+@checked2 struct Label2 {
+  int a;
+  consteval { queue_injection(^^{ Tag t; }); }
+};
+// CHECK:      meta-exception-where.cpp:[[@LINE-2]]:3: error: injected member is not serializable
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-3]]:39: note: expanded from here
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-4]]:3: note: in token sequence injected here
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-13]]:28: note: the exception is about 'checked2', declared here
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-8]]:2: note: in call to 'checked2(^^Label2)'
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fno-color-diagnostics -fno-caret-diagnostics %s 2>&1 | FileCheck %s --implicit-check-not=__throw_meta_exception --implicit-check-not=__trait
