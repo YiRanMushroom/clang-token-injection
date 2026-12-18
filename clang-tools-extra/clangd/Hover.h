@@ -74,6 +74,9 @@ struct HoverInfo {
   /// gcpp (spec 18.3): the line of the entity in the generated view, as a
   /// file URI with #L<line>.
   std::optional<std::string> GeneratedView;
+  /// Of a macro call, block or decorator: where what it produced is in the
+  /// generated view, as a file URI with #L<line>.
+  std::optional<std::string> GeneratedOutput;
   std::optional<Range> SymRange;
   index::SymbolKind Kind = index::SymbolKind::Unknown;
   std::string Documentation;
