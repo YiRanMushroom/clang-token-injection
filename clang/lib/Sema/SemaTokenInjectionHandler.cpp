@@ -969,6 +969,17 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
   SourceLocation FromLoc = From ? From->getLocation() : SourceLocation();
   SourceLocation Where = SourceLocation::getFromRawEncoding(
       static_cast<SourceLocation::UIntTy>(St->DiagArgumentsVal[3]));
+  // where() is rebuilt from its file, line and column; when they are those
+  // of the from() entity (source_location_of(from())), the place is the
+  // entity's own location, with its expansion (an injected member: the
+  // levels of its injection), and no note repeats it.
+  if (Where.isValid() && InUserCode(FromLoc)) {
+    PresumedLoc W = SM.getPresumedLoc(Where), F = SM.getPresumedLoc(FromLoc);
+    if (W.isValid() && F.isValid() && W.getLine() == F.getLine() &&
+        W.getColumn() == F.getColumn() &&
+        StringRef(W.getFilename()) == F.getFilename())
+      Where = FromLoc;
+  }
   SourceLocation At = InUserCode(Where)     ? Where
                       : InUserCode(FromLoc) ? FromLoc
                                             : Fallback;
