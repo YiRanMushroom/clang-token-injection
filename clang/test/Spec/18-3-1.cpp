@@ -77,7 +77,7 @@ int plain() { return 1; }   // nothing generated: not printed
 // CHECK-NEXT:int area() const {
 // CHECK-NEXT:    return 1;
 // CHECK-NEXT:}
-// CHECK-NEXT:int unused() const;
+// CHECK-NEXT:int unused() const { return 2; }
 // CHECK-NEXT:};
 // CHECK-EMPTY:
 // CHECK-NEXT:// from square! (18-3-1.cpp:43)
