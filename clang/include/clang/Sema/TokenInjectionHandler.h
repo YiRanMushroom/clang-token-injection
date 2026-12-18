@@ -79,7 +79,8 @@ struct InjectionSite {
   uint64_t LookupMark = 0;
   /// The tokens are parsed at an instantiation, as non-dependent code of the
   /// specialization (T3-INST, T4-SPEC): unqualified names do not find
-  /// members of its dependent bases (spec 3a.1; TIDependentBaseAttr).
+  /// members of its dependent bases (spec 3a.1;
+  /// CXXBaseSpecifier::isTIDependentInTemplate).
   bool AtInstantiation = false;
 
   /// Records the site of the Scope chain \p S (the parser's current scope)

@@ -54,6 +54,14 @@ consteval { queue_injection(tokenize("int c = w;")); }
 // CHECK:      note: in token sequence injected here
 // CHECK-NOT:  in tokens made by tokenize
 
+// An error and its note both on such tokens: one note at the tokenize call,
+// after the error (review O27).
+consteval { queue_injection(tokenize(text_origin{"twice.def", 1}, "int r1 = 1;\nint r1 = 2;")); }
+// CHECK:      twice.def:2:5: error: redefinition of 'r1'
+// CHECK:      main.cpp:[[#]]:29: note: in tokens made by tokenize here
+// CHECK:      twice.def:1:5: note: previous definition is here
+// CHECK-NOT:  in tokens made by tokenize
+
 // The tokens are those of the text: an origin changes no spelling or spacing.
 static_assert(tokenize(text_origin{"f", 9, 9}, " a + ", ^^x, "b") == tokenize(" a + ", ^^x, "b"));
 // The same with -fexperimental-macro-support:

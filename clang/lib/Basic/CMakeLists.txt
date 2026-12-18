@@ -66,6 +66,7 @@ add_clang_library(clangBasic
   Cuda.cpp
   DarwinSDKInfo.cpp
   Diagnostic.cpp
+  DiagnosticTokenInjection.cpp
   DiagnosticIDs.cpp
   DiagnosticOptions.cpp
   FileEntry.cpp

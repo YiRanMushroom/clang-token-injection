@@ -1133,6 +1133,21 @@ private:
   /// \returns true if the diagnostic was emitted, false if it was suppressed.
   bool ProcessDiag(const DiagnosticBuilder &DiagBuilder);
 
+  /// Token injection (DiagnosticTokenInjection.cpp): a diagnostic on tokens
+  /// of tokenize with a text_origin is moved to the origin; returns the
+  /// tokenize call, or an invalid location.
+  SourceLocation moveToTextOrigin(const DiagnosticBuilder &DiagBuilder);
+
+  /// Token injection: the notes after a reported diagnostic at \p Loc: the
+  /// tokenize call \p TokenizeCall once for a diagnostic and its notes, else
+  /// a note per level of its injection.
+  void reportTokenInjectionNotes(Level DiagLevel, unsigned DiagID,
+                                 SourceLocation Loc,
+                                 SourceLocation TokenizeCall);
+
+  /// The tokenize call noted since the last diagnostic that is not a note.
+  SourceLocation NotedTokenizeCall;
+
   /// Forward a diagnostic to the DiagnosticConsumer.
   void Report(Level DiagLevel, const Diagnostic &Info);
 

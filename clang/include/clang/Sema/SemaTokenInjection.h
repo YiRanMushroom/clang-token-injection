@@ -671,7 +671,8 @@ public:
   /// Unqualified names in tokens parsed at an instantiation, as code of the
   /// specialization, are looked up as if the tokens were written in the
   /// template: they do not find members of a base that depends on a
-  /// template parameter (TIDependentBaseAttr), as in standard C++.
+  /// template parameter (CXXBaseSpecifier::isTIDependentInTemplate), as in
+  /// standard C++.
   ///@{
   /// A parse of tokens whose site is at an instantiation begins / ends.
   void beginParseAtInstantiation() { ++ParsesAtInstantiation; }
