@@ -504,9 +504,10 @@ bool SemaTokenInjection::hasAddedMember(const CXXRecordDecl *RD,
   if (New)
     for (const Decl *D : RD->decls())
       if (const auto *ND = dyn_cast<NamedDecl>(D);
-          ND && ND->getDeclName().isIdentifier() &&
+          ND && ND->getIdentifier() &&
+          !llvm::is_contained(It->second, ND->getDeclName()) &&
           Pattern->lookup(ND->getDeclName()).empty() &&
-          !llvm::is_contained(It->second, ND->getDeclName()))
+          !RD->lookup(ND->getDeclName()).empty())
         It->second.push_back(ND->getDeclName());
   return llvm::is_contained(It->second, Name);
 }
@@ -517,7 +518,8 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
   const DeclContext *BoundDC = Bound->getDeclContext()->getRedeclContext();
   if (!BoundDC->isRecord() && !BoundDC->isFileContext())
     return;
-  if (!Bound->getDeclName().isIdentifier())
+  // An unnamed member (an anonymous union) is not named, so not hidden.
+  if (!Bound->getIdentifier())
     return;
   const auto *FD = dyn_cast_or_null<FunctionDecl>(SR.getFunctionLevelDeclContext());
   if (!FD)
@@ -534,7 +536,9 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
     if (RD == BoundDC)
       return;
     const CXXRecordDecl *P = RD->getTemplateInstantiationPattern();
-    if (!P)
+    // A member of the class itself (its pattern: a partial specialization
+    // too).
+    if (!P || P == BoundDC)
       return;
     // A member of the class itself: of the copy of its member list read
     // for this specialization (-fexperimental-macro-support, where what a
