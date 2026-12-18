@@ -476,6 +476,41 @@ static LocatedSymbol locatedInView(ParsedAST &AST, const NamedDecl &D,
   return View;
 }
 
+/// The go-to-definition result for \p D: where it is declared and defined.
+static std::optional<LocatedSymbol>
+locatedDecl(ParsedAST &AST, const NamedDecl &D, llvm::StringRef MainFilePath) {
+  const SourceManager &SM = AST.getSourceManager();
+  const NamedDecl *Preferred = getPreferredDecl(&D);
+  auto Loc = makeLocation(AST.getASTContext(), nameLocation(*Preferred, SM),
+                          MainFilePath);
+  if (!Loc)
+    return std::nullopt;
+  LocatedSymbol Result;
+  Result.Name = printName(AST.getASTContext(), *Preferred);
+  Result.PreferredDeclaration = *Loc;
+  Result.ID = getSymbolID(Preferred);
+  if (const NamedDecl *Def = getDefinition(Preferred))
+    Result.Definition =
+        makeLocation(AST.getASTContext(), nameLocation(*Def, SM), MainFilePath);
+  return Result;
+}
+
+/// Completes the go-to-definition results for \p Found: what the index knows
+/// about them, and the lines of the generated view that show those of them
+/// that were generated or changed.
+static void addIndexAndViewLocations(std::vector<LocatedSymbol> &Result,
+                                     llvm::ArrayRef<const NamedDecl *> Found,
+                                     ParsedAST &AST, const SymbolIndex *Index,
+                                     llvm::StringRef MainFilePath) {
+  enhanceLocatedSymbolsFromIndex(Result, Index, MainFilePath);
+  if (AST.generatedView().empty())
+    return;
+  for (const NamedDecl *D : Found)
+    if (std::optional<unsigned> Line =
+            generatedViewLine(AST.generatedView(), MainFilePath, D))
+      Result.push_back(locatedInView(AST, *D, *Line, MainFilePath));
+}
+
 std::vector<LocatedSymbol>
 locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
                   ParsedAST &AST, llvm::StringRef MainFilePath,
@@ -490,19 +525,9 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
       "locate_ast_referent", trace::Metric::Counter, "case");
   auto AddResultDecl = [&](const NamedDecl *D) {
     Found.push_back(D);
-    D = getPreferredDecl(D);
-    auto Loc =
-        makeLocation(AST.getASTContext(), nameLocation(*D, SM), MainFilePath);
-    if (!Loc)
-      return;
-
-    Result.emplace_back();
-    Result.back().Name = printName(AST.getASTContext(), *D);
-    Result.back().PreferredDeclaration = *Loc;
-    Result.back().ID = getSymbolID(D);
-    if (const NamedDecl *Def = getDefinition(D))
-      Result.back().Definition = makeLocation(
-          AST.getASTContext(), nameLocation(*Def, SM), MainFilePath);
+    if (std::optional<LocatedSymbol> Located =
+            locatedDecl(AST, *D, MainFilePath))
+      Result.push_back(std::move(*Located));
   };
 
   // Special case: if the cursor lands directly on a call expression (i.e.
@@ -621,14 +646,7 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
     // Otherwise the target declaration is the right one.
     AddResultDecl(D);
   }
-  enhanceLocatedSymbolsFromIndex(Result, Index, MainFilePath);
-  // gcpp (spec 18.3): an entity that was generated or changed is also at its
-  // line in the generated view.
-  if (!AST.generatedView().empty())
-    for (const NamedDecl *D : Found)
-      if (std::optional<unsigned> Line =
-              generatedViewLine(AST.generatedView(), MainFilePath, D))
-        Result.push_back(locatedInView(AST, *D, *Line, MainFilePath));
+  addIndexAndViewLocations(Result, Found, AST, Index, MainFilePath);
 
   auto Overrides = findImplementors(VirtualMethods, RelationKind::OverriddenBy,
                                     Index, MainFilePath);
@@ -1011,6 +1029,18 @@ bool targetsGeneratedEntity(ParsedAST &AST, Position Pos) {
     if (isGeneratedEntity(*D, SM))
       return true;
   return false;
+}
+
+std::vector<LocatedSymbol>
+locateDeclarations(ParsedAST &AST, llvm::ArrayRef<const NamedDecl *> Decls,
+                   const SymbolIndex *Index) {
+  std::vector<LocatedSymbol> Result;
+  for (const NamedDecl *D : Decls)
+    if (std::optional<LocatedSymbol> Located =
+            locatedDecl(AST, *D, AST.tuPath()))
+      Result.push_back(std::move(*Located));
+  addIndexAndViewLocations(Result, Decls, AST, Index, AST.tuPath());
+  return Result;
 }
 
 std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
@@ -1843,167 +1873,136 @@ maybeFindIncludeReferences(ParsedAST &AST, Position Pos,
 }
 } // namespace
 
-ReferencesResult findReferences(ParsedAST &AST, Position Pos, uint32_t Limit,
-                                const SymbolIndex *Index, bool AddContext) {
-  ReferencesResult Results;
+/// Adds to \p Results the references to \p Decls in the main file, and
+/// collects what to look up in the index for them: their IDs in \p IDsToQuery
+/// and the methods they override in \p OverriddenMethods.
+static void addMainFileReferences(ParsedAST &AST,
+                                  llvm::ArrayRef<const NamedDecl *> Decls,
+                                  uint32_t Limit, const SymbolIndex *Index,
+                                  bool AddContext, ReferencesResult &Results,
+                                  llvm::DenseSet<SymbolID> &IDsToQuery,
+                                  llvm::DenseSet<SymbolID> &OverriddenMethods) {
   const SourceManager &SM = AST.getSourceManager();
   auto MainFilePath = AST.tuPath();
   auto URIMainFile = URIForFile::canonicalize(MainFilePath, MainFilePath);
-  auto CurLoc = sourceLocationInMainFile(SM, Pos);
-  if (!CurLoc) {
-    llvm::consumeError(CurLoc.takeError());
-    return {};
+  llvm::SmallVector<const NamedDecl *> TargetsInMainFile;
+  for (const NamedDecl *D : Decls) {
+    auto ID = getSymbolID(D);
+    if (!ID)
+      continue;
+    TargetsInMainFile.push_back(D);
+    // Not all symbols can be referenced from outside (e.g. function-locals).
+    // TODO: we could skip TU-scoped symbols here (e.g. static functions) if
+    // we know this file isn't a header. The details might be tricky.
+    if (D->getParentFunctionOrMethod())
+      continue;
+    IDsToQuery.insert(ID);
   }
 
-  const auto IncludeReferences =
-      maybeFindIncludeReferences(AST, Pos, URIMainFile);
-  if (IncludeReferences)
-    return *IncludeReferences;
-
-  llvm::DenseSet<SymbolID> IDsToQuery, OverriddenMethods;
-
-  const auto *IdentifierAtCursor =
-      syntax::spelledIdentifierTouching(*CurLoc, AST.getTokens());
-  std::optional<DefinedMacro> Macro;
-  if (IdentifierAtCursor)
-    Macro = locateMacroAt(*IdentifierAtCursor, AST.getPreprocessor());
-  if (Macro) {
-    // Handle references to macro.
-    if (auto MacroSID = getSymbolID(Macro->Name, Macro->Info, SM)) {
-      // Collect macro references from main file.
-      const auto &IDToRefs = AST.getMacros().MacroRefs;
-      auto Refs = IDToRefs.find(MacroSID);
-      if (Refs != IDToRefs.end()) {
-        for (const auto &Ref : Refs->second) {
-          ReferencesResult::Reference Result;
-          Result.Loc.range = Ref.toRange(SM);
-          Result.Loc.uri = URIMainFile;
-          if (Ref.IsDefinition) {
-            Result.Attributes |= ReferencesResult::Declaration;
-            Result.Attributes |= ReferencesResult::Definition;
-          }
-          Results.References.push_back(std::move(Result));
+  RelationsRequest OverriddenBy;
+  if (Index) {
+    OverriddenBy.Predicate = RelationKind::OverriddenBy;
+    for (const NamedDecl *ND : Decls) {
+      // Special case: For virtual methods, report decl/def of overrides and
+      // references to all overridden methods in complete type hierarchy.
+      if (const auto *CMD = llvm::dyn_cast<CXXMethodDecl>(ND)) {
+        if (CMD->isVirtual()) {
+          if (auto ID = getSymbolID(CMD))
+            OverriddenBy.Subjects.insert(ID);
+          getOverriddenMethods(CMD, OverriddenMethods);
         }
       }
-      IDsToQuery.insert(MacroSID);
-    }
-  } else {
-    // Handle references to Decls.
-
-    DeclRelationSet Relations =
-        DeclRelation::TemplatePattern | DeclRelation::Alias;
-    std::vector<const NamedDecl *> Decls =
-        getDeclAtPosition(AST, *CurLoc, Relations);
-    llvm::SmallVector<const NamedDecl *> TargetsInMainFile;
-    for (const NamedDecl *D : Decls) {
-      auto ID = getSymbolID(D);
-      if (!ID)
-        continue;
-      TargetsInMainFile.push_back(D);
-      // Not all symbols can be referenced from outside (e.g. function-locals).
-      // TODO: we could skip TU-scoped symbols here (e.g. static functions) if
-      // we know this file isn't a header. The details might be tricky.
-      if (D->getParentFunctionOrMethod())
-        continue;
-      IDsToQuery.insert(ID);
-    }
-
-    RelationsRequest OverriddenBy;
-    if (Index) {
-      OverriddenBy.Predicate = RelationKind::OverriddenBy;
-      for (const NamedDecl *ND : Decls) {
-        // Special case: For virtual methods, report decl/def of overrides and
-        // references to all overridden methods in complete type hierarchy.
-        if (const auto *CMD = llvm::dyn_cast<CXXMethodDecl>(ND)) {
-          if (CMD->isVirtual()) {
-            if (auto ID = getSymbolID(CMD))
-              OverriddenBy.Subjects.insert(ID);
-            getOverriddenMethods(CMD, OverriddenMethods);
-          }
-        }
-        // Special case: Objective-C methods can override a parent class or
-        // protocol, we should be sure to report references to those.
-        if (const auto *OMD = llvm::dyn_cast<ObjCMethodDecl>(ND)) {
-          OverriddenBy.Subjects.insert(getSymbolID(OMD));
-          getOverriddenMethods(OMD, OverriddenMethods);
-        }
+      // Special case: Objective-C methods can override a parent class or
+      // protocol, we should be sure to report references to those.
+      if (const auto *OMD = llvm::dyn_cast<ObjCMethodDecl>(ND)) {
+        OverriddenBy.Subjects.insert(getSymbolID(OMD));
+        getOverriddenMethods(OMD, OverriddenMethods);
       }
     }
+  }
 
-    // We traverse the AST to find references in the main file.
-    auto MainFileRefs = findRefs(TargetsInMainFile, AST, /*PerToken=*/false);
-    // We may get multiple refs with the same location and different Roles, as
-    // cross-reference is only interested in locations, we deduplicate them
-    // by the location to avoid emitting duplicated locations.
-    MainFileRefs.erase(llvm::unique(MainFileRefs,
-                                    [](const ReferenceFinder::Reference &L,
-                                       const ReferenceFinder::Reference &R) {
-                                      return L.SpelledTok.location() ==
-                                             R.SpelledTok.location();
-                                    }),
-                       MainFileRefs.end());
-    for (const auto &Ref : MainFileRefs) {
-      ReferencesResult::Reference Result;
-      Result.Loc.range = Ref.range(SM);
-      Result.Loc.uri = URIMainFile;
-      if (AddContext)
-        Result.Loc.containerName =
-            stringifyContainerForMainFileRef(Ref.Container);
-      if (Ref.Role & static_cast<unsigned>(index::SymbolRole::Declaration))
-        Result.Attributes |= ReferencesResult::Declaration;
-      // clang-index doesn't report definitions as declarations, but they are.
-      if (Ref.Role & static_cast<unsigned>(index::SymbolRole::Definition))
-        Result.Attributes |=
-            ReferencesResult::Definition | ReferencesResult::Declaration;
-      Results.References.push_back(std::move(Result));
-    }
-    // Add decl/def of overridding methods.
-    if (Index && !OverriddenBy.Subjects.empty()) {
-      LookupRequest ContainerLookup;
-      // Different overrides will always be contained in different classes, so
-      // we have a one-to-one mapping between SymbolID and index here, thus we
-      // don't need to use std::vector as the map's value type.
-      llvm::DenseMap<SymbolID, size_t> RefIndexForContainer;
-      Index->relations(OverriddenBy, [&](const SymbolID &Subject,
-                                         const Symbol &Object) {
-        if (Limit && Results.References.size() >= Limit) {
-          Results.HasMore = true;
-          return;
-        }
-        const auto LSPLocDecl =
-            toLSPLocation(Object.CanonicalDeclaration, MainFilePath);
-        const auto LSPLocDef = toLSPLocation(Object.Definition, MainFilePath);
-        if (LSPLocDecl && LSPLocDecl != LSPLocDef) {
-          ReferencesResult::Reference Result;
-          Result.Loc = {std::move(*LSPLocDecl), std::nullopt};
-          Result.Attributes =
-              ReferencesResult::Declaration | ReferencesResult::Override;
-          RefIndexForContainer.insert({Object.ID, Results.References.size()});
-          ContainerLookup.IDs.insert(Object.ID);
-          Results.References.push_back(std::move(Result));
-        }
-        if (LSPLocDef) {
-          ReferencesResult::Reference Result;
-          Result.Loc = {std::move(*LSPLocDef), std::nullopt};
-          Result.Attributes = ReferencesResult::Declaration |
-                              ReferencesResult::Definition |
-                              ReferencesResult::Override;
-          RefIndexForContainer.insert({Object.ID, Results.References.size()});
-          ContainerLookup.IDs.insert(Object.ID);
-          Results.References.push_back(std::move(Result));
-        }
-      });
-
-      if (!ContainerLookup.IDs.empty() && AddContext)
-        Index->lookup(ContainerLookup, [&](const Symbol &Container) {
-          auto Ref = RefIndexForContainer.find(Container.ID);
-          assert(Ref != RefIndexForContainer.end());
-          Results.References[Ref->getSecond()].Loc.containerName =
-              Container.Scope.str() + Container.Name.str();
+  // We traverse the AST to find references in the main file.
+  auto MainFileRefs = findRefs(TargetsInMainFile, AST, /*PerToken=*/false);
+  // We may get multiple refs with the same location and different Roles, as
+  // cross-reference is only interested in locations, we deduplicate them
+  // by the location to avoid emitting duplicated locations.
+  MainFileRefs.erase(llvm::unique(MainFileRefs,
+                                  [](const ReferenceFinder::Reference &L,
+                                     const ReferenceFinder::Reference &R) {
+                                    return L.SpelledTok.location() ==
+                                           R.SpelledTok.location();
+                                  }),
+                     MainFileRefs.end());
+  for (const auto &Ref : MainFileRefs) {
+    ReferencesResult::Reference Result;
+    Result.Loc.range = Ref.range(SM);
+    Result.Loc.uri = URIMainFile;
+    if (AddContext)
+      Result.Loc.containerName =
+          stringifyContainerForMainFileRef(Ref.Container);
+    if (Ref.Role & static_cast<unsigned>(index::SymbolRole::Declaration))
+      Result.Attributes |= ReferencesResult::Declaration;
+    // clang-index doesn't report definitions as declarations, but they are.
+    if (Ref.Role & static_cast<unsigned>(index::SymbolRole::Definition))
+      Result.Attributes |=
+          ReferencesResult::Definition | ReferencesResult::Declaration;
+    Results.References.push_back(std::move(Result));
+  }
+  // Add decl/def of overridding methods.
+  if (Index && !OverriddenBy.Subjects.empty()) {
+    LookupRequest ContainerLookup;
+    // Different overrides will always be contained in different classes, so
+    // we have a one-to-one mapping between SymbolID and index here, thus we
+    // don't need to use std::vector as the map's value type.
+    llvm::DenseMap<SymbolID, size_t> RefIndexForContainer;
+    Index->relations(
+        OverriddenBy, [&](const SymbolID &Subject, const Symbol &Object) {
+          if (Limit && Results.References.size() >= Limit) {
+            Results.HasMore = true;
+            return;
+          }
+          const auto LSPLocDecl =
+              toLSPLocation(Object.CanonicalDeclaration, MainFilePath);
+          const auto LSPLocDef = toLSPLocation(Object.Definition, MainFilePath);
+          if (LSPLocDecl && LSPLocDecl != LSPLocDef) {
+            ReferencesResult::Reference Result;
+            Result.Loc = {std::move(*LSPLocDecl), std::nullopt};
+            Result.Attributes =
+                ReferencesResult::Declaration | ReferencesResult::Override;
+            RefIndexForContainer.insert({Object.ID, Results.References.size()});
+            ContainerLookup.IDs.insert(Object.ID);
+            Results.References.push_back(std::move(Result));
+          }
+          if (LSPLocDef) {
+            ReferencesResult::Reference Result;
+            Result.Loc = {std::move(*LSPLocDef), std::nullopt};
+            Result.Attributes = ReferencesResult::Declaration |
+                                ReferencesResult::Definition |
+                                ReferencesResult::Override;
+            RefIndexForContainer.insert({Object.ID, Results.References.size()});
+            ContainerLookup.IDs.insert(Object.ID);
+            Results.References.push_back(std::move(Result));
+          }
         });
-    }
+
+    if (!ContainerLookup.IDs.empty() && AddContext)
+      Index->lookup(ContainerLookup, [&](const Symbol &Container) {
+        auto Ref = RefIndexForContainer.find(Container.ID);
+        assert(Ref != RefIndexForContainer.end());
+        Results.References[Ref->getSecond()].Loc.containerName =
+            Container.Scope.str() + Container.Name.str();
+      });
   }
-  // Now query the index for references from other files.
+}
+
+/// Adds to \p Results the references the index has to \p IDsToQuery from
+/// other files, and the occurrences of \p OverriddenMethods.
+static void addIndexReferences(ParsedAST &AST, uint32_t Limit,
+                               const SymbolIndex *Index, bool AddContext,
+                               llvm::DenseSet<SymbolID> IDsToQuery,
+                               llvm::DenseSet<SymbolID> OverriddenMethods,
+                               ReferencesResult &Results) {
+  auto MainFilePath = AST.tuPath();
   auto QueryIndex = [&](llvm::DenseSet<SymbolID> IDs, bool AllowAttributes,
                         bool AllowMainFileSymbols) {
     if (IDs.empty() || !Index || Results.HasMore)
@@ -2063,6 +2062,77 @@ ReferencesResult findReferences(ParsedAST &AST, Position Pos, uint32_t Limit,
   // these.
   QueryIndex(std::move(OverriddenMethods), /*AllowAttributes=*/false,
              /*AllowMainFileSymbols=*/true);
+}
+
+ReferencesResult findReferencesTo(ParsedAST &AST,
+                                  llvm::ArrayRef<const NamedDecl *> Decls,
+                                  uint32_t Limit, const SymbolIndex *Index,
+                                  bool AddContext) {
+  ReferencesResult Results;
+  llvm::DenseSet<SymbolID> IDsToQuery, OverriddenMethods;
+  addMainFileReferences(AST, Decls, Limit, Index, AddContext, Results,
+                        IDsToQuery, OverriddenMethods);
+  addIndexReferences(AST, Limit, Index, AddContext, std::move(IDsToQuery),
+                     std::move(OverriddenMethods), Results);
+  return Results;
+}
+
+ReferencesResult findReferences(ParsedAST &AST, Position Pos, uint32_t Limit,
+                                const SymbolIndex *Index, bool AddContext) {
+  ReferencesResult Results;
+  const SourceManager &SM = AST.getSourceManager();
+  auto MainFilePath = AST.tuPath();
+  auto URIMainFile = URIForFile::canonicalize(MainFilePath, MainFilePath);
+  auto CurLoc = sourceLocationInMainFile(SM, Pos);
+  if (!CurLoc) {
+    llvm::consumeError(CurLoc.takeError());
+    return {};
+  }
+
+  const auto IncludeReferences =
+      maybeFindIncludeReferences(AST, Pos, URIMainFile);
+  if (IncludeReferences)
+    return *IncludeReferences;
+
+  llvm::DenseSet<SymbolID> IDsToQuery, OverriddenMethods;
+
+  const auto *IdentifierAtCursor =
+      syntax::spelledIdentifierTouching(*CurLoc, AST.getTokens());
+  std::optional<DefinedMacro> Macro;
+  if (IdentifierAtCursor)
+    Macro = locateMacroAt(*IdentifierAtCursor, AST.getPreprocessor());
+  if (Macro) {
+    // Handle references to macro.
+    if (auto MacroSID = getSymbolID(Macro->Name, Macro->Info, SM)) {
+      // Collect macro references from main file.
+      const auto &IDToRefs = AST.getMacros().MacroRefs;
+      auto Refs = IDToRefs.find(MacroSID);
+      if (Refs != IDToRefs.end()) {
+        for (const auto &Ref : Refs->second) {
+          ReferencesResult::Reference Result;
+          Result.Loc.range = Ref.toRange(SM);
+          Result.Loc.uri = URIMainFile;
+          if (Ref.IsDefinition) {
+            Result.Attributes |= ReferencesResult::Declaration;
+            Result.Attributes |= ReferencesResult::Definition;
+          }
+          Results.References.push_back(std::move(Result));
+        }
+      }
+      IDsToQuery.insert(MacroSID);
+    }
+  } else {
+    // Handle references to Decls.
+
+    DeclRelationSet Relations =
+        DeclRelation::TemplatePattern | DeclRelation::Alias;
+    std::vector<const NamedDecl *> Decls =
+        getDeclAtPosition(AST, *CurLoc, Relations);
+    addMainFileReferences(AST, Decls, Limit, Index, AddContext, Results,
+                          IDsToQuery, OverriddenMethods);
+  }
+  addIndexReferences(AST, Limit, Index, AddContext, std::move(IDsToQuery),
+                     std::move(OverriddenMethods), Results);
   return Results;
 }
 

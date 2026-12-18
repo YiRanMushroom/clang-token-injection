@@ -17,16 +17,18 @@
 #define LLVM_CLANG_TOOLS_EXTRA_CLANGD_GENERATEDVIEW_H
 
 #include "Compiler.h"
+#include "Protocol.h"
 #include "clang/AST/Decl.h"
 #include "clang/Tooling/CompilationDatabase.h"
-#include "llvm/Support/Error.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Error.h"
 #include <optional>
 #include <string>
 
 namespace clang {
 class Decl;
 namespace clangd {
+class ParsedAST;
 
 /// Where the view of the file of \p Cmd is:
 /// <build directory>/gcpp/generated/<source path relative to the source
@@ -40,6 +42,30 @@ generatedViewPath(const tooling::CompileCommand &Cmd);
 /// Makes the directory of \p ViewPath and the .clangd of gcpp/generated
 /// that turns diagnostics off there, if the package has not.
 void prepareGeneratedViewDirectory(llvm::StringRef ViewPath);
+
+/// The source file whose generated view is \p ViewPath (the inverse of
+/// generatedViewPath), or std::nullopt if \p ViewPath is no view.
+std::optional<std::string> generatedViewSource(llvm::StringRef ViewPath);
+
+/// A name in the generated view, found in the source file's AST.
+struct ViewReference {
+  /// The name in the view.
+  Range NameRange;
+  /// Where the name is written in the source file, if it is (it was not
+  /// generated).
+  std::optional<Position> SourcePos;
+  /// What the name refers to.
+  std::vector<const NamedDecl *> Targets;
+};
+
+/// The name at \p Pos in the generated view \p ViewText (at \p ViewPath),
+/// found in \p AST, the AST of the view's source file: the declaration the
+/// view shows there comes from the view's line map, the name in it from its
+/// place among the names spelled the same.
+std::optional<ViewReference> referenceInView(ParsedAST &AST,
+                                             llvm::StringRef ViewPath,
+                                             llvm::StringRef ViewText,
+                                             Position Pos);
 
 /// The line (from 1) of \p D in the view at \p ViewPath of \p MainFile,
 /// from its line map; none if the view does not show it, or is older than
