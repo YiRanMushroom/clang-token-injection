@@ -827,9 +827,11 @@ private:
   /// entity \p Entity, for the declaration \p D, and collects the operations
   /// of its result and of what it queued into \p Ops. False after a
   /// diagnostic. With \p EntityType, the argument is a reflection of that
-  /// type instead.
+  /// type instead. \p AppliedAt: for Mode::Substitution, the
+  /// on_substitution that applied the metafunction.
   bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
-            SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr);
+            SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr,
+            SourceLocation AppliedAt = SourceLocation());
   /// An expression that names the metafunction \p Metafn, at \p Loc, in the
   /// context of \p D; null after a diagnostic.
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);

@@ -511,9 +511,8 @@ def err_ti_on_substitution_misplaced : Error<
   "'on_substitution' applies to a template">;
 def err_ti_on_substitution_bad_return : Error<
   "an 'on_substitution' function must return 'void', not %0">;
-def err_ti_on_substitution_result : Error<
-  "an 'on_substitution' metafunction can only inject declarations; it cannot "
-  "return '%0'">;
+def note_ti_on_substitution_applied : Note<
+  "the function is applied by 'on_substitution' here">;
 def err_ti_alias_specialization_result : Error<
   "a decorator of a specialization of the alias template %0 cannot return "
   "'%1'">;
