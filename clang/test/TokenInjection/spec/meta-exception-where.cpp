@@ -51,6 +51,17 @@ consteval decorator_result only_enums(info r) {
 // CHECK:      meta-exception-where.cpp:[[@LINE-4]]:7: error: reflection does not represent a type
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-5]]:7: note: in call to 'is_enum_type(^^f)'
 // CHECK-NEXT: meta-exception-where.cpp:[[@LINE-3]]:2: note: in call to 'only_enums(^^f)'
+// An injected member: where() and from() name it; the error is at the member,
+// with the levels of its injection, and no note repeats the place (review O12a).
+struct T {
+  int a;
+  consteval { queue_injection(^^{ private: int b; }); }
+};
+consteval { check(nonstatic_data_members_of(^^T, access_context::unchecked())[1]); }
+// CHECK:      meta-exception-where.cpp:[[@LINE-3]]:3: error: must be public
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-4]]:48: note: expanded from here
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-5]]:3: note: in token sequence injected here
+// CHECK-NEXT: meta-exception-where.cpp:[[@LINE-4]]:13: note: in call to 'check(^^T::b)'
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -fno-color-diagnostics -fno-caret-diagnostics %s 2>&1 | FileCheck %s --implicit-check-not=__throw_meta_exception --implicit-check-not=__trait
