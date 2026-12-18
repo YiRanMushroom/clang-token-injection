@@ -1,0 +1,69 @@
+# gcpp (spec 18.3, CLANGD-NATIVE-STALE-FIX): a call whose native library is
+# missing gets "native library for module 'cnt' is out of date", with the
+# quick fix "Build native code", which builds the library as a save does
+# (gcpp-native-on-save.test); native.ninja here only makes the library file.
+# REQUIRES: cxx-stdlib
+# UNSUPPORTED: system-windows
+# RUN: rm -rf %t && split-file %s %t && cd %t
+# RUN: clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+# RUN:   -Xclang -fgcpp-native-build --precompile src/cnt.cppm -o cnt-native.pcm
+# RUN: clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+# RUN:   --precompile src/cnt.cppm -o cnt.pcm
+# RUN: sed -e "s|@ROOT@|%/t|g" build/gcpp/plan.json.tmpl > build/gcpp/plan.json
+# RUN: sed -e "s|@ROOT@|%/t|g" build/gcpp/native.ninja.tmpl > build/gcpp/native.ninja
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fmodule-file=cnt=%/t/cnt.pcm -fnative-module-file=%/t/cnt-native.pcm -fnative-macro-lib=%/t/build/gcpp/native/libcnt.native.so -c %/t/src/main.cpp", "file": "%/t/src/main.cpp"}]' > build/compile_commands.json
+# RUN: sed -e "s|@ROOT@|%/t|g" test.jsonrpc.tmpl > test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t/build < test.jsonrpc | FileCheck -strict-whitespace test.jsonrpc
+# RUN: ls %t/build/gcpp/native/libcnt.native.so
+
+#--- build/CMakeCache.txt
+CMAKE_HOME_DIRECTORY:INTERNAL=/src
+#--- build/gcpp/plan.json.tmpl
+{"version": 1, "dir": "@ROOT@/build/gcpp",
+ "compiles": [
+  {"file": "@ROOT@/src/cnt.cppm", "module-version": "native", "machine": "native", "provides": "cnt@native",
+   "outputs": ["@ROOT@/build/cnt.cppm.n.o"]}],
+ "links": [
+  {"target": "cnt", "kind": "native", "inputs": ["@ROOT@/build/cnt.cppm.n.o"],
+   "outputs": ["@ROOT@/build/gcpp/native/libcnt.native.so"]}]}
+#--- build/gcpp/native.ninja.tmpl
+rule make
+  command = mkdir -p @ROOT@/build/gcpp/native && touch $out
+build @ROOT@/build/gcpp/native/libcnt.native.so: make
+#--- src/cnt.cppm
+native target module;
+#include <gtl/native>
+export target native module cnt;
+namespace cnt {
+@gtl::native_eval export int add(int a) { return a + 1; }
+}
+#--- src/main.cpp
+import cnt;
+static_assert(cnt::add(1) == 2);
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"window":{"workDoneProgress":true,"implicitWorkDoneProgressCreate":true},"textDocument":{"codeAction":{"codeActionLiteralSupport":{}}}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp","languageId":"cpp","version":1,"text":"import cnt;\nstatic_assert(cnt::add(1) == 2);\n"}}}
+#      CHECK:  "method": "textDocument/publishDiagnostics",
+#      CHECK:        "code": "native_library_out_of_date",
+#      CHECK:        "message": "Native library for module 'cnt' is out of date",
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp"},"range":{"start":{"line":1,"character":14},"end":{"line":1,"character":14}},"context":{"diagnostics":[{"range":{"start":{"line":1,"character":14},"end":{"line":1,"character":17}},"severity":1,"code":"native_library_out_of_date","source":"clang","message":"Native library for module 'cnt' is out of date"}]}}}
+#      CHECK:  "id": 1,
+#      CHECK:        "arguments": [
+# CHECK-NEXT:          {
+# CHECK-NEXT:            "file": "file://{{.*}}/src/main.cpp",
+# CHECK-NEXT:            "module": "cnt"
+# CHECK-NEXT:          }
+# CHECK-NEXT:        ],
+# CHECK-NEXT:        "command": "clangd.gcpp.buildNative",
+# CHECK-NEXT:        "title": "Build native code"
+---
+{"jsonrpc":"2.0","id":2,"method":"workspace/executeCommand","params":{"command":"clangd.gcpp.buildNative","arguments":[{"file":"file://@ROOT@/src/main.cpp","module":"cnt"}]}}
+#      CHECK:      "title": "Building native code for module 'cnt'"
+---
+{"jsonrpc":"2.0","id":3,"method":"sync","params":null}
+---
+{"jsonrpc":"2.0","id":4,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

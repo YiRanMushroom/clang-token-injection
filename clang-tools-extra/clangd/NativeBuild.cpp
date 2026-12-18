@@ -62,10 +62,36 @@ cmakeBuild(llvm::StringRef Dir) {
   return std::nullopt;
 }
 
+/// The library of the first native compile of the plan of \p Cmd's build
+/// directory that \p Wanted accepts.
+std::optional<NativeBuild>
+findNativeBuild(const tooling::CompileCommand &Cmd,
+                llvm::function_ref<bool(const llvm::json::Object &)> Wanted);
+
 } // namespace
 
 std::optional<NativeBuild> nativeBuildFor(PathRef File,
                                           const tooling::CompileCommand &Cmd) {
+  std::string Want = normalized(File);
+  return findNativeBuild(Cmd, [&](const llvm::json::Object &C) {
+    std::optional<llvm::StringRef> F = C.getString("file");
+    return F && normalized(*F) == Want;
+  });
+}
+
+std::optional<NativeBuild>
+nativeBuildForModule(llvm::StringRef Module,
+                     const tooling::CompileCommand &Cmd) {
+  return findNativeBuild(Cmd, [&](const llvm::json::Object &C) {
+    std::optional<llvm::StringRef> P = C.getString("provides");
+    return P && P->split('@').first == Module;
+  });
+}
+
+namespace {
+std::optional<NativeBuild>
+findNativeBuild(const tooling::CompileCommand &Cmd,
+                llvm::function_ref<bool(const llvm::json::Object &)> Wanted) {
   auto Build = cmakeBuild(Cmd.Directory);
   if (!Build || Build->second.empty())
     return std::nullopt;
@@ -88,14 +114,12 @@ std::optional<NativeBuild> nativeBuildFor(PathRef File,
   const llvm::json::Array *Links = O->getArray("links");
   if (!Compiles || !Links)
     return std::nullopt;
-  std::string Want = normalized(File);
   for (const llvm::json::Value &C : *Compiles) {
     const llvm::json::Object *CO = C.getAsObject();
-    if (!CO || CO->getString("machine") != "native")
+    if (!CO || CO->getString("machine") != "native" || !Wanted(*CO))
       continue;
-    std::optional<llvm::StringRef> F = CO->getString("file");
     const llvm::json::Array *Outputs = CO->getArray("outputs");
-    if (!F || !Outputs || normalized(*F) != Want)
+    if (!Outputs)
       continue;
     for (const llvm::json::Value &L : *Links) {
       const llvm::json::Object *LO = L.getAsObject();
@@ -124,6 +148,7 @@ std::optional<NativeBuild> nativeBuildFor(PathRef File,
   }
   return std::nullopt;
 }
+} // namespace
 
 std::string nativeBuildLock(llvm::StringRef Dir) {
   llvm::SmallString<256> P(Dir);

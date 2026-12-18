@@ -30,6 +30,7 @@
 // RUN:   -fsyntax-only -Xclang -verify=none -Xclang -verify-ignore-unexpected=note main.cpp
 // The program is compiled in another language mode than its native module file
 // (4.5: native code takes the program's): both modes are named.
+// RUN: touch cnt.cppm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt2-native.pcm
 // RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fdecorators \
@@ -38,6 +39,13 @@
 // RUN:   -fmodule-file=cnt=cnt-gnu.pcm -fnative-module-file=cnt2-native.pcm \
 // RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify=mode -Xclang -verify-ignore-unexpected=note main.cpp
+// The library is missing (spec 18.3): the call is not run.
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   --precompile cnt.cppm -o cnt3.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN:   -fmodule-file=cnt=cnt3.pcm -fnative-module-file=cnt2-native.pcm \
+// RUN:   -fnative-macro-lib=./libmissing%pluginext -fnative-cache-path=%t/cache \
+// RUN:   -fsyntax-only -Xclang -verify=missing -Xclang -verify-ignore-unexpected=note main.cpp
 
 //--- cnt-v1.cppm
 native target module;
@@ -63,11 +71,12 @@ export int other_one() { return 1; }
 //--- main.cpp
 import cnt;
 static_assert(cnt::add(1, 2) == 3);
-// stale-error@-1 {{failed to compile the native code generated for 'cnt::add'}}
-// stale-note-re@-2 {{native module file 'cnt-native.pcm' is older than '{{.*}}cnt.cppm'}}
+// stale-error@-1 {{native library for module 'cnt' is out of date}}
+// (the source changed after the native build)
 // none-error@-3 {{failed to compile the native code generated for 'cnt::add'}}
 // none-note@-4 {{no native module file was given for module 'cnt'}}
 // mode-error@-5 {{native module file 'cnt2-native.pcm' was built with '-std=c++2c' but this compilation uses '-std=gnu++2c'}}
+// missing-error@-6 {{native library for module 'cnt' is out of date}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -90,6 +99,7 @@ static_assert(cnt::add(1, 2) == 3);
 // RUN:   -fmodule-file=cnt=cnt.pcm -fnative-module-file=other-native.pcm \
 // RUN:   -fnative-macro-lib=./libcnt%pluginext -fnative-cache-path=%t/cache \
 // RUN:   -fsyntax-only -Xclang -verify=none -Xclang -verify-ignore-unexpected=note main.cpp
+// RUN: touch cnt.cppm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -Xclang -fgcpp-native-build --precompile cnt.cppm -o cnt2-native.pcm
 // RUN: %clang %{cxx-stdlib} -std=gnu++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \

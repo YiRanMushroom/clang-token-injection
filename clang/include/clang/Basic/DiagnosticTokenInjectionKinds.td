@@ -276,6 +276,8 @@ def err_native_decorate_kind : Error<
   "declared without a body|requires a function with a body|only applies to "
   "functions}1">;
 def err_native_no_code : Error<"no native code was given for native function '%0'">;
+def err_native_library_out_of_date : Error<
+  "native library for module '%0' is out of date">;
 def note_native_module_out_of_date : Note<
   "native module file '%0' is older than '%1'">;
 def note_native_module_none : Note<

@@ -43,6 +43,10 @@ struct NativeBuild {
 /// its CMake build directory; std::nullopt if it has no native code.
 std::optional<NativeBuild> nativeBuildFor(PathRef File,
                                           const tooling::CompileCommand &Cmd);
+/// The native library of module \p Module, from the plan of the CMake build
+/// directory of \p Cmd (a file that uses it); std::nullopt if none.
+std::optional<NativeBuild>
+nativeBuildForModule(llvm::StringRef Module, const tooling::CompileCommand &Cmd);
 
 /// The lock file of a build directory's gcpp directory \p Dir.
 std::string nativeBuildLock(llvm::StringRef Dir);
