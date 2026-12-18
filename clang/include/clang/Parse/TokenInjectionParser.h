@@ -1183,6 +1183,16 @@ private:
   /// rather than after the block: an injection into a namespace queued after
   /// them follows (spec 2.2).
   void parseInPlaceNow(ConstevalBlockDecl *Block, ArrayRef<Token> Toks);
+  /// After a consteval block in a template, which runs at each
+  /// instantiation: in a function, makes the block's statement a placeholder
+  /// that keeps the names visible here.
+  void waitForInstantiation(ConstevalBlockDecl *Block, bool Paren);
+  /// Takes what \p Block queued, in the order of the calls: returns the
+  /// tokens to parse where it stands, and parses those queued for a
+  /// namespace there now. \p Depth: the block's nesting in injected tokens;
+  /// \p Paren: the block is (consteval { }).
+  SmallVector<Token, 32> takeQueuedInjections(ConstevalBlockDecl *Block,
+                                              unsigned Depth, bool Paren);
   bool beginInjection(
       Decl *Target, const TokenSequence *Seq, SourceRange Site,
       SmallVectorImpl<Token> &Toks,
@@ -1193,6 +1203,10 @@ private:
   /// Specialization: the template specialization that queued it, or null.
   void emitAtRuntime(Decl *Namespace, const TokenSequence *Stmts,
                      SourceRange Site, const Decl *Specialization);
+  /// The name of the variable of the at_runtime entry \p Stmts, queued in
+  /// \p Specialization (or null).
+  std::string atRuntimeEntryName(const TokenSequence *Stmts,
+                                 const Decl *Specialization);
 
   /// The number of variables emitAtRuntime made (their names).
   unsigned AtRuntimeCount = 0;

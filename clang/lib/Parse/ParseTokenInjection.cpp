@@ -147,60 +147,53 @@ void TokenInjectionParser::onStatementEnd(Parser::StmtVector &Stmts,
                              DS->getBeginLoc(), DS->getEndLoc());
 }
 
+/// Tokens of the kinds and spellings \p Spelled, spelled in the scratch
+/// buffer.
+static SmallVector<Token, 16>
+scratchTokens(Preprocessor &PP,
+              ArrayRef<std::pair<tok::TokenKind, StringRef>> Spelled) {
+  SmallVector<Token, 16> Toks;
+  SmallVector<StringRef, 16> Spellings;
+  for (auto [K, Spelling] : Spelled) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    if (K == tok::identifier || tok::getKeywordSpelling(K))
+      T.setIdentifierInfo(&PP.getIdentifierTable().get(Spelling));
+    Toks.push_back(T);
+    Spellings.push_back(Spelling);
+  }
+  PP.spellTokensInScratch(Toks, Spellings);
+  return Toks;
+}
+
 void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
-  // What the block queued with queue_injection is put into the
-  // source at the position of the block, in the order of the calls, and the
-  // parser goes on from it as if it had been written there (it continues
-  // with the tokens after the block). Tokens queued for a namespace are
-  // parsed there now.
+  // What the block queued with queue_injection is put into the source at the
+  // position of the block, in the order of the calls, and the parser goes on
+  // from it as if it had been written there (it continues with the tokens
+  // after the block). Tokens queued for a namespace are parsed there now.
   auto *Block = dyn_cast_or_null<ConstevalBlockDecl>(D);
   bool Paren = std::exchange(InParenBlock, false);
   if (!Block)
     return;
   DeclContext *DC = Block->getDeclContext();
-  // Template code parsed at an instantiation is in the context
-  // of the pattern, but its names are bound: the block has run.
+  // Template code parsed at an instantiation is in the context of the
+  // pattern, but its names are bound: the block has run.
   if (DC->isDependentContext() &&
       !(Paren && P.Actions.TokenInjection().isParsingTemplateCode())) {
-    // In a template, the block is evaluated once per instantiation, also if
-    // it depends on no template parameter, and what it injects is
-    // parsed there. A member of a class template is found by the
-    // instantiation of the class; in a function, onStatementEnd makes the
-    // block's statement a placeholder with the names visible here.
-    if (DC->isFunctionOrMethod() && !Paren) {
-      PlaceholderBlock = Block;
-      // At the instantiation, names are looked up from here.
-      PlaceholderSite = P.Actions.TokenInjection().captureWaitingSite(
-          P.getCurScope(), DC, P.TemplateParameterDepth, Block->getLocation());
-    }
+    waitForInstantiation(Block, Paren);
     return;
   }
-  // A block in injected tokens that injects a block, nested more
-  // than -fexpansion-depth deep, is an error.
+  // A block in injected tokens that injects a block, nested more than
+  // -fexpansion-depth deep, is an error.
   unsigned Depth = nestingDepth(Block->getLocation());
   if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth >= Max) {
     P.Actions.TokenInjection().getEffectJournal().takePendingInjections(Block);
     P.Diag(Block->getLocation(), diag::err_ti_expansion_depth) << Max;
     return;
   }
-  SmallVector<Token, 32> InPlace;
-  for (const sema::PendingInjection &E :
-       P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
-           Block)) {
-    // 2.2: both forms take effect in the order of the calls. Tokens queued
-    // for the block before an injection into a namespace are parsed first,
-    // where the block stands.
-    if (E.Target && !InPlace.empty() && !Paren) {
-      parseInPlaceNow(Block, InPlace);
-      InPlace.clear();
-    }
-    SmallVector<Token, 32> Toks;
-    if (beginInjection(E.Target, E.Seq, E.Site, Toks,
-                       SrcMgr::ExpansionKind::Injection, Depth + 1,
-                       E.Call.getBegin()))
-      InPlace.append(Toks.begin(), Toks.end());
-  }
-  // 2.9: the tokens queue_resume_at removes from the block's input.
+  SmallVector<Token, 32> InPlace = takeQueuedInjections(Block, Depth, Paren);
+  // The tokens queue_resume_at removes from the block's input.
   unsigned Skip = Paren ? 0 : takeInputSkip(Block);
   if (InPlace.empty() && !Paren && !Skip)
     return;
@@ -216,13 +209,8 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   if (DC->isFunctionOrMethod() && !InPlace.empty() &&
       !P.getCurScope()->isCompoundStmtScope()) {
     SubstatementBlock = Block;
-    SmallVector<Token, 2> Braces(2);
-    SmallVector<StringRef, 2> Spellings{"{", "}"};
-    for (unsigned I = 0; I != 2; ++I) {
-      Braces[I].startToken();
-      Braces[I].setKind(I ? tok::r_brace : tok::l_brace);
-    }
-    P.PP.spellTokensInScratch(Braces, Spellings);
+    SmallVector<Token, 16> Braces =
+        scratchTokens(P.PP, {{tok::l_brace, "{"}, {tok::r_brace, "}"}});
     InPlace.insert(InPlace.begin(), Braces[0]);
     InPlace.push_back(Braces[1]);
   }
@@ -233,6 +221,45 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
     P.ConsumeAnyToken();
   InPlace.push_back(P.Tok);
   spliceTokens(Begin, InPlace);
+}
+
+void TokenInjectionParser::waitForInstantiation(ConstevalBlockDecl *Block,
+                                                bool Paren) {
+  // In a template, the block is evaluated once per instantiation, also if it
+  // depends on no template parameter, and what it injects is parsed there. A
+  // member of a class template is found by the instantiation of the class;
+  // in a function, onStatementEnd makes the block's statement a placeholder
+  // with the names visible here.
+  DeclContext *DC = Block->getDeclContext();
+  if (!DC->isFunctionOrMethod() || Paren)
+    return;
+  PlaceholderBlock = Block;
+  // At the instantiation, names are looked up from here.
+  PlaceholderSite = P.Actions.TokenInjection().captureWaitingSite(
+      P.getCurScope(), DC, P.TemplateParameterDepth, Block->getLocation());
+}
+
+SmallVector<Token, 32>
+TokenInjectionParser::takeQueuedInjections(ConstevalBlockDecl *Block,
+                                           unsigned Depth, bool Paren) {
+  SmallVector<Token, 32> InPlace;
+  for (const sema::PendingInjection &E :
+       P.Actions.TokenInjection().getEffectJournal().takePendingInjections(
+           Block)) {
+    // Both forms take effect in the order of the calls. Tokens queued for
+    // the block before an injection into a namespace are parsed first, where
+    // the block stands.
+    if (E.Target && !InPlace.empty() && !Paren) {
+      parseInPlaceNow(Block, InPlace);
+      InPlace.clear();
+    }
+    SmallVector<Token, 32> Toks;
+    if (beginInjection(E.Target, E.Seq, E.Site, Toks,
+                       SrcMgr::ExpansionKind::Injection, Depth + 1,
+                       E.Call.getBegin()))
+      InPlace.append(Toks.begin(), Toks.end());
+  }
+  return InPlace;
 }
 
 void TokenInjectionParser::parseInPlaceNow(ConstevalBlockDecl *Block,
@@ -267,133 +294,128 @@ void TokenInjectionParser::parseInPlaceNow(ConstevalBlockDecl *Block,
   ParseInjected(InjectedPosition::DeclarationSeq, Toks, Ctx, Result);
 }
 
+/// Where the note of the run-time code \p E points: at what queued it in the
+/// user's code, the decorated declaration or the consteval block (also the
+/// one of a macro call), not at the call of at_runtime in the metafunction.
+static SourceRange atRuntimeSite(const sema::PendingInjection &E) {
+  if (E.Source.Decorated && E.Source.Decorated->getLocation().isValid())
+    return E.Source.Decorated->getLocation();
+  if (E.Source.Block && E.Source.Block->getLocation().isValid())
+    return E.Source.Block->getLocation();
+  return E.Site;
+}
+
+/// The template specialization (not an explicit one) \p E was queued in: the
+/// decorated one, or one that encloses the block or the decorated
+/// declaration; null if none.
+static const Decl *atRuntimeSpecialization(const sema::PendingInjection &E) {
+  const Decl *D = E.Source.Decorated;
+  if (!D && E.Source.Block)
+    D = Decl::castFromDeclContext(E.Source.Block->getDeclContext());
+  for (; D && !isa<TranslationUnitDecl, NamespaceDecl>(D);
+       D = Decl::castFromDeclContext(D->getDeclContext())) {
+    if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(D);
+        CTS && CTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+      return CTS;
+    if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
+        VTS && VTS->getSpecializationKind() != TSK_ExplicitSpecialization)
+      return VTS;
+    if (const auto *FD = dyn_cast<FunctionDecl>(D);
+        FD && FD->isTemplateInstantiation())
+      return FD;
+  }
+  return nullptr;
+}
+
 bool TokenInjectionParser::emitAtRuntime() {
   sema::EffectJournal &J = P.Actions.TokenInjection().getEffectJournal();
   bool Any = false;
   for (SmallVector<sema::PendingInjection, 2> Taken = J.takeAtRuntime();
        !Taken.empty(); Taken = J.takeAtRuntime())
     for (const sema::PendingInjection &E : Taken) {
-      // The note of the code points at what queued it in the user's code:
-      // the decorated declaration, or the consteval block (also the one of
-      // a macro call), not the call of at_runtime in the metafunction.
-      SourceRange Site = E.Site;
-      if (E.Source.Decorated && E.Source.Decorated->getLocation().isValid())
-        Site = E.Source.Decorated->getLocation();
-      else if (E.Source.Block && E.Source.Block->getLocation().isValid())
-        Site = E.Source.Block->getLocation();
-      // Queued in a template specialization (the decorated one, or
-      // one that encloses the block or the decorated declaration).
-      const Decl *Spec = nullptr;
-      const Decl *D = E.Source.Decorated;
-      if (!D && E.Source.Block)
-        D = Decl::castFromDeclContext(E.Source.Block->getDeclContext());
-      while (D && !Spec && !isa<TranslationUnitDecl, NamespaceDecl>(D)) {
-        if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(D);
-            CTS && CTS->getSpecializationKind() != TSK_ExplicitSpecialization)
-          Spec = CTS;
-        else if (const auto *VTS = dyn_cast<VarTemplateSpecializationDecl>(D);
-                 VTS &&
-                 VTS->getSpecializationKind() != TSK_ExplicitSpecialization)
-          Spec = VTS;
-        else if (const auto *FD = dyn_cast<FunctionDecl>(D);
-                 FD && FD->isTemplateInstantiation())
-          Spec = FD;
-        const DeclContext *DC = D->getDeclContext();
-        D = DC ? Decl::castFromDeclContext(DC) : nullptr;
-      }
-      emitAtRuntime(E.Target, E.Seq, Site, Spec);
+      emitAtRuntime(E.Target, E.Seq, atRuntimeSite(E),
+                    atRuntimeSpecialization(E));
       Any = true;
     }
   return Any;
+}
+
+/// The mangled name of \p Specialization (a complete object's for a
+/// constructor or destructor).
+static std::string mangledSpecialization(ASTContext &C,
+                                         const Decl *Specialization) {
+  std::unique_ptr<MangleContext> MC(C.createMangleContext());
+  std::string Key;
+  llvm::raw_string_ostream OS(Key);
+  if (const auto *RD = dyn_cast<CXXRecordDecl>(Specialization))
+    MC->mangleCanonicalTypeName(C.getCanonicalTagType(RD), OS);
+  else if (const auto *CD = dyn_cast<CXXConstructorDecl>(Specialization))
+    MC->mangleName(GlobalDecl(CD, Ctor_Complete), OS);
+  else if (const auto *DD = dyn_cast<CXXDestructorDecl>(Specialization))
+    MC->mangleName(GlobalDecl(DD, Dtor_Complete), OS);
+  else
+    MC->mangleName(GlobalDecl(cast<NamedDecl>(Specialization)), OS);
+  return Key;
+}
+
+std::string
+TokenInjectionParser::atRuntimeEntryName(const TokenSequence *Stmts,
+                                         const Decl *Specialization) {
+  unsigned Index = AtRuntimeCount++;
+  if (!Specialization)
+    return ("__at_runtime." + Twine(Index)).str();
+  // An entry of a template specialization runs once in the program, as a
+  // static block of a class template does: an inline variable whose name
+  // every translation unit that forms the specialization gives it, from the
+  // specialization, the tokens and their occurrence there.
+  ASTContext &C = P.Actions.Context;
+  std::string Text;
+  for (const Token &T : Stmts->tokens()) {
+    Text += TokenSequence::printToken(T, C);
+    Text += ' ';
+  }
+  std::string Key = mangledSpecialization(C, Specialization) + '.' +
+                    llvm::utohexstr(llvm::xxh3_64bits(Text));
+  unsigned N = AtRuntimeSpecializationEntries[Key]++;
+  return ("__at_runtime." + Key + "." + Twine(N)).str();
 }
 
 void TokenInjectionParser::emitAtRuntime(Decl *Namespace,
                                          const TokenSequence *Stmts,
                                          SourceRange Site,
                                          const Decl *Specialization) {
-  // At the end of the translation unit, in the
-  // namespace of the code that queued them:
+  // At the end of the translation unit, in the namespace of the code that
+  // queued them:
   //   [[maybe_unused]] static const bool __at_runtime.N
   //     = ([] { STMTS } (), true);
-  // The name cannot be written; the variable is implicit (onInitializerStart),
-  // so members_of leaves it out.
-  std::string Name = ("__at_runtime." + Twine(AtRuntimeCount++)).str();
-  // An entry of a template specialization runs once in the program, as a
-  // static block of a class template does: an inline variable
-  // whose name every translation unit that forms the specialization gives
-  // it, from the specialization, the tokens and their occurrence there.
-  if (Specialization) {
-    ASTContext &C = P.Actions.Context;
-    std::unique_ptr<MangleContext> MC(C.createMangleContext());
-    std::string Key;
-    llvm::raw_string_ostream OS(Key);
-    if (const auto *RD = dyn_cast<CXXRecordDecl>(Specialization))
-      MC->mangleCanonicalTypeName(C.getCanonicalTagType(RD), OS);
-    else if (const auto *CD = dyn_cast<CXXConstructorDecl>(Specialization))
-      MC->mangleName(GlobalDecl(CD, Ctor_Complete), OS);
-    else if (const auto *DD = dyn_cast<CXXDestructorDecl>(Specialization))
-      MC->mangleName(GlobalDecl(DD, Dtor_Complete), OS);
-    else
-      MC->mangleName(GlobalDecl(cast<NamedDecl>(Specialization)), OS);
-    std::string Text;
-    for (const Token &T : Stmts->tokens()) {
-      Text += TokenSequence::printToken(T, C);
-      Text += ' ';
-    }
-    Key += '.';
-    Key += llvm::utohexstr(llvm::xxh3_64bits(Text));
-    unsigned N = AtRuntimeSpecializationEntries[Key]++;
-    Name = ("__at_runtime." + Key + "." + Twine(N)).str();
-  }
-  IdentifierInfo *Var = &P.PP.getIdentifierTable().get(Name);
-  SmallVector<Token, 16> Before, After;
-  SmallVector<StringRef, 16> BeforeSpellings, AfterSpellings;
-  auto Add = [&](SmallVectorImpl<Token> &Toks,
-                 SmallVectorImpl<StringRef> &Spellings, tok::TokenKind K,
-                 StringRef Spelling) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    if (K == tok::identifier || tok::getKeywordSpelling(K))
-      T.setIdentifierInfo(&P.PP.getIdentifierTable().get(Spelling));
-    Toks.push_back(T);
-    Spellings.push_back(Spelling);
-  };
-  auto B = [&](tok::TokenKind K, StringRef S) {
-    Add(Before, BeforeSpellings, K, S);
-  };
-  auto A = [&](tok::TokenKind K, StringRef S) {
-    Add(After, AfterSpellings, K, S);
-  };
-  B(tok::l_square, "[");
-  B(tok::l_square, "[");
-  B(tok::identifier, "maybe_unused");
-  B(tok::r_square, "]");
-  B(tok::r_square, "]");
-  if (Specialization)
-    B(tok::kw_inline, "inline");
-  else
-    B(tok::kw_static, "static");
-  B(tok::kw_const, "const");
-  B(tok::kw_bool, "bool");
-  B(tok::identifier, Var->getName());
-  B(tok::equal, "=");
-  B(tok::l_paren, "(");
-  B(tok::l_square, "[");
-  B(tok::r_square, "]");
-  B(tok::l_brace, "{");
-  A(tok::r_brace, "}");
-  A(tok::l_paren, "(");
-  A(tok::r_paren, ")");
-  A(tok::comma, ",");
-  A(tok::kw_true, "true");
-  A(tok::r_paren, ")");
-  A(tok::semi, ";");
-  P.PP.spellTokensInScratch(Before, BeforeSpellings);
-  P.PP.spellTokensInScratch(After, AfterSpellings);
-  SmallVector<Token, 64> Toks(Before.begin(), Before.end());
+  // The name cannot be written; the variable is implicit
+  // (onInitializerStart), so members_of leaves it out.
+  IdentifierInfo *Var =
+      &P.PP.getIdentifierTable().get(atRuntimeEntryName(Stmts, Specialization));
+  SmallVector<Token, 64> Toks = scratchTokens(
+      P.PP, {{tok::l_square, "["},
+             {tok::l_square, "["},
+             {tok::identifier, "maybe_unused"},
+             {tok::r_square, "]"},
+             {tok::r_square, "]"},
+             Specialization ? std::pair{tok::kw_inline, StringRef("inline")}
+                            : std::pair{tok::kw_static, StringRef("static")},
+             {tok::kw_const, "const"},
+             {tok::kw_bool, "bool"},
+             {tok::identifier, Var->getName()},
+             {tok::equal, "="},
+             {tok::l_paren, "("},
+             {tok::l_square, "["},
+             {tok::r_square, "]"},
+             {tok::l_brace, "{"}});
   Toks.append(Stmts->tokens().begin(), Stmts->tokens().end());
-  Toks.append(After.begin(), After.end());
+  Toks.append(scratchTokens(P.PP, {{tok::r_brace, "}"},
+                                   {tok::l_paren, "("},
+                                   {tok::r_paren, ")"},
+                                   {tok::comma, ","},
+                                   {tok::kw_true, "true"},
+                                   {tok::r_paren, ")"},
+                                   {tok::semi, ";"}}));
   SmallVector<Token, 64> Relocated;
   AtRuntimeVariable = Var;
   beginInjection(Namespace, TokenSequence::create(P.Actions.Context, Toks),
