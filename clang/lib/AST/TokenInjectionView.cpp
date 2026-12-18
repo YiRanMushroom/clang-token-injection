@@ -22,6 +22,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/Stmt.h"
+#include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/Basic/SourceManager.h"
 #include "llvm/ADT/DenseSet.h"
@@ -207,10 +208,26 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   /// \p X as a declaration, without its body if \p DeclarationOnly, with
   /// its terminator.
   void printDecl(const Decl *X, PrintingPolicy P, bool DeclarationOnly) {
+    const FunctionDecl *FD = X->getAsFunction();
+    // A body read at the instantiation that was not instantiated (an unused
+    // member of a specialization): its tokens as injected.
+    if (const auto *Body =
+            FD && !DeclarationOnly ? dyn_cast_or_null<CompoundStmt>(FD->getBody())
+                                   : nullptr;
+        Body && Body->size() == 1)
+      if (const auto *K = dyn_cast<InjectedTokensStmt>(Body->body_front());
+          K && !K->getGenerator() && !K->getTokens()->empty() &&
+          K->getTokens()->tokens().front().is(tok::l_brace)) {
+        P.TerseOutput = true;
+        X->print(Out, P);
+        Out << ' ';
+        K->getTokens()->print(Out);
+        Out << '\n';
+        return;
+      }
     if (DeclarationOnly)
       P.TerseOutput = true;
     X->print(Out, P);
-    const FunctionDecl *FD = X->getAsFunction();
     // The statement printer ends a body with a newline.
     if (!FD || DeclarationOnly || !FD->doesThisDeclarationHaveABody() ||
         FD->isDefaulted())
@@ -320,7 +337,9 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       }
       if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
         entry(M);
-      printDecl(M, Policy, declarationOnly(Class, M));
+      // Spec 18.3: a member a block or decorator injected has its body, used
+      // or not.
+      printDecl(M, Policy, Note.empty() && declarationOnly(Class, M));
     }
     Flush();
     Out << "};\n";
