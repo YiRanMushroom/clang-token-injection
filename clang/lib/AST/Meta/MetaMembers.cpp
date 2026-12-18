@@ -101,15 +101,20 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
         Sema->ensureInstantiationOfExceptionSpec(Ctx.getLoc(),
                                                  const_cast<FunctionDecl *>(FD));
     // A decorated local declaration (not a class) in template code read for
-    // a specialization is passed to its decorators as read, with the
-    // parameters unknown.
-    if (VD->getType()->isDependentType()) {
+    // a specialization is passed to its decorators as read; its type is the
+    // one it has with the arguments of the specialization (spec 3a.2, 11.3).
+    QualType Declared = VD->getType();
+    if (Declared->isDependentType())
+      if (MetaSema *Sema = Ctx.getMetaSema())
+        if (QualType Known = Sema->knownTypeOfReadLocal(VD); !Known.isNull())
+          Declared = Known;
+    if (Declared->isDependentType()) {
       Ctx.failHard(diag::note_meta_not_implemented)
-          << "type_of of a decorated local declaration in a template body "
-             "read for a specialization (GAP-P-DECORATED-LOCAL-KNOWN-ARGS)";
+          << "type_of of a local declaration in a template body whose type "
+             "is not known yet (GAP-P-DECORATED-LOCAL-KNOWN-ARGS)";
       return false;
     }
-    T = reportedType(VD->getType());
+    T = reportedType(Declared);
     break;
   }
   case ReflectionKind::Parameter:

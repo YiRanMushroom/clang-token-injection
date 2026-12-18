@@ -14,6 +14,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "SemaMetaImpl.h"
+#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/AST/ASTLambda.h"
 #include "clang/AST/Expr.h"
 #include "clang/Basic/Builtins.h"
@@ -34,6 +35,10 @@ CXXRecordDecl *
 MetaSemaImpl::findInstantiationPattern(SourceLocation Loc,
                                        ClassTemplateSpecializationDecl *Spec) {
   return S.findClassTemplateSpecializationPattern(Loc, Spec);
+}
+
+QualType MetaSemaImpl::knownTypeOfReadLocal(const ValueDecl *D) {
+  return S.TokenInjection().knownTypeOf(D);
 }
 
 void MetaSemaImpl::deduceReturnType(SourceLocation Loc, FunctionDecl *FD) {

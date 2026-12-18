@@ -1150,6 +1150,12 @@ public:
   /// arguments: its declared type substituted, or deduced from the known
   /// type of its initializer. Null if neither is known.
   Expr *knownReceiver(Expr *E);
+  /// The type a local \p D of the template code being parsed (a variable or
+  /// a function declaration, not a parameter) gets with the known
+  /// arguments: its declared type substituted, or, for a variable with a
+  /// placeholder type, deduced from the known type of its initializer. Null
+  /// if \p D is no such local or its type is not known.
+  QualType knownTypeOf(const ValueDecl *D);
 
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is
