@@ -83,6 +83,8 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     Policy.Callbacks = this;
     Policy.Bool = true;
     Policy.SuppressImplicitBase = true;
+    // Each entity is spelled one way, so that a text search finds every use.
+    Policy.GlobalScopeQualifiedNames = true;
     if (OptionalFileEntryRef F = SM.getFileEntryRefForID(SM.getMainFileID()))
       Dir = llvm::sys::path::parent_path(F->getName());
   }
@@ -274,10 +276,16 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       Out << "> ";
     }
     Out << Class->getKindName() << ' ';
+    // The class is printed at global scope: a class of a namespace or class
+    // is named with its scope, one at global scope as it was declared.
+    bool Qualified =
+        !Class->getDeclContext()->getRedeclContext()->isTranslationUnit();
     if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Class))
-      CTS->getNameForDiagnostic(Out, HP, /*Qualified=*/true);
-    else
+      CTS->getNameForDiagnostic(Out, HP, Qualified);
+    else if (Qualified)
       Class->printQualifiedName(Out, HP);
+    else
+      Class->printName(Out, HP);
     if (Class->hasAttr<FinalAttr>())
       Out << " final";
     bool First = true;

@@ -1782,6 +1782,11 @@ void NamedDecl::printNestedNameSpecifier(raw_ostream &OS,
     NameInScope = ND->getDeclName();
   }
 
+  if (P.GlobalScopeQualifiedNames &&
+      llvm::none_of(Contexts, [](const DeclContext *DC) {
+        return isa<FunctionDecl>(DC);
+      }))
+    OS << "::";
   for (const DeclContext *DC : llvm::reverse(Contexts)) {
     if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC)) {
       OS << Spec->getName();
