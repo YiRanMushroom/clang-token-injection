@@ -847,6 +847,7 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
             Copy, Site, Virtual, Access, TInfo, /*EllipsisLoc=*/SourceLocation())) {
       const CXXBaseSpecifier &Added = RD->bases_begin()[Before];
       Spec->setAttrs(C, SmallVector<const Attr *, 2>(Added.attrs()));
+      Spec->setTIDependentInTemplate(Added.isTIDependentInTemplate());
       SmallVector<CXXBaseSpecifier *, 8> All;
       for (const CXXBaseSpecifier &B : Copy->bases())
         All.push_back(new (C) CXXBaseSpecifier(B));
