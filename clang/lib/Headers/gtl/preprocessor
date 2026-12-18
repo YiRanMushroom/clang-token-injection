@@ -24,6 +24,7 @@
 #define GTL_PREPROCESSOR
 
 #include <meta>
+#include <string>
 #include <string_view>
 
 namespace gtl {
