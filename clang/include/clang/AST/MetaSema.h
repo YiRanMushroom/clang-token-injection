@@ -128,6 +128,11 @@ public:
   /// are passed); null if it is not known.
   virtual QualType knownTypeOfReadLocal(const ValueDecl *D) = 0;
 
+  /// std::meta::source_location_of gave \p Loc, a location in an expansion
+  /// (an injected entity's): a std::meta::exception whose where() names its
+  /// file, line and column is reported there, with the expansion (spec 2.1).
+  virtual void noteSourceLocationOf(SourceLocation Loc) = 0;
+
   //===--------------------------------------------------------------------===//
   // G3: members, scopes and templates
   //===--------------------------------------------------------------------===//

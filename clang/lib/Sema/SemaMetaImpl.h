@@ -61,6 +61,7 @@ public:
   // G2 (SemaMetaPredicates.cpp).
   void deduceReturnType(SourceLocation Loc, FunctionDecl *FD) override;
   QualType knownTypeOfReadLocal(const ValueDecl *D) override;
+  void noteSourceLocationOf(SourceLocation Loc) override;
   void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
                                           FunctionDecl *FD) override;
 

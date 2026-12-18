@@ -950,6 +950,8 @@ private:
   /// (instantiateDecoratedLocalInRead), and the locals instantiated so.
   TemplateCodeParse *EarlyRead = nullptr;
   llvm::DenseSet<const Decl *> InstantiatedInRead;
+  /// noteSourceLocationOf.
+  llvm::DenseMap<SourceLocation, SourceLocation> ExpansionLocationsOf;
 
 public:
   /// Whether a kept member list of a class template, or a kept out-of-class
@@ -1156,6 +1158,11 @@ public:
   /// placeholder type, deduced from the known type of its initializer. Null
   /// if \p D is no such local or its type is not known.
   QualType knownTypeOf(const ValueDecl *D);
+
+  /// std::meta::source_location_of gave \p Loc, in an expansion: the latest
+  /// such location at each file location, for the where() of an escaping
+  /// std::meta::exception (diagnoseEscapedMetaException).
+  void noteSourceLocationOf(SourceLocation Loc);
 
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is
