@@ -3268,6 +3268,8 @@ public:
 
   Expr *readExpr() { return Reader.readExpr(); }
 
+  TokenSequence *readTokenSequenceRef() { return Reader.readTokenSequenceRef(); }
+
   Attr *readAttr() { return Reader.readAttr(); }
 
   std::string readString() {
@@ -5173,6 +5175,7 @@ void ASTDeclReader::UpdateDecl(Decl *D) {
     }
 
     case DeclUpdateKind::AddedAttrToRecord:
+    case DeclUpdateKind::AddedTokenInjectionAttr:
       AttrVec Attrs;
       Record.readAttributes(Attrs);
       assert(Attrs.size() == 1);

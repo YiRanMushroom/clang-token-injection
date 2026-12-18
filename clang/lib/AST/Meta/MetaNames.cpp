@@ -733,7 +733,7 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 }
 
 //===----------------------------------------------------------------------===//
-// hash (__builtin_meta_hash; an extension, spec shared with the GCC fork)
+// hash (__builtin_meta_hash; a project extension)
 //===----------------------------------------------------------------------===//
 
 // FNV-1a 64 over the Itanium mangling of the reflection as a template

@@ -159,14 +159,14 @@ static void instantiateDependentAlignedAttr(
 
 static void instantiateCxx26AnnotationAttr(
     Sema &S, const MultiLevelTemplateArgumentList &TemplateArgs,
-    const CXX26AnnotationAttr *Annotation, Decl *New) {
+    const CXX26AnnotationAttr *Annotation, const Decl *Tmpl, Decl *New) {
   // A copy inherited from an earlier declaration of the template is not an
   // annotation of this declaration (annotations_of skips such copies).
   if (Annotation->isInherited())
     return;
   // Spec 12.4: given once to the function a friend declaration names.
   if (S.getLangOpts().Decorators &&
-      !S.TokenInjection().decorators().takeFriendAnnotation(Annotation))
+      !S.TokenInjection().decorators().takeFriendAnnotation(Tmpl, Annotation))
     return;
   SmallVector<const Attr *, 4> Annots;
   substCXX26Annotation(S, Annotation, TemplateArgs, Annots);
@@ -976,7 +976,7 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
     if (const auto *Cxx26Annotation = dyn_cast<CXX26AnnotationAttr>(TmplAttr)) {
       if (InstantiateAnnotations && !Cxx26Annotation->isRemoved())
         instantiateCxx26AnnotationAttr(*this, TemplateArgs, Cxx26Annotation,
-                                       New);
+                                       Tmpl, New);
       continue;
     }
 

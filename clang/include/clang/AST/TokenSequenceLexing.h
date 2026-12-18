@@ -9,8 +9,8 @@
 /// The tokens of a token sequence are tokens of C++ after preprocessing.
 /// Where the tokens of a sequence are lexed (the body of a token sequence
 /// literal ^^{ ... }, the text of std::meta::tokenize), a preprocessing token
-/// that is no such token is an error, reported there and dropped, as the GCC
-/// implementation does ("stray '#' in program"): '#' and '##' (also '%:',
+/// that is no such token is an error ("stray '#' in program"), reported there
+/// and dropped: '#' and '##' (also '%:',
 /// '%:%:', '#@'), a character that begins no token ('@', '`', '\' outside an
 /// interpolator), and an unterminated character or string literal.
 ///
@@ -88,8 +88,8 @@ SourceLocation makeTextOriginLoc(ASTContext &C, const TextOrigin &Origin,
 /// on at the next line, column 1; any other byte one column on.
 TextOrigin advanceTextOrigin(TextOrigin Origin, StringRef Text);
 
-/// The text of \p Toks (std::meta::source_text_of) if they are one piece of source text, as the
-/// GCC implementation defines it; no bound token (nothing interpolated) is.
+/// The text of \p Toks (std::meta::source_text_of) if they are one piece of
+/// source text, as defined here; no bound token (nothing interpolated) is.
 /// An empty sequence is "".
 /// - Written text: all of them written in one source file (not the buffer of
 ///   tokenize), in order, and the text from the first

@@ -265,7 +265,7 @@ public:
   /// The same buffer for what is not a token reflection: the tokens of the
   /// translation unit after preprocessing, kept under -ftoken-injection
   /// (std::meta::source_text_of of tokens that went through the
-  /// preprocessor, as the GCC implementation's main token buffer). Null
+  /// preprocessor). Null
   /// without token injection.
   virtual const TokenRecorder *getTranslationUnitTokens() = 0;
 

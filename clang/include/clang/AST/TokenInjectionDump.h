@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// TokenInjectionDump, the writer of the dumps of token injection, in the
-/// format of the GCC implementation (its IMPLEMENTATION_NOTES, "Dumps"):
+/// TokenInjectionDump, the writer of the dumps of token injection, in this
+/// format:
 ///
 /// - the expansion log (-fdump-lang-injection[=<file>]): one record per event
 ///   (a macro expansion, queue_injection, at_runtime, ...), in the

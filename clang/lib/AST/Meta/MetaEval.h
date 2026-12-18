@@ -210,9 +210,9 @@ public:
   /// context). The base implementation returns null.
   virtual const FunctionDecl *getCallingFunction() const;
 
-  /// How this evaluation handles an error of the program that the GCC
-  /// implementation reports where it finds it during an evaluation and
-  /// recovers from (a stray token in the text of tokenize).
+  /// How this evaluation handles an error of the program that is reported
+  /// where it is found during an evaluation and recovered from (a stray token
+  /// in the text of tokenize).
   enum class RecoverableErrorMode {
     /// Report it as an error at the location given and go on.
     Report,
@@ -490,10 +490,9 @@ bool failExpectedReflection(MetaContext &Ctx, StringRef Expected);
 
 /// R10C: what() of the std::meta::exception thrown for the error \p Failure
 /// of the metafunction \p Metafunction (the <meta> function the program
-/// called; null if the builtin was called from elsewhere): the GCC fork's
-/// text where it has one (what() is observable program behaviour, so it
-/// matches the behavioural reference), else nothing (the caller uses the text
-/// of the note). One table (MetaCommon.cpp).
+/// called; null if the builtin was called from elsewhere): the table's text
+/// where it has one (what() is observable program behaviour, so it stays
+/// stable), else nothing (the caller uses the text of the note). One table (MetaCommon.cpp).
 std::optional<StringRef> getMetaExceptionText(const FunctionDecl *Metafunction,
                                               const PartialDiagnostic &Failure);
 /// @}

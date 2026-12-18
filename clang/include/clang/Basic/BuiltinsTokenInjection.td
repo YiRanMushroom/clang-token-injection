@@ -148,7 +148,7 @@ def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
 //===----------------------------------------------------------------------===//
 // Token reflections (T7-REC, -ftoken-reflections): the tokens of parts of
 // declarations as written in this translation unit, for the <meta> functions
-// of clang/lib/Headers/cxx/__meta/token-reflections.h (the GCC fork's X1).
+// of clang/lib/Headers/cxx/__meta/token-reflections.h.
 // Evaluated in clang/lib/AST/Meta/MetaTokens.cpp, checked in
 // clang/lib/Sema/SemaMetaTokens.cpp. Errors are thrown as
 // std::meta::exception. b is a function-body reflection

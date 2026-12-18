@@ -1880,25 +1880,6 @@ void SemaTokenInjection::instantiateDecoratedLocalInRead(CXXRecordDecl *RD) {
   SR.SubstDecl(RD, T->Instantiation, *T->Args);
 }
 
-void SemaTokenInjection::instantiateDecoratedLocalVarInRead(VarDecl *VD) {
-  TemplateCodeParse *T = InnermostTemplateCode;
-  const auto *A = VD->getAttr<TIDecoratorsAttr>();
-  if (!T || !T->Locals || !A || !A->getPerSpecialization() ||
-      !VD->isLocalVarDecl() || VD->isInvalidDecl() ||
-      VD->getDeclContext() != T->Pattern)
-    return;
-  llvm::SaveAndRestore Early(EarlyRead, T);
-  InstantiatedInRead.insert(VD);
-  Sema &SR = SemaRef;
-  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
-                                    /*NewThisContext=*/false);
-  llvm::SaveAndRestore Locals(SR.CurrentInstantiationScope, T->Locals);
-  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
-  if (Decl *Inst = SR.SubstDecl(VD, T->Instantiation, *T->Args))
-    if (!T->Locals->getInstantiationOfIfExists(VD))
-      T->Locals->InstantiatedLocal(VD, Inst);
-}
-
 NamedDecl *SemaTokenInjection::instantiateLocalForRead(const Decl *D) {
   TemplateCodeParse *T = EarlyRead;
   if (!T || D->getDeclContext() != T->Pattern || isa<ParmVarDecl>(D) ||

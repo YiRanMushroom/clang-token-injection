@@ -7,13 +7,12 @@
 //===----------------------------------------------------------------------===//
 //
 // Runs decorators and applies their std::meta::decorator_result (T4-DEC;
-// SemaDecorator.h). Behaviour of the GCC implementation
-// (IMPLEMENTATION_NOTES.md, "Decorators on the open entity", "Who may change a
-// declaration", "Decorators run in the order written").
+// SemaDecorator.h). The rules are spec 7-13 (recon/spec/behavior.md).
 //
 //===----------------------------------------------------------------------===//
 
 #include "clang/Sema/SemaDecorator.h"
+#include "clang/AST/ASTMutationListener.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
@@ -394,8 +393,11 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
     size_t Begin;
     size_t End = H->replacementDeclarationEnd(T, Begin);
     if (End > Begin)
-      ReplacementTokens[definitionKey(D)] = TokenSequence::create(
-          S.Context, T.slice(Begin, End - Begin));
+      mark(definitionKey(D),
+           TIReplacementTokensAttr::CreateImplicit(
+               S.Context,
+               TokenSequence::create(S.Context, T.slice(Begin, End - Begin)),
+               SourceRange(R->Site)));
   }
   SmallVector<Operation, 4> Inherited(R->Inherited.begin(),
                                       R->Inherited.end());
@@ -809,8 +811,7 @@ bool SemaDecorator::isExplicitClassSpecialization(const Decl *Entity) {
 }
 
 bool SemaDecorator::isReplacedVarSpecialization(const VarDecl *VS) const {
-  return !ReplacedVarSpecializations.empty() &&
-         ReplacedVarSpecializations.count(VS->getCanonicalDecl());
+  return VS->getCanonicalDecl()->hasAttr<TIReplacedSpecializationAttr>();
 }
 
 bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
@@ -931,7 +932,9 @@ bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
   }
   VS->setType(Ty);
   VS->setTypeSourceInfo(TSI);
-  ReplacedVarSpecializations.insert(VS->getCanonicalDecl());
+  mark(VS->getCanonicalDecl(),
+       TIReplacedSpecializationAttr::CreateImplicit(S.Context,
+                                                    SourceRange(Op.Site)));
   VS->setConstexpr(Constexpr);
   if (Inline)
     VS->setInlineSpecified();
@@ -1827,7 +1830,8 @@ void SemaDecorator::runAtClassInstantiation(
   // where it is needed (initializeFieldSpecialization).
   for (auto [Member, NewMember] : Members) {
     auto *Field = dyn_cast_or_null<FieldDecl>(NewMember);
-    const GivenCode *G = Field ? getSetInitializer(Field) : nullptr;
+    std::optional<GivenCode> G =
+        Field ? getSetInitializer(Field) : std::nullopt;
     if (!G || Field->isInvalidDecl())
       continue;
     if (G->Tokens->empty()) {
@@ -1845,7 +1849,7 @@ void SemaDecorator::runAtClassInstantiation(
 void SemaDecorator::runOnSpecialization(
     const TIDecoratorsAttr *A, Decl *Spec,
     const MultiLevelTemplateArgumentList &Args, RunContext &Ctx, Decl *Key) {
-  if (!SpecializationsRun.insert((Key ? Key : Spec)->getCanonicalDecl()).second)
+  if (!markRun((Key ? Key : Spec)->getCanonicalDecl()))
     return;
   SmallVector<Expr *, 4> Decorators;
   if (!substitute(A, Spec, Args, Decorators))
@@ -1945,14 +1949,24 @@ Decl *SemaDecorator::runOnLocalDeclaration(
 }
 
 void SemaDecorator::noteFriendAnnotations(const Decl *Pattern) {
-  unsigned I = 0;
-  for (const auto *A : Pattern->specific_attrs<CXX26AnnotationAttr>())
-    FriendAnnotations.try_emplace(A, Pattern, I++);
+  if (!Pattern->hasAttr<TIOnceFriendAttr>())
+    mark(Pattern, TIOnceFriendAttr::CreateImplicit(S.Context));
 }
 
-bool SemaDecorator::takeFriendAnnotation(const Attr *A) {
-  return !FriendAnnotations.contains(A) ||
-         FriendAnnotationsGiven.insert(A).second;
+bool SemaDecorator::takeFriendAnnotation(const Decl *Owner, const Attr *A) {
+  if (!Owner->hasAttr<TIOnceFriendAttr>())
+    return true;
+  unsigned Index = 0;
+  for (const auto *Annotation : Owner->specific_attrs<CXX26AnnotationAttr>()) {
+    if (Annotation == A)
+      break;
+    ++Index;
+  }
+  for (const auto *Given : Owner->specific_attrs<TIFriendAnnotationGivenAttr>())
+    if (Given->getIndex() == Index)
+      return false;
+  mark(Owner, TIFriendAnnotationGivenAttr::CreateImplicit(S.Context, Index));
+  return true;
 }
 
 bool SemaDecorator::initializeSpecialization(
@@ -1971,7 +1985,7 @@ bool SemaDecorator::initializeSpecialization(
       runOnSpecialization(A, Var, Args, Ctx);
     }
   }
-  const GivenCode *G = getSetInitializer(Var);
+  std::optional<GivenCode> G = getSetInitializer(Var);
   if (!G)
     return false;
   // A static data member declared in its class without 'inline' and without
@@ -1987,7 +2001,7 @@ bool SemaDecorator::initializeSpecialization(
 bool SemaDecorator::initializeFieldSpecialization(
     FieldDecl *Field, const FieldDecl *Pattern,
     const MultiLevelTemplateArgumentList &Args) {
-  const GivenCode *G = getSetInitializer(Field);
+  std::optional<GivenCode> G = getSetInitializer(Field);
   if (!G)
     return false;
   if (!G->Tokens->empty())
@@ -2058,7 +2072,7 @@ void SemaDecorator::specializationUsed(Decl *D) {
   }
   bool Hooked = InstantiationHooks.count(HookKey);
   if ((!A && !Hooked) ||
-      !SpecializationsRun.insert(D->getCanonicalDecl()).second)
+      !markRun(D->getCanonicalDecl()))
     return;
   SmallVector<Expr *, 4> Decorators;
   auto *FD = dyn_cast<FunctionDecl>(D);
@@ -2097,7 +2111,7 @@ void SemaDecorator::instantiationHookCallees(const Decl *Pattern, Decl *D,
 }
 
 bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
-  const GivenCode *G = getSetBody(FD);
+  std::optional<GivenCode> G = getSetBody(FD);
   if (!G)
     return false;
   const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern(
@@ -2851,10 +2865,11 @@ void SemaDecorator::declarationTokens(const Decl *D,
       R->getPart(TokenRecorder::Part::Declaration, definitionKey(D));
   if (Range) {
     Out.append(R->tokens(*Range).begin(), R->tokens(*Range).end());
-  } else if (auto It = ReplacementTokens.find(definitionKey(D));
-             It != ReplacementTokens.end()) {
+  } else if (const auto *A =
+                 definitionKey(D)->getAttr<TIReplacementTokensAttr>()) {
     // The first declaration of a replacement: its tokens.
-    Out.append(It->second->tokens().begin(), It->second->tokens().end());
+    Out.append(A->getTokens()->tokens().begin(),
+               A->getTokens()->tokens().end());
   } else {
     // A declaration without decorators (a metafunction applied with
     // queue_meta_function brings in a token decorator): its tokens as
@@ -3259,9 +3274,6 @@ void SemaDecorator::forEachSaved(
         E.Op = Op;
         F(E);
       }
-  for (const Decl *D : SpecializationsRun)
-    if (!ReadSpecializationsRun.count(D))
-      F(Saved{SavedKind::SpecializationRun, D});
   for (const auto &[Key, Result] : AliasSpecializations)
     if (!ReadAliasSpecializations.count(Key)) {
       const auto *T = cast<TemplateSpecializationType>(
@@ -3271,33 +3283,6 @@ void SemaDecorator::forEachSaved(
       E.Args.append(T->template_arguments().begin(),
                     T->template_arguments().end());
       E.Result = Result;
-      F(E);
-    }
-  for (const auto &[D, G] : Given)
-    if (!ReadTokens.count(G.Tokens)) {
-      Saved E{SavedKind::GivenCode, D};
-      E.Op.Tokens = G.Tokens;
-      E.Op.Site = G.Site;
-      F(E);
-    }
-  for (const Decl *D : ReplacedVarSpecializations)
-    if (!D->isFromASTFile())
-      F(Saved{SavedKind::ReplacedVarSpecialization, D});
-  for (const auto &[D, Seq] : ReplacementTokens)
-    if (!ReadTokens.count(Seq)) {
-      Saved E{SavedKind::ReplacementTokens, D};
-      E.Op.Tokens = Seq;
-      F(E);
-    }
-  // A friend from an AST file was noted there.
-  for (const auto &[A, Friend] : FriendAnnotations)
-    if (Friend.second == 0 && !Friend.first->isFromASTFile())
-      F(Saved{SavedKind::FriendAnnotation, Friend.first});
-  for (const Attr *A : FriendAnnotationsGiven)
-    if (!ReadFriendAnnotationsGiven.count(A)) {
-      auto It = FriendAnnotations.find(A);
-      Saved E{SavedKind::FriendAnnotationGiven, It->second.first};
-      E.Index = It->second.second;
       F(E);
     }
   for (const CXXRecordDecl *RD : ClassesWithBases)
@@ -3370,40 +3355,11 @@ void SemaDecorator::addSaved(const Saved &E) {
     ReadSubstitutionsRun.insert({E.Metafn, Key});
     return;
   }
-  case SavedKind::SpecializationRun: {
-    const Decl *D = E.Entity->getCanonicalDecl();
-    SpecializationsRun.insert(D);
-    ReadSpecializationsRun.insert(D);
-    return;
-  }
   case SavedKind::AliasSpecialization: {
     const void *Key = aliasSpecializationKey(
         cast<TypeAliasTemplateDecl>(const_cast<Decl *>(E.Entity)), E.Args);
     AliasSpecializations.try_emplace(Key, E.Result);
     ReadAliasSpecializations.insert(Key);
-    return;
-  }
-  case SavedKind::GivenCode:
-    ReadTokens.insert(E.Op.Tokens);
-    Given.try_emplace(givenKey(E.Entity), GivenCode{E.Op.Tokens, E.Op.Site});
-    return;
-  case SavedKind::ReplacedVarSpecialization:
-    ReplacedVarSpecializations.insert(E.Entity->getCanonicalDecl());
-    return;
-  case SavedKind::ReplacementTokens:
-    ReadTokens.insert(E.Op.Tokens);
-    ReplacementTokens.try_emplace(definitionKey(E.Entity), E.Op.Tokens);
-    return;
-  case SavedKind::FriendAnnotation:
-    noteFriendAnnotations(E.Entity);
-    return;
-  case SavedKind::FriendAnnotationGiven: {
-    noteFriendAnnotations(E.Entity);
-    auto Annotations = E.Entity->specific_attrs<CXX26AnnotationAttr>();
-    auto It = Annotations.begin();
-    std::advance(It, E.Index);
-    FriendAnnotationsGiven.insert(*It);
-    ReadFriendAnnotationsGiven.insert(*It);
     return;
   }
   case SavedKind::ClassWithBases:
@@ -3943,11 +3899,34 @@ const Decl *SemaDecorator::givenKey(const Decl *D) {
   return D->getCanonicalDecl();
 }
 
+void SemaDecorator::mark(const Decl *D, Attr *A) {
+  const_cast<Decl *>(D)->addAttr(A);
+  if (D->isFromASTFile())
+    if (ASTMutationListener *L = S.Context.getASTMutationListener())
+      L->AddedTokenInjectionAttr(A, D);
+}
+
+bool SemaDecorator::markRun(const Decl *D) {
+  if (D->hasAttr<TIDecoratorsRanAttr>())
+    return false;
+  mark(D, TIDecoratorsRanAttr::CreateImplicit(S.Context));
+  return true;
+}
+
+const TIGivenCodeAttr *SemaDecorator::givenCode(const Decl *D) const {
+  const TIGivenCodeAttr *Last = nullptr;
+  for (const auto *A : D->specific_attrs<TIGivenCodeAttr>())
+    Last = A;
+  return Last && !Last->getWithdrawn() ? Last : nullptr;
+}
+
 void SemaDecorator::give(const Decl *D, const TokenSequence *Tokens,
                          SourceLocation Site, GivenCode &Old) {
-  auto It = Given.find(D);
-  Old = It == Given.end() ? GivenCode() : It->second;
-  Given[D] = GivenCode{Tokens, Site};
+  const TIGivenCodeAttr *A = givenCode(D);
+  Old = A ? GivenCode{A->getTokens(), A->getLocation()} : GivenCode();
+  mark(D, TIGivenCodeAttr::CreateImplicit(S.Context, Tokens,
+                                          /*Withdrawn=*/false,
+                                          SourceRange(Site)));
 }
 
 bool SemaDecorator::setBody(const FunctionDecl *FD,
@@ -3980,23 +3959,28 @@ bool SemaDecorator::setInitializer(const DeclaratorDecl *D,
 }
 
 void SemaDecorator::restoreCode(const Decl *D, GivenCode Old) {
-  const Decl *Canon = givenKey(D);
-  if (Old.Tokens)
-    Given[Canon] = Old;
-  else
-    Given.erase(Canon);
+  // Marks are not taken back (an AST file may have them): the code before
+  // the call is given again, or none.
+  const TokenSequence *Tokens =
+      Old.Tokens ? Old.Tokens : TokenSequence::create(S.Context, {});
+  mark(givenKey(D),
+       TIGivenCodeAttr::CreateImplicit(S.Context, Tokens,
+                                       /*Withdrawn=*/!Old.Tokens,
+                                       SourceRange(Old.Site)));
 }
 
-const SemaDecorator::GivenCode *
+std::optional<SemaDecorator::GivenCode>
 SemaDecorator::getSetBody(const FunctionDecl *FD) const {
-  auto It = Given.find(FD->getCanonicalDecl());
-  return It == Given.end() ? nullptr : &It->second;
+  if (const TIGivenCodeAttr *A = givenCode(FD->getCanonicalDecl()))
+    return GivenCode{A->getTokens(), A->getLocation()};
+  return std::nullopt;
 }
 
-const SemaDecorator::GivenCode *
+std::optional<SemaDecorator::GivenCode>
 SemaDecorator::getSetInitializer(const Decl *D) const {
-  auto It = Given.find(givenKey(D));
-  return It == Given.end() ? nullptr : &It->second;
+  if (const TIGivenCodeAttr *A = givenCode(givenKey(D)))
+    return GivenCode{A->getTokens(), A->getLocation()};
+  return std::nullopt;
 }
 
 bool SemaDecorator::generatedDepthOk(const TokenSequence *Seq,

@@ -170,7 +170,7 @@ public:
   /// 1 differs from 1u, 100000000000 equals 100000000000l where long is the
   /// type of both), other literals by spelling, bound tokens by type and
   /// value, other annotations by annotation value. Source locations and
-  /// whitespace are ignored, as in the GCC implementation. Equal sequences
+  /// whitespace are ignored. Equal sequences
   /// need not share a node.
   bool isIdentical(const TokenSequence &Other) const;
   static bool tokensEqual(const ASTContext &C, const Token &A, const Token &B);
@@ -182,8 +182,7 @@ public:
   /// two tokens would otherwise lex as one. Annotation tokens (bound
   /// elements) print as their annotation kind in angle brackets.
   void print(raw_ostream &OS) const;
-  /// Likewise, but as the GCC implementation prints them
-  /// (display_string_of): bound tokens as their constant (an entity token as
+  /// Likewise, but as display_string_of prints them: bound tokens as their constant (an entity token as
   /// ^^ and the entity, a value token as its value), integer and floating
   /// literals of a standard type by type and value (0x10 as 16, 1'000ull as
   /// 1000ull, 0.1 as 1.0000000000000001e-1, 1.f as 1.0e+0f), other literals
@@ -195,8 +194,8 @@ public:
 
   /// What print(OS, C, Flags) adds to the display_string_of form.
   enum PrintFlags : unsigned {
-    /// Line breaks and indentation by blocks, as the GCC implementation's
-    /// pretty_string_of and its dumps: a line ends after ';' (outside
+    /// Line breaks and indentation by blocks, as pretty_string_of and the
+    /// dumps print them: a line ends after ';' (outside
     /// parentheses, brackets and braced lists), after the '}' of a block
     /// (unless ';', ',' or ')' follows) and after an access label; a block's
     /// contents are indented by two spaces. A '{' inside parentheses,

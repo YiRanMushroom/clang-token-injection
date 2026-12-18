@@ -3395,7 +3395,7 @@ bool FunctionDecl::isImmediateEscalating() const {
     return true;
   // - a defaulted function that is not user-provided and is not declared
   // with the consteval specifier (CWG3153: not one defaulted after its first
-  // declaration, which is user-provided; as the GCC fork, cwg3153-2),
+  // declaration, which is user-provided),
   if (isDefaulted() && getCanonicalDecl()->isDefaulted() && !isConsteval())
     return true;
 

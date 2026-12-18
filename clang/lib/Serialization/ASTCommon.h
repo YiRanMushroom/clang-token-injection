@@ -43,6 +43,7 @@ enum class DeclUpdateKind {
   DeclMarkedOpenMPDeclareTarget,
   DeclExported,
   AddedAttrToRecord,
+  AddedTokenInjectionAttr,
   CXXResolvedDtorGlobDelete,
   CXXResolvedDtorArrayDelete,
   CXXResolvedDtorGlobArrayDelete

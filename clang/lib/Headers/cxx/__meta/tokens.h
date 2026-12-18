@@ -449,7 +449,7 @@ consteval void __report_tokens_of(info __r) {
 } // namespace meta
 } // namespace std
 
-/// __report_tokens(s): the GCC implementation's builtin, kept for its tests;
+/// __report_tokens(s): kept for the tests;
 /// prints a token sequence, a token, or a reflection of a token sequence as a
 /// note at the call. P4380R1 spells it
 /// std::constexpr_print_str(display_string_of(s)).

@@ -14,7 +14,7 @@
 
 // Warning groups of the component.
 def TokenInjectionLocations : DiagGroup<"token-injection-locations">;
-// std::meta::warning_at, as the GCC implementation.
+// std::meta::warning_at.
 def MetaDiagnostics : DiagGroup<"meta-diagnostics">;
 
 let Component = "TokenInjection" in {
@@ -39,7 +39,7 @@ def err_ti_tokens_after_injected_expression : Error<
 def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
-// Injection (T1-INJECT; texts of the GCC implementation).
+// Injection (T1-INJECT).
 // Block expressions (spec 16a).
 def err_ti_value_part_missing : Error<
   "%select{an 'if' with a value has no 'else'|a 'switch' with a value has no "
@@ -98,7 +98,7 @@ def note_ti_annotate_bad_entity : Note<
   "variable, function, namespace, enumerator or non-static data member">;
 def note_ti_annotate_bad_value : Note<
   "second argument of 'annotate' does not represent a value">;
-// define_base / add_base (texts of the GCC implementation).
+// define_base / add_base.
 def note_ti_define_base_not_type : Note<
   "first argument of 'define_base' does not represent a type">;
 def note_ti_define_base_bad_access : Note<
@@ -163,8 +163,7 @@ def warn_ti_injection_locations_exhausted : Warning<
 def err_ti_test_hook_failed : Error<"token injection test hook: %0">;
 def note_ti_test_hook : Note<"token injection test hook: %0">;
 
-// Token sequence literals and interpolation (T1; texts of the GCC
-// implementation where its tests check them).
+// Token sequence literals and interpolation (T1).
 def err_ti_literal_unclosed : Error<
   "token sequence literal is missing its closing '}'">;
 def err_ti_literal_requires_meta : Error<
@@ -231,7 +230,7 @@ def note_ti_not_entity_token : Note<
 def err_ti_bad_token_builtin_call : Error<
   "%0: %1">;
 
-// Token reflections (T7-REC; the what() texts of the GCC implementation).
+// Token reflections (T7-REC; the what() texts of their std::meta::exception).
 def note_ti_tokrefl_not_kind : Note<
   "reflection does not represent a %select{function parameter|non-static data "
   "member|function|class|class definition|function body|declaration whose "
@@ -249,8 +248,7 @@ def note_ti_tokrefl_body_not_parsed : Note<
 def err_ti_splice_token_reflection : Error<
   "cannot splice a reflection of a %select{function body|class definition}0">;
 
-// Native code built from source (NativeBuildCache; the texts of the GCC
-// implementation).
+// Native code built from source (NativeBuildCache).
 def err_native_source_no_driver : Error<
   "cannot build native sources: the compiler's own "
   "executable is not known">;
@@ -368,8 +366,7 @@ def note_ti_native_decorate_failed : Note<"%0 failed">;
 def err_native_ref_misuse : Error<
   "'__builtin_ti_native_ref': %0">;
 
-// Raw-token macro calls name!(...) (T2-CALL; the texts of the GCC
-// implementation).
+// Raw-token macro calls name!(...) (T2-CALL).
 def err_ti_macro_not_consteval : Error<
   "%0, which is not 'consteval', is not a macro">;
 def err_ti_macro_bad_result : Error<
@@ -398,8 +395,7 @@ def err_ti_macro_no_friend_macro : Error<
 def err_ti_macro_friend_both : Error<
   "%0 has both a raw-token macro and expression macros named %1 as friends">;
 
-// Expression and operator macros (T2-OPER; the texts of the GCC
-// implementation where it has them). %select{expression|operator}0.
+// Expression and operator macros (T2-OPER). %select{expression|operator}0.
 def err_ti_macro_decl_expected_impl : Error<
   "expected '= implementation' after the parameters of "
   "%select{expression|operator}0 macro %1">;
@@ -473,13 +469,12 @@ def err_ti_macro_reflected : Error<
 def note_ti_macro_of_name : Note<
   "%0 is a macro">;
 
-// The hiding marker auto new v = f(v); (T2-HIDE; the text of the GCC
-// implementation).
+// The hiding marker auto new v = f(v); (T2-HIDE).
 def err_ti_hiding_marker_misplaced : Error<
   "new can only mark a variable declared in a block scope of a function "
   "body">;
 
-// Decorators @d declaration (T4-DEC; the texts of the GCC implementation).
+// Decorators @d declaration (T4-DEC).
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'">;
 def err_ti_static_block_exported : Error<

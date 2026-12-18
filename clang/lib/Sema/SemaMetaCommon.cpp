@@ -46,8 +46,7 @@ Decl *MetaSemaImpl::currentAccessScope() {
   // function (its parameters are in scope), but the clause is not in the
   // function's body: the scope is the one the function is declared in (P2996
   // [meta.reflection.access.context] example: the requires-clause of a
-  // member function of TCls<R> has scope TCls<R>; as the GCC fork,
-  // p2996-18).
+  // member function of TCls<R> has scope TCls<R>).
   if (const auto *FD = dyn_cast<FunctionDecl>(S.CurContext)) {
     for (const Sema::CodeSynthesisContext &C :
          llvm::reverse(S.CodeSynthesisContexts)) {

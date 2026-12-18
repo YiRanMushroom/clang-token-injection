@@ -10,7 +10,6 @@
  * clang/docs/TokenInjection.rst), with -ftoken-injection: queue_injection and
  * at_runtime, on the builtin __builtin_ti_inject, whose first argument is the operation (clang/include/clang/Basic/
  * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/MetaTokens.cpp).
- * The declarations are those of the GCC implementation's <meta>.
  */
 
 #ifndef __CLANG_META_INJECT_H

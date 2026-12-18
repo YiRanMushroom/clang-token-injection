@@ -389,7 +389,7 @@ consteval bool has_linkage_name(info __r) {
 }
 
 #if defined(__cpp_impl_token_injection)
-// Token injection extensions (the GCC fork's <meta>).
+// Token injection extensions.
 
 /// \return \c true if the entity \p __r represents is defined where the call
 /// is evaluated: a function (also deleted or defaulted; a member function

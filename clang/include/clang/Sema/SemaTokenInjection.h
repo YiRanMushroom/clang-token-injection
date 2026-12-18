@@ -202,8 +202,7 @@ public:
 
   /// \name Symbol names of added members (SemaAddedMembers.cpp)
   ///
-  /// T4-HASH (IMPLEMENTATION_NOTES of the GCC fork, "Symbol names of added
-  /// members"): a member that metaprogramming adds to a class attached to the
+  /// T4-HASH: a member that metaprogramming adds to a class attached to the
   /// global module keeps its external linkage, but its name carries the ABI
   /// tag "inj" + 16 hex digits, a hash of the tokens of the added
   /// member-declaration.
@@ -935,10 +934,6 @@ public:
   /// rest of the code; the instantiation of the code takes it
   /// (TemplateInstantiator::TransformDefinition).
   void instantiateDecoratedLocalInRead(CXXRecordDecl *RD);
-  /// The same for a decorated local variable, at the end of its
-  /// init-declarator: its decorators run on the instantiation, before its
-  /// initializer, as in an instantiation (GAP-P-DECORATED-LOCAL-KNOWN-ARGS).
-  void instantiateDecoratedLocalVarInRead(VarDecl *VD);
   /// While such a class is instantiated: a local of the code read before it
   /// that it uses, instantiated then too (FindInstantiatedDecl); otherwise
   /// null.

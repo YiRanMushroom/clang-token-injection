@@ -6,9 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The content tags of added members (T4-HASH; the GCC fork's
-// IMPLEMENTATION_NOTES, "Symbol names of added members", whose specification
-// for another compiler this follows): a member that metaprogramming adds to
+// The content tags of added members (T4-HASH): a member that metaprogramming adds to
 // a class attached to the global module keeps its external linkage, but its
 // name carries the ABI tag "inj" followed by 16 hex digits of the FNV-1a 64
 // hash of the canonical spellings of the tokens of the added
@@ -199,8 +197,7 @@ std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
       continue;
     }
     if (Tok.isAnnotation()) {
-      // An element: as printed (not compiler-independent,
-      // KNOWN_ISSUES 461 of the GCC fork).
+      // An element: as printed (not compiler-independent).
       llvm::raw_string_ostream OS(Bytes);
       TokenSequence::create(C, Tok)->print(OS, C);
       continue;

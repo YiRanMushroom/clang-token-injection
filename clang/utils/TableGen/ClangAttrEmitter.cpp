@@ -134,6 +134,7 @@ static std::string ReadPCHRecord(StringRef type) {
       .Case("StringRef", "Record.readString()")
       .Case("ParamIdx", "ParamIdx::deserialize(Record.readInt())")
       .Case("OMPTraitInfo *", "Record.readOMPTraitInfo()")
+      .Case("const TokenSequence *", "Record.readTokenSequenceRef()")
       .Default("Record.readInt()");
 }
 
@@ -157,6 +158,8 @@ static std::string WritePCHRecord(StringRef type, StringRef name) {
              .Case("StringRef", "AddString(" + name.str() + ");\n")
              .Case("ParamIdx", "push_back(" + name.str() + ".serialize());\n")
              .Case("OMPTraitInfo *", "writeOMPTraitInfo(" + name.str() + ");\n")
+             .Case("const TokenSequence *",
+                   "writeTokenSequenceRef(" + name.str() + ");\n")
              .Default("push_back(" + name.str() + ");\n");
 }
 
@@ -409,6 +412,9 @@ namespace {
            << "().getSourceIndex();\n";
       } else if (type == "OMPTraitInfo *") {
         OS << "    OS << \" \" << SA->get" << getUpperName() << "();\n";
+      } else if (type == "const TokenSequence *") {
+        OS << "    OS << \" \";\n";
+        OS << "    SA->get" << getUpperName() << "()->print(OS);\n";
       } else {
         llvm_unreachable("Unknown SimpleArgument type!");
       }
@@ -1750,6 +1756,8 @@ createArgument(const Record &Arg, StringRef Attr,
     Ptr = std::make_unique<WrappedAttr>(Arg, Attr);
   else if (ArgName == "OMPTraitInfoArgument")
     Ptr = std::make_unique<SimpleArgument>(Arg, Attr, "OMPTraitInfo *");
+  else if (ArgName == "TokenSequenceArgument")
+    Ptr = std::make_unique<SimpleArgument>(Arg, Attr, "const TokenSequence *");
   else if (ArgName == "VariadicOMPInteropInfoArgument")
     Ptr = std::make_unique<VariadicOMPInteropInfoArgument>(Arg, Attr);
   else if (ArgName == "VariadicOMPAdjustArgsDescriptorArgument")
