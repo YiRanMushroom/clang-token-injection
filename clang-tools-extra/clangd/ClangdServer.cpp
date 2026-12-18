@@ -15,7 +15,9 @@
 #include "Format.h"
 #include "HeaderSourceSwitch.h"
 #include "InlayHints.h"
+#include "GeneratedView.h"
 #include "NativeBuild.h"
+#include <future>
 #include "NativeWatcher.h"
 #include "ParsedAST.h"
 #include "Preamble.h"
@@ -285,6 +287,7 @@ ClangdServer::ClangdServer(const GlobalCompilationDatabase &CDB,
     IndexTasks.emplace();
   ServerCallbacks = Callbacks;
   NativeBuilds.emplace();
+  ViewTasks.emplace();
   // Pass a callback into `WorkScheduler` to extract symbols from a newly
   // parsed file and rebuild the file index synchronously each time an AST
   // is parsed.
@@ -348,6 +351,7 @@ ClangdServer::~ClangdServer() {
   // The native watcher stops first: it calls TUScheduler from its thread.
   NativeDeps->stop();
   NativeBuilds.reset();
+  ViewTasks.reset();
   WorkScheduler.reset();
   // Now requests have stopped, we can shut down feature modules.
   if (FeatureModules) {
@@ -947,10 +951,36 @@ void ClangdServer::locateSymbolAt(PathRef File, Position Pos,
                  this](llvm::Expected<InputsAndAST> InpAST) mutable {
     if (!InpAST)
       return CB(InpAST.takeError());
-    CB(clangd::locateSymbolAt(InpAST->AST, Pos, Index));
+    ParsedAST &AST = InpAST->AST;
+    if (!AST.generatedView().empty() &&
+        generatedViewIsStale(AST.generatedView(), AST.tuPath()) &&
+        targetsGeneratedEntity(AST, Pos))
+      refreshGeneratedView(InpAST->Inputs, AST.generatedView());
+    CB(clangd::locateSymbolAt(AST, Pos, Index));
   };
 
   WorkScheduler->runWithAST("Definitions", File, std::move(Action));
+}
+
+void ClangdServer::refreshGeneratedView(const ParseInputs &Inputs,
+                                        llvm::StringRef View) {
+  auto Done = std::make_shared<std::promise<void>>();
+  std::future<void> Written = Done->get_future();
+  std::string Token = llvm::formatv("gcpp/view/{0}", ++WorkTokens);
+  if (ServerCallbacks)
+    ServerCallbacks->onWorkBegin(Token, "Generating the code view");
+  ViewTasks->runAsync("gcpp view", [this, Inputs, View = View.str(), Token,
+                                    Done] {
+    std::string Failure;
+    if (llvm::Error E = writeGeneratedViewNow(Inputs, View))
+      Failure = llvm::toString(std::move(E));
+    if (ServerCallbacks)
+      ServerCallbacks->onWorkEnd(Token, Failure);
+    Done->set_value();
+  });
+  // After about 10 s the answer has the block or decorator only (the view is
+  // stale: generatedViewLine shows no line of it); the view is still written.
+  Written.wait_for(std::chrono::seconds(10));
 }
 
 void ClangdServer::switchSourceHeader(
@@ -1304,6 +1334,8 @@ ClangdServer::blockUntilIdleForTest(std::optional<double> TimeoutSeconds) {
   if (IndexTasks && !IndexTasks->wait(timeoutSeconds(TimeoutSeconds)))
     return false;
   if (NativeBuilds && !NativeBuilds->wait(timeoutSeconds(TimeoutSeconds)))
+    return false;
+  if (ViewTasks && !ViewTasks->wait(timeoutSeconds(TimeoutSeconds)))
     return false;
 
   // Unfortunately we don't have strict topological order between the rest of

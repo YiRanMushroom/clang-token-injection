@@ -15,6 +15,7 @@
 #include "clang/Sema/SemaConsumer.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/Support/FileSystem.h"
+#include "llvm/Support/IOSandbox.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/Support/raw_ostream.h"
@@ -90,14 +91,28 @@ void clang::writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
   std::string Failed = Path.str();
   if (!EC) {
     std::string LinesPath = generatedViewLinesPath(Path);
+    // Each through a file of its own, renamed into place: the build and
+    // clangd may write the same view (spec 18.3).
+    auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
     for (auto [P, Text] : {std::pair<StringRef, StringRef>(Path, View),
                            std::pair<StringRef, StringRef>(LinesPath, Map)}) {
-      llvm::raw_fd_ostream File(P, EC, llvm::sys::fs::OF_Text);
+      SmallString<256> Tmp;
+      int FD;
+      EC = llvm::sys::fs::createUniqueFile(P + ".%%%%%%", FD, Tmp,
+                                           llvm::sys::fs::OF_Text);
+      if (!EC) {
+        {
+          llvm::raw_fd_ostream File(FD, /*shouldClose=*/true);
+          File << Text;
+        }
+        EC = llvm::sys::fs::rename(Tmp, P);
+        if (EC)
+          llvm::sys::fs::remove(Tmp);
+      }
       if (EC) {
         Failed = P.str();
         break;
       }
-      File << Text;
     }
     if (!EC)
       return;

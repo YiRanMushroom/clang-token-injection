@@ -613,7 +613,7 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
   if (!AST.generatedView().empty())
     for (const NamedDecl *D : Found)
       if (std::optional<unsigned> Line =
-              generatedViewLine(AST.generatedView(), D)) {
+              generatedViewLine(AST.generatedView(), MainFilePath, D)) {
         LocatedSymbol View;
         View.Name = printName(AST.getASTContext(), *D);
         View.ID = getSymbolID(D);
@@ -891,6 +891,22 @@ const syntax::Token *findNearbyIdentifier(const SpelledWord &Word,
         BestTok->location().printToString(SM));
 
   return BestTok;
+}
+
+bool targetsGeneratedEntity(ParsedAST &AST, Position Pos) {
+  const auto &SM = AST.getSourceManager();
+  auto CurLoc = sourceLocationInMainFile(SM, Pos);
+  if (!CurLoc) {
+    llvm::consumeError(CurLoc.takeError());
+    return false;
+  }
+  *CurLoc = decoratorNameLoc(*CurLoc, AST.getTokens());
+  for (const NamedDecl *D :
+       getDeclAtPosition(AST, *CurLoc,
+                         DeclRelation::TemplatePattern | DeclRelation::Alias))
+    if (isGeneratedEntity(*D, SM))
+      return true;
+  return false;
 }
 
 std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,

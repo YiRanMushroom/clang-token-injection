@@ -1,0 +1,40 @@
+# gcpp (spec 18.3, CLANGD-VIEW-ON-DEFINITION): go-to-definition on a generated
+# entity first rewrites the file's view when it is older than the file (the
+# progress "Generating the code view"), then answers with the entity's line in
+# it. The view here is an old one whose line map is wrong.
+# REQUIRES: cxx-stdlib
+# UNSUPPORTED: system-windows
+# RUN: rm -rf %t && split-file %s %t && cd %t
+# RUN: sed -e "s|@ROOT@|%/t|g" build/CMakeCache.txt.tmpl > build/CMakeCache.txt
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} %/t/src/main.cpp", "file": "%/t/src/main.cpp"}]' > build/compile_commands.json
+# RUN: mkdir -p build/gcpp/generated && echo "// old" > build/gcpp/generated/main.cpp.gen.cpp
+# RUN: printf '1\twidget::id\n' > build/gcpp/generated/main.cpp.gen.cpp.lines
+# RUN: touch -d "-1 hour" build/gcpp/generated/main.cpp.gen.cpp build/gcpp/generated/main.cpp.gen.cpp.lines
+# RUN: sed -e "s|@ROOT@|%/t|g" test.jsonrpc.tmpl > test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t/build < test.jsonrpc | FileCheck -strict-whitespace test.jsonrpc
+# RUN: FileCheck %s --check-prefix=VIEW < build/gcpp/generated/main.cpp.gen.cpp
+# VIEW: struct widget {
+# VIEW:   int id = 42;
+
+#--- build/CMakeCache.txt.tmpl
+CMAKE_HOME_DIRECTORY:INTERNAL=@ROOT@/src
+#--- src/main.cpp
+#include <meta>
+using namespace std::meta;
+consteval decorator_result with_id(info) { return add_members(^^{ int id = 42; }); }
+@with_id struct widget { int name = 1; };
+int use(widget w) { return w.id; }
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"window":{"workDoneProgress":true,"implicitWorkDoneProgressCreate":true}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval decorator_result with_id(info) { return add_members(^^{ int id = 42; }); }\n@with_id struct widget { int name = 1; };\nint use(widget w) { return w.id; }\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp"},"position":{"line":4,"character":30}}}
+#      CHECK:      "title": "Generating the code view"
+#      CHECK:  "id": 1,
+#      CHECK:          "line": 7
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+---
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
