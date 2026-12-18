@@ -280,6 +280,8 @@ def err_native_library_out_of_date : Error<
   "native library for module '%0' is out of date">;
 def note_native_module_out_of_date : Note<
   "native module file '%0' is older than '%1'">;
+def note_native_library_missing : Note<
+  "native library '%0' does not exist">;
 def note_native_module_none : Note<
   "no native module file was given for module '%0'">;
 def err_native_module_name : Error<

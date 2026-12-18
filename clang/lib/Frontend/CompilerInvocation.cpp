@@ -576,6 +576,10 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   LangOpts.ForceEmitVTables = CodeGenOpts.ForceEmitVTables;
   LangOpts.SpeculativeLoadHardening = CodeGenOpts.SpeculativeLoadHardening;
   LangOpts.CurrentModule = LangOpts.ModuleName;
+  // A native module file records the content of its inputs: one written
+  // again unchanged leaves the native library built from it up to date.
+  if (LangOpts.GcppNativeBuild)
+    Invocation.getHeaderSearchOpts().ValidateASTInputFilesContent = true;
 
   llvm::Triple T(TargetOpts.Triple);
   llvm::Triple::ArchType Arch = T.getArch();

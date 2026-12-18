@@ -1408,21 +1408,30 @@ bool SemaNative::diagnoseOutOfDate(const FunctionDecl *FD,
     return false;
   std::string Owner = M->getPrimaryModuleInterfaceName().str();
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  bool Stale = false;
+  // Why, each said in a note: a native module file of the module older than
+  // one of its inputs, a library that is not there.
+  SmallVector<size_t, 2> Older;
   for (size_t I = 0; I != PPOpts.NativeModuleNames.size(); ++I) {
     StringRef N = PPOpts.NativeModuleNames[I];
     if ((N == Owner || N.starts_with(Owner + ":")) &&
         I < PPOpts.NativeModuleBuilds.size() &&
         !PPOpts.NativeModuleBuilds[I].ChangedInput.empty())
-      Stale = true;
+      Older.push_back(I);
   }
+  SmallVector<StringRef, 2> Missing;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   for (const std::string &L : S.getLangOpts().NativeMacroLibs)
     if (!llvm::sys::fs::exists(absolutePath(L)))
-      Stale = true;
-  if (!Stale)
+      Missing.push_back(L);
+  if (Older.empty() && Missing.empty())
     return false;
   S.Diag(Loc, diag::err_native_library_out_of_date) << Owner;
+  for (size_t I : Older)
+    S.Diag(Loc, diag::note_native_module_out_of_date)
+        << PPOpts.NativeModuleFiles[I]
+        << PPOpts.NativeModuleBuilds[I].ChangedInput;
+  for (StringRef L : Missing)
+    S.Diag(Loc, diag::note_native_library_missing) << L;
   return true;
 }
 
