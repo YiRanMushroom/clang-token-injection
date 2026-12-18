@@ -22,6 +22,7 @@ module;
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
+#include <memory>
 #include <meta>
 #include <stdexcept>
 #include <type_traits>

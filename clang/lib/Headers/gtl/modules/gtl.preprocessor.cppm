@@ -19,6 +19,7 @@
 
 module;
 #include <meta>
+#include <string>
 #include <string_view>
 
 export module gtl.preprocessor;
