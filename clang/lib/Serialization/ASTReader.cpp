@@ -9720,7 +9720,6 @@ void ASTReader::UpdateSema() {
         for (unsigned I = 0, N = R.readInt(); I != N; ++I)
           E.Args.push_back(R.readTemplateArgument(/*Canonicalize=*/true));
         E.Result = R.readQualType();
-        E.Index = R.readInt();
         E.Op.Kind = R.readInt();
         if (R.readBool())
           E.Op.Tokens = R.readTokenSequenceRef();

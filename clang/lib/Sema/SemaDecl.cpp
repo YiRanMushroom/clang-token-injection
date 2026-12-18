@@ -16661,7 +16661,7 @@ Sema::CheckForFunctionRedefinition(FunctionDecl *FD,
   Diag(Definition->getLocation(), diag::note_previous_definition);
   // The earlier body came from std::meta::set_body (token injection).
   if (getLangOpts().Decorators)
-    if (const SemaDecorator::GivenCode *B =
+    if (std::optional<SemaDecorator::GivenCode> B =
             TokenInjection().decorators().getSetBody(Definition))
       Diag(B->Site, diag::note_ti_set_body_here);
   FD->setInvalidDecl();

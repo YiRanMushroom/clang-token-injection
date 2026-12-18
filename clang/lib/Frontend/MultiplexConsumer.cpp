@@ -124,6 +124,7 @@ public:
   void DeclarationMarkedOpenMPDeclareTarget(const Decl *D,
                                             const Attr *Attr) override;
   void RedefinedHiddenDefinition(const NamedDecl *D, Module *M) override;
+  void AddedTokenInjectionAttr(const Attr *Attr, const Decl *D) override;
   void AddedAttributeToRecord(const Attr *Attr,
                               const RecordDecl *Record) override;
   void AddedManglingNumber(const Decl *D, unsigned) override;
@@ -254,6 +255,12 @@ void MultiplexASTMutationListener::RedefinedHiddenDefinition(const NamedDecl *D,
                                                              Module *M) {
   for (auto *L : Listeners)
     L->RedefinedHiddenDefinition(D, M);
+}
+
+void MultiplexASTMutationListener::AddedTokenInjectionAttr(const Attr *Attr,
+                                                           const Decl *D) {
+  for (auto *L : Listeners)
+    L->AddedTokenInjectionAttr(Attr, D);
 }
 
 void MultiplexASTMutationListener::AddedAttributeToRecord(

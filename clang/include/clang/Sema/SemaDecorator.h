@@ -59,6 +59,7 @@ class Scope;
 class Sema;
 class TemplateDecl;
 class TIDecoratorsAttr;
+class TIGivenCodeAttr;
 class Token;
 class TokenSequence;
 class QualType;
@@ -259,9 +260,10 @@ public:
   /// template, which names one function, ran once on it: the annotations it
   /// has now are the function's, not one set per specialization.
   void noteFriendAnnotations(const Decl *Pattern);
-  /// Whether the annotation \p A of a friend function pattern is put on an
-  /// instantiation: once (noteFriendAnnotations), always for any other.
-  bool takeFriendAnnotation(const Attr *A);
+  /// Whether the annotation \p A of the friend function pattern \p Owner
+  /// is put on an instantiation: once (noteFriendAnnotations), always for
+  /// any other.
+  bool takeFriendAnnotation(const Decl *Owner, const Attr *A);
 
   /// \name Per-specialization decorators (T4-SPEC)
   /// Decorators written after a template-head, or on a member of a templated
@@ -419,28 +421,12 @@ public:
     /// Entity: a class declared, not defined (definitionKey); Op waits for
     /// its definition (on_finalize, on_definition, define_outside; 9.2, 9.3).
     AwaitingDefinition,
-    /// The decorators of the specialization Entity (canonical) ran (12.4).
-    SpecializationRun,
     /// The decorators of the specialization of the alias template Entity
     /// for Args ran; Result is what it names when they replaced it, else
     /// null.
     AliasSpecialization,
-    /// Entity (givenKey) was given the code Op.Tokens at Op.Site by
-    /// set_body or set_initializer (10.4, 10.5).
-    GivenCode,
-    /// The variable template specialization Entity (canonical) was replaced
-    /// (12.4).
-    ReplacedVarSpecialization,
-    /// Entity: a friend in a class template that declares one entity; its
-    /// annotations are given once (12.4).
-    FriendAnnotation,
-    /// The Index-th annotation of the friend Entity was given.
-    FriendAnnotationGiven,
     /// Entity: a class with bases (for on_derived attached later, 15.3).
     ClassWithBases,
-    /// Entity (definitionKey) is a replacement whose first declaration has
-    /// the tokens Op.Tokens (for a token decorator brought in later, 13.2).
-    ReplacementTokens,
   };
   struct Saved {
     SavedKind Kind;
@@ -450,8 +436,6 @@ public:
     /// Of AliasSpecialization.
     SmallVector<TemplateArgument, 2> Args{};
     QualType Result{};
-    /// Of FriendAnnotationGiven.
-    unsigned Index = 0;
     /// Of SpecializationMembers, TemplateAddition and AwaitingDefinition:
     /// Kind, Tokens, Metafn, Namespace and Site.
     Operation Op{};
@@ -559,10 +543,10 @@ public:
   void restoreCode(const Decl *D, GivenCode Old);
   /// The body set for \p FD, or null: the parser parses it in place of the
   /// written one, and function_body_of / body_tokens_of give it.
-  const GivenCode *getSetBody(const FunctionDecl *FD) const;
+  std::optional<GivenCode> getSetBody(const FunctionDecl *FD) const;
   /// The initializer set for the variable, data member or parameter \p D,
   /// or null.
-  const GivenCode *getSetInitializer(const Decl *D) const;
+  std::optional<GivenCode> getSetInitializer(const Decl *D) const;
   /// The default argument \p Param wrote, cached by the parser (in its
   /// class, or deferred for its function's decorators): its tokens after
   /// '=', for std::meta::decl_of (spec 12.2) while it is not parsed.
@@ -620,11 +604,8 @@ private:
   /// The operations waiting for a definition read from AST files: their
   /// tokens, or their metafunction.
   llvm::DenseSet<std::pair<const Decl *, const void *>> ReadAwaiting;
-  /// The entries of SpecializationsRun, AliasSpecializations and
-  /// FriendAnnotationsGiven read from AST files.
-  llvm::SmallPtrSet<const Decl *, 4> ReadSpecializationsRun;
+  /// The entries of AliasSpecializations read from AST files.
   llvm::DenseSet<const void *> ReadAliasSpecializations;
-  llvm::SmallPtrSet<const Attr *, 4> ReadFriendAnnotationsGiven;
   /// The alias template specializations whose decorators ran, by canonical
   /// type: what each names when a decorator replaced it, else null.
   llvm::DenseMap<const void *, QualType> AliasSpecializations;
@@ -684,8 +665,6 @@ private:
   bool replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
                                 const Operation &Op,
                                 SmallVectorImpl<Operation> &Later);
-  /// The variable template specializations replaced by replace.
-  llvm::SmallPtrSet<const Decl *, 4> ReplacedVarSpecializations;
 
 public:
   /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
@@ -878,8 +857,6 @@ private:
   /// add_members results and add_base calls (spec 11.2, 13.2).
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AddedMembers;
   llvm::DenseMap<const Decl *, SmallVector<AddedBase, 1>> AddedBases;
-  /// The tokens of the first declaration of each replacement.
-  llvm::DenseMap<const Decl *, const TokenSequence *> ReplacementTokens;
   /// The tokens of the declaration \p D lexed again from its source range.
   void lexDeclaration(const Decl *D, SmallVectorImpl<Token> &Out) const;
 
@@ -926,25 +903,25 @@ private:
   /// the parameter of the canonical declaration of its function (a
   /// parameter has one reflection whatever declaration it came from).
   static const Decl *givenKey(const Decl *D);
-  /// The specializations whose decorators ran (specializationUsed;
-  /// canonical).
-  llvm::SmallPtrSet<const Decl *, 8> SpecializationsRun;
+  /// What the decorators did to \p D, a canonical declaration: the implicit
+  /// attribute \p A, kept with \p D in an AST file (Attr.td, TIDecoratorsRan
+  /// and those after it). Added once, never changed; for a declaration from
+  /// an AST file the AST writer is told, so that an AST file written now has
+  /// it too.
+  void mark(const Decl *D, Attr *A);
+  /// Marks \p D (canonical) as a specialization whose decorators ran; false
+  /// if they had run already.
+  bool markRun(const Decl *D);
+  /// The code set_body or set_initializer gave \p D (givenKey): the last
+  /// TIGivenCode mark, unless it withdraws the code.
+  const TIGivenCodeAttr *givenCode(const Decl *D) const;
   /// A block-scope declaration replaced at its instantiation, and its
   /// replacement (runOnLocalDeclaration).
   llvm::DenseMap<const Decl *, Decl *> LocalReplacements;
-  /// noteFriendAnnotations (with the friend and the annotation's index
-  /// among its annotations), and those given to the function already (the
-  /// pattern names one function: its instantiations are its declarations).
-  llvm::DenseMap<const Attr *, std::pair<const Decl *, unsigned>>
-      FriendAnnotations;
-  llvm::SmallPtrSet<const Attr *, 4> FriendAnnotationsGiven;
   /// Spec 3a.8: the decorators of friends that name an entity not depending
   /// on the template's parameters, by where they are written, that ran in a
   /// member list read at an instantiation (they run at the first read only).
   llvm::DenseSet<unsigned> IndependentFriendsRun;
-  /// The bodies set by set_body and the initializers set by set_initializer
-  /// (by the canonical declaration of the entity).
-  llvm::DenseMap<const Decl *, GivenCode> Given;
   /// Whether \p D (canonical) or the template it declares is a declaration
   /// whose own decorators are running.
   bool isRunning(const Decl *D) const;

@@ -1038,6 +1038,7 @@ private:
   void DeclarationMarkedOpenMPAllocate(const Decl *D, const Attr *A) override;
   void DeclarationMarkedOpenMPIndirectCall(const Decl *D) override;
   void RedefinedHiddenDefinition(const NamedDecl *D, Module *M) override;
+  void AddedTokenInjectionAttr(const Attr *Attr, const Decl *D) override;
   void AddedAttributeToRecord(const Attr *Attr,
                               const RecordDecl *Record) override;
   void AddedManglingNumber(const Decl *D, unsigned) override;
