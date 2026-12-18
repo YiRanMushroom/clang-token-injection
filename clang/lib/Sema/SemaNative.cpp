@@ -1586,10 +1586,13 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     auto [It, New] = ModuleFileHashes.try_emplace(F);
     if (New) {
       auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+      // Read, not mapped: Windows cannot replace a mapped file, and the
+      // build rewrites module files while an editor's clangd compiles. (A
+      // file is read rather than mapped only with a null terminator.)
       if (auto Buf = llvm::MemoryBuffer::getFile(absolutePath(F),
                                                  /*IsText=*/false,
                                                  /*RequiresNullTerminator=*/
-                                                 false))
+                                                 true, /*IsVolatile=*/true))
         It->second = md5Hex((*Buf)->getBuffer());
     }
     const std::string &Hash = It->second;
