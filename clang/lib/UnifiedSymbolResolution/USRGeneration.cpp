@@ -13,6 +13,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/DeclVisitor.h"
 #include "clang/AST/ODRHash.h"
+#include "clang/AST/TokenInjectionStandIn.h"
 #include "clang/Lex/PreprocessingRecord.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
@@ -1327,6 +1328,49 @@ bool clang::index::generateUSRForDecl(const Decl *D, SmallVectorImpl<char> &Buf,
       Out << ExternalSymAttr->getUSR();
       return false;
     }
+  }
+  // gcpp spec 3a.2: a member of a specialization of a class template whose
+  // member list is kept as tokens stands for the template's member, which is
+  // not declared (getKeptMemberStandIn). Its USR is that member's, as the
+  // default mode gives it, whatever specialization it was read for: the
+  // class template's, then the part of the member it was instantiated from
+  // (of the list read for the specialization, in terms of the template's
+  // parameters) that follows the USR of that member's class.
+  if (const auto *ND = dyn_cast<NamedDecl>(D); ND && getKeptMemberStandIn(ND)) {
+    const NamedDecl *From = ND;
+    if (const auto *FD = dyn_cast<FunctionDecl>(ND)) {
+      if (const FunctionDecl *P = FD->getInstantiatedFromMemberFunction())
+        From = P;
+    } else if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(ND)) {
+      if (const FunctionTemplateDecl *P = FTD->getInstantiatedFromMemberTemplate())
+        From = P;
+    } else if (const auto *VD = dyn_cast<VarDecl>(ND)) {
+      if (const VarDecl *P = VD->getInstantiatedFromStaticDataMember())
+        From = P;
+    } else if (const auto *RD = dyn_cast<CXXRecordDecl>(ND)) {
+      if (const CXXRecordDecl *P = RD->getInstantiatedFromMemberClass())
+        From = P;
+    } else if (const auto *ED = dyn_cast<EnumDecl>(ND)) {
+      if (const EnumDecl *P = ED->getInstantiatedFromMemberEnum())
+        From = P;
+    }
+    // (A member with no such link, a field, has no type in its part.)
+    auto PlainUSR = [&](const Decl *X, SmallVectorImpl<char> &Out) {
+      USRGenerator UG(&X->getASTContext(), Out, LangOpts);
+      UG.Visit(X);
+      return UG.ignoreResults();
+    };
+    SmallString<128> Member, Class;
+    if (PlainUSR(From, Member) ||
+        PlainUSR(cast<Decl>(From->getDeclContext()), Class) ||
+        !Member.str().starts_with(Class.str()))
+      return true;
+    const auto *Spec = cast<ClassTemplateSpecializationDecl>(ND->getDeclContext());
+    if (generateUSRForDecl(Spec->getSpecializedTemplate()->getTemplatedDecl(),
+                           Buf, LangOpts))
+      return true;
+    Buf.append(Member.begin() + Class.size(), Member.end());
+    return false;
   }
   USRGenerator UG(&D->getASTContext(), Buf, LangOpts);
   UG.Visit(D);
