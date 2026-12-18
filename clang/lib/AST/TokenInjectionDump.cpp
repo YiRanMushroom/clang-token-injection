@@ -134,6 +134,7 @@ TokenInjectionDump::OriginScope::~OriginScope() {
 TokenInjectionDump::Origin
 TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
                              bool MacroCall) const {
+  SourceLocation Located = Site;
   if (auto C = ExpansionCalls.find(FID); C != ExpansionCalls.end())
     Site = C->second;
   auto It = InjectionsBy.find(Site);
@@ -150,7 +151,9 @@ TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
     return {Known ? It->second.Who : Scopes.back().O.Who,
             Scopes.back().O.Where, Origin::Decorated,
             Scopes.back().O.Decorator};
-  return {Known ? It->second.Who : "<injection>", Site};
+  Origin O{Known ? It->second.Who : "<injection>", Site};
+  O.Block = Located;
+  return O;
 }
 
 void TokenInjectionDump::noteMember(const CXXRecordDecl *Class,

@@ -129,6 +129,9 @@ public:
     enum Kinds : unsigned char { Injected, Macro, Decorated };
     Kinds Kind = Injected;
     std::string Decorator;
+    /// Injected: where the tokens are located, the consteval block that
+    /// queued them when one did (Where is then the call of queue_injection).
+    SourceLocation Block;
   };
 
   /// What \p Who did at \p Site (a macro call, a call of queue_injection or
