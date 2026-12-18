@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -575,9 +576,10 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
         }
       }
   }
-  // Who added it: the site of its tokens' injection (a decorator of the
-  // class, at its name; a consteval block, at 'consteval'; otherwise an
-  // on_derived hook of a base).
+  // Who added it: the site of its tokens' injection, a consteval block of
+  // the class (of the pattern, or of the member list read for this
+  // specialization) or a decorator of the class; otherwise an on_derived
+  // hook of a base.
   SourceManager &SM = SR.getSourceManager();
   unsigned Who = 2;
   std::string Decorator;
@@ -589,27 +591,26 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
         SM.getSLocEntry(SM.getFileID(L)).getExpansion();
     if (E.getKind() != SrcMgr::ExpansionKind::Injection)
       continue;
-    SourceLocation Site = E.getExpansionLocStart();
-    Token T;
-    if (Lexer::getRawToken(SM.getSpellingLoc(Site), T, SM, SR.getLangOpts(),
-                           /*IgnoreWhiteSpace=*/true))
-      break;
-    if (T.is(tok::raw_identifier) && T.getRawIdentifier() == "consteval") {
+    SourceLocation Site = SM.getFileLoc(E.getExpansionLocStart());
+    auto IsBlockAtSite = [&](const Decl *D) {
+      return isa<ConstevalBlockDecl>(D) &&
+             SM.getFileLoc(D->getLocation()) == Site;
+    };
+    if (llvm::any_of(Pattern->decls(), IsBlockAtSite) ||
+        llvm::any_of(Spec->decls(), IsBlockAtSite)) {
       Who = 1;
-    } else if (T.is(tok::raw_identifier)) {
-      if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>())
-        for (const Expr *Dec : A->decorators())
-          if (SM.getFileLoc(Dec->getBeginLoc()) == SM.getFileLoc(Site)) {
-            Who = 0;
-            Decorator = T.getRawIdentifier().str();
-          }
+    } else if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>()) {
+      for (const Expr *Dec : A->decorators())
+        if (SM.getFileLoc(Dec->getBeginLoc()) == Site) {
+          Who = 0;
+          Decorator = TokenInjectionDump::calleeName(Dec);
+        }
     }
     break;
   }
   SR.Diag(Loc, diag::warn_ti_hidden_by_added_member)
       << Name.getAsString() << Bound->getQualifiedNameAsString() << Spec
-      << Who << Decorator
-      << FixItHint::CreateInsertion(Loc, "this->");
+      << Who << Decorator;
   SR.Diag(Added->getLocation(), diag::note_ti_added_member) << Added;
 }
 
