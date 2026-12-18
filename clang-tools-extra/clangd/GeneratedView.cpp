@@ -179,24 +179,44 @@ llvm::Error writeGeneratedViewNow(const ParseInputs &Inputs,
   return llvm::Error::success();
 }
 
-/// The entries of the view's line map: line (from 1) and key.
-static std::vector<std::pair<unsigned, std::string>>
-generatedViewKeys(llvm::StringRef ViewPath) {
-  std::vector<std::pair<unsigned, std::string>> Keys;
+namespace {
+/// A view's line map (the .lines file beside it).
+struct ViewLineMap {
+  /// The line (from 1) and view key of each declaration the view shows as
+  /// generated or changed: "<line>\t<key>".
+  std::vector<std::pair<unsigned, std::string>> Declarations;
+  /// Where the name of a reference the view printed starts (line and byte
+  /// column, from 1), and the view key of what it refers to:
+  /// "<line>\t<column>\t=<key>".
+  struct Reference {
+    unsigned Line;
+    unsigned Column;
+    std::string TargetKey;
+  };
+  std::vector<Reference> References;
+};
+} // namespace
+
+static ViewLineMap readViewLineMap(llvm::StringRef ViewPath) {
+  ViewLineMap Map;
   auto Buf = llvm::MemoryBuffer::getFile(generatedViewLinesPath(ViewPath));
   if (!Buf)
-    return Keys;
+    return Map;
   llvm::StringRef Text = (*Buf)->getBuffer();
   while (!Text.empty()) {
     auto [Line, Rest] = Text.split('\n');
     Text = Rest;
-    auto [Number, Key] = Line.split('\t');
-    unsigned N;
-    // "<line>\t<column>\t=<key>" is the place of a name, not a declaration.
-    if (!Number.getAsInteger(10, N) && !Key.contains("\t="))
-      Keys.emplace_back(N, Key.str());
+    auto [Number, Entry] = Line.split('\t');
+    unsigned N, Column;
+    if (Number.getAsInteger(10, N))
+      continue;
+    auto [ColumnText, Target] = Entry.split('\t');
+    if (Target.consume_front("=") && !ColumnText.getAsInteger(10, Column))
+      Map.References.push_back({N, Column, Target.str()});
+    else
+      Map.Declarations.emplace_back(N, Entry.str());
   }
-  return Keys;
+  return Map;
 }
 
 std::optional<unsigned> generatedViewLine(llvm::StringRef ViewPath,
@@ -205,7 +225,7 @@ std::optional<unsigned> generatedViewLine(llvm::StringRef ViewPath,
   if (generatedViewIsStale(ViewPath, MainFile))
     return std::nullopt;
   std::string Key = TokenInjectionDump::viewKey(D);
-  for (const auto &[Line, LineKey] : generatedViewKeys(ViewPath))
+  for (const auto &[Line, LineKey] : readViewLineMap(ViewPath).Declarations)
     if (LineKey == Key)
       return Line;
   return std::nullopt;
@@ -284,12 +304,19 @@ static const Decl *findDeclarationByKey(const DeclContext &DC,
   return nullptr;
 }
 
+/// Whether \p R refers to a declaration whose view key is \p Key.
+static bool refersToKey(const ReferenceLoc &R, llvm::StringRef Key) {
+  return llvm::any_of(R.Targets, [&](const NamedDecl *T) {
+    return TokenInjectionDump::viewKey(T) == Key;
+  });
+}
+
 /// The \p N-th (from 0) reference named \p Name in \p D, in the order the
-/// view prints them.
-static std::optional<ReferenceLoc> nthReferenceNamed(ParsedAST &AST,
-                                                     const Decl &D,
-                                                     llvm::StringRef Name,
-                                                     unsigned N) {
+/// view prints them; with a \p TargetKey, among those that refer to a
+/// declaration with that view key only.
+static std::optional<ReferenceLoc>
+nthReferenceNamed(ParsedAST &AST, const Decl &D, llvm::StringRef Name,
+                  unsigned N, llvm::StringRef TargetKey = {}) {
   const SourceManager &SM = AST.getSourceManager();
   std::optional<ReferenceLoc> Found;
   findExplicitReferences(
@@ -300,35 +327,89 @@ static std::optional<ReferenceLoc> nthReferenceNamed(ParsedAST &AST,
         llvm::StringRef Spelled = Lexer::getSourceText(
             CharSourceRange::getTokenRange(SM.getSpellingLoc(R.NameLoc)), SM,
             AST.getLangOpts());
-        if (Spelled == Name && N-- == 0)
+        if (Spelled == Name &&
+            (TargetKey.empty() || refersToKey(R, TargetKey)) && N-- == 0)
           Found = std::move(R);
       },
       AST.getHeuristicResolver());
   return Found;
 }
 
-/// The entries of the view's line map at or above \p Line (from 1), nearest
-/// first.
+/// The declarations of \p Map at or above \p Line (from 1), nearest first.
 static std::vector<std::pair<unsigned, std::string>>
-generatedViewKeysAbove(llvm::StringRef ViewPath, unsigned Line) {
-  std::vector<std::pair<unsigned, std::string>> Keys =
-      generatedViewKeys(ViewPath);
+declarationsAbove(const ViewLineMap &Map, unsigned Line) {
+  std::vector<std::pair<unsigned, std::string>> Keys = Map.Declarations;
   llvm::erase_if(Keys, [&](const auto &Entry) { return Entry.first > Line; });
   llvm::sort(Keys,
              [](const auto &A, const auto &B) { return A.first > B.first; });
   return Keys;
 }
 
+/// The view keys \p Map recorded for the names of references, by the offset
+/// in \p ViewText where each name starts.
+static llvm::DenseMap<size_t, llvm::StringRef>
+recordedKeys(const ViewLineMap &Map, llvm::StringRef ViewText) {
+  llvm::DenseMap<size_t, llvm::StringRef> Keys;
+  for (const ViewLineMap::Reference &R : Map.References) {
+    llvm::Expected<size_t> LineStart =
+        positionToOffset(ViewText, Position{int(R.Line) - 1, 0});
+    if (!LineStart) {
+      llvm::consumeError(LineStart.takeError());
+      continue;
+    }
+    Keys[*LineStart + R.Column - 1] = R.TargetKey;
+  }
+  return Keys;
+}
+
 /// The reference in \p D that \p Word is, when the view shows \p D from
 /// offset \p Start: the reference with \p Word's name that has as many
-/// before it as \p Word has from \p Start.
+/// before it as \p Word has from \p Start. When the view recorded what the
+/// name refers to (\p Keys), only names that refer to the same are counted:
+/// the view and the AST may order two references spelled the same
+/// differently (`x.x`).
 static std::optional<ReferenceLoc>
 referenceOfWord(ParsedAST &AST, const Decl &D, llvm::ArrayRef<ViewWord> Words,
-                const ViewWord &Word, size_t Start) {
-  unsigned N = llvm::count_if(Words, [&](const ViewWord &W) {
+                const ViewWord &Word, size_t Start,
+                const llvm::DenseMap<size_t, llvm::StringRef> &Keys) {
+  auto Before = [&](const ViewWord &W) {
     return W.Offset >= Start && W.Offset < Word.Offset && W.Text == Word.Text;
-  });
-  return nthReferenceNamed(AST, D, Word.Text, N);
+  };
+  if (llvm::StringRef Key = Keys.lookup(Word.Offset); !Key.empty()) {
+    unsigned N = llvm::count_if(Words, [&](const ViewWord &W) {
+      return Before(W) && Keys.lookup(W.Offset) == Key;
+    });
+    if (std::optional<ReferenceLoc> Ref =
+            nthReferenceNamed(AST, D, Word.Text, N, Key))
+      return Ref;
+  }
+  return nthReferenceNamed(AST, D, Word.Text, llvm::count_if(Words, Before));
+}
+
+/// The reference that \p Word, of \p Words, is: in the nearest declaration of
+/// \p Map at or above \p Line (from 1) that has a reference with its name at
+/// its place.
+static std::optional<ReferenceLoc>
+countedReference(ParsedAST &AST, const ViewLineMap &Map,
+                 llvm::StringRef ViewText, llvm::ArrayRef<ViewWord> Words,
+                 const ViewWord &Word, unsigned Line) {
+  llvm::DenseMap<size_t, llvm::StringRef> Keys = recordedKeys(Map, ViewText);
+  for (const auto &[DeclLine, Key] : declarationsAbove(Map, Line)) {
+    const Decl *D = findDeclarationByKey(
+        *AST.getASTContext().getTranslationUnitDecl(), Key);
+    if (!D)
+      continue;
+    llvm::Expected<size_t> Start =
+        positionToOffset(ViewText, Position{int(DeclLine) - 1, 0});
+    if (!Start) {
+      llvm::consumeError(Start.takeError());
+      continue;
+    }
+    if (std::optional<ReferenceLoc> Ref =
+            referenceOfWord(AST, *D, Words, Word, *Start, Keys))
+      return Ref;
+  }
+  return std::nullopt;
 }
 
 std::optional<ViewReference> referenceInView(ParsedAST &AST,
@@ -346,35 +427,19 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
   });
   if (Word == Words.end())
     return std::nullopt;
-  // The word is in the nearest declaration above it that has a reference
-  // with its name at its place.
-  for (const auto &[Line, Key] :
-       generatedViewKeysAbove(ViewPath, Pos.line + 1)) {
-    const Decl *D = findDeclarationByKey(
-        *AST.getASTContext().getTranslationUnitDecl(), Key);
-    if (!D)
-      continue;
-    llvm::Expected<size_t> Start =
-        positionToOffset(ViewText, Position{int(Line) - 1, 0});
-    if (!Start) {
-      llvm::consumeError(Start.takeError());
-      continue;
-    }
-    std::optional<ReferenceLoc> Ref =
-        referenceOfWord(AST, *D, Words, *Word, *Start);
-    if (!Ref)
-      continue;
-    const SourceManager &SM = AST.getSourceManager();
-    ViewReference Result;
-    Result.NameRange = {
-        offsetToPosition(ViewText, Word->Offset),
-        offsetToPosition(ViewText, Word->Offset + Word->Text.size())};
-    if (Ref->NameLoc.isFileID() && SM.isInMainFile(Ref->NameLoc))
-      Result.SourcePos = sourceLocToPosition(SM, Ref->NameLoc);
-    Result.Targets.assign(Ref->Targets.begin(), Ref->Targets.end());
-    return Result;
-  }
-  return std::nullopt;
+  ViewReference Result;
+  Result.NameRange = {
+      offsetToPosition(ViewText, Word->Offset),
+      offsetToPosition(ViewText, Word->Offset + Word->Text.size())};
+  std::optional<ReferenceLoc> Counted = countedReference(
+      AST, readViewLineMap(ViewPath), ViewText, Words, *Word, Pos.line + 1);
+  if (!Counted)
+    return std::nullopt;
+  const SourceManager &SM = AST.getSourceManager();
+  if (Counted->NameLoc.isFileID() && SM.isInMainFile(Counted->NameLoc))
+    Result.SourcePos = sourceLocToPosition(SM, Counted->NameLoc);
+  Result.Targets.assign(Counted->Targets.begin(), Counted->Targets.end());
+  return Result;
 }
 
 /// The view's modification time.
