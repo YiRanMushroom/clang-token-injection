@@ -1,0 +1,107 @@
+# Go-to-definition on what produces code opens the generated view at what it
+# produced: a decorator's name or '@', a block's 'consteval' and a macro call's
+# name; a decorator that adds two members gives both lines.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t && mkdir -p %t
+# RUN: split-file %s %t
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/CMakeCache.txt.tmpl > %t/build/CMakeCache.txt
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} %/t/src/main.cpp", "file": "%/t/src/main.cpp"}]' > %t/build/compile_commands.json
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/test.jsonrpc.tmpl > %t/test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 -background-index --compile-commands-dir=%t/build < %t/test.jsonrpc | FileCheck -strict-whitespace %t/test.jsonrpc
+
+#--- CMakeCache.txt.tmpl
+# A CMake build of @ROOT@/src.
+CMAKE_HOME_DIRECTORY:INTERNAL=@ROOT@/src
+
+#--- build/.keep
+#--- src/main.cpp
+#include <meta>
+using namespace std::meta;
+consteval decorator_result with_two(info) { return add_members(^^{ int id = 42; int twice() const { return id * 2; } }); }
+@with_two struct widget { int name = 1; };
+struct S { consteval { queue_injection(^^{ int made = 3; }); } };
+consteval token_sequence decl_impl(token_sequence, token_sequence) { return ^^{ int from_macro() { return 7; } }; }
+consteval decl!(...) = decl_impl;
+decl!();
+int use(widget w) { return w.id + S{}.made + from_macro(); }
+
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{},"trace":"off"}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\nusing namespace std::meta;\nconsteval decorator_result with_two(info) { return add_members(^^{ int id = 42; int twice() const { return id * 2; } }); }\n@with_two struct widget { int name = 1; };\nstruct S { consteval { queue_injection(^^{ int made = 3; }); } };\nconsteval token_sequence decl_impl(token_sequence, token_sequence) { return ^^{ int from_macro() { return 7; } }; }\nconsteval decl!(...) = decl_impl;\ndecl!();\nint use(widget w) { return w.id + S{}.made + from_macro(); }\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"sync","params":null}
+---
+{"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 3, "character": 3}}}
+# The decorator's name: the two members it added.
+#      CHECK:  "id": 2,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 7
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    },
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 8
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    }
+# CHECK-NEXT:  ]
+---
+{"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 3, "character": 0}}}
+# Its '@': the same.
+#      CHECK:  "id": 3,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 7
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    },
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 8
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    }
+# CHECK-NEXT:  ]
+---
+{"jsonrpc": "2.0", "id": 4, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 4, "character": 13}}}
+# The block's 'consteval': the member it injected.
+#      CHECK:  "id": 4,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 13
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    }
+# CHECK-NEXT:  ]
+---
+{"jsonrpc": "2.0", "id": 5, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 7, "character": 1}}}
+# The macro call's name: the function it expanded to.
+#      CHECK:  "id": 5,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 17
+#      CHECK:      "uri": "file://{{.*}}/build/gcpp/generated/main.cpp.gen.cpp"
+# CHECK-NEXT:    }
+# CHECK-NEXT:  ]
+---
+{"jsonrpc":"2.0","id":9,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
