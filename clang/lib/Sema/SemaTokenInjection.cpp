@@ -32,8 +32,7 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
   // Token injection records every token the parser receives the first time
   // (clang/AST/TokenRecorder.h): for token reflections, for the receivers of
   // macro calls, which are the tokens as written (ParseMacroCall.cpp), and
-  // for source_text_of of tokens that went through the preprocessor (the
-  // GCC implementation keeps its main token buffer under -ftoken-injection).
+  // for source_text_of of tokens that went through the preprocessor.
   if (S.getLangOpts().TokenInjection) {
     Recorder = std::make_shared<TokenRecorder>();
     S.getPreprocessor().addTokenWatcher(

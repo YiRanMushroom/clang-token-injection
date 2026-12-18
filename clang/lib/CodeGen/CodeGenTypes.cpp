@@ -512,7 +512,7 @@ llvm::Type *CodeGenTypes::ConvertType(QualType T) {
       // value reaches run time (a non-null reflection is a consteval-only
       // value, which Sema keeps out of run-time code). It is an integer as
       // wide as a pointer (ASTContext::getTypeInfo), zero for the null
-      // reflection, as in the GCC fork.
+      // reflection.
       ResultType = llvm::IntegerType::get(getLLVMContext(),
                                           static_cast<unsigned>(
                                               Context.getTypeSize(T)));

@@ -72,7 +72,8 @@ Options
 Every option except ``-fsplice-ctor-dtor`` implies ``-ftoken-injection``. All
 of them require ``-std=c++26`` or later. The spellings and feature-test macros
 (``__cpp_impl_token_injection``, ``__cpp_impl_token_reflections``,
-``__cpp_impl_metaclass``) match the GCC implementation.
+``__cpp_impl_metaclass``) are those of the project's specification
+(``recon/spec/behavior.md``).
 
 ``-fti-test-hooks`` (``-cc1`` only) enables test-only entry points of the hook
 layer used by the tests in ``clang/test/TokenInjection/infra``.

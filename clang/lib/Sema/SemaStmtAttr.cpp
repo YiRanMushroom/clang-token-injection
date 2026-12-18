@@ -817,8 +817,7 @@ static Attr *ProcessStmtAttribute(Sema &S, Stmt *St, const ParsedAttr &A,
   case ParsedAttr::AT_Atomic:
     return handleAtomicAttr(S, St, A, Range);
   case ParsedAttr::AT_CXX26Annotation:
-    // An annotation appertains to no statement; ignored with a warning, as
-    // the GCC fork does.
+    // An annotation appertains to no statement; ignored with a warning.
     S.Diag(A.getLoc(), diag::warn_attribute_ignored) << A << A.getRange();
     return nullptr;
   default:

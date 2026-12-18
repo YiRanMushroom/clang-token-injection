@@ -568,7 +568,7 @@ static bool extract(MetaContext &Ctx, QualType T, ReflectionValue R,
   } else if (R.isObject() || isa_and_present<VarDecl>(D)) {
     // extract-value<T>(constant_of(r)) ([meta.reflection.extract]): the value
     // must be one reflect_constant can represent (a structural type; an array
-    // becomes its reflect_constant_array object), as the GCC fork (crash24).
+    // becomes its reflect_constant_array object).
     ReflectionValue Constant;
     if (!constantOf(Ctx, R, Constant))
       return false;

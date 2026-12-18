@@ -10,9 +10,8 @@
  * extension; clang/docs/TokenInjection.rst, clang/lib/Sema/SemaDecorator.cpp):
  * one operation and the next result of the chain. The declarations, and the
  * values of decorator_action, which the compiler reads as an integer, are
- * those of the GCC implementation's <meta> (they are its protocol with the
- * compiler: 1 is not used, 9 is the internal kind of a metafunction's
- * queue_injection).
+ * the protocol with the compiler (1 is not used, 9 is the internal kind of a
+ * metafunction's queue_injection).
  */
 
 #ifndef __CLANG_META_DECORATORS_H

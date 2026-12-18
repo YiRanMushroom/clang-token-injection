@@ -7,9 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // Runs decorators and applies their std::meta::decorator_result (T4-DEC;
-// SemaDecorator.h). Behaviour of the GCC implementation
-// (IMPLEMENTATION_NOTES.md, "Decorators on the open entity", "Who may change a
-// declaration", "Decorators run in the order written").
+// SemaDecorator.h). The rules are spec 7-13 (recon/spec/behavior.md).
 //
 //===----------------------------------------------------------------------===//
 

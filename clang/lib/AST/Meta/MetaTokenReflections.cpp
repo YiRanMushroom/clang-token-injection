@@ -10,9 +10,8 @@
 // __builtin_ti_token_reflection_query (-ftoken-reflections; the operations are
 // documented in clang/include/clang/Basic/BuiltinsTokenInjection.td), the
 // builtins behind the token reflection functions of <meta>
-// (clang/lib/Headers/cxx/__meta/token-reflections.h). The behaviour is the GCC
-// fork's (IMPLEMENTATION_NOTES.md, "X1: token reflections"); errors are thrown
-// as std::meta::exception with its what() texts (MetaContext::fail).
+// (clang/lib/Headers/cxx/__meta/token-reflections.h). Errors are thrown as
+// std::meta::exception with the what() texts of MetaContext::fail.
 //
 // The tokens come from the TokenRecorder (clang/AST/TokenRecorder.h): a part
 // of a declaration is the range of recorded tokens between the locations of

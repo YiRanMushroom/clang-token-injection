@@ -486,8 +486,8 @@ bool meta::declarationHasType(MetaContext &Ctx, const ValueDecl *VD) {
   if (isa<CXXConstructorDecl, CXXDestructorDecl, BindingDecl>(VD))
     return false;
   // A placeholder return type is deduced from the definition, instantiated if
-  // needed, as a use of the function would ([dcl.spec.auto.general]/12; the
-  // GCC fork does the same, type_of3). Not deduced yet (no definition, or
+  // needed, as a use of the function would ([dcl.spec.auto.general]/12).
+  // Not deduced yet (no definition, or
   // inside it before its first return), the type is the declared one, with
   // its placeholder (recon/spec/behavior.md 3.3a); so for a variable in its
   // own initializer.
@@ -867,8 +867,7 @@ bool meta::failExpectedReflection(MetaContext &Ctx, StringRef Expected) {
 }
 
 namespace {
-/// A what() text of the GCC fork (gcc/cp/reflect.cc, the throw_exception
-/// calls; texts compared on the same programs) for the errors of one
+/// A what() text for the errors of one
 /// metafunction, or of every metafunction when Metafunction is empty. DiagID
 /// 0 matches every error of the metafunction; Arg (with HasArg) restricts the
 /// first argument of the note: a string, or a %select value.

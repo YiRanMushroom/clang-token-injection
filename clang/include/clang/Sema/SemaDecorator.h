@@ -99,8 +99,7 @@ public:
   /// first declaration must declare an entity of the same name and kind;
   /// it inherits what the decorators that ran queued for the entity and the
   /// rest of the replacing result, its own decorators run first, then those
-  /// of the original that had not run (GCC IMPLEMENTATION_NOTES "replace";
-  /// milestones-r1 Part 20, Part 29).
+  /// of the original that had not run (spec 11.2).
   ///@{
   /// A base added by std::meta::add_base while the class's decorators ran.
   struct AddedBase {
@@ -266,9 +265,7 @@ public:
 
   /// \name Per-specialization decorators (T4-SPEC)
   /// Decorators written after a template-head, or on a member of a templated
-  /// entity, run on each specialization (GCC IMPLEMENTATION_NOTES "Class
-  /// templates and function templates", "Decorators on members of class
-  /// templates"): the decorators of the pattern are substituted with the
+  /// entity, run on each specialization (spec 12.2, 12.4): the decorators of the pattern are substituted with the
   /// specialization's template arguments and run on the specialization,
   /// once, where Clang instantiates it. Code they give it (set_body,
   /// set_initializer) is parsed as the specialization's, with the names of

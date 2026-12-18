@@ -6,7 +6,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Token reflections (-ftoken-reflections, the GCC fork's X1): the tokens of
+ * Token reflections (-ftoken-reflections): the tokens of
  * parts of declarations as written in this translation unit (default
  * arguments, default member initializers, function bodies, mem-initializers,
  * class definitions), and the two reflections of parts (a function body, a
@@ -14,7 +14,7 @@
  * __builtin_ti_token_reflection / _query take an operation number first
  * (clang/include/clang/Basic/BuiltinsTokenInjection.td; evaluated in
  * clang/lib/AST/Meta/MetaTokenReflections.cpp) and throw std::meta::exception
- * with the GCC fork's what() texts.
+ * (what() texts: MetaContext::fail).
  */
 
 #ifndef __CLANG_META_TOKEN_REFLECTIONS_H

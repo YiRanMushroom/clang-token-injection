@@ -39,7 +39,7 @@ TokenInjectionDump::~TokenInjectionDump() { OS->flush(); }
 // The final class definitions
 //===----------------------------------------------------------------------===//
 //
-// The GCC fork's IMPLEMENTATION_NOTES, "Final class definitions": for every
+// -fdump-lang-class-final: for every
 // class that metaprogramming touched, when it is complete, the definition as
 // text: the head (template<> for a specialization, the annotations, the
 // final base clause, a comment per base added), the members in their final

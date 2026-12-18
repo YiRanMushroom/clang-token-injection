@@ -8,10 +8,8 @@
 //
 // The parser side of decorators '@d1 @d2 ... declaration' (T4-DEC;
 // TokenInjectionParser.h): their grammar, which declaration takes them, and
-// when they run. Sema runs them (SemaDecorator.cpp). The behaviour is that of
-// the GCC implementation (IMPLEMENTATION_NOTES.md, "Decorators on the open
-// entity", "Decorator grammar", "One entity per decorated declaration",
-// "Decorators run in the order written").
+// when they run. Sema runs them (SemaDecorator.cpp). The rules are spec 7-13
+// (recon/spec/behavior.md).
 //
 //===----------------------------------------------------------------------===//
 

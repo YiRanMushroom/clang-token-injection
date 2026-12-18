@@ -255,8 +255,7 @@ static const TokenSequence *makeSequence(ASTContext &C, ArrayRef<Token> Toks,
 
 /// The sequence of the tokens \p Toks that a function of <meta> made (id,
 /// str_lit, the operator and punctuator tokens), located at the call of that
-/// function the program made (P4380R1 section 2.11, as the GCC
-/// implementation): a diagnostic in code made of them points at that call.
+/// function the program made (P4380R1 section 2.11): a diagnostic in code made of them points at that call.
 static const TokenSequence *makeSequenceAtCall(MetaContext &Ctx,
                                                ArrayRef<Token> Toks) {
   SourceLocation Loc = Ctx.getMetafunctionCallRange().getBegin();
@@ -617,8 +616,8 @@ static bool evaluateTokenizeAt(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
-/// 14 (s, kind, msg...): error_at, warning_at, note_at (kind 0, 1, 2), as the
-/// GCC implementation: the diagnostic at the first token of s where that token
+/// 14 (s, kind, msg...): error_at, warning_at, note_at (kind 0, 1, 2): the
+/// diagnostic at the first token of s where that token
 /// was written in a source file (a token of a ^^{ } literal or of a macro
 /// argument), otherwise (an empty sequence, tokens made by tokenize, id, a
 /// value token) at the evaluation. Reported only by an evaluation that
@@ -2032,9 +2031,8 @@ static bool evaluateDefineBase(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
-/// add_base(c, b, s) (__builtin_ti_edit op 2), with the checks of the GCC
-/// implementation (cxx_eval_add_base); appending the base is
-/// TokenInjectionSema::addBase.
+/// add_base(c, b, s) (__builtin_ti_edit op 2), with its checks (spec 10.3);
+/// appending the base is TokenInjectionSema::addBase.
 static bool evaluateAddBase(MetaContext &Ctx, TokenInjectionSema &TIS,
                             ArrayRef<MetaArg> Args, APValue &Result) {
   ASTContext &C = Ctx.getASTContext();

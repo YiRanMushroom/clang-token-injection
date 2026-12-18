@@ -4209,7 +4209,8 @@ def freflection_alias_mangling_EQ : Joined<["-"], "freflection-alias-mangling=">
   MarshallingInfoEnum<LangOpts<"ReflectionAliasMangling">, "GCC">,
   ShouldParseIf<cplusplus.KeyPath>;
 
-// Token injection (experimental). The spellings match the GCC implementation.
+// Token injection (experimental), spelled as the project's specification
+// (recon/spec/behavior.md) spells them.
 // The implications (each option implies -ftoken-injection, which implies
 // -freflection) are applied in CompilerInvocation, not by marshalling.
 let Visibility = [ClangOption, CC1Option] in {
@@ -4247,7 +4248,7 @@ defm decorators : BoolFOption<"decorators",
           "Objective-C)">,
   NegFlag<SetFalse>>, ShouldParseIf<cplusplus.KeyPath>;
 def fmetaclass : Flag<["-"], "fmetaclass">, Group<f_Group>, Alias<fdecorators>,
-  HelpText<"Same as -fdecorators (the spelling of the GCC implementation)">;
+  HelpText<"Same as -fdecorators">;
 def fexpansion_depth_EQ : Joined<["-"], "fexpansion-depth=">, Group<f_Group>,
   Visibility<[ClangOption, CC1Option]>,
   HelpText<"Set the maximum nesting of macro expansion and injection, of "

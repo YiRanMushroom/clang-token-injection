@@ -768,7 +768,7 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
   Builder.defineMacro("__cpp_trivial_relocatability", "202502L");
   Builder.defineMacro("__cpp_pp_embed", "202502L");
 
-  // C++26 features; the values match the GCC implementation. Constant
+  // C++26 features, with the values of the drafts implemented. Constant
   // evaluation of exceptions is implemented by the bytecode interpreter only.
   if (LangOpts.CPlusPlus26) {
     Builder.defineMacro("__cpp_expansion_statements", "202506L");
@@ -782,7 +782,8 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
     Builder.defineMacro("__cpp_impl_reflection", "202603L");
   }
 
-  // Token injection (experimental); the values match the GCC implementation.
+  // Token injection (experimental), with the values of the project's
+  // specification (recon/spec/behavior.md).
   if (LangOpts.TokenInjection)
     Builder.defineMacro("__cpp_impl_token_injection", "202410L");
   if (LangOpts.TokenReflections)

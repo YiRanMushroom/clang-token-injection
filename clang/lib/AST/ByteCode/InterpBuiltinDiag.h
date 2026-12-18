@@ -19,9 +19,8 @@ namespace interp {
 class InterpState;
 
 /// Whether an evaluation reports a diagnostic of the program made while it
-/// runs: a P2758 message, or an error that the GCC implementation reports
-/// where it finds it and recovers from (a stray token in the text of
-/// std::meta::tokenize).
+/// runs: a P2758 message, or an error that is reported where it is found and
+/// recovered from (a stray token in the text of std::meta::tokenize).
 enum class ReportMode {
   /// Report it at the location given.
   Report,

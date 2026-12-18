@@ -34,8 +34,7 @@
 //     members of the enclosing scope, aliases and templates are members).
 // New: has_c_language_linkage, is_vararg_function (later papers; the fork has
 // has_ellipsis_parameter); has_definition and is_inline (token injection
-// extensions with the GCC fork's behaviour: its IMPLEMENTATION_NOTES.md
-// "has_definition for every entity" and "is_inline", read for behaviour only).
+// extensions, spec 10.6).
 //
 //===----------------------------------------------------------------------===//
 

@@ -398,7 +398,7 @@ struct PrintingPolicy {
   /// Whether APValue::printPretty prints an integer of enumeration type as
   /// APValue::printIntegral does with the type included: the qualified name of
   /// the matching enumerator, else a cast of the integer. Reflection display
-  /// strings use it (as the GCC fork); diagnostics print the integer.
+  /// strings use it; diagnostics print the integer.
   LLVM_PREFERRED_TYPE(bool)
   unsigned UseEnumeratorsInValues : 1;
 

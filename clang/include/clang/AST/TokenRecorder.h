@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 /// \file
 /// TokenRecorder, the token buffer of token reflections (-ftoken-reflections,
-/// clang/docs/TokenInjection.rst; the GCC fork's X1): every token of the
+/// clang/docs/TokenInjection.rst): every token of the
 /// translation unit as the parser receives it from the preprocessor the first
 /// time (translation phase 7: macros expanded, '>>' one token, no annotation
 /// tokens), once. Replays of backtracking and of late-parsed token caches are
@@ -20,7 +20,7 @@
 /// of most parts once they are parsed. The parts whose tokens the parser
 /// caches and parses later (default arguments and default member
 /// initializers in a class, member function bodies defined in a class) are
-/// available as soon as they are cached, as in the GCC implementation, so the
+/// available as soon as they are cached, before they are parsed, so the
 /// parser records their ranges here when it caches them
 /// (TokenInjectionParser::onTokensOf).
 ///

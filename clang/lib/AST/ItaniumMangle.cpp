@@ -1356,7 +1356,7 @@ static void mangleReflectionIndex(raw_ostream &Out, unsigned Index) {
 /// the complete-object variant of a constructor or destructor.
 static GlobalDecl getReflectedFunctionGlobalDecl(const FunctionDecl *FD) {
   // A reflection represents the constructor or destructor, not one of its
-  // variants: the unified C4 / D4 names, as the GCC fork mangles them.
+  // variants: the unified C4 / D4 names.
   if (const auto *CD = dyn_cast<CXXConstructorDecl>(FD))
     return GlobalDecl(CD, Ctor_Unified);
   if (const auto *DD = dyn_cast<CXXDestructorDecl>(FD))
@@ -1394,7 +1394,7 @@ void CXXNameMangler::mangleReflectionScopedName(GlobalDecl GD,
 
 void CXXNameMangler::mangleReflectionDeclaration(const ValueDecl *D) {
   // Functions: fn <function encoding>. A constructor or destructor is named
-  // by its unified variant (C4 / D4), as the GCC fork mangles it: a nested
+  // by its unified variant (C4 / D4): a nested
   // structor name is otherwise mangled as the complete-object variant.
   if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
     Out << "fn";
@@ -1740,7 +1740,7 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     break;
   }
   // Token reflections: 'fb' + the encoding of the function, 'cd' + the class
-  // type (the GCC fork's mangling, a project invention).
+  // type (a project invention).
   case ReflectionKind::FunctionBody: {
     const Decl *D = R.castAsFunctionBody();
     if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
@@ -5700,8 +5700,8 @@ recurse:
 
   case Expr::InjectedTokensExprClass: {
     // A macro call that waits for the instantiation (token injection),
-    // mangled by the call as written, as the GCC implementation does
-    // ("Stable mangling of waiting macro calls"):
+    // mangled by the call as written, so that it is the same in every
+    // translation unit:
     //   u 12__macro_call X <callee> E [<hash>] <arg>* E
     //   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
     //            ::= sr ... <name>                (qualified, as written)

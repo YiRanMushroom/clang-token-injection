@@ -2389,8 +2389,7 @@ void TokenInjectionParser::shapeEntityTokens(ArrayRef<Token> In,
 /// '[: [: r :] :]', '^^\(r)' is '^^[: r :]', the class being defined is not
 /// its injected-class-name (a constructor is declared by name,
 /// '\(id(identifier_of(cls)))('), a class-key written before a type is not
-/// dropped (GCC 70a151375c7, IMPLEMENTATION_NOTES "Interpolated reflections
-/// parse as a splice"). It is written as:
+/// dropped. It is written as:
 ///  - for a type not followed by '::': a type name (annot_typename, i.e.
 ///    'typename [: r :]'); a 'typename' written before it is the implied one
 ///    and is dropped;
