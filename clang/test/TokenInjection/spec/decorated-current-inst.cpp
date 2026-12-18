@@ -18,13 +18,13 @@ struct Base { static constexpr int q() { return 1; } };
 template <class T> @addq struct T1 : Base {
   constexpr int viaThis() const { return this->q(); }
   constexpr int viaClass() const { return T1::q(); }
-  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T1<int>' has its own 'q'}}
+  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', not to the member 'q' that decorator 'addq' adds to 'T1<int>'}}
 };
 static_assert(T1<int>{}.viaThis() == 2 && T1<int>{}.viaClass() == 2 && T1<int>{}.unqualified() == 1);
 
 template <class T> struct T2 : R, Base {
   constexpr int viaThis() const { return this->q(); }
-  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T2<int>' has its own 'q'}}
+  constexpr int unqualified() const { return q(); } // expected-warning {{'q' refers to 'Base::q', not to the member 'q' that an on_derived hook adds to 'T2<int>'}}
 };
 static_assert(T2<int>{}.viaThis() == 2 && T2<int>{}.unqualified() == 1);
 

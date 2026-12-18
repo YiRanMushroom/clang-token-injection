@@ -63,21 +63,21 @@ static_assert(s . get_v ! () == 1);
 constexpr bool r = s.get_v!=(1);                // `s.get_v != (1)`: no member get_v
 
 // clang: Clang's wording (T2-CALL).
-// expected-error@24 {{there is no macro 'undeclared!'}}
-// expected-error@25 {{there is no macro 'hidden!'}}
+// expected-error@24 {{no macro named 'undeclared!'}}
+// expected-error@25 {{no macro named 'hidden!'}}
 // clang: Clang's wording; a conversion error is reported at the declared
 // clang: name, outside the expansion (no note).
-// expected-error@26 {{there is no macro 'own!'}}
-// expected-error@27 {{there is no macro 'member_fn!'}}
-// expected-error@28 {{there is no macro 'v!'}}
+// expected-error@26 {{no macro named 'own!'}}
+// expected-error@27 {{no macro named 'member_fn!'}}
+// expected-error@28 {{no macro named 'v!'}}
 // clang: Clang's wording.
-// expected-error@31 {{there is no macro 'plain!'}}
-// expected-error@32 {{there is no macro 'variable!'}}
-// expected-error@33 {{there is no macro 'S!'}}
+// expected-error@31 {{no macro named 'plain!'}}
+// expected-error@32 {{no macro named 'variable!'}}
+// expected-error@33 {{no macro named 'S!'}}
 // clang: Clang's wording; a conversion error is reported at the declared
 // clang: name, outside the expansion (no note).
 // expected-error@37 {{no viable conversion from 'const S' to 'const int'}}
-// expected-error@38 {{there is no macro 'own!'}}
+// expected-error@38 {{no macro named 'own!'}}
 // clang: Clang's wording; not a macro call, so the parse goes on at '!'.
 // expected-error@39 {{reference to destructor must be called; did you mean to call it with no arguments?}}
 // expected-error@39 {{cannot initialize a variable of type 'const int' with an rvalue of type 'void'}}

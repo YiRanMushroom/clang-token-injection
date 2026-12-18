@@ -5,10 +5,10 @@
 // injected: the bracket rule (spec 2.5).
 #include <meta>
 struct Y {
-  consteval { std::meta::queue_injection(std::meta::tokenize("}; constexpr int smuggled = 6; struct Dummy {")); }	// expected-error {{this '}' pairs with a '{' written in the source}}
-}; // expected-error {{this '}' pairs with a '{' introduced by a consteval block or a macro}}
+  consteval { std::meta::queue_injection(std::meta::tokenize("}; constexpr int smuggled = 6; struct Dummy {")); }	// expected-error {{this '}' cannot pair with a '{' written in the source}}
+}; // expected-error {{this '}' cannot pair with a '{' introduced by a consteval block or a macro}}
 namespace N {
-  consteval { std::meta::queue_injection(std::meta::tokenize("} int q; namespace M {")); }	// expected-error {{this '}' pairs with a '{' written in the source}}
-} // expected-error {{this '}' pairs with a '{' introduced by a consteval block or a macro}}
+  consteval { std::meta::queue_injection(std::meta::tokenize("} int q; namespace M {")); }	// expected-error {{this '}' cannot pair with a '{' written in the source}}
+} // expected-error {{this '}' cannot pair with a '{' introduced by a consteval block or a macro}}
 consteval { std::meta::queue_injection(std::meta::tokenize("int ok; }")); }	// expected-error {{extraneous closing brace}}
 // dg2lit: was { dg-prune-output "in token sequence injected here" }

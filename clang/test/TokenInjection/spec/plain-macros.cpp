@@ -54,7 +54,7 @@ static_assert(at_definition<int>() == 4);
 struct HasPM {
   consteval PM(...) = count_impl;
 };
-template <class T> int late() { return T::PM; } // expected-error {{'PM' is a macro declared without '!', found only at the instantiation}}
+template <class T> int late() { return T::PM; } // expected-error {{'PM' is a macro declared without '!' that is not visible where the template is defined}}
 int use_late() { return late<HasPM>(); } // expected-note {{in instantiation}}
 
 // Injected tokens.
@@ -107,12 +107,12 @@ static_assert(SEVEN == 7 && (consteval { queue_injection(inner4()); }) == 7);   
 // Errors.
 consteval BAD(int) = count_impl; // expected-error {{a macro declared without '!' takes the parameter list '(...)'}}
 int dup;
-consteval dup(...) = count_impl; // expected-error {{'dup' is declared already in this scope}}
+consteval dup(...) = count_impl; // expected-error {{redefinition of 'dup'}}
 // A macro with '!' of the same name, in either order (review M11).
 consteval bang1!(int) = count_impl;
-consteval bang1(...) = count_impl; // expected-error {{'bang1' is declared already in this scope}}
+consteval bang1(...) = count_impl; // expected-error {{redefinition of 'bang1'}}
 consteval bang2(...) = count_impl;
-consteval bang2!(int) = count_impl; // expected-error {{'bang2' is declared already in this scope}}
+consteval bang2!(int) = count_impl; // expected-error {{redefinition of 'bang2'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

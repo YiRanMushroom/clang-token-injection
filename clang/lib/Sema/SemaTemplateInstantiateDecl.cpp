@@ -1999,7 +1999,7 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   // The variable of a static block (spec 16d, TokenInjectionParser::
   // finishStaticBlock) is instantiated with the class, not on use.
-  if (D->isImplicit() && Var->isStaticDataMember() && D->hasAttr<UsedAttr>() &&
+  if (Var->isStaticDataMember() && D->hasAttr<TIStaticBlockAttr>() &&
       !Var->isInvalidDecl()) {
     SourceLocation Loc;
     if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Owner))
@@ -7631,6 +7631,11 @@ NamedDecl *Sema::FindInstantiatedDecl(SourceLocation Loc, NamedDecl *D,
            TemplateArgs.getNumRetainedOuterLevels())) {
     // D is a local of some kind. Look into the map of local
     // declarations to their instantiations.
+    // (A local of template code read before a decorated local class that is
+    // instantiated where it is read: SemaTokenInjection::
+    // instantiateLocalForRead.)
+    if (NamedDecl *Early = TokenInjection().instantiateLocalForRead(D))
+      return Early;
     if (CurrentInstantiationScope) {
       if (auto Found = CurrentInstantiationScope->findInstantiationOf(D)) {
         if (Decl *FD = dyn_cast<Decl *>(*Found)) {

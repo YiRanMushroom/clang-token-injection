@@ -523,8 +523,10 @@ std::vector<std::string> keptArgs(const CompileCommand &C, StringRef LoadDir,
       Object = gcpp::planFile(D.value(), C.Directory);
       continue;
     }
+    // The generated view is the program compile's (GCPP_PRINT_GENERATED).
     if (isDependencyArg(D) || D.is(options::OPT_fmodule_output) ||
         D.is(options::OPT_fmodule_output_EQ) ||
+        D.is(options::OPT_fprint_generated_EQ) ||
         isLoadArg(D, LoadDir, C.Directory))
       continue;
     if (DropInput &&
@@ -564,6 +566,8 @@ struct DriverAnswer {
   std::string Triple, File;
   /// The C++ standard library is libc++ (else libstdc++ or MSVC's).
   bool Libcxx = false;
+  /// The system include directories of the compile (-internal-isystem).
+  std::vector<std::string> SystemIncludes;
 };
 std::optional<DriverAnswer> askDriver(StringRef Compiler,
                                       const std::vector<std::string> &Args,
@@ -604,27 +608,76 @@ std::optional<DriverAnswer> askDriver(StringRef Compiler,
   if (!FileName.empty())
     A.File = D.GetFilePath(FileName, TC);
   A.Libcxx = TC.GetCXXStdlibType(C->getArgs()) == driver::ToolChain::CST_Libcxx;
+  for (const driver::Command &J : C->getJobs()) {
+    const llvm::opt::ArgStringList &JA = J.getArguments();
+    for (size_t I = 0; I + 1 < JA.size(); ++I)
+      if (StringRef(JA[I]) == "-internal-isystem")
+        A.SystemIncludes.push_back(JA[I + 1]);
+  }
   return A;
+}
+
+/// The MSVC STL's module manifest: modules/modules.json beside its include
+/// directory, one of \p A's system include directories, whose library is
+/// microsoft/STL; its "module-sources" are the interfaces (std.ixx,
+/// std.compat.ixx), named by the module. Empty if there is none.
+std::string msvcStdModuleSource(const DriverAnswer &A, StringRef Name) {
+  for (const std::string &Inc : A.SystemIncludes) {
+    SmallString<256> Json(llvm::sys::path::parent_path(Inc));
+    llvm::sys::path::append(Json, "modules", "modules.json");
+    auto Buf = llvm::MemoryBuffer::getFile(Json);
+    if (!Buf)
+      continue;
+    llvm::Expected<llvm::json::Value> J =
+        llvm::json::parse((*Buf)->getBuffer());
+    if (!J) {
+      llvm::consumeError(J.takeError());
+      continue;
+    }
+    const llvm::json::Object *Root = J->getAsObject();
+    if (!Root || Root->getString("library") != "microsoft/STL")
+      continue;
+    if (const llvm::json::Array *Ss = Root->getArray("module-sources"))
+      for (const llvm::json::Value &SV : *Ss)
+        if (auto S = SV.getAsString();
+            S && llvm::sys::path::stem(*S) == Name)
+          return gcpp::planFile(*S, llvm::sys::path::parent_path(Json));
+  }
+  return "";
 }
 
 /// The source of the standard library module \p Name (std, std.compat) of
 /// the compiles with \p Compiler and \p Args: from the library's module
-/// manifest (libc++.modules.json, libstdc++.modules.json), as CMake's
-/// import std finds it. Empty, with \p Why, if there is none.
+/// manifest (libc++.modules.json, libstdc++.modules.json, the MSVC STL's
+/// modules.json), as CMake's import std finds it. Empty, with \p Why, if
+/// there is none. \p Flags: options its compile needs (the MSVC STL's
+/// interfaces are not in a system directory, so the warnings Clang gives
+/// for a module named std and for its #includes are not suppressed).
 std::string stdModuleSource(StringRef Compiler,
                             const std::vector<std::string> &Args,
-                            StringRef Name, std::string &Why) {
+                            StringRef Name, std::string &Why,
+                            std::vector<std::string> &Flags) {
   std::optional<DriverAnswer> A =
       askDriver(Compiler, Args, "libc++.modules.json");
   if (A && !A->Libcxx)
     A = askDriver(Compiler, Args, "libstdc++.modules.json");
+  // No manifest of libc++ or libstdc++ (the driver says libc++ for an MSVC
+  // target too, when that is its default): the MSVC STL's.
+  if (A && !llvm::sys::path::is_absolute(A->File)) {
+    std::string Source = msvcStdModuleSource(*A, Name);
+    if (!Source.empty()) {
+      Flags = {"-Wno-reserved-module-identifier",
+               "-Wno-include-angled-in-module-purview"};
+      return Source;
+    }
+  }
   if (!A || !llvm::sys::path::is_absolute(A->File)) {
     Why = "the standard library has no module manifest";
     return "";
   }
   auto Buf = llvm::MemoryBuffer::getFile(A->File);
   if (!Buf) {
-    Why = "cannot read " + A->File;
+    Why = "cannot read '" + A->File + "'";
     return "";
   }
   llvm::Expected<llvm::json::Value> J = llvm::json::parse((*Buf)->getBuffer());
@@ -639,7 +692,7 @@ std::string stdModuleSource(StringRef Compiler,
     if (N && Src && *N == Name)
       return gcpp::planFile(*Src, llvm::sys::path::parent_path(A->File));
   }
-  Why = A->File + " has no module '" + Name.str() + "'";
+  Why = "'" + A->File + "' lists no module '" + Name.str() + "'";
   return "";
 }
 
@@ -700,9 +753,16 @@ bool stringList(const llvm::json::Object &O, StringRef Key,
   return true;
 }
 
+/// A compiler driver that runs clang (em++), from targets.json's
+/// "compiler": its commands are read as the clang's, with the flags it adds.
+struct CompilerWrapper {
+  std::string Wrapper, Driver;
+  std::vector<std::string> Arguments;
+};
+
 /// Reads targets.json (4.6). Returns false on errors (diagnosed).
 bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
-                 llvm::raw_ostream &Errs) {
+                 CompilerWrapper &Wrap, llvm::raw_ostream &Errs) {
   auto Buf = llvm::MemoryBuffer::getFile(Path);
   if (!Buf) {
     Errs << "cannot read '" << Path << "'\n";
@@ -722,6 +782,16 @@ bool readTargets(StringRef Path, std::vector<TargetDesc> &Targets,
   const llvm::json::Object *Root = V->getAsObject();
   if (!Root || Root->getInteger("version") != 1)
     return Bad("not a targets.json of version 1");
+  if (const llvm::json::Object *W = Root->getObject("compiler")) {
+    auto Wr = W->getString("wrapper");
+    auto Dr = W->getString("driver");
+    if (!Wr || !Dr || Relative(*Wr) || Relative(*Dr) ||
+        !stringList(*W, "arguments", Wrap.Arguments))
+      return Bad("a \"compiler\" without an absolute \"wrapper\" and "
+                 "\"driver\" and a list of \"arguments\"");
+    Wrap.Wrapper = Wr->str();
+    Wrap.Driver = Dr->str();
+  }
   const llvm::json::Array *Ts = Root->getArray("targets");
   if (!Ts)
     return Bad("no \"targets\"");
@@ -834,6 +904,8 @@ struct PlannedCompile {
 struct PlannedImport {
   std::string Name, Source, Output;
   std::vector<std::string> Requires;
+  /// Options of its compiles (stdModuleSource).
+  std::vector<std::string> Flags;
   Action A;
 };
 
@@ -956,8 +1028,24 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   std::string LoadDir = In("load/");
 
   std::vector<TargetDesc> Targets;
-  if (!readTargets(TargetsPath, Targets, Errs))
+  CompilerWrapper Wrap;
+  if (!readTargets(TargetsPath, Targets, Wrap, Errs))
     return false;
+  // The commands of a compiler driver that runs clang, as the clang's: its
+  // options are the program's, as the driver passes them on (4.5).
+  std::vector<CompileCommand> Read(Commands.begin(), Commands.end());
+  if (!Wrap.Wrapper.empty()) {
+    std::string W = gcpp::planFile(Wrap.Wrapper, "");
+    for (CompileCommand &C : Read)
+      if (!C.CommandLine.empty() &&
+          gcpp::planFile(C.CommandLine.front(), C.Directory) == W) {
+        std::vector<std::string> L{Wrap.Driver};
+        llvm::append_range(L, Wrap.Arguments);
+        L.insert(L.end(), C.CommandLine.begin() + 1, C.CommandLine.end());
+        C.CommandLine = std::move(L);
+      }
+  }
+  Commands = Read;
   llvm::StringMap<size_t> TargetIndex;
   for (size_t T = 0; T != Targets.size(); ++T)
     TargetIndex[Targets[T].Name] = T;
@@ -993,11 +1081,11 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
             break;
           }
       if (!Found) {
-        Errs << "target '" << Targets[T].Name << "': no entry with object "
-             << Object;
+        Errs << "compilation database '" << DatabasePath
+             << "' has no entry for object '" << Object << "'";
         if (!File.empty())
-          Errs << " for " << File;
-        Errs << " in '" << DatabasePath << "'\n";
+          Errs << " (source '" << File << "')";
+        Errs << " of target '" << Targets[T].Name << "'\n";
         return false;
       }
       Cmds.push_back(*Found);
@@ -1159,8 +1247,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         size_t R = TargetIndex[I.Target];
         // An executable cannot be linked (4.6).
         if (Targets[R].Kind == "executable") {
-          Errs << "target '" << D.Name << "': native-link names '" << I.Target
-               << "', an executable; a native link takes libraries\n";
+          Errs << "target '" << D.Name << "' cannot native-link executable '"
+               << I.Target << "'\n";
           return false;
         }
         if (Cross || WaitsForNative(R))
@@ -1264,29 +1352,28 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         std::string Why;
         if (gcpp::isStdModule(Name)) {
           std::vector<std::string> B = BaseOf(U);
+          std::vector<std::string> Flags;
           std::string Source = stdModuleSource(
               B.front(), std::vector<std::string>(B.begin() + 1, B.end()),
-              Name, Why);
+              Name, Why, Flags);
           if (!Source.empty()) {
             ImportIndex[Key] = Imports.size();
             PlannedImport P;
             P.Name = Key;
             P.Source = Source;
+            P.Flags = std::move(Flags);
             P.Output = In("imported/" + Name.str() + "@for-native.pcm");
             Imports.push_back(std::move(P));
             ImportFrom.push_back({U, V});
             return;
           }
         }
-        Errs << "'" << Name << "', required by the "
-             << (V == 1 ? "native-version" : "native-machine")
-             << " compile of " << Units[U].Source
-             << ", is provided by no unit and is not an imported module of "
-                "target '"
-             << Targets[T].Name << "'";
-        if (!Why.empty())
-          Errs << " (" << Why << ")";
+        Errs << "module '" << Name << "' not found, imported by "
+             << (V == 1 ? "native code in '" : "the native-machine compile of '")
+             << Units[U].Source << "' of target '" << Targets[T].Name << "'";
         Errs << "\n";
+        if (!Why.empty())
+          Errs << "  note: " << Why << "\n";
         OK = false;
       };
   // The scan of compile V of unit U; the third compile's when first asked.
@@ -1330,6 +1417,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
     SC.Directory = Cmds[U].Directory;
     SC.Filename = Imports[K].Source;
     SC.CommandLine = ImportBase.back();
+    llvm::append_range(SC.CommandLine, Imports[K].Flags);
     // A module interface, whatever its extension (libstdc++'s std.cc).
     SC.CommandLine.push_back("-x");
     SC.CommandLine.push_back("c++-module");
@@ -1681,6 +1769,7 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
   for (size_t K = 0; K != Imports.size(); ++K) {
     PlannedImport &M = Imports[K];
     std::vector<std::string> C = ImportBase[K];
+    llvm::append_range(C, M.Flags);
     C.push_back("--precompile");
     C.push_back("-x");
     C.push_back("c++-module");
@@ -1849,8 +1938,8 @@ bool gcpp::writePlan(DependencyScanningTool &Tool,
         } else if (Targets[R].File) {
           Items.push_back(*Targets[R].File);
         } else {
-          Errs << "target '" << D.Name << "': native-link target '" << I.Target
-               << "' has no file to link\n";
+          Errs << "native-link target '" << I.Target << "' of target '"
+               << D.Name << "' has no file to link\n";
           return false;
         }
       }

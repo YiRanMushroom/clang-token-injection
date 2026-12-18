@@ -496,15 +496,20 @@ void TokenInjectionParser::finishStaticBlock(Decl *D) {
   auto *VD = dyn_cast_or_null<VarDecl>(D);
   if (!VD)
     return;
+  ASTContext &C = P.Actions.Context;
   VD->setImplicit();
-  VD->addAttr(UnusedAttr::CreateImplicit(P.Actions.Context));
+  VD->addAttr(UnusedAttr::CreateImplicit(C));
+  VD->addAttr(TIStaticBlockAttr::CreateImplicit(
+      C, /*Runner=*/VD->isStaticDataMember()));
   if (!VD->isStaticDataMember())
     return;
-  VD->addAttr(UsedAttr::CreateImplicit(P.Actions.Context));
+  VD->addAttr(UsedAttr::CreateImplicit(C));
   // Its function, declared just before it.
   for (NamedDecl *Fn :
-       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr)))
+       VD->getDeclContext()->lookup(std::exchange(StaticBlockFunction, nullptr))) {
     Fn->setImplicit();
+    Fn->addAttr(TIStaticBlockAttr::CreateImplicit(C, /*Runner=*/false));
+  }
 }
 
 void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
@@ -599,15 +604,10 @@ bool TokenInjectionParser::beginInjection(Decl *Target,
     return false;
   InjectionContext Ctx;
   Ctx.Loc = Site.getBegin();
-  // X2: into a class only from a decorator of that class (T4); once the
-  // class is complete, only from its own decorators.
+  // Spec 15.1: into a class from anywhere: right after the member being
+  // read while it is being defined, as an addition once it is complete.
   if (auto *RD = dyn_cast<CXXRecordDecl>(Target)) {
-    if (RD->isCompleteDefinition()) {
-      P.Diag(Ctx.Loc, diag::err_ti_inject_into_complete_class) << RD;
-      P.Diag(RD->getLocation(), diag::note_defined_here) << RD;
-    } else {
-      P.Diag(Ctx.Loc, diag::err_ti_inject_into_class) << RD;
-    }
+    P.Actions.OpenEntity().injectFromOutside(RD, Toks, Ctx.Loc);
     return false;
   }
   // Into a namespace: at its scope, whatever the scope of the block. At an
@@ -753,6 +753,13 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
       if (T.is(tok::kw_consteval) &&
           (Prev(1) == tok::kw_if ||
            (Prev(1) == tok::exclaim && Prev(2) == tok::kw_if)))
+        break;
+      // Not a specifier of a lambda, '[](int x) static {': after its
+      // parameters, another specifier, or its introducer.
+      if (Prev(1) == tok::r_paren || Prev(1) == tok::kw_constexpr ||
+          Prev(1) == tok::kw_consteval || Prev(1) == tok::kw_static ||
+          Prev(1) == tok::kw_mutable ||
+          (Prev(1) == tok::r_square && Prev(2) != tok::r_square))
         break;
       if (Next(1) == tok::l_brace)
         return true;
@@ -1387,11 +1394,24 @@ void TokenInjectionParser::readKeptConstructors(
     P.Actions.TokenInjection().collectOnceExpansions(&Once);
     AccessSpecifier AS = K.Access;
     ParsedAttributes AccessAttrs(P.AttrFactory);
+    auto &Late = P.getCurrentClass().LateParsedDeclarations;
+    size_t LateBefore = Late.size();
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
         AS, AccessAttrs, TagType, TagDecl);
     while (!(P.Tok.is(tok::eof) && P.Tok.getEofData() == RD))
       P.ConsumeAnyToken();
     P.ConsumeAnyToken();
+    // Its default arguments and exception specification, now: the other
+    // members are not declared (they come with each read of the member
+    // list), so what they name is withheld too, and a guide does not depend
+    // on them.
+    bool DeclError = Withheld.Error;
+    for (size_t I = LateBefore; I != Late.size(); ++I) {
+      Late[I]->ParseLexedMethodDeclarations();
+      delete Late[I];
+    }
+    Late.truncate(LateBefore);
+    Withheld.Error = DeclError;
     P.Actions.TokenInjection().collectOnceExpansions(nullptr);
     if (!Withheld.Error)
       OnceOut.append(Once.begin(), Once.end());
@@ -2211,10 +2231,29 @@ void TokenInjectionParser::InjectedParseScope::enterSite(
 /// ActOnFinishSwitchStmt).
 static Token freshBoundToken(Sema &S, const Token &T) {
   const ConstantExpr *CE = TokenSequence::getBoundValue(T);
+  Token R = T;
+  // In template code read with the arguments known, a reflection of an entity
+  // of the template (a local class as read: DECO-15) is '^^' of it, replaced
+  // by its instantiation with the rest of the code.
+  if (S.TokenInjection().isParsingTemplateCode() &&
+      CE->getAPValueResult().isReflection()) {
+    ReflectionValue RV = CE->getAPValueResult().getReflection();
+    SourceLocation Loc = T.getLocation();
+    Expr *Of = nullptr;
+    if (RV.isType() && RV.castAsType()->isDependentType())
+      Of = CXXReflectExpr::Create(
+          S.Context, Loc, S.Context.getTrivialTypeSourceInfo(RV.castAsType(), Loc));
+    else if (const Decl *D = RV.isDeclaration() ? RV.getDecl() : nullptr;
+             D && D->getDeclContext()->isDependentContext())
+      Of = CXXReflectExpr::Create(S.Context, Loc, SourceRange(Loc), RV);
+    if (Of) {
+      R.setAnnotationValue(Of);
+      return R;
+    }
+  }
   TemplateArgument Arg(S.Context, CE->getType(), CE->getAPValueResult());
   ExprResult E =
       S.BuildExpressionFromNonTypeTemplateArgument(Arg, T.getLocation());
-  Token R = T;
   R.setAnnotationValue(E.getAsOpaquePointer());
   return R;
 }
@@ -2455,6 +2494,15 @@ void TokenInjectionParser::prepareInjectedTokens(
   }
   SmallVector<Token, 32> Mat;
   materializeBoundTokens(P.Actions, P.PP, Toks, Mat);
+  // Spec 3.1: a keyword that names a macro, in the tokens (as the lexer
+  // decides it for a file).
+  for (size_t I = 0, N = Mat.size(); I + 2 < N; ++I)
+    if (const IdentifierInfo *II =
+            Mat[I].isAnnotation() ? nullptr : Mat[I].getIdentifierInfo();
+        II && Mat[I].isNot(tok::identifier) && II->isTIKeywordMacroName() &&
+        Mat[I + 1].is(tok::exclaim) &&
+        Mat[I + 2].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      Mat[I].setKind(tok::identifier);
   P.PP.dropInjectedModuleDeclarations(Mat);
   P.PP.runInjectedPragmas(Mat);
   Toks.assign(Mat.begin(), Mat.end());
@@ -3367,13 +3415,13 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
         return PVD;
     return nullptr;
   };
-  // The uses of names the tokens declare where they are used (computed when
-  // first needed). (Of a statement: the names declared before it are known
-  // to Sema.)
-  std::optional<llvm::DenseSet<SourceLocation>> LocalUses;
-  auto Local = [&](const Token &T) {
-    if (!LocalUses) {
-      LocalUses.emplace();
+  // The uses of names, with whether the tokens declare the name where it is
+  // used (computed when first needed). (Of a statement: the names declared
+  // before it are known to Sema.)
+  std::optional<llvm::DenseMap<SourceLocation, bool>> Uses;
+  auto Scan = [&]() -> llvm::DenseMap<SourceLocation, bool> & {
+    if (!Uses) {
+      Uses.emplace();
       // The walk only reads (its macro calls are tokens, not yet copied
       // for an element; what it cannot parse is no diagnostic).
       llvm::SaveAndRestore NoCalls(NoSplice, true);
@@ -3398,13 +3446,21 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       }
       scanKeptBody(
           Statement ? ArrayRef<Token>(Block) : ArrayRef<Token>(Toks),
-          [&](const Token &U, bool L) {
-            if (L)
-              LocalUses->insert(U.getLocation());
-          },
+          [&](const Token &U, bool L) { (*Uses)[U.getLocation()] = L; },
           [](SourceLocation) {});
     }
-    return LocalUses->contains(T.getLocation());
+    return *Uses;
+  };
+  auto Local = [&](const Token &T) {
+    auto It = Scan().find(T.getLocation());
+    return It != Uses->end() && It->second;
+  };
+  // Whether a name spelled like a pack is that pack: a use of the name
+  // that the tokens do not declare there (a lambda parameter, a local of the
+  // pattern hides it; a declarator-id is no use).
+  auto NamesPack = [&](const Token &T) {
+    auto It = Scan().find(T.getLocation());
+    return It != Uses->end() && !It->second;
   };
   auto Lookup = [&](LookupResult &R, DeclContext *DC) {
     R.suppressDiagnostics();
@@ -3661,7 +3717,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
                                         tok::coloncolon))
         continue;
-      if (const NamedDecl *D = PackOf(T)) {
+      if (const NamedDecl *D = PackOf(T); D && NamesPack(T)) {
         UnsignedOrNone N = TI.packSizeAtInstantiation(D);
         if (!N || (Found && *Found != *N))
           return false;
@@ -3704,7 +3760,7 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
       if (J && Pattern[J - 1].T.isOneOf(tok::period, tok::arrow,
                                         tok::coloncolon))
         continue;
-      if (!PackOf(T))
+      if (!PackOf(T) || !NamesPack(T))
         continue;
       SourceLocation Loc = T.getLocation();
       Out.push_back(Punct(tok::ellipsis, Loc));

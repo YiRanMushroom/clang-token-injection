@@ -13,6 +13,7 @@
 #include "clang/Basic/DiagnosticParse.h"
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Parse/Parser.h"
+#include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Parse/RAIIObjectsForParser.h"
 #include "clang/Sema/Designator.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
@@ -450,6 +451,13 @@ ExprResult Parser::ParseBraceInitializer() {
 
   while (true) {
     PreferredType.enterFunctionArgument(Tok.getLocation(), RunSignatureHelp);
+
+    // A macro call where an initializer-clause stands (spec 3.1); one that
+    // brings nothing before the '}' is as if it were not there.
+    if (TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::CastExpression) &&
+        Tok.is(tok::r_brace))
+      break;
 
     // Handle Microsoft __if_exists/if_not_exists if necessary.
     if (getLangOpts().MicrosoftExt && (Tok.is(tok::kw___if_exists) ||

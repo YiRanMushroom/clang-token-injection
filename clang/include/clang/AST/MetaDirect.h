@@ -32,6 +32,7 @@ class ASTContext;
 class DeclContext;
 class Expr;
 class SemaProxy;
+class TemplateArgument;
 
 namespace meta {
 
@@ -71,6 +72,12 @@ std::optional<unsigned> typeTransformKind(llvm::StringRef Name);
 /// reflects and the context it is in (invalid and null if it has none).
 void sourceLocationOf(ReflectionValue R, SourceLocation &Loc,
                       const DeclContext *&DC);
+
+/// The reflection template_arguments_of gives for the template argument
+/// \p Arg, which is not an expression or a pack (the converted argument of
+/// a specialization); false for one that is.
+bool reflectTemplateArgument(const ASTContext &C, const TemplateArgument &Arg,
+                             ReflectionValue &Result);
 
 /// The text symbol_of gives for the std::meta::operators value \p Value, or
 /// nullopt if it is not an enumerator.

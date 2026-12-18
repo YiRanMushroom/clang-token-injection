@@ -70,9 +70,9 @@ static_assert(app::mk(7).v == 7);
 
 // On the compiler's side: an exception of the evaluation, at the call.
 static_assert(app::id(T{-1}) == 0); // expected-error {{not an integral constant expression}}
-// expected-note@*:* {{uncaught exception of type 'bad_wire': 'std::meta::bad_wire left std::meta::wire<T>::to: negative'}}
+// expected-note@*:* {{uncaught exception of type 'bad_wire': 'negative'}}
 static_assert(app::mk(200).v == 0); // expected-error {{not an integral constant expression}}
-// expected-note@*:* {{uncaught exception of type 'bad_wire': 'std::meta::bad_wire left std::meta::wire<T>::from: too big'}}
+// expected-note@*:* {{uncaught exception of type 'bad_wire': 'too big'}}
 
 // Like any exception, it can be caught.
 consteval int caught(int v) {
@@ -85,15 +85,14 @@ consteval int caught(int v) {
 static_assert(caught(-3) == -1);
 
 // In the native code: an error at the call.
-static_assert(app::id(T{200}) == 0); // expected-error {{not an integral constant expression}} \
-  // expected-error {{std::meta::bad_wire left std::meta::wire<T>::from in the native code: too big}}
+static_assert(app::id(T{200}) == 0); // expected-error {{cannot pass argument of type 'T' to native function 'app::id'}} \
+  // expected-note {{'std::meta::wire<T>::from' threw 'std::meta::bad_wire': too big}}
 
 //--- nocode.cpp
 #include <meta>
 using namespace std::meta;
 @native_consteval consteval int twice(int);
-static_assert(twice(1) == 2); // expected-error {{not an integral constant expression}} \
-  // expected-error {{no native code was given on the command line (-fnative-module-file=, -fnative-macro-lib=) for the native function 'twice'}}
+static_assert(twice(1) == 2); // expected-error {{no native code was given for native function 'twice'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

@@ -24,14 +24,13 @@ B<int> b;
 
 struct Other { };
 consteval void other_fin(info cls) {
-  queue_injection(^^Other, ^^{ friend void f(Other); });  // expected-error {{allowed only from a decorator of that class}}
+  queue_injection(^^Other, ^^{ friend void f(Other); });  // OK (spec 15.1)
 }
 consteval std::meta::decorator_result other(std::meta::info) { return std::meta::on_finalize(^^other_fin); }
 @other struct C { };
 
-// A consteval block may not add to a complete class (only the class's own
-// decorators may, from on_finalize).
-consteval { queue_injection(^^Other, ^^{ friend void g(Other); }); }	// expected-error {{'Other' is complete; only its own decorators can still add to it}}
+// A consteval block may add a friend to a complete class (spec 15.1).
+consteval { queue_injection(^^Other, ^^{ friend void g(Other); }); }
 
 // dg2lit: was { dg-prune-output "injects into the class" }
 // dg2lit: was { dg-prune-output "in token sequence injected here" }

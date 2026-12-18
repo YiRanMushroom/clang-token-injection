@@ -14,7 +14,7 @@ consteval decorator_result again(info) { return on_class_completing(^^again); }
 
 consteval decorator_result start(info) { return on_class_completing(^^again); }
 
-@start struct Forever { int x; };	// expected-error {{the work queue of 'Forever' is not empty after 256 rounds}}
+@start struct Forever { int x; };	// expected-error {{metafunctions run on 'Forever' do not finish after 256 rounds}}
 // clang: the note names the function without its parameters.
 // expected-note@-2 {{'again' was attached again in the last round}}
 

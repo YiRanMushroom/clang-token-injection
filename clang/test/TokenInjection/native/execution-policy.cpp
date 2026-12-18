@@ -11,7 +11,6 @@
 // code gets a warning (-Wnative-policy-unused).
 
 // REQUIRES: cxx-stdlib, plugins
-// UNSUPPORTED: system-windows
 // RUN: rm -rf %t && split-file %s %t && cd %t
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -Xclang -fgcpp-native-build --precompile a.cppm -o a-native.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fPIC -c a-native.pcm -o a-native.o
@@ -46,32 +45,32 @@
 // RUN: not %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only out.cpp 2>&1 | FileCheck %s --check-prefix=OUT
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile u.cppm -o u.pcm 2>&1 | FileCheck %s --check-prefix=UNUSED
 
-// WARN: main.cpp:9:15: warning: module 'b' asks that its native calls run in-process, which -fnative-calls=isolated grants only with -fnative-calls-override=permissive; they run in the helper process [-Wnative-policy-not-granted]
+// WARN: main.cpp:9:15: warning: in-process native calls requested by module 'b' are not allowed by '-fnative-calls=isolated' [-Wnative-policy-not-granted]
 // WARN: 1 warning generated.
-// TWICE: k.cppm:7:20: error: module 'k' asks for the execution policy 'isolated', and also for 'in_process'
-// TWICE: k.cppm:5:20: note: 'isolated' asked for here
+// TWICE: k.cppm:7:20: error: conflicting execution policies 'isolated' and 'in_process' requested for module 'k'
+// TWICE: k.cppm:5:20: note: 'isolated' requested here
 // TWICE: 1 error generated.
-// PART: q.cppm:5:20: error: module 'q' asks for the execution policy 'isolated', and also for 'in_process'
-// PART: p1.cppm:4:20: note: 'isolated' asked for here
-// OUT: out.cpp:2:20: error: 'std::meta::native::request_execution_policy' is called outside a module interface unit
-// UNUSED: u.cppm:4:20: warning: module 'u' has no native code: its request of an execution policy has no effect [-Wnative-policy-unused]
+// PART: q.cppm:5:20: error: conflicting execution policies 'isolated' and 'in_process' requested for module 'q'
+// PART: p1.cppm:4:20: note: 'isolated' requested here
+// OUT: out.cpp:2:20: error: cannot call 'std::meta::native::request_execution_policy' outside a module interface unit
+// UNUSED: u.cppm:4:20: warning: execution policy request has no effect: module 'u' has no native code [-Wnative-policy-unused]
 
 //--- a.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module a;
 using enum std::meta::native::execution_policy;
 std::meta::native::request_execution_policy!(isolated);
 namespace a {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
 
 //--- b.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module b;
 consteval {
@@ -79,18 +78,28 @@ consteval {
       std::meta::native::execution_policy::in_process);
 }
 namespace b {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
 
 //--- c.cppm
 native target module;
 #include <meta>
-#include <unistd.h>
+#include "pid.h"
 #include <gtl/native>
 export target native module c;
 namespace c {
-@gtl::native_eval export int pid() { return getpid(); }
+@gtl::native_eval export int pid() { return current_pid(); }
 }
+
+//--- pid.h
+// The id of the process the native function runs in.
+#ifdef _WIN32
+#include <process.h>
+inline int current_pid() { return _getpid(); }
+#else
+#include <unistd.h>
+inline int current_pid() { return getpid(); }
+#endif
 
 //--- main.cpp
 import a;

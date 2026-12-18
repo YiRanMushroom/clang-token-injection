@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "Hover.h"
+#include "GeneratedView.h"
 
 #include "AST.h"
 #include "CodeCompletionStrings.h"
@@ -26,6 +27,7 @@
 #include "support/Markup.h"
 #include "support/Trace.h"
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/ASTDiagnostic.h"
 #include "clang/AST/ASTTypeTraits.h"
 #include "clang/AST/Attr.h"
@@ -869,6 +871,153 @@ HoverInfo getHoverContents(const DefinedMacro &Macro, const syntax::Token &Tok,
   return HI;
 }
 
+/// The heading of a run of tokens a block or a decorator injected (spec
+/// 18.2): where they went, found from the declarations of the main file
+/// that are at one of them.
+std::string injectionHeading(ParsedAST &AST,
+                             const TokenInjectionOutput::Run &Run) {
+  llvm::DenseSet<SourceLocation::UIntTy> At;
+  for (SourceLocation L : Run.Locations)
+    At.insert(L.getRawEncoding());
+  auto In = [&](SourceLocation L) { return At.contains(L.getRawEncoding()); };
+  std::string Heading;
+  std::function<void(const DeclContext *)> Walk = [&](const DeclContext *DC) {
+    for (const Decl *D : DC->noload_decls()) {
+      if (!Heading.empty())
+        return;
+      if (D->isImplicit())
+        continue;
+      const auto *Parent = dyn_cast<NamedDecl>(D->getLexicalDeclContext());
+      if (In(D->getLocation()) && isa<NamedDecl>(D)) {
+        Heading = "Adds";
+        if (Parent)
+          Heading += " to " + printQualifiedName(*Parent);
+        return;
+      }
+      if (const auto *FD = dyn_cast<FunctionDecl>(D);
+          FD && FD->getBody() && In(FD->getBody()->getBeginLoc())) {
+        Heading = "Sets the body of " + printQualifiedName(*FD);
+        return;
+      }
+      if (const auto *VD = dyn_cast<VarDecl>(D);
+          VD && VD->getInit() && In(VD->getInit()->getBeginLoc())) {
+        Heading = "Sets the initializer of " + printQualifiedName(*VD);
+        return;
+      }
+      if (const auto *CTD = dyn_cast<ClassTemplateDecl>(D)) {
+        Walk(CTD->getTemplatedDecl());
+        for (const ClassTemplateSpecializationDecl *S :
+             CTD->specializations())
+          Walk(S);
+      } else if (const auto *Inner = dyn_cast<DeclContext>(D);
+                 Inner && !isa<FunctionDecl>(D)) {
+        Walk(Inner);
+      }
+    }
+  };
+  Walk(AST.getASTContext().getTranslationUnitDecl());
+  return Heading.empty() ? "Injects" : Heading;
+}
+
+/// The specialization whose code \p Run is in: the innermost class or
+/// function template specialization of the main file with a statement or
+/// declaration at one of its tokens; empty if none.
+std::string specializationOf(ParsedAST &AST,
+                             const TokenInjectionOutput::Run &Run) {
+  llvm::DenseSet<SourceLocation::UIntTy> At;
+  for (SourceLocation L : Run.Locations)
+    At.insert(L.getRawEncoding());
+  struct Finder : RecursiveASTVisitor<Finder> {
+    llvm::DenseSet<SourceLocation::UIntTy> &At;
+    std::vector<const NamedDecl *> Stack;
+    const NamedDecl *Found = nullptr;
+    Finder(llvm::DenseSet<SourceLocation::UIntTy> &At) : At(At) {}
+    bool shouldVisitTemplateInstantiations() const { return true; }
+    bool shouldVisitImplicitCode() const { return true; }
+    bool isSpecialization(const Decl *D) {
+      if (const auto *FD = dyn_cast<FunctionDecl>(D))
+        return FD->isTemplateInstantiation();
+      return isa<ClassTemplateSpecializationDecl>(D);
+    }
+    bool TraverseDecl(Decl *D) {
+      if (!D || Found)
+        return true;
+      bool Push = isSpecialization(D);
+      if (Push)
+        Stack.push_back(cast<NamedDecl>(D));
+      if (!Stack.empty() && At.contains(D->getLocation().getRawEncoding()))
+        Found = Stack.back();
+      RecursiveASTVisitor::TraverseDecl(D);
+      if (Push)
+        Stack.pop_back();
+      return true;
+    }
+    bool TraverseStmt(Stmt *S) {
+      if (!S || Found)
+        return true;
+      if (!Stack.empty() && At.contains(S->getBeginLoc().getRawEncoding())) {
+        Found = Stack.back();
+        return true;
+      }
+      return RecursiveASTVisitor::TraverseStmt(S);
+    }
+  } F(At);
+  for (Decl *D : AST.getLocalTopLevelDecls())
+    F.TraverseDecl(D);
+  if (!F.Found)
+    return "";
+  std::string Name;
+  llvm::raw_string_ostream OS(Name);
+  F.Found->getNameForDiagnostic(OS, AST.getASTContext().getPrintingPolicy(),
+                                /*Qualified=*/true);
+  return Name;
+}
+
+/// Adds to \p HI what the macro call, block or decorator at \p Tok produced
+/// (spec 18.2), laid out by \p Style.
+void addTokenInjectionOutput(HoverInfo &HI, ParsedAST &AST,
+                             const TokenInjectionOutput &Out,
+                             const format::FormatStyle &Style) {
+  const SourceManager &SM = AST.getSourceManager();
+  auto Layout = [&](std::string Text) {
+    auto Replacements =
+        format::reformat(Style, Text, tooling::Range(0, Text.size()));
+    if (auto Formatted = tooling::applyAllReplacements(Text, Replacements))
+      return *Formatted;
+    return Text;
+  };
+  auto Add = [&](llvm::StringRef Heading, llvm::StringRef Text) {
+    if (!HI.Definition.empty())
+      HI.Definition += "\n\n";
+    HI.Definition += ("// " + Heading + "\n").str();
+    HI.Definition += Text;
+  };
+  if (Out.Kind == TokenInjectionOutput::MacroCall) {
+    if (!Out.Runs.empty()) {
+      // A call read for several specializations: the first one, and which.
+      std::string Heading = "Expands to";
+      if (Out.Runs.size() > 1)
+        if (std::string In = specializationOf(AST, Out.Runs.front());
+            !In.empty())
+          Heading = "In " + In + ", expands to";
+      Add(Heading, Layout(Out.Runs.front().Text));
+      return;
+    }
+    // The expansion failed: its first error.
+    Position Begin = sourceLocToPosition(SM, Out.First->location()),
+             End = sourceLocToPosition(SM, Out.Last->endLocation());
+    for (const Diag &D : AST.getDiagnostics())
+      if (D.InsideMainFile && D.Severity >= DiagnosticsEngine::Error &&
+          !(D.Range.start < Begin) && !(End < D.Range.start)) {
+        Add("The expansion failed", D.Message);
+        return;
+      }
+    return;
+  }
+  for (const TokenInjectionOutput::Run &Run : Out.Runs)
+    Add(injectionHeading(AST, Run), Layout(Run.Text));
+}
+
 std::string typeAsDefinition(const HoverInfo::PrintedType &PType) {
   std::string Result;
   llvm::raw_string_ostream OS(Result);
@@ -1380,6 +1529,8 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         HI->Type.reset();
         HI->Definition = tokenInjectionMacroDefinition(AST, Macro);
         DefinitionAsWritten = true;
+        if (auto Out = tokenInjectionOutput(AST, Tok))
+          addTokenInjectionOutput(*HI, AST, *Out, Style);
         break;
       }
       if (auto M = locateMacroAt(Tok, AST.getPreprocessor())) {
@@ -1391,6 +1542,17 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
           maybeAddSymbolProviders(AST, *HI,
                                   include_cleaner::Symbol{IncludeCleanerMacro});
         }
+        break;
+      }
+    } else if (Tok.kind() == tok::kw_consteval) {
+      // A block (spec 18.2): what it injected.
+      if (auto Out = tokenInjectionOutput(AST, Tok)) {
+        HoverCountMetric.record(1, "ti-block");
+        HI.emplace();
+        HI->Name = "consteval block";
+        addTokenInjectionOutput(*HI, AST, *Out, Style);
+        DefinitionAsWritten = true;
+        HighlightRange = Tok.range(SM).toCharRange(SM);
         break;
       }
     } else if (Tok.kind() == tok::kw_auto || Tok.kind() == tok::kw_decltype) {
@@ -1425,6 +1587,13 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
       if (const auto *DeclToUse = pickDeclToUse(Decls)) {
         HoverCountMetric.record(1, "decl");
         HI = getHoverContents(DeclToUse, PP, Index, TB);
+        if (!AST.generatedView().empty())
+          if (std::optional<unsigned> Line =
+                  generatedViewLine(AST.generatedView(), DeclToUse))
+            HI->GeneratedView =
+                URIForFile::canonicalize(AST.generatedView(), AST.tuPath())
+                    .uri() +
+                "#L" + std::to_string(*Line);
         // A macro declaration (token injection), as on a call of it.
         if (const auto *FD = dyn_cast<FunctionDecl>(DeclToUse);
             FD && FD->hasAttr<TIMacroAttr>()) {
@@ -1459,6 +1628,31 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
 
   if (!HI)
     return std::nullopt;
+
+  // A decorator (spec 18.2): what it added or replaced, after its function.
+  for (const syntax::Token &Tok : TokensTouchingCursor) {
+    if (Tok.kind() != tok::identifier)
+      continue;
+    llvm::ArrayRef<syntax::Token> File =
+        TB.spelledTokens(SM.getFileID(Tok.location()));
+    const syntax::Token *T = &Tok;
+    while (T != File.begin() && ((T - 1)->kind() == tok::coloncolon ||
+                                 (T - 1)->kind() == tok::identifier))
+      --T;
+    if (T != File.begin() && (T - 1)->kind() == tok::at)
+      if (auto Out = tokenInjectionOutput(AST, *(T - 1))) {
+        if (!HI->Definition.empty() && !DefinitionAsWritten) {
+          auto Replacements = format::reformat(
+              Style, HI->Definition, tooling::Range(0, HI->Definition.size()));
+          if (auto Formatted =
+                  tooling::applyAllReplacements(HI->Definition, Replacements))
+            HI->Definition = *Formatted;
+        }
+        DefinitionAsWritten = true;
+        addTokenInjectionOutput(*HI, AST, *Out, Style);
+      }
+    break;
+  }
 
   // Reformat Definition
   if (!HI->Definition.empty() && !DefinitionAsWritten) {
@@ -1724,6 +1918,9 @@ markup::Document HoverInfo::presentDoxygen() const {
     calleeArgInfoToMarkupParagraph(Output.addParagraph());
   }
 
+  if (GeneratedView)
+    Output.addParagraph().appendLink("In the generated view", *GeneratedView);
+
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();
     usedSymbolNamesToMarkup(Output);
@@ -1805,6 +2002,9 @@ markup::Document HoverInfo::presentDefault() const {
     Output.addRuler();
     definitionScopeToMarkup(Output);
   }
+
+  if (GeneratedView)
+    Output.addParagraph().appendLink("In the generated view", *GeneratedView);
 
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();

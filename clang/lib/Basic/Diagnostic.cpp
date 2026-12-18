@@ -696,7 +696,7 @@ static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
       Name = StringRef(Begin, End - Begin);
     }
     Diags.Report(Site, diag::note_ti_expansion)
-        << unsigned(Expansion.getKind()) - 1 << Name;
+        << unsigned(Expansion.getKind()) - 1 << Name << Name.empty();
   }
 }
 

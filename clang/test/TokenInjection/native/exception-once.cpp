@@ -68,8 +68,7 @@ static_assert(caught(5) == 56);
 static_assert(chk::runs(0) == 2);
 
 // A type that does not cross: an error, and the function ran once.
-static_assert(chk::fails(0) == 0); // expected-error {{not an integral constant expression}} \
-  // expected-error {{an exception that cannot cross left the native function 'chk::fails'}}
+static_assert(chk::fails(0) == 0); // expected-error {{cannot throw exception out of native function 'chk::fails'}}
 static_assert(chk::runs(0) == 3);
 
 // expected-note@*:* 0+ {{}}

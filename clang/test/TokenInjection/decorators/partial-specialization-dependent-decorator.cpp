@@ -13,7 +13,7 @@ consteval decorator_result e(info) {
   return keep();
 }
 template <class T> struct P { };
-template <class T> @d<T> struct P<T*> { };   // expected-error {{'d<T>' is not a constant expression: 'T' is a template parameter}}
+template <class T> @d<T> struct P<T*> { };   // expected-error {{'d<T>' is not a constant expression}} expected-note {{'T' is a template parameter}}
 template <class T> @e struct P<T&> { };
 template <class T> @d<int> struct P<T[]> { };
 P<int&> a;

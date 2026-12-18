@@ -22,4 +22,4 @@ auto b = s.describe!();      // OK: found through the type of the receiver s
 static_assert(S::make!(1) == 11);
 static_assert(s.describe!() == 5);
 // Added: a plain call is found by ordinary lookup only.
-auto c = describe!(s);       // expected-error {{there is no macro 'describe!'}}
+auto c = describe!(s);       // expected-error {{no macro named 'describe!'}}

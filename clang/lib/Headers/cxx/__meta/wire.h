@@ -71,6 +71,15 @@
 namespace std {
 namespace meta {
 
+// The 128-bit unsigned integer the wire computes in: unsigned _BitInt(128)
+// on a target without __int128 (i686, armv7), whose programs have no
+// __int128 values to encode.
+#ifdef __SIZEOF_INT128__
+using __wire_u128 = unsigned __int128;
+#else
+using __wire_u128 = unsigned _BitInt(128);
+#endif
+
 /// A wrong use of a wire_data, or a value that cannot be represented.
 class bad_wire
 #if __CLANG_META_EXCEPTION_BASE
@@ -146,7 +155,7 @@ constexpr int __wire_step = [] {
 struct __wire_number {
   unsigned char __cls = 0;
   bool __neg = false;
-  unsigned __int128 __m = 0;
+  __wire_u128 __m = 0;
   long long __e = 0;
   constexpr void __canonical() {
     if (__m == 0) {
@@ -172,7 +181,7 @@ constexpr int __wire_bitint_width<unsigned _BitInt(_Np)> = _Np;
 // Conversions between a floating value and 128 bits made of 64-bit halves:
 // a direct one is a compiler-rt call (__fixunssfti, __floatuntidf, ...) that
 // an MSVC link does not have. __x is an integer below 2^digits.
-template <class _Tp> constexpr unsigned __int128 __wire_u128_of(_Tp __x) {
+template <class _Tp> constexpr __wire_u128 __wire_u128_of(_Tp __x) {
   if constexpr (__wire_digits<_Tp> <= 64) {
     return static_cast<unsigned long long>(__x);
   } else {
@@ -180,12 +189,12 @@ template <class _Tp> constexpr unsigned __int128 __wire_u128_of(_Tp __x) {
     unsigned long long __hi = static_cast<unsigned long long>(__x / __p64);
     unsigned long long __lo =
         static_cast<unsigned long long>(__x - static_cast<_Tp>(__hi) * __p64);
-    return static_cast<unsigned __int128>(__hi) << 64 | __lo;
+    return static_cast<__wire_u128>(__hi) << 64 | __lo;
   }
 }
 // The value of __m in _Tp, rounded twice when it does not fit (the decoder
 // checks that the value it makes encodes as what it read).
-template <class _Tp> constexpr _Tp __wire_float_of(unsigned __int128 __m) {
+template <class _Tp> constexpr _Tp __wire_float_of(__wire_u128 __m) {
   unsigned long long __hi = static_cast<unsigned long long>(__m >> 64);
   _Tp __t = static_cast<_Tp>(static_cast<unsigned long long>(__m));
   // Only then 2^64, which _Float16 does not hold.
@@ -228,7 +237,7 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
   } else {
     if constexpr (__is_signed(_Tp))
       __n.__neg = __v < 0;
-    __n.__m = static_cast<unsigned __int128>(__v);
+    __n.__m = static_cast<__wire_u128>(__v);
     if (__n.__neg)
       __n.__m = -__n.__m;
   }
@@ -237,7 +246,7 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
 
 constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
   if (__end - __p < 8)
-    throw bad_wire("std::meta::wire_data: truncated data");
+    throw bad_wire("the wire data is truncated");
   unsigned long long __v = 0;
   for (int __i = 0; __i < 8; ++__i)
     __v |= static_cast<unsigned long long>(
@@ -357,16 +366,16 @@ template <class _Tp>
 constexpr int __wire_width = [] {
   int __k = 0;
   while (__k < 128 &&
-         static_cast<_Tp>(static_cast<unsigned __int128>(1) << __k) > 0)
+         static_cast<_Tp>(static_cast<__wire_u128>(1) << __k) > 0)
     ++__k;
   return __is_signed(_Tp) ? __k + 1 : __k;
 }();
 // The largest value of _Tp (as __wire_width).
 template <class _Tp>
-constexpr unsigned __int128 __wire_max =
+constexpr __wire_u128 __wire_max =
     __wire_width<_Tp> - __is_signed(_Tp) == 128
-        ? ~static_cast<unsigned __int128>(0)
-        : (static_cast<unsigned __int128>(1)
+        ? ~static_cast<__wire_u128>(0)
+        : (static_cast<__wire_u128>(1)
            << (__wire_width<_Tp> - __is_signed(_Tp))) -
               1;
 // Whether the integral type _Tp is 1, 2, 4 or 8 bytes with no padding bits.
@@ -569,10 +578,10 @@ constexpr __wire_data<_Dp>::__wire_data(_Tp __v) {
     // The sign and the magnitude's words, least significant first; __k of
     // them up to the last that is not zero.
     constexpr int __nw =
-        sizeof(_Tp) > sizeof(unsigned __int128) ? (sizeof(_Tp) + 7) / 8 : 2;
+        sizeof(_Tp) > sizeof(__wire_u128) ? (sizeof(_Tp) + 7) / 8 : 2;
     bool __neg = false;
     unsigned long long __w[__nw] = {};
-    if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
+    if constexpr (sizeof(_Tp) > sizeof(__wire_u128)) {
       using _Up = unsigned _BitInt(__wire_bitint_width<_Tp>);
       _Up __u = static_cast<_Up>(__v);
       if constexpr (__is_signed(_Tp))
@@ -831,7 +840,7 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
   case __kind::__sint: {
     long long __v = static_cast<long long>(__wire_load64(__bytes() + 1));
     __n.__neg = __v < 0;
-    __n.__m = static_cast<unsigned __int128>(__v);
+    __n.__m = static_cast<__wire_u128>(__v);
     if (__n.__neg)
       __n.__m = -__n.__m;
     break;
@@ -865,11 +874,11 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
     }
     // At most three words (an odd part of 128 bits shifted by __z > 0).
     __n.__e = 64 * static_cast<long long>(__lo) + __z;
-    __n.__m = static_cast<unsigned __int128>(__word(__lo)) >> __z;
+    __n.__m = static_cast<__wire_u128>(__word(__lo)) >> __z;
     if (__lo + 1 <= __hi)
-      __n.__m |= static_cast<unsigned __int128>(__word(__lo + 1)) << (64 - __z);
+      __n.__m |= static_cast<__wire_u128>(__word(__lo + 1)) << (64 - __z);
     if (__lo + 2 <= __hi)
-      __n.__m |= static_cast<unsigned __int128>(__word(__lo + 2))
+      __n.__m |= static_cast<__wire_u128>(__word(__lo + 2))
                  << (128 - __z);
     break;
   }
@@ -881,7 +890,7 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
       __fail("std::meta::wire_data: malformed data");
     if (__n.__cls == 0) {
       __n.__e = static_cast<long long>(__wire_load64(__bytes() + 2));
-      __n.__m = static_cast<unsigned __int128>(__wire_load64(__bytes() + 10))
+      __n.__m = static_cast<__wire_u128>(__wire_load64(__bytes() + 10))
                     << 64 |
                 __wire_load64(__bytes() + 18);
     }
@@ -955,7 +964,7 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
       if (!(__r == __n))
         __fail(__no);
       return __t;
-    } else if constexpr (sizeof(_Tp) > sizeof(unsigned __int128)) {
+    } else if constexpr (sizeof(_Tp) > sizeof(__wire_u128)) {
       // A _BitInt wider than 128 bits: the magnitude in the unsigned type of
       // its width (from the words of an 'I' value, else from the number),
       // then in the range of _Tp.
@@ -988,7 +997,7 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
       int __bits = 128 - __builtin_clzg(__n.__m, 128);
       if (__bits + __n.__e > 128)
         __fail(__no);
-      unsigned __int128 __u = __n.__m << __n.__e;
+      __wire_u128 __u = __n.__m << __n.__e;
       if (__u == 0)
         return _Tp(0);
       if constexpr (__is_same(_Tp, bool)) {
@@ -996,7 +1005,7 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
           __fail(__no);
         return true;
       } else {
-        constexpr unsigned __int128 __lim = __wire_max<_Tp>;
+        constexpr __wire_u128 __lim = __wire_max<_Tp>;
         if (__n.__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
           __fail(__no);
         if (!__n.__neg)

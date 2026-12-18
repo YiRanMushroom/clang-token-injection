@@ -10,7 +10,7 @@ using namespace std::meta;
 // expected-note@*:* 0+ {{}}
 struct shape {
   double w, h;
-  @native_consteval consteval double area(this shape self);          // expected-error {{member functions are not supported}} expected-error {{}}
+  @native_consteval consteval double area(this shape self);          // expected-error {{decorator 'native_consteval' cannot be applied to a member function}}
 };
 template <> struct std::meta::wire<shape> {
   static constexpr wire_data to(const shape &s) { return wire_data::list({wire_data(s.w), wire_data(s.h)}); }

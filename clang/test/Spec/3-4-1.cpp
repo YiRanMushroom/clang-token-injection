@@ -21,7 +21,7 @@ consteval show!(double) = show_double;
 void use() {   // added: a function around the statements
 show!(1);        // show_int;    reads as  print_int(1)
 show!(1.5);      // show_double; reads as  print_double(1.5)
-show!("text");   // expected-error {{no macro 'show!' accepts the arguments}}
+show!("text");   // expected-error {{no matching macro for call to 'show!'}}
 }
 static_assert(show!(1) == 101 && show!(1) == print_int(1));
 static_assert(show!(1.5) == 201.5 && show!(1.5) == print_double(1.5));

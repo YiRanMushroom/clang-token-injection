@@ -104,8 +104,8 @@ consteval decorator_result impl(info f) {
 }
 
 namespace text {
-  @nc consteval std::string_view name();       // expected-error@*:* {{the return type 'std::basic_string_view<char>' cannot be returned: std::meta::wire<std::basic_string_view<char>> has no from}}
-  @impl int bad(std::string_view s) { return 0; }   // expected-error@*:* {{the parameter type 'std::basic_string_view<char>' cannot be read: std::meta::wire<std::basic_string_view<char>> has no from}}
+  @nc consteval std::string_view name();       // expected-error@*:* {{cannot return value of type 'std::basic_string_view<char>' from native function 'text::name'}}
+  @impl int bad(std::string_view s) { return 0; }   // expected-error@*:* {{cannot pass argument of type 'std::basic_string_view<char>' to native function 'text::bad'}}
 }
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

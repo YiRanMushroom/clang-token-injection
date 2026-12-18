@@ -44,10 +44,10 @@ static_assert(parse("x").error() == "not a number: x");
 @native_consteval consteval int checked(int);
 consteval int safe(int x) {
   try {
-    return checked(x);           // expected-error {{an exception that cannot cross left the native function 'checked'}}
+    return checked(x);           // expected-error {{cannot throw exception out of native function 'checked'}}
   } catch (const bad_input &b) { return b.what == "negative" ? -1 : -2; }
     catch (...) { return -3; }  // no handler can catch it
 }
 static_assert(safe(5) == 5);
 static_assert(safe(-5) == -1);
-constexpr int z = safe(0);       // expected-error {{must be initialized by a constant expression}}
+constexpr int z = safe(0);

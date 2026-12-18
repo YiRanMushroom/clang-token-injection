@@ -79,6 +79,30 @@ template <class T> T vt = T();
 static_assert(shown(^^vt) == "template <class T>T vt");
 template <class T> void ft(T, const T &);
 static_assert(shown(^^ft) == "template <class T>^^void ft(T,const T &)");
+// A member function's cv- and ref-qualifiers and noexcept; a constructor
+// without its member initializers; a template head with its requires-clause.
+struct Mf {
+  int cr() const && noexcept;
+  explicit Mf(long, int = 2);
+  template <class U> requires std::is_integral_v<U> U mt(U);
+};
+static_assert(shown(^^Mf::cr) == "^^int cr()const&&noexcept");
+static_assert(shown(^^Mf::mt) == "template <class U> requires std::is_integral_v<U>U mt(U)");
+consteval std::string ctor() {
+  for (info m : members_of(^^Mf, access_context::unchecked()))
+    if (is_constructor(m) && parameters_of(m).size() == 2)
+      return shown(m);
+  return "";
+}
+static_assert(ctor() == "explicit Mf(^^long,^^int= 2)");
+template <class T> requires (sizeof(T) > 1) struct Rq { };
+static_assert(shown(^^Rq) == "template <class T> requires (sizeof(T) > 1)struct Rq");
+// An alias template and a variable template, replaced.
+consteval decorator_result ra(info a) { return replace(^^{ \(decl_of(a)) = const T *; }); }
+@ra template <class T> using Al2 = T *;
+static_assert(std::is_same_v<Al2<int>, const int *>);
+@r3 template <class T> constexpr int vt2 = 1;
+static_assert(vt2<int> == 3);
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fsyntax-only -Xclang -verify %s

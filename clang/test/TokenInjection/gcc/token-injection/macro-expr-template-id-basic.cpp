@@ -110,7 +110,7 @@ constexpr auto in_template(int x) {
   return cast_to<T>!(add<N>!(x)); // expected-error {{its template arguments depend on a template parameter}}
 }
 template <class T>
-constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); } // expected-error 2 {{choosing the macro needs a type that depends on a template parameter}}
+constexpr auto dependent_object(const T& t) { return t.template plus<long>!(1) + t.template minus<long>!(1); } // expected-error {{no macro named 'plus!'}} expected-error {{the choice of the macro depends on a template parameter}}
 
 // Errors.
 consteval auto raw(seq, seq) -> seq { return ^^{ 0 }; } consteval raw!(...) = raw;
@@ -120,8 +120,8 @@ int e3 = add<1, 2>!(1);                         // too many template arguments
 int e4 = nothing<int>!(1);                      // not declared
 
 // clang: Clang's wording; one error for add<1, 2>, the reason is a note.
-// expected-error@103 {{'minus!' is declared only for calls with a receiver: write 'obj.minus!(...)'}}
-// expected-error@117 {{no macro 'raw!' accepts the arguments}}
-// expected-error@118 {{no macro 'cast_to!' accepts the arguments}}
-// expected-error@119 {{no macro 'add!' accepts the arguments}}
-// expected-error@120 {{there is no macro 'nothing!'}}
+// expected-error@103 {{'minus!' is declared only for calls with a receiver}}
+// expected-error@117 {{no matching macro for call to 'raw!'}}
+// expected-error@118 {{no matching macro for call to 'cast_to!'}}
+// expected-error@119 {{no matching macro for call to 'add!'}}
+// expected-error@120 {{no macro named 'nothing!'}}

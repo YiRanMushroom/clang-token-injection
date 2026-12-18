@@ -7,6 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "index/Background.h"
+#include "GeneratedView.h"
 #include "Compiler.h"
 #include "Config.h"
 #include "Headers.h"
@@ -284,6 +285,14 @@ llvm::Error BackgroundIndex::index(tooling::CompileCommand Cmd) {
                               std::move(*Buf), std::move(FS), IgnoreDiags);
   if (!Clang)
     return error("Couldn't build compiler instance");
+  // gcpp's generated view (spec 18.3): this compile reads the file whole,
+  // its headers included.
+  if (Clang->getLangOpts().TokenInjection)
+    if (std::optional<std::string> View =
+            generatedViewPath(Inputs.CompileCommand)) {
+      prepareGeneratedViewDirectory(*View);
+      Clang->getFrontendOpts().GeneratedViewFile = std::move(*View);
+    }
 
   SymbolCollector::Options IndexOpts;
   // Creates a filter to not collect index results from files with unchanged

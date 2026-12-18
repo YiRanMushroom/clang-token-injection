@@ -65,7 +65,7 @@ constexpr Once o1{1, First{}};
 constexpr Once o2{1L, First{}};
 static_assert(o1.n == 7 && o2.n == 7);
 int *rp = &ran;
-int s = sizeof(Skip<int>); // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
+int s = sizeof(Skip<int>); // expected-error {{constructor 'Skip(T)' of 'Skip<int>' is not the one its deduction guide was made from}}
 
 //--- h.h
 #include "defs.h"
@@ -75,4 +75,4 @@ constexpr Once o1{1, First{}};
 constexpr Once o2{1L, First{}};
 static_assert(o1.n == 7 && o2.n == 7);
 int *rp = &counter::ran;
-int s = sizeof(Skip<int>); // expected-error {{the constructor 'Skip(T)', which a deduction guide was made from, is not read as declared when the member list is read for 'Skip<int>'}}
+int s = sizeof(Skip<int>); // expected-error {{constructor 'Skip(T)' of 'Skip<int>' is not the one its deduction guide was made from}}

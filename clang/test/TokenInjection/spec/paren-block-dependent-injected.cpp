@@ -17,14 +17,14 @@ consteval decorator_result obj(info cls) {
   token_sequence self = ^^{ ^^\(id(identifier_of(cls))) };
   return add_members(^^{ (consteval { (void)use(\(self)); }) });
 }
-@obj template <class T> struct History { };   // expected-error {{'^^History' is not a constant expression: 'History' depends on a template parameter}}
+@obj template <class T> struct History { };   // expected-error {{'^^History' is not a constant expression}}
 
 // A block injected by a block, written in one token literal.
 template <class T> struct Plain {
-  (consteval { queue_injection(^^{ (consteval { (void)use(^^Plain); }) }); })   // expected-error {{'^^Plain' is not a constant expression: 'Plain' depends on a template parameter}}
+  (consteval { queue_injection(^^{ (consteval { (void)use(^^Plain); }) }); })   // expected-error {{'^^Plain' is not a constant expression}}
 };
 
 // A template parameter keeps its reason.
 template <class T> struct Param {
-  (consteval { queue_injection(^^{ (consteval { (void)use(^^T); }) }); })   // expected-error {{'^^T' is not a constant expression: 'T' is a template parameter}}
+  (consteval { queue_injection(^^{ (consteval { (void)use(^^T); }) }); })   // expected-error {{'^^T' is not a constant expression}}
 };

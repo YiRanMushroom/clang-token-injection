@@ -3232,8 +3232,9 @@ void Sema::ActOnBaseSpecifiers(Decl *ClassDecl,
   // hooks may gain members in each specialization: it names its members as
   // members of a dependent base (CXXRecordDecl::hasAnyDependentBases).
   if (getLangOpts().Decorators && Class->isDependentContext() &&
-      TokenInjection().decorators().hasDerivedHooksFrom(Class))
-    Class->addAttr(TIDependentBaseAttr::CreateImplicit(Context));
+      TokenInjection().decorators().hasDerivedHooksFrom(Class) &&
+      !Class->hasAttr<TIGainsMembersAttr>())
+    Class->addAttr(TIGainsMembersAttr::CreateImplicit(Context));
 }
 
 bool Sema::IsDerivedFrom(SourceLocation Loc, CXXRecordDecl *Derived,

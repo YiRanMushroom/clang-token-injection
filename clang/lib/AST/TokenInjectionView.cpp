@@ -1,0 +1,457 @@
+//===--- TokenInjectionView.cpp - The generated view ----------------------===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+//
+// The generated view (recon/spec/behavior.md 18.3, -fprint-generated): what
+// blocks, macros, decorators and replace produced, as C++ source to read.
+// The declarations are printed by the declaration printer from the AST, so
+// that a type is the actual type (a specialization's double, not T); the
+// records of the final class definitions (TokenInjectionDump.cpp) say which
+// members were added and by whom. The view is not compiled.
+//
+//===----------------------------------------------------------------------===//
+
+#include "clang/AST/ASTContext.h"
+#include "clang/AST/Attr.h"
+#include "clang/AST/Decl.h"
+#include "clang/AST/DeclCXX.h"
+#include "clang/AST/DeclTemplate.h"
+#include "clang/AST/PrettyPrinter.h"
+#include "clang/AST/Stmt.h"
+#include "clang/AST/TokenInjectionDump.h"
+#include "clang/Basic/SourceManager.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/SmallString.h"
+#include "llvm/Support/Path.h"
+#include "llvm/Support/raw_ostream.h"
+#include <algorithm>
+#include <optional>
+
+using namespace clang;
+
+struct TokenInjectionDump::View final : PrintingCallbacks {
+  TokenInjectionDump &D;
+  raw_ostream &Out;
+  const SourceManager &SM;
+  PrintingPolicy Policy;
+  /// The directory of the source file: the comments name files from it.
+  SmallString<128> Dir;
+  /// The classes printed.
+  llvm::DenseSet<const CXXRecordDecl *> Printed;
+  /// Where each generated or changed declaration is (printGeneratedView).
+  SmallVectorImpl<ViewEntry> *Entries = nullptr;
+  void entry(const Decl *X) {
+    if (Entries)
+      Entries->push_back({Out.tell(), viewKey(X)});
+  }
+  /// The namespaces open, outermost first: declarations of one namespace
+  /// that follow each other share them.
+  SmallVector<const NamespaceDecl *, 4> Open;
+  /// The comment above the declarations printed last at namespace scope: a
+  /// run of declarations of one origin has one.
+  std::string LastNote;
+
+  /// Opens the namespaces \p NS (outermost first), closing those of Open
+  /// that are not among them.
+  void openNamespaces(ArrayRef<const NamespaceDecl *> NS) {
+    unsigned Common = 0;
+    while (Common < Open.size() && Common < NS.size() &&
+           Open[Common] == NS[Common])
+      ++Common;
+    if (Common != Open.size() || Common != NS.size())
+      LastNote.clear();
+    for (; Open.size() > Common; Open.pop_back())
+      Out << "}\n";
+    Out << '\n';
+    for (const NamespaceDecl *N : NS.drop_front(Common)) {
+      Out << (N->isInline() ? "inline namespace " : "namespace ");
+      if (!N->isAnonymousNamespace())
+        Out << N->getName() << ' ';
+      Out << "{\n";
+      Open.push_back(N);
+    }
+  }
+
+  View(TokenInjectionDump &D, raw_ostream &Out)
+      : D(D), Out(Out), SM(D.Ctx.getSourceManager()),
+        Policy(D.Ctx.getPrintingPolicy()) {
+    Policy.Callbacks = this;
+    Policy.Bool = true;
+    Policy.SuppressImplicitBase = true;
+    if (OptionalFileEntryRef F = SM.getFileEntryRefForID(SM.getMainFileID()))
+      Dir = llvm::sys::path::parent_path(F->getName());
+  }
+
+  /// "<file>:<line>" of \p Loc, the file named from Dir.
+  std::string where(SourceLocation Loc) const {
+    PresumedLoc PL = SM.getPresumedLoc(SM.getFileLoc(Loc));
+    if (PL.isInvalid())
+      return "<unknown>";
+    return (Twine(relative(PL.getFilename())) + ":" + Twine(PL.getLine()))
+        .str();
+  }
+  std::string relative(StringRef Path) const {
+    using namespace llvm::sys;
+    if (Dir.empty() || path::is_absolute(Path) != path::is_absolute(Dir)) {
+      SmallString<128> R(Path);
+      path::remove_dots(R, /*remove_dot_dot=*/false);
+      return std::string(R);
+    }
+    auto P = path::begin(Path), PE = path::end(Path);
+    auto D = path::begin(Dir), DE = path::end(Dir);
+    for (; P != PE && D != DE && *P == *D; ++P, ++D)
+      ;
+    SmallString<128> R;
+    for (; D != DE; ++D)
+      path::append(R, "..");
+    for (; P != PE; ++P)
+      path::append(R, *P);
+    return std::string(R);
+  }
+
+  // PrintingCallbacks.
+
+  /// Blocks and macro declarations are not printed again.
+  bool commentUnnameable() const override { return true; }
+
+  bool skipDecl(const Decl *X) const override {
+    if (isa<ConstevalBlockDecl>(X))
+      return true;
+    if (const auto *TD = dyn_cast<TemplateDecl>(X))
+      X = TD->getTemplatedDecl();
+    return X && X->hasAttr<TIMacroAttr>();
+  }
+
+  /// The binding of a template parameter in injected tokens
+  /// (SemaTokenInjection::bindTemplateParameter): a typedef of the argument
+  /// that belongs to no scope.
+  bool printAsUnderlying(const TypedefNameDecl *TD) const override {
+    return TD->isImplicit() && isa<TranslationUnitDecl>(TD->getDeclContext()) &&
+           !TD->getLexicalDeclContext()->containsDecl(
+               const_cast<TypedefNameDecl *>(TD));
+  }
+
+  // Origins.
+
+  /// The origin of what is located at \p Loc, if token injection made it
+  /// (the innermost expansion that is not a preprocessor macro's).
+  std::optional<Origin> generated(SourceLocation Loc) const {
+    for (; Loc.isMacroID(); Loc = SM.getImmediateMacroCallerLoc(Loc)) {
+      if (SM.isMacroArgExpansion(Loc))
+        continue;
+      FileID FID = SM.getFileID(Loc);
+      const SrcMgr::ExpansionInfo &E = SM.getSLocEntry(FID).getExpansion();
+      if (E.getKind() == SrcMgr::ExpansionKind::Macro)
+        continue;
+      return D.originOf(E.getExpansionLocStart(), FID,
+                        E.getKind() == SrcMgr::ExpansionKind::MacroCall);
+    }
+    return std::nullopt;
+  }
+
+  /// "generated by @with_id (a.cpp:4)", "from square! (a.cpp:9)".
+  std::string describe(const Origin &O) const {
+    std::string Who;
+    switch (O.Kind) {
+    case Origin::Decorated:
+      Who = "generated by @" + O.Decorator;
+      break;
+    case Origin::Macro: {
+      std::string Name = O.Decorator.empty() ? O.Who : O.Decorator;
+      if (!StringRef(Name).ends_with("!"))
+        Name += '!';
+      return "from " + Name + " (" + where(O.Where) + ")";
+    }
+    case Origin::Injected:
+      Who = "generated by " +
+            (O.Who == "<consteval-block>" || O.Who == "<injection>"
+                 ? std::string("consteval block")
+                 : O.Who);
+      break;
+    }
+    return Who + " (" + where(O.Where) + ")";
+  }
+
+  void comment(StringRef Text) { Out << "// " << Text << '\n'; }
+
+  /// The comment of a body or initializer that replace set.
+  void replacedComment(const Decl *X) {
+    const DeclEdits *E = D.editsOf(X);
+    if (!E || !E->Replaced)
+      return;
+    // Only the declaration's own decorators replace it (spec 10.4): the one
+    // that did, where it is written.
+    std::string Who = E->ByWho;
+    SourceLocation Where = E->ByWhere;
+    const Decl *T = X;
+    if (const auto *TD = dyn_cast<TemplateDecl>(X))
+      T = TD->getTemplatedDecl();
+    if (const auto *A = T->getAttr<TIDecoratorsAttr>())
+      for (const Expr *Dec : A->decorators())
+        if (calleeName(Dec) == Who) {
+          Who = "@" + Who;
+          Where = Dec->getBeginLoc();
+          break;
+        }
+    comment((Twine(E->Replaced == 1 ? "body" : "initializer") + " set by " +
+             Who + " (" + where(Where) + ")")
+                .str());
+  }
+
+  // Printing.
+
+  /// \p X as a declaration, without its body if \p DeclarationOnly, with
+  /// its terminator.
+  void printDecl(const Decl *X, PrintingPolicy P, bool DeclarationOnly) {
+    if (DeclarationOnly)
+      P.TerseOutput = true;
+    X->print(Out, P);
+    const FunctionDecl *FD = X->getAsFunction();
+    // The statement printer ends a body with a newline.
+    if (!FD || DeclarationOnly || !FD->doesThisDeclarationHaveABody() ||
+        FD->isDefaulted())
+      Out << ";\n";
+  }
+
+  /// Whether \p X, a member of the specialization of a class template, is
+  /// printed as a declaration: a member function the translation unit did
+  /// not use.
+  static bool declarationOnly(const CXXRecordDecl *Class, const Decl *X) {
+    if (!isa<ClassTemplateSpecializationDecl>(Class))
+      return false;
+    const auto *FD = dyn_cast<FunctionDecl>(X);
+    return FD && !FD->isUsed(/*CheckUsedAttr=*/false) && !FD->isReferenced();
+  }
+
+  /// \p Class whole; \p Note: the comment of a class that was generated.
+  void printClass(const CXXRecordDecl *Class, StringRef Note = {}) {
+    Printed.insert(Class);
+    // A class is printed at namespace scope, by its qualified name.
+    openNamespaces({});
+    LastNote.clear();
+    if (!Note.empty())
+      comment(Note);
+    if (const DeclEdits *CE = D.editsOf(Class); CE && !CE->BaseNotes.empty())
+      comment(CE->BaseNotes);
+    entry(Class);
+    PrintingPolicy HP = Policy;
+    HP.SuppressTagKeyword = true;
+    const TemplateParameterList *Params = nullptr;
+    if (const auto *P = dyn_cast<ClassTemplatePartialSpecializationDecl>(Class))
+      Params = P->getTemplateParameters();
+    else if (isa<ClassTemplateSpecializationDecl>(Class))
+      Out << "template <> ";
+    else if (const ClassTemplateDecl *CT = Class->getDescribedClassTemplate())
+      Params = CT->getTemplateParameters();
+    if (Params) {
+      Out << "template <";
+      for (unsigned I = 0, N = Params->size(); I != N; ++I) {
+        if (I)
+          Out << ", ";
+        Params->getParam(I)->print(Out, HP);
+      }
+      Out << "> ";
+    }
+    Out << Class->getKindName() << ' ';
+    if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Class))
+      CTS->getNameForDiagnostic(Out, HP, /*Qualified=*/true);
+    else
+      Class->printQualifiedName(Out, HP);
+    if (Class->hasAttr<FinalAttr>())
+      Out << " final";
+    bool First = true;
+    for (const CXXBaseSpecifier &B : Class->bases()) {
+      Out << (First ? " : " : ", ");
+      if (B.getAccessSpecifierAsWritten() != AS_none)
+        Out << getAccessSpelling(B.getAccessSpecifierAsWritten()) << ' ';
+      if (B.isVirtual())
+        Out << "virtual ";
+      B.getType().print(Out, HP);
+      if (B.isPackExpansion())
+        Out << "...";
+      First = false;
+    }
+    Out << " {\n";
+
+    AccessSpecifier Cur = Class->isClass() ? AS_private : AS_public;
+    // The comment above a run of members of one origin.
+    std::string Last;
+    // struct { ... } x;: the class is printed with the declarator.
+    SmallVector<Decl *, 2> Group;
+    auto Flush = [&] {
+      if (Group.empty())
+        return;
+      Decl::printGroup(Group.data(), Group.size(), Out, Policy);
+      Out << ";\n";
+      Group.clear();
+    };
+    for (Decl *M : Class->decls()) {
+      if (M->isImplicit() || skipDecl(M) ||
+          isa<AccessSpecDecl, IndirectFieldDecl, EmptyDecl>(M))
+        continue;
+      if (!Group.empty()) {
+        if (const auto *VD = dyn_cast<ValueDecl>(M))
+          if (VD->getType()->getAsTagDecl() == Group.front()) {
+            Group.push_back(M);
+            continue;
+          }
+        Flush();
+      }
+      AccessSpecifier AS = M->getAccess();
+      if (AS != AS_none && AS != Cur) {
+        Out << getAccessSpelling(AS) << ":\n";
+        Cur = AS;
+        Last.clear();
+      }
+      std::string Note;
+      if (auto It = D.AddedBy.find(key(M)); It != D.AddedBy.end())
+        Note = describe(It->second);
+      if (Note != Last && !Note.empty())
+        comment(Note);
+      Last = Note;
+      replacedComment(M);
+      if (const auto *TD = dyn_cast<TagDecl>(M); TD && !TD->isFreeStanding()) {
+        Group.push_back(M);
+        continue;
+      }
+      if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
+        entry(M);
+      printDecl(M, Policy, declarationOnly(Class, M));
+    }
+    Flush();
+    Out << "};\n";
+  }
+
+  /// The origins of what token injection put in the body \p S (macro calls,
+  /// injected statements, blocks), in order, each once.
+  void bodyOrigins(const Stmt *S, SmallVectorImpl<std::string> &Notes) {
+    if (!S)
+      return;
+    if (const auto *DS = dyn_cast<DeclStmt>(S)) {
+      for (const Decl *X : DS->decls())
+        if (isa<ConstevalBlockDecl>(X)) {
+          std::string Note =
+              "generated by consteval block (" + where(X->getLocation()) +
+              ")";
+          if (!llvm::is_contained(Notes, Note))
+            Notes.push_back(Note);
+        }
+    }
+    if (std::optional<Origin> O = generated(S->getBeginLoc())) {
+      std::string Note = describe(*O);
+      if (!llvm::is_contained(Notes, Note))
+        Notes.push_back(Note);
+      return;
+    }
+    for (const Stmt *C : S->children())
+      bodyOrigins(C, Notes);
+  }
+
+  /// A declaration at namespace scope (or a member of a class that was not
+  /// changed): printed if token injection made it, replace changed it, or
+  /// its body has generated code.
+  void printOther(const Decl *X) {
+    // A member of a class: its qualified name; at namespace scope: in its
+    // namespaces.
+    PrintingPolicy P = Policy;
+    const DeclContext *DC = X->getDeclContext();
+    P.FullyQualifiedName = DC->isRecord();
+    SmallVector<const NamespaceDecl *, 2> Namespaces;
+    for (; DC && !DC->isRecord(); DC = DC->getParent())
+      if (const auto *NS = dyn_cast<NamespaceDecl>(DC))
+        Namespaces.push_back(NS);
+    std::optional<Origin> O = generated(X->getLocation());
+    const DeclEdits *E = D.editsOf(X);
+    bool Replaced = E && E->Replaced;
+    SmallVector<std::string, 2> Notes;
+    if (!O && !Replaced)
+      if (const FunctionDecl *FD = X->getAsFunction();
+          FD && FD->doesThisDeclarationHaveABody())
+        bodyOrigins(FD->getBody(), Notes);
+    if (!O && !Replaced && Notes.empty())
+      return;
+    std::reverse(Namespaces.begin(), Namespaces.end());
+    openNamespaces(Namespaces);
+    std::string Note = O ? describe(*O) : "";
+    if (!Note.empty() && Note != LastNote)
+      comment(Note);
+    LastNote = Note;
+    replacedComment(X);
+    for (const std::string &N : Notes)
+      comment(N);
+    entry(X);
+    printDecl(X, P, /*DeclarationOnly=*/false);
+  }
+
+  /// What the translation unit declared itself (nothing is loaded from a
+  /// module file).
+  void walk(const DeclContext *DC) {
+    for (Decl *X : DC->noload_decls()) {
+      if (X->isImplicit() || X->isFromASTFile() || skipDecl(X))
+        continue;
+      if (isa<NamespaceDecl, LinkageSpecDecl, ExportDecl>(X)) {
+        walk(cast<DeclContext>(X));
+        continue;
+      }
+      if (const auto *CTD = dyn_cast<ClassTemplateDecl>(X)) {
+        if (!CTD->isThisDeclarationADefinition())
+          continue;
+        const CXXRecordDecl *Pattern = CTD->getTemplatedDecl();
+        if (D.ChangedSet.count(Pattern))
+          printClass(Pattern);
+        else
+          walk(Pattern);
+        // The specializations it made; explicit ones are printed where they
+        // are declared.
+        for (const ClassTemplateSpecializationDecl *S :
+             CTD->specializations())
+          if (S->getSpecializationKind() != TSK_ExplicitSpecialization &&
+              S->isThisDeclarationADefinition() && D.ChangedSet.count(S))
+            printClass(S);
+        continue;
+      }
+      if (const auto *RD = dyn_cast<CXXRecordDecl>(X)) {
+        if (!RD->isThisDeclarationADefinition() || RD->isLambda())
+          continue;
+        if (std::optional<Origin> O = generated(RD->getLocation()))
+          printClass(RD, describe(*O));
+        else if (D.ChangedSet.count(RD))
+          printClass(RD);
+        else
+          walk(RD);
+        continue;
+      }
+      if (isa<FieldDecl, AccessSpecDecl, IndirectFieldDecl, EmptyDecl,
+              FriendDecl, StaticAssertDecl, UsingDirectiveDecl>(X))
+        continue;
+      printOther(X);
+    }
+  }
+};
+
+std::string TokenInjectionDump::viewKey(const Decl *D) {
+  std::string K = entityName(D);
+  if (const FunctionDecl *FD = D->getAsFunction())
+    K += " " + FD->getType().getCanonicalType().getAsString();
+  return K;
+}
+
+void TokenInjectionDump::printGeneratedView(raw_ostream &Out,
+                                            StringRef Source,
+                                            SmallVectorImpl<ViewEntry> *Entries) {
+  Out << "// Generated view of " << Source
+      << ": what blocks, macros and decorators produced. Not compiled.\n";
+  View V(*this, Out);
+  V.Entries = Entries;
+  V.walk(Ctx.getTranslationUnitDecl());
+  // The classes changed here that walk does not reach: the specializations
+  // of the templates of a module.
+  for (const CXXRecordDecl *C : Changed)
+    if (!V.Printed.count(C) && !C->isFromASTFile())
+      V.printClass(C);
+  V.openNamespaces({});
+}

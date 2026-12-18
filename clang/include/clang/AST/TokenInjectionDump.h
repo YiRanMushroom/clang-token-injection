@@ -36,6 +36,7 @@
 
 #include "clang/Basic/SourceLocation.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/StringRef.h"
 #include <memory>
@@ -64,6 +65,9 @@ public:
   /// diagnostic, if the file cannot be opened.
   static std::unique_ptr<TokenInjectionDump>
   create(ASTContext &C, llvm::StringRef Path, llvm::StringRef Name);
+  /// The records of the final class definitions without a dump: what the
+  /// generated view needs (-fprint-generated).
+  static std::unique_ptr<TokenInjectionDump> createRecorder(ASTContext &C);
   ~TokenInjectionDump();
 
   llvm::raw_ostream &os() { return *OS; }
@@ -117,6 +121,14 @@ public:
   struct Origin {
     std::string Who;
     SourceLocation Where;
+    /// For the generated view: what made it. Decorated: the operations of
+    /// the decorator or hook Decorator (Who is the metafunction that queued
+    /// it, if one did); Macro: the call of the macro Decorator (Who: the
+    /// function that implements it); Injected: anything else (Who: the
+    /// metafunction that called queue_injection, a consteval block).
+    enum Kinds : unsigned char { Injected, Macro, Decorated };
+    Kinds Kind = Injected;
+    std::string Decorator;
   };
 
   /// What \p Who did at \p Site (a macro call, a call of queue_injection or
@@ -124,7 +136,7 @@ public:
   /// queue_injection, \p Decorated is the declaration whose decorator or
   /// hook was running (null: a consteval block).
   void noteInjectionBy(SourceLocation Site, llvm::StringRef Who,
-                       const Decl *Decorated);
+                       const Decl *Decorated, llvm::StringRef Macro = {});
 
   /// While it lives, the operations of the decorator or hook \p Callable
   /// that ran on \p Decorated are applied: what they add was added by it at
@@ -180,6 +192,24 @@ public:
 
   ///@}
 
+  /// The generated view of the translation unit (recon/spec/behavior.md
+  /// 18.3, -fprint-generated): what blocks, macros, decorators and replace
+  /// produced, as C++ source, unformatted. \p Source names the source file
+  /// in its first line. Of a dump made by create or createRecorder for the
+  /// final class definitions, at the end of the translation unit.
+  /// \p Entries, if given, gets the offset in \p Out of each declaration
+  /// the view shows as generated or changed, with its viewKey.
+  struct ViewEntry {
+    uint64_t Offset;
+    std::string Key;
+  };
+  void printGeneratedView(llvm::raw_ostream &Out, llvm::StringRef Source,
+                          llvm::SmallVectorImpl<ViewEntry> *Entries = nullptr);
+  /// What names \p D in the line map of a generated view (clangd's
+  /// go-to-definition): its qualified name, with the template arguments of
+  /// a specialization, and for a function its type.
+  static std::string viewKey(const Decl *D);
+
 private:
   TokenInjectionDump(ASTContext &C, std::unique_ptr<llvm::raw_ostream> Owned,
                      llvm::raw_ostream *OS);
@@ -201,10 +231,25 @@ private:
   /// The final class definitions.
   struct MemberRecord;
   struct ClassRecord;
-  struct DeclEdits;
+  struct DeclEdits {
+    /// 1: set_body, 2: set_initializer, with the tokens Toks and the comment
+    /// Note.
+    int Replaced = 0;
+    const TokenSequence *Toks = nullptr;
+    std::string Note;
+    /// Who replaced it, where (for the generated view).
+    std::string ByWho;
+    SourceLocation ByWhere;
+    /// The annotations changed.
+    bool Annotated = false;
+    /// Of a class: the comments of the bases added.
+    std::string BaseNotes;
+  };
   struct QueuedBy {
     std::string Who;
     const Decl *Decorated;
+    /// A macro call: the macro as called.
+    std::string Macro;
   };
   struct ScopeOrigin {
     Origin O;
@@ -222,6 +267,14 @@ private:
   llvm::DenseMap<FileID, SourceLocation> ExpansionCalls;
   /// The OriginScopes, innermost last.
   llvm::SmallVector<ScopeOrigin, 2> Scopes;
+  /// Whether the final class definitions are written (not createRecorder).
+  bool Writes = true;
+  /// For the generated view: the origin of each added member (key()), and
+  /// the classes metaprogramming changed, in the order they were completed.
+  llvm::DenseMap<const Decl *, Origin> AddedBy;
+  llvm::SmallVector<const CXXRecordDecl *, 0> Changed;
+  llvm::DenseSet<const CXXRecordDecl *> ChangedSet;
+  struct View;
 
   /// The text of the member \p D, from its record \p R (if any).
   void printMember(llvm::raw_ostream &Out, const MemberRecord *R,

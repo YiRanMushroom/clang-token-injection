@@ -51,6 +51,11 @@ SemaTokenInjection::SemaTokenInjection(Sema &S) : SemaBase(S) {
 
 SemaTokenInjection::~SemaTokenInjection() = default;
 
+void SemaTokenInjection::recordForGeneratedView() {
+  if (!ClassFinalDump)
+    ClassFinalDump = TokenInjectionDump::createRecorder(getASTContext());
+}
+
 Module *SemaTokenInjection::instantiationModule(const Decl *D) const {
   for (; D; D = D->getDeclContext() ? Decl::castFromDeclContext(D->getDeclContext())
                                     : nullptr) {

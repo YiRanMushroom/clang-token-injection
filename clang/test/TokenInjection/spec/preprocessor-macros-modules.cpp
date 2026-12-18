@@ -4,9 +4,12 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify plain.cppm -o plain.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile -Xclang -verify -fmodule-file=legacy=legacy.pcm user.cppm -o user.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=legacy=legacy.pcm -fmodule-file=plain=plain.pcm -fmodule-file=user=user.pcm use.cpp
-// A module that keeps no macro definitions carries none.
-// RUN: not grep -q LEGACY_ONLY plain.pcm
-// RUN: grep -q LEGACY_ONLY legacy.pcm
+// A module that keeps no macro definitions carries none: the preprocessor
+// parts its reflections refer to are a record of their own.
+// RUN: llvm-bcanalyzer --dump --disable-histogram legacy.pcm | FileCheck %s --check-prefix=KEPT
+// RUN: llvm-bcanalyzer --dump --disable-histogram plain.pcm | FileCheck %s --check-prefix=NONE
+// KEPT: <PREPROCESSOR_PARTS
+// NONE-NOT: <PREPROCESSOR_PARTS
 
 // Spec 3.9 across modules: a library module keeps the macro definitions of
 // a header in its global module fragment and exports macros that forward to
@@ -124,5 +127,5 @@ static_assert(__COUNTER__ == 0);
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify plain.cppm -o plain.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile -Xclang -verify -fmodule-file=legacy=legacy.pcm user.cppm -o user.pcm
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=legacy=legacy.pcm -fmodule-file=plain=plain.pcm -fmodule-file=user=user.pcm use.cpp
-// RUN: not grep -q LEGACY_ONLY plain.pcm
-// RUN: grep -q LEGACY_ONLY legacy.pcm
+// RUN: llvm-bcanalyzer --dump --disable-histogram legacy.pcm | FileCheck %s --check-prefix=KEPT
+// RUN: llvm-bcanalyzer --dump --disable-histogram plain.pcm | FileCheck %s --check-prefix=NONE

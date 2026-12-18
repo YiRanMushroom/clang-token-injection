@@ -13,4 +13,4 @@ consteval decorator_result am(info) {
 }
 
 @am int notclass();                  // expected-error {{'add_members' applies to the definition of a class}}
-@am struct Fwd;                      // expected-error {{members are added to 'Fwd' only by the decorators of its definition}}
+@am struct Fwd;                      // expected-error {{a decorator of a declaration that is not a definition cannot add members to 'Fwd'}}

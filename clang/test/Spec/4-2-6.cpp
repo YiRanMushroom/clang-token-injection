@@ -15,7 +15,7 @@ class secret { int key; public: int shown; };
 }
 
 gtl::implement_wire<third::vec3>!();      // at namespace scope: defines wire<third::vec3>
-gtl::implement_wire<third::secret>!();    // expected-error {{member 'key' of 'third::secret' is not public; write std::meta::wire<third::secret> by hand}}
+gtl::implement_wire<third::secret>!();    // expected-error {{cannot define 'std::meta::wire<third::secret>'}}
 
 consteval bool check() {
   wire_data d = wire<third::vec3>::to({1, 2, 3});

@@ -117,7 +117,7 @@ std::string g() {
 //--- member.cpp
 #include <gtl/native>
 struct S {
-  @gtl::native_eval int f() { return 1; } // expected-error {{only a function or function template at namespace scope can be evaluated natively}}
+  @gtl::native_eval int f() { return 1; } // expected-error {{decorator 'gtl::native_eval' requires a function at namespace scope}}
 };
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

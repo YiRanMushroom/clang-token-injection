@@ -231,7 +231,8 @@ void Preprocessor::Initialize(const TargetInfo &Target,
           tok::kw_const, tok::kw_consteval, tok::kw_constexpr,
           tok::kw_constinit, tok::kw_const_cast, tok::kw_continue,
           tok::kw_decltype, tok::kw_default, tok::kw_double,
-          tok::kw_dynamic_cast, tok::kw_enum, tok::kw_explicit, tok::kw_extern,
+          tok::kw_dynamic_cast, tok::kw_enum, tok::kw_explicit, tok::kw_export,
+          tok::kw_extern,
           tok::kw_false, tok::kw_float, tok::kw_for, tok::kw_friend,
           tok::kw_goto, tok::kw_if, tok::kw_inline, tok::kw_int, tok::kw_long,
           tok::kw_mutable, tok::kw_namespace, tok::kw_noexcept,
@@ -1037,7 +1038,7 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
   // Spec 3.1: a keyword that names a macro, read from a file (in tokens,
   // TokenLexer::Lex).
   if (II.isTIKeywordMacroName() && CurLexer)
-    convertTIKeywordMacroName(Identifier, CurLexer->isBangParenNext());
+    convertTIKeywordMacroName(Identifier, CurLexer->isBangBracketNext());
 
   // recon/spec/behavior.md 3.10: a macro declared without '!' (a
   // preprocessor macro of the name comes first).
@@ -1127,6 +1128,28 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
       isNextPPTokenOneOf(tok::exclaim))
     return false;
+  // Spec 3.10: the name a macro declaration declares, consteval X(...) =
+  // impl;, is not a use of a visible macro X, as #define X does not expand X
+  // (the tokens after it are read to see the form, then put back).
+  if (LastLexedKind == tok::kw_consteval && isNextPPTokenOneOf(tok::l_paren)) {
+    SmallVector<Token, 4> Ahead;
+    for (tok::TokenKind K :
+         {tok::l_paren, tok::ellipsis, tok::r_paren, tok::equal}) {
+      Token T;
+      Lex(T);
+      Ahead.push_back(T);
+      if (T.isNot(K))
+        break;
+    }
+    bool Declared = Ahead.size() == 4 && Ahead.back().is(tok::equal);
+    auto Copy = std::make_unique<Token[]>(Ahead.size());
+    std::copy(Ahead.begin(), Ahead.end(), Copy.get());
+    EnterTokenStream(std::move(Copy), Ahead.size(),
+                     /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+    LastLexedKind = tok::kw_consteval;
+    if (Declared)
+      return false;
+  }
   return TIPlainMacros->expandPlainMacro(Tok, isNextPPTokenOneOf(tok::l_paren));
 }
 

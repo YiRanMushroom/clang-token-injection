@@ -42,4 +42,4 @@ template <> struct std::meta::wire<const char*> {
 };
 template <> struct std::meta::translate_wire<const char*> { using type = std::string; };
 static_assert(text_size("abcd") == 4);                     // the native text_size<std::string>
-@native_consteval consteval std::string_view name();       // expected-error {{the return type 'std::basic_string_view<char>' cannot be returned}}
+@native_consteval consteval std::string_view name();       // expected-error {{cannot return value of type 'std::basic_string_view<char>' from native function 'name'}}

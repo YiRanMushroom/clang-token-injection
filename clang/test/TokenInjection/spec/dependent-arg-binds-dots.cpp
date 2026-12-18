@@ -39,30 +39,30 @@ static_assert(s('c') == 1);
 
 consteval seq sq_impl(seq, seq a) { return ^^{ (\(a)) * (\(a)) }; }
 consteval sq!(int) = sq_impl;
-template <class T> constexpr int g(T t) { return sq!(t); } // def-error {{the call of macro 'sq!' cannot be expanded here: choosing the macro needs a type that depends on a template parameter}}
+template <class T> constexpr int g(T t) { return sq!(t); } // def-error {{call to macro 'sq!' cannot be expanded where}}
 
 consteval seq in_impl(seq, seq) { return ^^{ 0 }; }
 consteval in!(Integral auto) = in_impl;
-template <class T> constexpr int i(T t) { return in!(t); } // def-error {{the call of macro 'in!' cannot be expanded here}}
+template <class T> constexpr int i(T t) { return in!(t); } // def-error {{call to macro 'in!' cannot be expanded where}}
 
 struct Pt { int x; };
 consteval seq p_impl(seq, seq) { return ^^{ 0 }; }
 consteval pt!(const auto&) = p_impl;
 consteval pt!(Pt) = p_impl;
-template <class T> constexpr int j(T t) { return pt!(t); } // def-error {{the call of macro 'pt!' cannot be expanded here}}
+template <class T> constexpr int j(T t) { return pt!(t); } // def-error {{call to macro 'pt!' cannot be expanded where}}
 
 template <class T> constexpr auto fd(T t) -> decltype(dbg!(t));
 template <class T> constexpr auto fd(T t) -> decltype(dbg!(t)) { return t + 1; }
 static_assert(fd(2) == 3);
-template <class T> auto gd(T t) -> decltype(sq!(t)); // def-error {{the call of macro 'sq!' cannot be expanded here}} withopt-error {{the call of macro 'sq!' cannot be expanded here}}
+template <class T> auto gd(T t) -> decltype(sq!(t)); // def-error {{call to macro 'sq!' cannot be expanded where}} withopt-error {{call to macro 'sq!' cannot be expanded where}}
 
 // A pack argument (R2 K8): one dependent-choice error per call, wherever the
 // call stands (after a '(' it is first read as a possible type), and nothing
 // else; with the option each element's copy is read with its type.
 constexpr int sum(auto... v) { return (0 + ... + v); }
-template <class... Ts> constexpr int pf(Ts... ts) { return (sq!(ts) * ...); }      // def-error {{the call of macro 'sq!' cannot be expanded here}}
-template <class... Ts> constexpr int pl(Ts... ts) { return (... + sq!(ts)); }      // def-error {{the call of macro 'sq!' cannot be expanded here}}
-template <class... Ts> constexpr int pe(Ts... ts) { return sum((sq!(ts) + 1)...); } // def-error {{the call of macro 'sq!' cannot be expanded here}}
+template <class... Ts> constexpr int pf(Ts... ts) { return (sq!(ts) * ...); }      // def-error {{call to macro 'sq!' cannot be expanded where}}
+template <class... Ts> constexpr int pl(Ts... ts) { return (... + sq!(ts)); }      // def-error {{call to macro 'sq!' cannot be expanded where}}
+template <class... Ts> constexpr int pe(Ts... ts) { return sum((sq!(ts) + 1)...); } // def-error {{call to macro 'sq!' cannot be expanded where}}
 
 #ifdef WITH_OPTION
 static_assert(pf(2, 3) == 36 && pl(2, 3) == 13 && pe(2, 3) == 15);

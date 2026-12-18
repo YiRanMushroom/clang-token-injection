@@ -750,7 +750,8 @@ bool TokenLexer::Lex(Token &Tok) {
       PP.convertTIKeywordMacroName(
           Tok, CurTokenIdx + 1 < NumTokens &&
                    Tokens[CurTokenIdx].is(tok::exclaim) &&
-                   Tokens[CurTokenIdx + 1].is(tok::l_paren));
+                   Tokens[CurTokenIdx + 1].isOneOf(
+                       tok::l_paren, tok::l_square, tok::l_brace));
 
     // If this identifier was poisoned and from a paste, emit an error.  This
     // won't be handled by Preprocessor::HandleIdentifier because this is coming

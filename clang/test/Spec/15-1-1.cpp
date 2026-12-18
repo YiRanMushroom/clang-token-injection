@@ -1,5 +1,5 @@
-// recon/spec/behavior.md 15.1, example 1: a complete class can still get
-// members, but only from its own side.
+// recon/spec/behavior.md 15.1, example 2: a complete class can still get
+// members, from anywhere, of the kinds the table allows.
 
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
@@ -20,5 +20,6 @@ consteval decorator_result d(info) { return on_finalize(^^late); }
 @d struct F { int x; };              // OK: F gets s2, g and operator==
 int use(F a, F b) { return F::s2 + a.g() + (a == b); }
 
-consteval { queue_injection(^^F, ^^{ void more(); }); }   // expected-error {{'F' is complete; only its own decorators can still add to it}}
+consteval { queue_injection(^^F, ^^{ void more(); }); }   // OK: from anywhere
+consteval { queue_injection(^^F, ^^{ int y; }); }         // expected-error {{cannot add a non-static data member to the complete class 'F'}}
 // expected-note@*:* 0+ {{}}

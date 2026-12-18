@@ -1041,11 +1041,13 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
     }
     if (!Release && !Debug) {
       Diags.Report(Loc, diag::err_native_msvc_runtime) << 1 << Dll;
+      Diags.Report(Loc, diag::note_native_msvc_runtime) << 0;
       return std::string();
     }
     if (Debug != S.DebugRuntime) {
       Diags.Report(Loc, diag::err_native_msvc_runtime_mixed)
           << 1 << Dll << Debug << S.DebugRuntime;
+      Diags.Report(Loc, diag::note_native_msvc_runtime) << 1;
       return std::string();
     }
   }

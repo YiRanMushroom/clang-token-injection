@@ -70,7 +70,7 @@ void use() {
 }
 
 // Errors.
-@same!{} int x2;                     // expected-error {{there is no macro 'same!'}}
+@same!{} int x2;                     // expected-error {{no macro named 'same!'}}
 @std::meta::macro consteval seq again(seq, seq) { return ^^{ @again }; }
 @again int x3;                       // expected-error {{nested}}
 @std::meta::macro consteval seq junk(seq, seq) { return ^^{ int }; }

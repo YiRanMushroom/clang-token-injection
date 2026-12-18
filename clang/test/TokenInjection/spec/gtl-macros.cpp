@@ -180,7 +180,7 @@ consteval std::meta::token_sequence four(std::meta::token_sequence,
   return ^^{ 4 };
 }
 consteval neg(...) = four;
-// expected-error@+2 {{gtl::import_c_macros: 'neg' is already a different macro without '!', so the macro GL_NEG cannot be imported as neg}}
+// expected-error@+2 {{cannot import macro 'GL_NEG' as 'neg': 'neg' is already a different macro declared without '!'}}
 // expected-note@* 1 {{in call to}}
 consteval {
   gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == "GL_NEG"; }, [](std::string_view) { return "neg"; });

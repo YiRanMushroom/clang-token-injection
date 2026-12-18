@@ -7937,6 +7937,8 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     D.Diag(diag::warn_drv_unused_argument) << A->getAsString(Args);
   RenderNativeOptions(D, Args, CmdArgs);
 
+  Args.AddLastArg(CmdArgs, options::OPT_fprint_generated_EQ);
+
   // The dumps: -fdump-lang-<name> writes <output base>.<name> (the output
   // file without its extension, or the input's stem).
   for (auto [Plain, Joined, Name] :

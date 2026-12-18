@@ -508,9 +508,15 @@ ClangdServer::createConfiguredContextProvider(const config::Provider *Provider,
 }
 
 void ClangdServer::removeDocument(PathRef File) {
-  DraftMgr.removeDraft(File);
+  {
+    // With nativeDependenciesChanged: an update for a draft found before the
+    // removal would reopen the document. (forget is outside the lock: the
+    // watcher may hold its own while it calls nativeDependenciesChanged.)
+    std::lock_guard<std::mutex> Lock(DocumentUpdateMutex);
+    DraftMgr.removeDraft(File);
+    WorkScheduler->remove(File);
+  }
   NativeDeps->forget(File);
-  WorkScheduler->remove(File);
 }
 
 void ClangdServer::codeComplete(PathRef File, Position Pos,

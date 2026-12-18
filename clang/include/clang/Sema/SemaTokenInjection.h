@@ -196,6 +196,9 @@ public:
   TokenInjectionDump *getClassFinalDump() const {
     return ClassFinalDump.get();
   }
+  /// Keeps the records of the final class definitions without the dump, for
+  /// the generated view (clang/Frontend/GeneratedView.h). Before parsing.
+  void recordForGeneratedView();
 
   /// \name Symbol names of added members (SemaAddedMembers.cpp)
   ///
@@ -698,6 +701,17 @@ public:
   /// declare (added by a decorator, an on_derived hook or a consteval block),
   /// warns, unless \p Bound is virtual and the added member overrides it.
   void warnIfHiddenByAddedMember(const NamedDecl *Bound, SourceLocation Loc);
+
+private:
+  /// For warnIfHiddenByAddedMember: the names an instantiated class has that
+  /// its pattern does not declare, found once per class after its
+  /// instantiation.
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<DeclarationName, 1>>
+      AddedMemberNames;
+  bool hasAddedMember(const CXXRecordDecl *RD, const CXXRecordDecl *Pattern,
+                      DeclarationName Name);
+
+public:
   /// Spec 3a.2: \p Var, named at \p Loc by an expansion in the body of the
   /// generic lambda at \p LambdaLoc read at the instantiation of its call
   /// operator, is not captured: the error names the innermost macro call the
@@ -838,11 +852,14 @@ public:
   /// \p Pattern (TIKeptMembersAttr) for its specialization \p Instantiation,
   /// as template code with the arguments \p Args known, into a dependent
   /// copy of the pattern, which it returns: the specialization's members are
-  /// instantiated from it.
-  CXXRecordDecl *readClassMembersAt(CXXRecordDecl *Instantiation,
-                                    CXXRecordDecl *Pattern,
-                                    const MultiLevelTemplateArgumentList &Args,
-                                    SourceLocation Loc);
+  /// instantiated from it. Before a block of the member list runs, \p
+  /// BeforeBlock is called with the copy: it opens the specialization and
+  /// instantiates the members read so far.
+  CXXRecordDecl *
+  readClassMembersAt(CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
+                     const MultiLevelTemplateArgumentList &Args,
+                     SourceLocation Loc,
+                     llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock);
   /// Spec 3a.2 (CTAD): the macro calls of a constructor declaration read at
   /// the definition run once; each read of the member list uses their
   /// expansions (by the location of the macro's name). While \p Into is
@@ -910,6 +927,31 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
+  /// Spec 3a.2, 11.3 (DECO-15): a local class whose decorators run per
+  /// specialization, at its end in template code read with the arguments
+  /// known: instantiated now, in the specialization, so that its decorators
+  /// see it with the arguments known and what they define is seen by the
+  /// rest of the code; the instantiation of the code takes it
+  /// (TemplateInstantiator::TransformDefinition).
+  void instantiateDecoratedLocalInRead(CXXRecordDecl *RD);
+  /// While such a class is instantiated: a local of the code read before it
+  /// that it uses, instantiated then too (FindInstantiatedDecl); otherwise
+  /// null.
+  NamedDecl *instantiateLocalForRead(const Decl *D);
+  /// Whether \p D, a local of template code read with the arguments known,
+  /// was instantiated where it was read.
+  bool instantiatedInRead(const Decl *D) const {
+    return !InstantiatedInRead.empty() && InstantiatedInRead.contains(D);
+  }
+
+private:
+  struct TemplateCodeParse;
+  /// The read in which a local class is being instantiated
+  /// (instantiateDecoratedLocalInRead), and the locals instantiated so.
+  TemplateCodeParse *EarlyRead = nullptr;
+  llvm::DenseSet<const Decl *> InstantiatedInRead;
+
+public:
   /// Whether a kept member list of a class template, or a kept out-of-class
   /// definition of one of its members, is being read for a specialization
   /// (spec 3a.2, -fexperimental-macro-support).
@@ -1101,6 +1143,14 @@ public:
   /// fails, or if the result is still type-dependent.
   Expr *substituteKnown(Expr *E);
 
+  /// The receiver \p E of a macro call in the template code being parsed,
+  /// with its type known (spec 3a.2, 3a.5): as substituteKnown, or, for a
+  /// local of the code itself whose type depends on a template parameter
+  /// (auto u = t.same!();), an lvalue of the type it gets with the known
+  /// arguments: its declared type substituted, or deduced from the known
+  /// type of its initializer. Null if neither is known.
+  Expr *knownReceiver(Expr *E);
+
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is
   /// built and evaluated there. Null if the call is not known yet.
@@ -1144,10 +1194,12 @@ public:
                                             DeclarationName Name,
                                             SourceLocation Loc);
   /// As isKnownMemberTemplate, for the name \p Name in the dependent scope
-  /// \p SS.
+  /// \p SS; \p IsTypeTemplate, if given, is set to whether it is a class or
+  /// alias template (a template-id of it is a type).
   std::optional<bool> isKnownTemplateName(const CXXScopeSpec &SS,
                                           DeclarationName Name,
-                                          SourceLocation Loc);
+                                          SourceLocation Loc,
+                                          bool *IsTypeTemplate = nullptr);
   /// TokenInjectionHandler::DropAsIfBody, if there is a parser.
   bool dropAsIfBody(SourceLocation Loc) {
     return Handler && Handler->DropAsIfBody();
@@ -1298,7 +1350,9 @@ private:
   /// instantiated (innermost last).
   unsigned ParsesAtInstantiation = 0;
   NamedDecl *SkippedBaseMember = nullptr;
-  SmallVector<const ConstevalBlockDecl *, 2> PatternBlocks;
+  /// The calls of the pattern blocks that run (innermost last): of a block
+  /// being instantiated, or of a known block of a read (spec 3a.2).
+  SmallVector<const Expr *, 2> PatternBlocks;
   /// Template code parsed at an instantiation (T3-DEPMAC).
   struct TemplateCodeParse {
     const MultiLevelTemplateArgumentList *Args;
@@ -1333,7 +1387,8 @@ private:
   /// The reads of kept member lists going on: the copy, its pattern, and the
   /// expansions of the calls that ran once (by the location of the name).
   struct ClassMemberRead {
-    const CXXRecordDecl *Copy;
+    CXXRecordDecl *Copy;
+    llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock;
     CXXRecordDecl *Pattern;
     /// The specialization, and the site of the read with the template
     /// parameters bound to its arguments (classMembersBeingRead).

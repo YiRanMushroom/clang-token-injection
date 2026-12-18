@@ -2369,6 +2369,19 @@ bool Parser::TryAnnotateTypeOrScopeTokenAfterScopeSpec(
       AnnotateTemplateIdTokenAsType(SS, AllowImplicitTypename);
       return false;
     }
+    // Spec 3a.6: in template code read with the arguments known, a
+    // dependent template-id is a type if the known scope has a class or
+    // alias template of that name; 'typename' may be left out.
+    bool IsTypeTemplate = false;
+    if (TemplateId->Kind == TNK_Dependent_template_name && SS.isSet() &&
+        TemplateId->Name &&
+        Actions.TokenInjection().isKnownTemplateName(
+            SS, TemplateId->Name, TemplateId->TemplateNameLoc,
+            &IsTypeTemplate) &&
+        IsTypeTemplate) {
+      AnnotateTemplateIdTokenAsType(SS, ImplicitTypenameContext::Yes);
+      return false;
+    }
   }
 
   if (SS.isEmpty()) {

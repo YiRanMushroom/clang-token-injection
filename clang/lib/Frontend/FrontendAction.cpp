@@ -26,6 +26,7 @@
 #include "clang/Frontend/ASTUnit.h"
 #include "clang/Frontend/CompilerInstance.h"
 #include "clang/Frontend/FrontendPluginRegistry.h"
+#include "clang/Frontend/GeneratedView.h"
 #include "clang/Frontend/LayoutOverrideSource.h"
 #include "clang/Frontend/MultiplexConsumer.h"
 #include "clang/Frontend/SARIFDiagnosticPrinter.h"
@@ -431,6 +432,12 @@ FrontendAction::CreateWrappedASTConsumer(CompilerInstance &CI,
                    << ", error: " << ErrorCode.message() << "\n";
     }
   }
+
+  // gcpp's generated view (-fprint-generated).
+  if (!CI.getFrontendOpts().GeneratedViewFile.empty())
+    Consumers.push_back(createGeneratedViewWriter(
+        CI.getFrontendOpts().GeneratedViewFile, std::string(InFile),
+        CI.getVirtualFileSystem()));
 
   // Validate -add-plugin args.
   bool FoundAllPlugins = true;

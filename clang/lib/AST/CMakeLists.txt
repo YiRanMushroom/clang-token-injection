@@ -162,6 +162,7 @@ add_clang_library(clangAST
   TemplateName.cpp
   TextNodeDumper.cpp
   TokenInjectionDump.cpp
+  TokenInjectionView.cpp
   TokenSequence.cpp
   Type.cpp
   TypeLoc.cpp

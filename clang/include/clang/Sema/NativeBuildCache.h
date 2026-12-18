@@ -117,7 +117,7 @@ public:
     /// generated for 'Name'".
     std::string describe() const {
       return (Generated ? "the native code generated for '"
-                        : "the native source '") +
+                        : "native source '") +
              Name + "'";
     }
     /// The language it is compiled as (-x), if not the one of its name.

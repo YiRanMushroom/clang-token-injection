@@ -146,9 +146,9 @@ consteval { queue_injection(q); }                                // the pragmas 
 static_assert(sizeof(v) == sizeof(int));
 constexpr auto r = preprocess(macro_definitions_of(pp2), translation_unit_of(pp2), evaluation_place_of(pp2), tokenize("SAVE"));
 static_assert(r == tokenize("_Pragma(\"push_macro(\\\"N\\\")\")")); // only a token so far
-consteval { queue_injection(r); }                                // expected-error {{'#pragma push_macro' cannot be injected: it would change the preprocessor's macros}}
-consteval { queue_injection(tokenize("_Pragma(\"pop_macro(\\\"N\\\")\")")); } // expected-error {{'#pragma pop_macro' cannot be injected}}
-consteval { queue_injection(tokenize("_Pragma(\"GCC poison N2\")")); } // expected-error {{'#pragma poison' cannot be injected}}
+consteval { queue_injection(r); }                                // expected-error {{cannot inject '#pragma push_macro', which changes macros}}
+consteval { queue_injection(tokenize("_Pragma(\"pop_macro(\\\"N\\\")\")")); } // expected-error {{cannot inject '#pragma pop_macro', which changes macros}}
+consteval { queue_injection(tokenize("_Pragma(\"GCC poison N2\")")); } // expected-error {{cannot inject '#pragma poison', which changes macros}}
 int N2;                                                          // not poisoned
 
 // A pragma in injected tokens acts where they are injected.
@@ -162,7 +162,7 @@ consteval { queue_injection(tokenize("int loud_v = old_f();")); } // expected-wa
 // gtl::import_macro in the same translation unit.
 consteval { queue_injection(gtl::import_macro(defs2, "LOG", "log")); }
 consteval { queue_injection(gtl::import_macro(defs2, "TWO", "two")); }
-consteval { queue_injection(gtl::import_macro(defs2, "NO_SUCH", "nope")); } // expected-error {{gtl::import_macro: the macro definitions have no such macro}}
+consteval { queue_injection(gtl::import_macro(defs2, "NO_SUCH", "nope")); } // expected-error {{cannot import macro 'NO_SUCH': the macro definitions have no such macro}}
 constexpr int log_sum(const char *, int a, int b) { return a + b; }
 static_assert(log!("%d %d", 1, 2) == 3);
 static_assert(two!() == 2);

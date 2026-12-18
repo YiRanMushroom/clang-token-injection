@@ -31,4 +31,4 @@ void use() {
 
 @same export int m1();         // OK
 static_assert(annotations_of(^^m1).size() == 1);
-export @same int m2();         // expected-error {{a decorator stands before 'export', not after it}}
+export @same int m2();         // expected-error {{a decorator cannot follow 'export'}}

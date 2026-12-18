@@ -1,0 +1,50 @@
+# gcpp (spec 18.2, CLANGD-HOVER-EXPANSION): hovering over a macro call's name
+# shows what the call expanded to; over a decorator's @name, what it added;
+# over the consteval of a block, what it injected; a call whose expansion
+# failed shows the first error. Nested calls are expanded; a body set_body
+# gives is shown under the decorator; a call read for several
+# specializations (the permissive version, box.cpp) shows the first one and
+# says which.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t.dir && mkdir -p %t.dir
+# RUN: echo '[{"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} main.cpp", "file": "main.cpp"}, {"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support %{cxx-stdlib} box.cpp", "file": "box.cpp"}]' > %t.dir/compile_commands.json
+# RUN: sed -e "s|INPUT_DIR|%/t.dir|g" %s > %t.test.1
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t.dir < %t.test.1 | FileCheck -strict-whitespace %t.test.1
+
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval token_sequence square_impl(token_sequence, token_sequence a) { return ^^{ ((\\(a)) * (\\(a))) }; }\nconsteval square!(...) = square_impl;\nint nine = square!(1 + 2);\nconsteval decorator_result with_id(info) { return add_members(^^{ int id = 42; }); }\n@with_id struct widget { int name = 1; };\nstruct S { consteval { queue_injection(^^{ int made = 3; }); } };\nconsteval token_sequence fail_impl(token_sequence, token_sequence) { throw 1; }\nconsteval fail!(...) = fail_impl;\nint f = fail!(1);\nint n2 = square!(square!(2));\nconsteval decorator_result sb(info f) { set_body(f, ^^{ { return 42; } }); return keep(); }\n@sb int f1() { return 1; }\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":4,"character":12}}}
+#      CHECK:  "id": 1,
+#      CHECK:      "value": "macro square!\n\nconsteval square!(...) = square_impl\n\n// Expands to\n((1 + 2) * (1 + 2))"
+---
+{"jsonrpc":"2.0","id":2,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":6,"character":2}}}
+#      CHECK:  "id": 2,
+#      CHECK:      "value": "function with_id{{.*}}// Adds to widget\nint id = 42;"
+---
+{"jsonrpc":"2.0","id":3,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":7,"character":12}}}
+#      CHECK:  "id": 3,
+#      CHECK:      "value": "consteval block\n\n// Adds to S\nint made = 3;"
+---
+{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":10,"character":9}}}
+#      CHECK:  "id": 4,
+#      CHECK:      "value": "macro fail!\n\nconsteval fail!(...) = fail_impl\n\n// The expansion failed\n{{.*}}"
+---
+{"jsonrpc":"2.0","id":5,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":11,"character":10}}}
+#      CHECK:  "id": 5,
+#      CHECK:      "value": "macro square!\n\nconsteval square!(...) = square_impl\n\n// Expands to\n((((2) * (2))) * (((2) * (2))))"
+---
+{"jsonrpc":"2.0","id":6,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":13,"character":2}}}
+#      CHECK:  "id": 6,
+#      CHECK:      "value": "function sb{{.*}}// Sets the body of f1\n{\n  return 42;\n}"
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/box.cpp","languageId":"cpp","version":1,"text":"#include <meta>\nusing namespace std::meta;\nconsteval token_sequence square_impl(token_sequence, token_sequence a) { return ^^{ ((\\(a)) * (\\(a))) }; }\nconsteval square!(...) = square_impl;\ntemplate <class T> struct Box { int v = square!(sizeof(T)); };\nBox<int> bi; Box<double> bd;\n"}}}
+---
+{"jsonrpc":"2.0","id":7,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/box.cpp"},"position":{"line":4,"character":42}}}
+#      CHECK:  "id": 7,
+#      CHECK:      "value": "macro square!\n\nconsteval square!(...) = square_impl\n\n// In Box<int>, expands to\n((sizeof(T)) * (sizeof(T)))"
+---
+{"jsonrpc":"2.0","id":8,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

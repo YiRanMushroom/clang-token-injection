@@ -577,6 +577,13 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
       return nullptr;
     }
   }
+  // Restrictive 3a.5: the macros are those found at the definition, also
+  // for a dependent receiver; with none, the choice does not wait: the
+  // caller's selection says there is no macro.
+  if (ChoiceDepends && F.empty() && !S.getLangOpts().ExperimentalMacroSupport) {
+    *ChoiceDepends = false;
+    return nullptr;
+  }
   if (ChoiceDepends) {
     // Spec 3a.5 (P3294 bb3efe0): the choice depends on a template parameter
     // when a dependent argument (\p DependentArgs; the receiver, \p
@@ -839,7 +846,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     ADLArgs.push_back(Receiver->Object);
   if (Receiver && Receiver->Object->isTypeDependent()) {
     KnownReceiver = *Receiver;
-    KnownReceiver.Object = substituteKnown(Receiver->Object);
+    KnownReceiver.Object = knownReceiver(Receiver->Object);
     if (KnownReceiver.Object)
       Receiver = &KnownReceiver;
     else
@@ -1448,7 +1455,7 @@ void SemaTokenInjection::diagnoseUncapturedInExpansion(
   // injection, not as the call's expansion.)
   Diag(Loc, diag::err_ti_uncaptured_in_expansion)
       << (Macro ? 0 : 2) << Macro << Var;
-  Diag(LambdaLoc, diag::note_ti_uncaptured_in_expansion) << (Macro ? 0 : 2);
+  Diag(LambdaLoc, diag::note_lambda_decl);
 }
 
 bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
@@ -1474,8 +1481,7 @@ bool SemaTokenInjection::diagnoseUncapturedInOperatorExpansion(
     Diag(Loc, diag::err_ti_uncaptured_in_expansion)
         << /*operator macro=*/1 << ExpandingOperatorMacro << Found;
     Diag(cast<Decl>(S.CurContext->getParent())->getBeginLoc(),
-         diag::note_ti_uncaptured_in_expansion)
-        << 1;
+         diag::note_lambda_decl);
     Diag(Found->getLocation(), diag::note_declared_at);
     return true;
   }
@@ -1545,7 +1551,7 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
         Site.getBegin(),
         Macro ? TokenInjectionDump::metafunctionName(Macro)
               : Name.getAsString(),
-        /*Decorated=*/nullptr);
+        /*Decorated=*/nullptr, Name.getAsString());
   if (Dump)
     Dump->record(DumpLevel, DumpKind,
                  Macro ? Macro->getQualifiedNameAsString() : Name.getAsString(),

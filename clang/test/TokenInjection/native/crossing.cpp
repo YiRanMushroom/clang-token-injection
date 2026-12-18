@@ -161,11 +161,11 @@ template <> struct std::meta::wire<onlyto> {
 };
 struct B1 { int a; };
 struct B2 { int b; };
-@wire struct two : B1, B2 {}; // expected-error {{the members of 'two' are not all in one class}}
+@wire struct two : B1, B2 {}; // expected-error {{cannot define 'std::meta::wire<two>'}} expected-note {{'B1' and 'B2' both have non-static data members}}
 struct PB { int a; };
-@wire struct hidden : protected PB {}; // expected-error {{'PB' is not a public base of 'hidden'}}
+@wire struct hidden : protected PB {}; // expected-error {{cannot define 'std::meta::wire<hidden>'}} expected-note {{'PB' is not a public base class of 'hidden'}}
 namespace geo {
-@native_consteval consteval int ot(onlyto); // expected-error {{'onlyto' cannot cross: std::meta::wire<onlyto> has no from, and std::meta::translate_wire<onlyto> is not defined}}
+@native_consteval consteval int ot(onlyto); // expected-error {{cannot pass argument of type 'onlyto' to native function 'geo::ot'}} expected-note {{'std::meta::wire<onlyto>' has no member 'from' and 'std::meta::translate_wire<onlyto>' is an incomplete type}}
 }
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

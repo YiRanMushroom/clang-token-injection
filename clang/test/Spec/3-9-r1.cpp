@@ -25,7 +25,7 @@ consteval late!(...) = late_impl;
 consteval late_dep!(int) = late_impl;
 consteval late_dep!(double) = late_impl;
 template <class T> constexpr bool at_def(T) { return late!(); }
-template <class T> constexpr bool at_inst(T t) { return late_dep!(t); }  // expected-error {{choosing the macro needs a type that depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
+template <class T> constexpr bool at_inst(T t) { return late_dep!(t); }  // expected-error {{call to macro 'late_dep!' cannot be expanded where the choice of the macro depends on a template parameter}} (P3294 bb3efe0: a typed call does not wait)
 #define LATE 1
 static_assert(P<int>::plain_late, "plain block: point of instantiation");
 static_assert(!P<int>::paren_late, "(consteval {}): definition");

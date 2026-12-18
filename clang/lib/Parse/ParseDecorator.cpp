@@ -127,7 +127,6 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
       if (P.GetLookAheadToken(N + 1).hasLeadingSpace()) {
         P.Diag(P.GetLookAheadToken(N + 1),
                diag::err_ti_decorator_scope_continues);
-        P.Diag(Start, diag::note_ti_decorator_parenthesize);
         for (unsigned I = 0; I <= N; ++I)
           P.ConsumeAnyToken();
         return false;
@@ -176,6 +175,7 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
   if (!canFollowDecorator(P, Tok, P.NextToken())) {
     P.Diag(Start, diag::err_ti_decorator_grammar)
         << SourceRange(Start, Tok.getLocation());
+    P.Diag(Start, diag::note_ti_decorator_grammar);
     skipBadDecorator(P, Tok);
     return false;
   }
@@ -862,6 +862,22 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (auto *TD = dyn_cast<TemplateDecl>(Owner))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
+  // Spec 3a.2, 11.3 (DECO-15): a decorated local declaration in a body read
+  // for a specialization runs where it is read, with the arguments known,
+  // so what it declares or replaces is what the code after it means.
+  // (The decorator is named as the callee of a constant call:
+  // nameMetafunctionIn.)
+  SmallVector<Expr *, 2> KnownDecorators;
+  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
+      Owner->getDeclContext()->isFunctionOrMethod() && [&] {
+        EnterExpressionEvaluationContext Eval(
+            P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+        return P.Actions.TokenInjection().substituteKnown(
+            D.Decorators, KnownDecorators, /*Evaluated=*/true);
+      }()) {
+    D.Decorators.assign(KnownDecorators.begin(), KnownDecorators.end());
+    PerSpecialization = false;
+  }
   if (!D.Decorators.empty() &&
       !SD.attach(Owner, D.Decorators, D.AtLoc, PerSpecialization,
                  PerSpecialization &&
@@ -924,6 +940,36 @@ void TokenInjectionParser::parseReplacement(
   // Inside the export or linkage specification it was written in (7.3).
   SmallVector<Token, 32> Toks(All.begin(),
                               InStatement ? All.end() : All.begin() + End);
+  // An explicit specialization of a function template (g<int>) stays the
+  // template's specialization, which the tokens redeclare (12.2): the
+  // replaced declaration is no definition then. They redeclare it after
+  // 'template <>', which std::meta::decl_of does not write, as for a class:
+  // unless they begin with it.
+  auto *FD = dyn_cast<FunctionDecl>(R->Old);
+  if (FD && !(FD->isFunctionTemplateSpecialization() &&
+              FD->getTemplateSpecializationKind() ==
+                  TSK_ExplicitSpecialization))
+    FD = nullptr;
+  if (FD) {
+    // Its body was skipped (a skipped body counts as a definition).
+    FD->setHasSkippedBody(false);
+    FD->setWillHaveBody(false);
+  }
+  if (FD && !(Begin + 2 < Toks.size() && Toks[Begin].is(tok::kw_template) &&
+              Toks[Begin + 1].is(tok::less))) {
+    SourceLocation Loc = Toks[Begin].getLocation();
+    Token Head[3];
+    for (Token &T : Head) {
+      T.startToken();
+      T.setLocation(Loc);
+    }
+    Head[0].setKind(tok::kw_template);
+    Head[0].setIdentifierInfo(P.PP.getIdentifierInfo("template"));
+    Head[1].setKind(tok::less);
+    Head[2].setKind(tok::greater);
+    Toks.insert(Toks.begin() + Begin, std::begin(Head), std::end(Head));
+    End += 3;
+  }
   Toks.insert(Toks.begin() + Begin, Prefix.begin(), Prefix.end());
   P.PP.relocateInjectedTokens(Toks, SourceRange(R->Site),
                               SrcMgr::ExpansionKind::Injection);
@@ -984,6 +1030,18 @@ bool TokenInjectionParser::defersDefaultArguments(const Declarator &D) {
       !D.getDeclSpec().isFriendSpecified() &&
       D.getDeclSpec().getStorageClassSpec() != DeclSpec::SCS_typedef;
   return DD->DefaultArgumentsDeferred;
+}
+
+void TokenInjectionParser::recordUnparsedDefaultArgument(
+    Decl *Param, const CachedTokens &Toks) {
+  auto *PVD = dyn_cast_or_null<ParmVarDecl>(Param);
+  if (!PVD || Toks.empty())
+    return;
+  ArrayRef<Token> After(Toks);
+  if (After.front().is(tok::equal))
+    After = After.drop_front();
+  P.Actions.TokenInjection().decorators().recordUnparsedDefaultArgument(
+      PVD, TokenSequence::create(P.Actions.Context, After));
 }
 
 void TokenInjectionParser::deferDefaultArgument(
@@ -1493,6 +1551,8 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
   // on_derived of its bases), before its completion.
   if (Took && Took->hasWork()) {
     TIP.recordDeclarationTokens(*Took, TagDecl);
+    // (A local class in a body read for a specialization is instantiated
+    // where it is read: SemaTokenInjection::instantiateDecoratedLocalInRead.)
     // (Those of a partial specialization run once, here: review [3.11].)
     if (Took->PerSpecialization &&
         !isa<ClassTemplatePartialSpecializationDecl>(TagDecl)) {

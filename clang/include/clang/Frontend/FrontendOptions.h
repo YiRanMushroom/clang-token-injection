@@ -578,6 +578,9 @@ public:
   /// minimization hints.
   std::string DumpMinimizationHintsPath;
 
+  /// gcpp: where -fprint-generated writes the generated view; empty: nowhere.
+  std::string GeneratedViewFile;
+
 public:
   FrontendOptions()
       : DisableFree(false), RelocatablePCH(false), ShowHelp(false),

@@ -23,7 +23,7 @@ namespace lib {
 
 void use() {   // added: a function around the statements
 lib::Pt p{1};
-show!(p);                    // expected-error {{there is no macro 'show!'}}
+show!(p);                    // expected-error {{no macro named 'show!'}}
 lib::show!(p);               // OK: qualified name
 {
 using lib::show;
@@ -32,7 +32,7 @@ show!(p);                    // OK
 }
 
 std::string s;
-auto a = s.len!();           // expected-error {{there is no macro 'len!'}}
+auto a = s.len!();           // expected-error {{no macro named 'len!'}}
 auto b = s.lib::len!();      // OK: qualified name
 using lib::len;
 auto c = s.len!();           // OK now

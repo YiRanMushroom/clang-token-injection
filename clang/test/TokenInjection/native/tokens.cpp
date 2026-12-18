@@ -252,7 +252,7 @@ constexpr int cursor = gen::cursor_error(^^{ x }); // expected-error {{expected 
 
 static_assert(gen::keep(^^{ a b }) == "kept");
 static_assert(gen::keep(^^{ c }) ==
-              "std::meta::native: a std::meta::native::token_sequence used after the native call that obtained it ended");
+              "a std::meta::native::token_sequence used after the native call that obtained it ended");
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

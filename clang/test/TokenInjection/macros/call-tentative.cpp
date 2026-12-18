@@ -29,7 +29,7 @@ struct S {
                                         // expected-error {{no member named 'v' in the global namespace}}
   void g(int a = X<1, bad!() b = 2>::v); // expected-error {{expansion of macro 'bad!' is not a constant expression}} \
                                          // expected-note {{in call to}}
-  void h(int a = X<1, nosuch!() b = 2>::v); // expected-error {{there is no macro 'nosuch!'}}
+  void h(int a = X<1, nosuch!() b = 2>::v); // expected-error {{no macro named 'nosuch!'}}
 };
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

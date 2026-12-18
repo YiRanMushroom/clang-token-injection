@@ -121,10 +121,10 @@ static_assert(__is_same(decltype(kind()), int));
 
 // Errors.
 int f(int c) {
-  int w = ({ if (c) { 1 } }); // expected-error {{an 'if' with a value needs an 'else'}}
+  int w = ({ if (c) { 1 } }); // expected-error {{an 'if' with a value has no 'else'}}
   int u = ({ if (c) { 1; } else { 2; } }); // expected-error {{cannot initialize a variable of type 'int' with an rvalue of type 'void'}} expected-warning 2{{expression result unused}}
-  int s = ({ switch (c) { case 1: 2 } }); // expected-error {{a 'switch' with a value needs a 'default' label}}
-  int e = ({ switch (Color(c)) { case Color::green: 1 } }); // expected-error {{a 'switch' with a value on 'Color' needs a 'default' label or labels for every enumerator; missing: 'red', 'blue'}} expected-warning {{enumeration values 'red' and 'blue' not handled in switch}}
+  int s = ({ switch (c) { case 1: 2 } }); // expected-error {{a 'switch' with a value has no 'default' label}}
+  int e = ({ switch (Color(c)) { case Color::green: 1 } }); // expected-error {{a 'switch' with a value on 'Color' has no 'default' label and does not handle 'red', 'blue'}} expected-warning {{enumeration values 'red' and 'blue' not handled in switch}}
   int m = ({ switch (c) { case 1: 2 default: f(1); } }); // expected-error {{the last case group of a 'switch' with a value gives no value}}
   int b = ({ switch (c) { case 1: if (c) break; 2 default: 3 } }); // expected-error {{a 'switch' with a value cannot be left with 'break'}}
   int j = ({ switch (c) { case 1: int k = 1; case 2: k default: 0 } }); // expected-error {{cannot jump from switch statement to this case label}} expected-note {{jump bypasses variable initialization}}

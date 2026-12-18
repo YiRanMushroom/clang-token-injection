@@ -74,6 +74,10 @@ those yourself:
 
     -DCMAKE_CXX_FLAGS="-std=c++26 -freflection -ftoken-injection -fdecorators" -DCMAKE_CXX_STANDARD=26 -DCMAKE_CXX_EXTENSIONS=OFF
 
+Native code can `import std;` with any of the three standard libraries, whether or not the program does: the build
+compiles `std` for the native machine from the library's module sources (libc++'s or libstdc++'s module manifest,
+or the `modules` directory of Visual Studio's MSVC tools for `x86_64-pc-windows-msvc`).
+
 `find_package(gcpp REQUIRED)` finds `<package>/lib/cmake/gcpp` with the toolchain file, when the package's
 `bin` directory is on the PATH, or with `-DCMAKE_PREFIX_PATH=<package>` (or
 `-Dgcpp_DIR=<package>/lib/cmake/gcpp`). It provides:
@@ -98,7 +102,14 @@ those yourself:
   line (`-DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON`) or set before `find_package(gcpp)`, adds
   `-fexperimental-macro-support` (the permissive version of the language) to `gcpp::gcpp`, so every
   gcpp target, `gcpp::gtl`, `gcpp::std_all` and the native code get it. It is for the whole build: a
-  module file built in one mode cannot be imported in the other, so there is no per-target setting.
+  module file built in one mode cannot be imported in the other, so there is no per-target setting;
+- the cache variable `GCPP_PRINT_GENERATED` (`OFF` by default): `ON` makes every translation unit of a
+  target that uses `gcpp::gcpp` write its generated view (what blocks, macros, decorators and `replace`
+  produced, as C++ source; recon/spec/behavior.md 18.3) to
+  `${CMAKE_BINARY_DIR}/gcpp/generated/<source path relative to the source directory>.gen.cpp`
+  (`-fprint-generated=`; a `..` of a source outside the source directory is `__`). The package also
+  writes `gcpp/generated/.clangd`, which turns clangd's diagnostics off there: the views are for
+  reading, not compiled. The native compiles write no view.
 
 A gcpp project is built with a Ninja generator (Ninja or Ninja Multi-Config): CMake builds C++
 modules with Clang only there. Another generator is a configuration error.
@@ -152,6 +163,17 @@ A cross build needs no second toolchain: the native-machine compiles drop the pr
 sysroot and code-generation options and compile for this machine (or for `GCPP_NATIVE_TARGET`).
 The project's targets named in the native link requirements are compiled again for the native
 machine. Imported libraries named there must be built for the native machine.
+
+Emscripten (WebAssembly) builds go through `emcmake`, with emsdk's clang replaced by the
+package's: set `EM_LLVM_ROOT=<package>/bin`, and `EM_CACHE` to a directory of your own (such as
+`<build>/emcache`, or one per user): emsdk's cache is not kept per compiler, so the system libraries
+built with the package's clang would replace emsdk's own there, and the reverse. Then
+
+    emcmake cmake -G Ninja -S <src> -B <build> -Dgcpp_DIR=<package>/lib/cmake/gcpp
+
+The program is compiled by `em++`. The plan step and the native builds run the package's own
+`clang-scan-deps` and `clang++` with the options `em++` adds (`em++ --cflags`), and native code is
+compiled for this machine as in any cross build.
 
 The package turns on `CMAKE_EXPORT_COMPILE_COMMANDS`: the plan step reads the program's ordinary
 compiles there, and clangd uses them.

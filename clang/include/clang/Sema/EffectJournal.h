@@ -211,6 +211,7 @@ public:
   const ReflectedPreprocessorPart *inputPlace(unsigned Session,
                                              unsigned Offset) override;
   InputRead inputToken(unsigned Session, unsigned Offset, Token &Tok) override;
+  const TokenSequence *unparsedDefaultArgument(const ParmVarDecl *P) override;
   void queueResumeAt(InjectionSource Source, unsigned Session, unsigned Offset,
                      SourceRange Site) override;
   /// queue_resume_at (spec 2.9): the last call of each evaluation.

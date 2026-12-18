@@ -96,6 +96,12 @@ AutoExporter::AutoExporter(
       "__builtin_",
       // Artificial symbols such as .refptr
       ".",
+      // The MSVC ABI's deleting destructors (scalar, vector): reached only
+      // through a vtable, which every DLL that uses the class has itself;
+      // link.exe never exports them, and the writer warns when they are
+      // (-export-all-symbols in the MSVC mode).
+      "??_G",
+      "??_E",
       // profile generate symbols
       "__profc_",
       "__profd_",

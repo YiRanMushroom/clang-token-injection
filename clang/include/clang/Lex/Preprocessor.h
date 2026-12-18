@@ -253,8 +253,10 @@ class Preprocessor {
   std::vector<SourceRange> TokenSequenceLiterals;
 public:
   struct TokenSequenceInjection;
+  struct InjectedSequence;
 private:
   std::vector<TokenSequenceInjection> TokenSequenceInjections;
+  std::vector<InjectedSequence> InjectedSequences;
   HeaderSearch      &HeaderInfo;
   ModuleLoader      &TheModuleLoader;
   TextEncoding TE;
@@ -2655,6 +2657,18 @@ public:
   }
   ArrayRef<TokenSequenceInjection> getTokenSequenceInjections() const {
     return TokenSequenceInjections;
+  }
+  /// For editors (recon/spec/behavior.md 18.2, hover): each token sequence
+  /// relocateInjectedTokens relocated, as the parser reads it: what a macro
+  /// call expanded to, a block injected, a decorator added or set. Recorded
+  /// only after setRecordTokenSequences(true).
+  struct InjectedSequence {
+    SourceRange Site;
+    SrcMgr::ExpansionKind Kind;
+    SmallVector<Token, 0> Tokens;
+  };
+  ArrayRef<InjectedSequence> getInjectedSequences() const {
+    return InjectedSequences;
   }
 
   /// Spells the synthesized tokens \p Toks consecutively into the scratch

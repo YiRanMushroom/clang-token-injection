@@ -33,6 +33,7 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
@@ -41,6 +42,7 @@
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include <algorithm>
 
 using namespace clang;
@@ -395,7 +397,7 @@ void SemaTokenInjection::InstantiationScope::noteInstantiatedMember(
 Decl *SemaTokenInjection::InstantiateConstevalBlock(
     SourceLocation Loc, Expr *Call, AccessSpecifier AS,
     const ConstevalBlockDecl *Pattern) {
-  PatternBlocks.push_back(Pattern);
+  PatternBlocks.push_back(Pattern->getCallExpr());
   llvm::scope_exit PopPattern([&] { PatternBlocks.pop_back(); });
   InstantiationScope *IS = InnermostInstantiation;
   if (!IS || IS->Context != SemaRef.CurContext)
@@ -412,7 +414,10 @@ Decl *SemaTokenInjection::InstantiateConstevalBlock(
 }
 
 bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
-  return ParsesAtInstantiation &&
+  // Also in template code read with the arguments known (spec 3a.2): a base
+  // that add_base added there depends on a template parameter as its
+  // argument does.
+  return (ParsesAtInstantiation || InnermostTemplateCode) &&
          llvm::any_of(Base.attrs(), llvm::IsaPred<TIDependentBaseAttr>);
 }
 
@@ -489,36 +494,71 @@ struct ParamReads {
 };
 } // namespace
 
+bool SemaTokenInjection::hasAddedMember(const CXXRecordDecl *RD,
+                                        const CXXRecordDecl *Pattern,
+                                        DeclarationName Name) {
+  // While the class is instantiated its members are still coming.
+  if (RD->isBeingDefined())
+    return !RD->lookup(Name).empty() && Pattern->lookup(Name).empty();
+  auto [It, New] = AddedMemberNames.try_emplace(RD);
+  if (New)
+    for (const Decl *D : RD->decls())
+      if (const auto *ND = dyn_cast<NamedDecl>(D);
+          ND && ND->getIdentifier() &&
+          !llvm::is_contained(It->second, ND->getDeclName()) &&
+          Pattern->lookup(ND->getDeclName()).empty() &&
+          !RD->lookup(ND->getDeclName()).empty())
+        It->second.push_back(ND->getDeclName());
+  return llvm::is_contained(It->second, Name);
+}
+
 void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
                                                    SourceLocation Loc) {
   Sema &SR = SemaRef;
   const DeclContext *BoundDC = Bound->getDeclContext()->getRedeclContext();
   if (!BoundDC->isRecord() && !BoundDC->isFileContext())
     return;
-  if (!Bound->getDeclName().isIdentifier())
+  // An unnamed member (an anonymous union) is not named, so not hidden.
+  if (!Bound->getIdentifier())
     return;
-  // The class of the member function being instantiated.
   const auto *FD = dyn_cast_or_null<FunctionDecl>(SR.getFunctionLevelDeclContext());
   if (!FD)
     return;
-  const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(FD->getParent());
-  if (!Spec || Spec == BoundDC)
-    return;
-  const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
-  if (!Pattern)
-    return;
-  // A member of the class itself: of its pattern, or of the copy of its
-  // member list read for this specialization (-fexperimental-macro-support,
-  // where what a block adds is a member before the bodies are read).
-  if (const auto *BR = dyn_cast<CXXRecordDecl>(BoundDC);
-      BR && BR->getDescribedClassTemplate() &&
-      BR->getDescribedClassTemplate()->getCanonicalDecl() ==
-          Spec->getSpecializedTemplate()->getCanonicalDecl())
-    return;
   DeclarationName Name = Bound->getDeclName();
-  DeclContextLookupResult Own = Spec->lookup(Name);
-  if (Own.empty() || !Pattern->lookup(Name).empty())
+  const auto *BR = dyn_cast<CXXRecordDecl>(BoundDC);
+  // The classes the name was looked up in before it was found, innermost
+  // first: that of the member function being instantiated and those it is
+  // nested in, up to the one whose base declares it.
+  const CXXRecordDecl *Spec = nullptr, *Pattern = nullptr;
+  for (const DeclContext *DC = FD->getParent(); DC->isRecord();
+       DC = DC->getParent()) {
+    const auto *RD = cast<CXXRecordDecl>(DC);
+    if (RD == BoundDC)
+      return;
+    const CXXRecordDecl *P = RD->getTemplateInstantiationPattern();
+    // A member of the class itself (its pattern: a partial specialization
+    // too).
+    if (!P || P == BoundDC)
+      return;
+    // A member of the class itself: of the copy of its member list read
+    // for this specialization (-fexperimental-macro-support, where what a
+    // block adds is a member before the bodies are read).
+    if (const auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(RD);
+        CTS && BR && BR->getDescribedClassTemplate() &&
+        BR->getDescribedClassTemplate()->getCanonicalDecl() ==
+            CTS->getSpecializedTemplate()->getCanonicalDecl())
+      return;
+    if (hasAddedMember(RD, P, Name)) {
+      Spec = RD;
+      Pattern = P;
+      break;
+    }
+    if (BR && RD->isDerivedFrom(BR))
+      return;
+  }
+  if (!Spec)
     return;
+  DeclContextLookupResult Own = Spec->lookup(Name);
   const NamedDecl *Added = Own.front();
   // A virtual function the added member overrides: the call dispatches to it.
   if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);
@@ -603,7 +643,7 @@ bool SemaTokenInjection::addedBaseIsDependent(
     ArrayRef<TokenInjectionSema::EvaluationCall> Calls) const {
   if (PatternBlocks.empty() || !RD->getTemplateInstantiationPattern())
     return false;
-  const Expr *Block = PatternBlocks.back()->getCallExpr();
+  const Expr *Block = PatternBlocks.back();
   // The arguments of the call at each level that matter, or the whole call:
   // first the base, the second argument of add_base(class, base, ...); then
   // the arguments the parameters the callee read are.
@@ -1126,15 +1166,17 @@ bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
   if (const auto *R = dyn_cast_or_null<CXXReflectExpr>(F.Dependent))
     if (const TypeSourceInfo *TSI = R->getTypeSourceInfo())
       Entity = TSI->getType()->getAsTagDecl();
+  Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
+      << Text << F.Range;
   if (F.Param && F.Param->getIdentifier())
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 0 << F.Param << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << F.Param << 0;
   else if (Entity && Entity->getIdentifier())
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 2 << Entity << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << Entity << 2;
   else
-    Diag(F.Range.getBegin(), diag::err_ti_paren_block_dependent)
-        << Text << 1 << 0 << F.Range;
+    Diag(F.Range.getBegin(), diag::note_ti_paren_block_dependent)
+        << Text << 0 << 1;
   return true;
 }
 
@@ -1467,7 +1509,8 @@ static void attachReadToModule(Decl *D, Module *M) {
 
 CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
-    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc) {
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Loc,
+    llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock) {
   Sema &SR = SemaRef;
   ASTContext &C = getASTContext();
   const auto *A = Pattern->getAttr<TIKeptMembersAttr>();
@@ -1506,6 +1549,7 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   AllCopies.push_back({Copy, Pattern});
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
   Read.Copy = Copy;
+  Read.BeforeBlock = BeforeBlock;
   Read.Pattern = Pattern;
   Read.Instantiation = dyn_cast<CXXRecordDecl>(Instantiation);
   Read.Bound = keptCodeSite(Kept, Args, Loc, /*AsTemplateCode=*/false);
@@ -1807,6 +1851,43 @@ static bool isKnown(const Expr *E, bool Expands, UnsignedOrNone PackIndex,
   return C.Known;
 }
 
+void SemaTokenInjection::instantiateDecoratedLocalInRead(CXXRecordDecl *RD) {
+  TemplateCodeParse *T = InnermostTemplateCode;
+  const auto *A = RD->getAttr<TIDecoratorsAttr>();
+  if (!T || !T->Locals || !A || !A->getPerSpecialization() ||
+      !RD->isCompleteDefinition() || RD->isInvalidDecl() ||
+      !RD->getDeclContext()->isFunctionOrMethod())
+    return;
+  llvm::SaveAndRestore Early(EarlyRead, T);
+  InstantiatedInRead.insert(RD);
+  Sema &SR = SemaRef;
+  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  llvm::SaveAndRestore Locals(SR.CurrentInstantiationScope, T->Locals);
+  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
+  SR.SubstDecl(RD, T->Instantiation, *T->Args);
+}
+
+NamedDecl *SemaTokenInjection::instantiateLocalForRead(const Decl *D) {
+  TemplateCodeParse *T = EarlyRead;
+  if (!T || D->getDeclContext() != T->Pattern || isa<ParmVarDecl>(D) ||
+      T->Locals->getInstantiationOfIfExists(D))
+    return nullptr;
+  Sema &SR = SemaRef;
+  Sema::ContextRAII AtInstantiation(SR, T->Instantiation,
+                                    /*NewThisContext=*/false);
+  llvm::SaveAndRestore Locals(SR.CurrentInstantiationScope, T->Locals);
+  Sema::ArgPackSubstIndexRAII Element(SR, T->PackIndex);
+  auto *Inst = cast_or_null<NamedDecl>(
+      SR.SubstDecl(const_cast<Decl *>(D), T->Instantiation, *T->Args));
+  if (!Inst)
+    return nullptr;
+  InstantiatedInRead.insert(D);
+  if (!T->Locals->getInstantiationOfIfExists(D))
+    T->Locals->InstantiatedLocal(D, Inst);
+  return Inst;
+}
+
 bool SemaTokenInjection::withKnownArguments(llvm::function_ref<bool()> Subst,
                                             bool Evaluated) {
   Sema &SR = SemaRef;
@@ -1871,6 +1952,55 @@ Expr *SemaTokenInjection::substituteKnown(Expr *E) {
   return R.get();
 }
 
+Expr *SemaTokenInjection::knownReceiver(Expr *E) {
+  if (Expr *Known = substituteKnown(E))
+    return Known;
+  if (!isParsingTemplateCode())
+    return nullptr;
+  auto *DRE = dyn_cast<DeclRefExpr>(E->IgnoreParens());
+  auto *V = DRE ? dyn_cast<VarDecl>(DRE->getDecl()) : nullptr;
+  // A local of the code being read: in the pattern's body, not
+  // instantiated (a local of the pattern that is would have been
+  // substituted).
+  if (!V || !V->isLocalVarDeclOrParm() || isa<ParmVarDecl>(V) ||
+      !V->getDeclContext()->isDependentContext() ||
+      !InnermostTemplateCode->Pattern->Encloses(V->getDeclContext()))
+    return nullptr;
+  QualType T;
+  if (V->getType()->getContainedDeducedType()) {
+    Expr *Init = V->getInit();
+    Expr *KnownInit = Init ? knownReceiver(Init) : nullptr;
+    TypeSourceInfo *TSI = V->getTypeSourceInfo();
+    if (!KnownInit || !TSI)
+      return nullptr;
+    QualType Deduced;
+    if (!withKnownArguments([&] {
+          sema::TemplateDeductionInfo Info(V->getLocation());
+          return SemaRef.DeduceAutoType(TSI->getTypeLoc(), KnownInit,
+                                        Deduced, Info) ==
+                     TemplateDeductionResult::Success &&
+                 !Deduced->isDependentType();
+        }))
+      return nullptr;
+    T = Deduced;
+  } else {
+    TypeSourceInfo *TSI = V->getTypeSourceInfo();
+    if (!TSI)
+      return nullptr;
+    TypeSourceInfo *Known = nullptr;
+    if (!withKnownArguments([&] {
+          Known = SemaRef.SubstType(TSI, *InnermostTemplateCode->Args,
+                                    V->getLocation(), V->getDeclName());
+          return Known && !Known->getType()->isDependentType();
+        }))
+      return nullptr;
+    T = Known->getType();
+  }
+  // The variable names an lvalue of the type it is declared with.
+  return new (SemaRef.Context) OpaqueValueExpr(
+      E->getBeginLoc(), T.getNonReferenceType(), VK_LValue);
+}
+
 Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
                                                    Expr *Call,
                                                    AccessSpecifier AS) {
@@ -1880,6 +2010,14 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   if (!substituteKnown(Call, Out, /*Evaluated=*/true))
     return nullptr;
   TemplateCodeParse *T = InnermostTemplateCode;
+  // Spec 3a.2: a block of a member list read for a specialization runs as
+  // in the class's definition, the specialization open with the members
+  // before the block. (A read of an out-of-class definition into the copy
+  // has no member walk.)
+  if (!ClassMemberReads.empty() &&
+      ClassMemberReads.back().Copy == SemaRef.CurContext &&
+      ClassMemberReads.back().BeforeBlock)
+    ClassMemberReads.back().BeforeBlock(ClassMemberReads.back().Copy);
   Sema::ContextRAII AtInstantiation(SemaRef, T->Instantiation,
                                     /*NewThisContext=*/false);
   QualType SavedThis = std::exchange(SemaRef.CXXThisTypeOverride, T->ThisType);
@@ -1889,7 +2027,11 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   // A function scope of its own: the scope being read is the pattern's (a
   // generic lambda's, whose potential captures are not the block's).
   SemaRef.PushFunctionScope();
+  // What its add_base adds depends on a template parameter as its call in
+  // the pattern does (spec 3a.1).
+  PatternBlocks.push_back(Call);
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
+  PatternBlocks.pop_back();
   SemaRef.PopFunctionScopeInfo();
   SemaRef.CXXThisTypeOverride = SavedThis;
   return D;
@@ -1953,7 +2095,8 @@ SemaTokenInjection::isKnownMemberTemplate(QualType ObjectType,
 std::optional<bool>
 SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
                                         DeclarationName Name,
-                                        SourceLocation Loc) {
+                                        SourceLocation Loc,
+                                        bool *IsTypeTemplate) {
   if (!isParsingTemplateCode() || !InnermostTemplateCode->RelaxedNames)
     return std::nullopt;
   CXXScopeSpec Known(SS);
@@ -1970,6 +2113,11 @@ SemaTokenInjection::isKnownTemplateName(const CXXScopeSpec &SS,
     IsTemplate = llvm::any_of(R, [](const NamedDecl *D) {
       return isa<TemplateDecl>(D->getUnderlyingDecl());
     });
+    if (IsTypeTemplate)
+      *IsTypeTemplate = R.isSingleResult() &&
+                        isa<ClassTemplateDecl, TypeAliasTemplateDecl,
+                            TemplateTemplateParmDecl>(
+                            R.getFoundDecl()->getUnderlyingDecl());
     return true;
   });
   return IsTemplate;

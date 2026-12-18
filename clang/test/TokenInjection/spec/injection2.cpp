@@ -1,5 +1,6 @@
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // recon/spec/behavior.md chapter 2, the examples spec/injection.cpp leaves out.
 #include <meta>
@@ -115,6 +116,6 @@ void use_reg() { reg(1); }
 // 2.5
 void bad2() {
   consteval { queue_injection(tokenize("{")); }
-  } // expected-error {{pairs with a '{' introduced}}
+  } // expected-error {{this '}' cannot pair with a '{' introduced by a consteval block or a macro}}
 }
 consteval { queue_injection(^^{ import std; }); }      // expected-error {{}}

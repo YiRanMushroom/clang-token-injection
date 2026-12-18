@@ -12,17 +12,17 @@
 struct P { int a, b; };
 constexpr int k = 3;
 
-constexpr auto t1 = ^^{ \(P{1, 2}) };   // expected-error {{takes a token sequence, a token or a reflection, not a value of type 'P'}}
-constexpr auto t2 = ^^{ \(1.5) };       // expected-error {{not a value of type 'double'}}
-constexpr auto t3 = ^^{ \(nullptr) };   // expected-error {{not a value of type 'std::nullptr_t'}}
-constexpr auto t4 = ^^{ \(k) };         // expected-error {{not a value of type 'const int'}}
-constexpr auto t6 = ^^{ \(k + 1) };     // expected-error {{not a value of type 'int'}}
-constexpr auto t7 = ^^{ \(std::string_view("x")) };  // expected-error {{not a value of type}}
+constexpr auto t1 = ^^{ \(P{1, 2}) };   // expected-error {{cannot interpolate value of type 'P' into a token sequence}}
+constexpr auto t2 = ^^{ \(1.5) };       // expected-error {{cannot interpolate value of type 'double' into a token sequence}}
+constexpr auto t3 = ^^{ \(nullptr) };   // expected-error {{cannot interpolate value of type 'std::nullptr_t' into a token sequence}}
+constexpr auto t4 = ^^{ \(k) };         // expected-error {{cannot interpolate value of type 'const int' into a token sequence}}
+constexpr auto t6 = ^^{ \(k + 1) };     // expected-error {{cannot interpolate value of type 'int' into a token sequence}}
+constexpr auto t7 = ^^{ \(std::string_view("x")) };  // expected-error {{cannot interpolate value of type 'std::string_view' (aka 'basic_string_view<char>') into a token sequence}}
 // clang: one note per error, and the instantiation notes (ignored).
-// expected-note-re@*:* {{a value is inserted as '{{.}}(std::meta::reflect_constant(v))'}}
+// expected-note@*:* {{only a token sequence, a token or a reflection can be interpolated}}
 
 template <class T>
-consteval std::meta::token_sequence f(T v) { return ^^{ \(v) }; }  // expected-error {{not a value of type 'int'}}
+consteval std::meta::token_sequence f(T v) { return ^^{ \(v) }; }  // expected-error {{cannot interpolate value of type 'int' into a token sequence}}
 // clang: the call of the specialization whose instantiation failed is not a
 // constant expression either.
 constexpr auto t8 = f(1);     // expected-error {{must be initialized by a constant expression}}
@@ -30,7 +30,7 @@ constexpr auto t9 = f(^^int);   // a reflection: fine
 
 // clang: 'long' (GCC: 'long int').
 template <class... Ts>
-consteval std::meta::token_sequence g(Ts... vs) { return ^^{ \(vs...) }; }  // expected-error {{not a value of type 'long'}}
+consteval std::meta::token_sequence g(Ts... vs) { return ^^{ \(vs...) }; }  // expected-error {{cannot interpolate value of type 'long' into a token sequence}}
 constexpr auto t10 = g(^^int, 2l);  // expected-error {{must be initialized by a constant expression}}
 
 // Accepted.

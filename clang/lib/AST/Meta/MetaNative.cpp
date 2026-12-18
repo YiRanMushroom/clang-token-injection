@@ -495,10 +495,16 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     if (Call.isInvalid())
       Call = Ctx.getMetafunctionCallRange();
     SemaProxy *SP = Ctx.getSemaProxy();
+    DiagnosticsEngine &Diags = Ctx.getASTContext().getDiagnostics();
+    unsigned Errors = Diags.getNumErrors();
     if (!FD || !TIS->nativeCall(FD, In, Out, Call.getBegin(),
                                 SP ? SP->getInjectionSource()
                                    : InjectionSource(),
                                 Ctx.getCallerOfCallingFunction())) {
+      // The call reported its error (spec 20: the only one); a call not
+      // run (-fnative-calls=none) is not a constant expression.
+      if (Diags.getNumErrors() != Errors)
+        return Ctx.failReported();
       Ctx.failHard(diag::note_ti_native_call_failed)
           << (FD ? FD->getQualifiedNameAsString() : std::string("?"));
       return false;
@@ -552,13 +558,8 @@ bool meta::evaluateNative(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       Name.clear();
   }
   if (!TIS->nativeDecorate(/*Implementation=*/Op == 1, D, Name,
-                           Ctx.getMetafunctionCallRange())) {
-    Ctx.failHard(diag::note_ti_native_decorate_failed)
-        << (Op == 4   ? "wire_as"
-            : Op == 1 ? "native_consteval_implementation_as"
-                      : "native_consteval_as");
-    return false;
-  }
+                           Ctx.getMetafunctionCallRange()))
+    return Ctx.failReported(); // it reported the error
   Result = Ctx.makeStaticString(Name, Ctx.getASTContext().CharTy);
   return true;
 }

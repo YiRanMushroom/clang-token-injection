@@ -76,10 +76,10 @@ int plain(int);
 constexpr auto not_consteval(seq, seq x) -> seq { return x; }
 consteval seq fails(seq, seq) { int z = 0; return ^^{ \(std::meta::reflect_constant(1 / z)) }; } consteval fails!(...) = fails; // expected-note {{division by zero}}
 
-int e1 = variable!(1);      // expected-error {{there is no macro 'variable!'}}
-int e2 = undeclared!(1);    // expected-error {{there is no macro 'undeclared!'}}
-int e3 = not_consteval!(1); // expected-error {{there is no macro 'not_consteval!'}}
-int e5 = plain!(1);         // expected-error {{there is no macro 'plain!'}}
+int e1 = variable!(1);      // expected-error {{no macro named 'variable!'}}
+int e2 = undeclared!(1);    // expected-error {{no macro named 'undeclared!'}}
+int e3 = not_consteval!(1); // expected-error {{no macro named 'not_consteval!'}}
+int e5 = plain!(1);         // expected-error {{no macro named 'plain!'}}
 int e6 = fails!(1);         // expected-error {{expansion of macro 'fails!' is not a constant expression}} expected-note {{in call to}}
 int e7 = id!( ( ] ) );      // expected-error {{mismatched ']' in macro argument}}
 int e8 = nowhere::id!(1);   // expected-error {{use of undeclared identifier 'nowhere'}}
@@ -107,7 +107,7 @@ static_assert(__is_same(decltype(from_entity), int));
 
 // A macro that expands to itself stops at the depth limit.
 consteval seq self(seq, seq) { return ^^{ self!() }; } consteval self!(...) = self;
-int e9 = self!(); // expected-error {{macro expansions and injections nested more than 256 deep (use '-fexpansion-depth=' to increase the maximum)}} \
+int e9 = self!(); // expected-error {{nested macro expansions and injections exceeded maximum depth of 256}} \
                   // expected-note-re 256 {{in expansion of macro 'self'{{.*}}}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

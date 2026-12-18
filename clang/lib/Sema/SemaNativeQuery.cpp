@@ -189,6 +189,9 @@ void put8(std::string &S, unsigned long long V) {
 }
 
 /// The serialization of the wire_data list { 1, message }.
+/// The error of a query whose arguments its function does not take.
+constexpr const char *NoMatchingCall = "no matching function";
+
 std::string failure(StringRef Message) {
   std::string S = "l";
   put8(S, 2);
@@ -213,7 +216,7 @@ int hostQuery(const char *In, unsigned long long N, char **Out,
   if (ActiveNative)
     Status = ActiveNative->answerQuery(StringRef(In, N), Answer);
   else
-    Answer = "std::meta::native: no native call is running in this thread";
+    Answer = "no native call is running in this thread";
   char *Buf = static_cast<char *>(std::malloc(Answer.size() + 1));
   if (!Buf)
     return 1;
@@ -239,8 +242,8 @@ void SemaNative::onExit() {
   if (P.isValid())
     OS << P.getFilename() << ':' << P.getLine() << ':' << P.getColumn()
        << ": ";
-  OS << "error: the native call of '" << N->Running->Name
-     << "' ended the compiler (the native code exited)\n";
+  OS << "error: call of native function '" << N->Running->Name
+     << "' exited the compiler\n";
   OS.flush();
   // The outputs begun (a temporary object file) go, as after a signal.
   llvm::sys::RunInterruptHandlers();
@@ -725,7 +728,7 @@ Binding same(unsigned ID) {
     SmallVector<meta::DirectArg, 6> Args;
     std::vector<std::vector<APValue>> Arrays;
     if (!flatten(Q, ID, A, Args, Arrays)) {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     }
     APValue R;
@@ -778,7 +781,7 @@ Binding traitRow(unsigned Kind) {
 Binding transformRow(unsigned Kind) {
   return [Kind](SemaNative::DirectQuery &Q, ArrayRef<QArg> A, RK) {
     if (A.size() != 1 || A[0].K != 'h') {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     }
     meta::DirectArg Args[] = {Q.integer(Q.C.UnsignedIntTy, Kind),
@@ -825,7 +828,7 @@ bool gather(SemaNative::DirectQuery &Q, const APValue &R, unsigned Query,
 Binding gatherRow(unsigned Query) {
   return [Query](SemaNative::DirectQuery &Q, ArrayRef<QArg> A, RK) {
     if (A.empty() || A[0].K != 'h') {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     }
     APValue Scope{ReflectionValue()}, Desig{ReflectionValue()};
@@ -836,7 +839,7 @@ Binding gatherRow(unsigned Query) {
       // annotations_of_with_type(r, type).
       Desig = A[1].R;
     } else if (A.size() != 1) {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     }
     std::vector<APValue> L;
@@ -851,7 +854,7 @@ Binding gatherRow(unsigned Query) {
 Binding inaccessibleRow(unsigned Query) {
   return [Query](SemaNative::DirectQuery &Q, ArrayRef<QArg> A, RK) {
     if (A.size() != 2 || A[0].K != 'h' || A[1].K != 'a') {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     }
     APValue Null{ReflectionValue()};
@@ -900,7 +903,7 @@ Binding selected(unsigned ID, std::vector<int64_t> Sel, RK Kind,
         Args.push_back(Q.integer(C.getSizeType(), X.S.size()));
         break;
       default:
-        Q.Error = "cannot be called with these arguments";
+        Q.Error = NoMatchingCall;
         return false;
       }
     }
@@ -963,7 +966,7 @@ const llvm::StringMap<Binding> &customBindings() {
   static const llvm::StringMap<Binding> M = [] {
     llvm::StringMap<Binding> M;
     auto Bad = [](Q_ &Q) {
-      Q.Error = "cannot be called with these arguments";
+      Q.Error = NoMatchingCall;
       return false;
     };
     // Members and access (members.h, params.h, annotations.h, access.h).
@@ -1146,6 +1149,55 @@ const llvm::StringMap<Binding> &customBindings() {
       if (!Q.callInfo(TS, LA, R))
         return false;
       Q.encInfo(R);
+      return true;
+    };
+    // gtl::literal_value<std::string>(token) (17.1): the text of an ordinary
+    // or UTF-8 string literal, as literal_of reads it.
+    M["__literal_text"] = [=](Q_ &Q, ArrayRef<QArg> A, RK) {
+      if (A.size() != 1 || A[0].K != 'k')
+        return Bad(Q);
+      meta::DirectArg LA[] = {Q.integer(Q.C.IntTy, 13), Q.info(A[0].R)};
+      APValue R;
+      if (!Q.callInfo(TS, LA, R))
+        return false;
+      const ReflectionValue &RV = R.getReflection();
+      const ReflectedConstant *K = RV.isObject() ? RV.castAsConstant() : nullptr;
+      const ConstantArrayType *AT =
+          K ? Q.C.getAsConstantArrayType(K->getType()) : nullptr;
+      QualType E = AT ? AT->getElementType().getUnqualifiedType() : QualType();
+      if (!AT || !(E->isSpecificBuiltinType(BuiltinType::Char_S) ||
+                   E->isSpecificBuiltinType(BuiltinType::Char_U) ||
+                   E->isChar8Type())) {
+        Q.Error = "the token is not an ordinary or UTF-8 string literal";
+        return false;
+      }
+      // The object (a template parameter object, whose value is the array
+      // of characters), or a string literal.
+      const APValue *Obj = &K->getValue();
+      unsigned N = AT->getZExtSize() - 1;
+      std::string Text;
+      if (Obj->isLValue())
+        if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+                Obj->getLValueBase().dyn_cast<const ValueDecl *>()))
+          Obj = &TPO->getValue();
+      const APValue &V = *Obj;
+      if (V.isLValue()) {
+        const auto *SL = dyn_cast_if_present<StringLiteral>(
+            V.getLValueBase().dyn_cast<const Expr *>());
+        if (!SL)
+          return Bad(Q);
+        Text = SL->getBytes().take_front(N).str();
+      } else if (V.isArray()) {
+        for (unsigned I = 0; I != N; ++I) {
+          const APValue &Ch = I < V.getArrayInitializedElts()
+                                  ? V.getArrayInitializedElt(I)
+                                  : V.getArrayFiller();
+          Text += static_cast<char>(Ch.getInt().getZExtValue());
+        }
+      } else {
+        return Bad(Q);
+      }
+      Q.encText(Text);
       return true;
     };
     for (auto [Name, Sev] : {std::pair<StringRef, int>{"error_at", 0},
@@ -1361,7 +1413,7 @@ const llvm::StringMap<Binding> &customBindings() {
     auto OpSymbol = [](bool U8) {
       return [U8](Q_ &Q, ArrayRef<QArg> A, RK) {
         if (A.size() != 1 || (A[0].K != 'i' && A[0].K != 'u')) {
-          Q.Error = "cannot be called with these arguments";
+          Q.Error = NoMatchingCall;
           return false;
         }
         std::optional<StringRef> S = meta::operatorSymbol(A[0].U);
@@ -1833,8 +1885,8 @@ private:
         Out = std::move(R.Val);
         return true;
       }
-      Error = "a call of its structural_interface is not a constant "
-              "expression";
+      Error = "a call of its 'std::meta::structural_interface' is not a "
+              "constant expression";
       for (const PartialDiagnosticAt &N : R.Notes) {
         SmallString<128> Buf;
         N.second.EmitToString(Q.S.getDiagnostics(), Buf);
@@ -1848,16 +1900,17 @@ private:
       std::string TN = Ty.getAsString();
       switch (Which) {
       case 1:
-        Error = "structural_interface<" + TN + ">: to_structural(" +
-                "from_structural(" + A.str() + ")) is " + B.str() +
-                ", not " + A.str();
+        Error = "'std::meta::structural_interface<" + TN +
+                ">::to_structural(from_structural(" + A.str() + "))' is " +
+                B.str() + ", not " + A.str();
         break;
       case 3:
         Error = "a " + TN + " that holds memory allocated at compile time "
                 "cannot be a constant object";
         break;
       default:
-        Error = "structural_interface<" + TN + "> cannot be used";
+        Error = "'std::meta::structural_interface<" + TN +
+                ">' cannot be used";
       }
     };
   }
@@ -1890,8 +1943,7 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
   if (!TR.isInvalid() && TR.get())
     T = Sema::GetTypeFromParser(TR.get());
   if (T.isNull()) {
-    Out = failure(("std::meta::native::" + Name + ": '").str() + TA.L[1].S +
-                  "' is not a type of the program");
+    Out = failure("'" + TA.L[1].S + "' is not a type of the program");
     return true;
   }
   ASTContext &C = S.Context;
@@ -1921,11 +1973,11 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     return true;
   };
   auto Fail = [&](StringRef Msg) {
-    Out = failure(Shown + ": " + Msg.str());
+    Out = failure(Msg);
     return true;
   };
   auto Stale = [&] {
-    Out = failure("std::meta::native: a std::meta::native::info used after "
+    Out = failure("a std::meta::native::info used after "
                   "the native call that obtained it ended");
     return true;
   };
@@ -1948,6 +2000,61 @@ bool SemaNative::answerLibraryValue(StringRef In, std::string &Out) {
     return meta::evaluateDirect(C, DQ.Proxy, Builtin::BI__builtin_meta_extract,
                                 ET, DQ.Loc, Args, V, DQ.Error);
   };
+
+  // gtl::literal_value<T>(token) (17.1), T arithmetic: the literal's value
+  // as the compiler reads it (literal_of) in T, by the rules of the
+  // compile-time literal_value (<gtl/tokens> __lit::__as): a floating value
+  // is rounded to a floating T unless it is out of its range; an integer
+  // goes to an integral T if it fits; a floating value to an integral T
+  // does not fit.
+  if (Name == "literal_value") {
+    APValue Tok, R;
+    if (VA.L[0].S != "k" || !reflectionFor(VA.L[1].asU(), Tok))
+      return Stale();
+    auto Lit = [&](StringRef Msg) {
+      Out = failure(Msg);
+      return true;
+    };
+    meta::DirectArg LA[] = {DQ.integer(C.IntTy, 13), DQ.info(Tok)};
+    if (!DQ.callInfo(Builtin::BI__builtin_ti_token_seq, LA, R))
+      return Fail(DQ.Error);
+    const ReflectionValue &RV = R.getReflection();
+    const ReflectedConstant *K = RV.isValue() ? RV.castAsConstant() : nullptr;
+    QualType L = K ? K->getType() : QualType();
+    if (L.isNull() || !L->isArithmeticType() || !T->isArithmeticType())
+      return Lit("cannot convert the literal: its type is not an arithmetic type");
+    const APValue &V = K->getValue();
+    APValue Res;
+    if (T->isRealFloatingType()) {
+      const llvm::fltSemantics &Sem = C.getFloatTypeSemantics(T);
+      llvm::APFloat F(Sem);
+      if (L->isRealFloatingType()) {
+        F = V.getFloat();
+        bool Lost;
+        llvm::APFloat::opStatus St =
+            F.convert(Sem, llvm::APFloat::rmNearestTiesToEven, &Lost);
+        if (V.getFloat().isFinite() && (St & llvm::APFloat::opOverflow))
+          return Lit("cannot convert the literal: its value does not fit the type");
+      } else {
+        F.convertFromAPInt(V.getInt(), V.getInt().isSigned(),
+                           llvm::APFloat::rmNearestTiesToEven);
+      }
+      Res = APValue(F);
+    } else {
+      if (L->isRealFloatingType())
+        return Lit("cannot convert a floating literal to an integral type");
+      const llvm::APSInt &I = V.getInt();
+      llvm::APSInt J = I.extOrTrunc(C.getIntWidth(T));
+      J.setIsSigned(T->isSignedIntegerType());
+      if (!llvm::APSInt::isSameValue(I, J))
+        return Lit("cannot convert the literal: its value does not fit the type");
+      Res = APValue(J);
+    }
+    std::string Enc;
+    if (LV.encode(T, Res, Enc))
+      return Answer(Enc);
+    return Fail(LV.Error.empty() ? "the value cannot cross" : LV.Error);
+  }
 
   if (Name == "extract") {
     APValue R;
@@ -2021,26 +2128,26 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   const char *P = In.data();
   if (!parseWire(P, In.data() + In.size(), Q) || Q.Kind != 'l' ||
       Q.L.empty() || Q.L[0].Kind != 's') {
-    Out = failure("std::meta::native: malformed query");
+    Out = failure("malformed query");
     return 0;
   }
   if (Frames.empty()) {
-    Out = failure("std::meta::native: no native call is running");
+    Out = failure("no native call is running");
     return 0;
   }
   StringRef Name = Q.L[0].S;
   // extract<T>, reflect_constant(v), reflect_constant_array: values of
   // structural types, read and built by the compiler (4.4).
   if (Name == "extract" || Name == "reflect_constant" ||
-      Name == "reflect_constant_array") {
+      Name == "reflect_constant_array" || Name == "literal_value") {
     if (!answerLibraryValue(In, Out))
-      Out = failure("std::meta::native: malformed query");
+      Out = failure("malformed query");
     return 0;
   }
 
   // The arguments.
   SmallVector<QArg, 4> Args;
-  const char *Stale = "std::meta::native: a std::meta::native::info used "
+  const char *Stale = "a std::meta::native::info used "
                       "after the native call that obtained it ended";
   auto Reflection = [&](const Wire &W, APValue &R) {
     uint64_t H = W.asU();
@@ -2057,7 +2164,7 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   for (size_t I = 1; I != Q.L.size(); ++I) {
     const Wire &A = Q.L[I];
     if (A.Kind != 'l' || A.L.empty() || A.L[0].Kind != 's') {
-      Out = failure("std::meta::native: malformed query");
+      Out = failure("malformed query");
       return 0;
     }
     QArg X;
@@ -2079,7 +2186,7 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
       if (Ok && !Reflection(A.L[1], X.R)) {
         Out = failure(X.K == 'h'
                           ? Stale
-                          : "std::meta::native: a std::meta::native::" +
+                          : "a std::meta::native::" +
                                 std::string(X.K == 'q' ? "token_sequence"
                                                        : "token") +
                                 " used after the native call that obtained "
@@ -2137,7 +2244,7 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
       Ok = false;
     }
     if (!Ok) {
-      Out = failure("std::meta::native: malformed query");
+      Out = failure("malformed query");
       return 0;
     }
     Args.push_back(std::move(X));
@@ -2163,14 +2270,16 @@ int SemaNative::answerQuery(StringRef In, std::string &Out) {
   } else if (std::optional<unsigned> K = meta::typeTransformKind(Name)) {
     B = transformRow(*K);
   } else {
-    Out = failure(Shown + ": not available in native code");
+    Out = failure("'" + Shown + "' is not available in native code");
     return 0;
   }
 
   DirectQuery DQ(S, *this, Frames.back().Loc, Frames.back().Source);
   if (!B(DQ, Args, Kind)) {
-    Out = failure(DQ.Error.empty() ? Shown + " failed"
-                                   : Shown + ": " + DQ.Error);
+    Out = failure(DQ.Error.empty() ? "'" + Shown + "' failed"
+                  : DQ.Error == NoMatchingCall
+                      ? "no matching function for call to '" + Shown + "'"
+                      : DQ.Error);
     return 0;
   }
   DQ.Proxy.commitEffects();
@@ -2208,7 +2317,7 @@ static bool lookupParsed(Sema &S, DeclContext *DC, SourceLocation Loc,
   sema::TokenInjectionHandler *H =
       S.TokenInjection().requireTokenInjectionHandler(Loc);
   if (!H) {
-    Error = "std::meta::lookup: no parser is available";
+    Error = "no parser is available";
     return false;
   }
   S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Loc),
@@ -2240,8 +2349,7 @@ static bool lookupParsed(Sema &S, DeclContext *DC, SourceLocation Loc,
       R.Expr.isUsable() && !Trap.hasErrorOccurred()) {
     Expr *E = R.Expr.get()->IgnoreParens();
     if (isa<OverloadExpr>(E)) {
-      Error = ("std::meta::lookup: '" + Text +
-               "' does not name one entity (ambiguous or overloaded)")
+      Error = ("cannot look up '" + Text + "': it names more than one entity")
                   .str();
       return false;
     }
@@ -2253,6 +2361,101 @@ static bool lookupParsed(Sema &S, DeclContext *DC, SourceLocation Loc,
   }
   Result = APValue(ReflectionValue());
   return true;
+}
+
+/// What the template parameter named \p Name of \p Ctx names there, if
+/// \p Ctx is a specialization made from a template (of a class, its partial
+/// specialization, or a function; an explicit specialization has none): its
+/// argument, as template_arguments_of reflects it. Absent otherwise.
+static APValue templateParameterArgument(ASTContext &C, DeclContext *Ctx,
+                                         DeclarationName Name) {
+  const TemplateParameterList *Params = nullptr;
+  ArrayRef<TemplateArgument> Args;
+  if (auto *CTSD = dyn_cast<ClassTemplateSpecializationDecl>(Ctx)) {
+    if (CTSD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return APValue();
+    auto From = CTSD->getSpecializedTemplateOrPartial();
+    if (auto *P = dyn_cast<ClassTemplatePartialSpecializationDecl *>(From)) {
+      Params = P->getTemplateParameters();
+      Args = CTSD->getTemplateInstantiationArgs().asArray();
+    } else {
+      Params = cast<ClassTemplateDecl *>(From)->getTemplateParameters();
+      Args = CTSD->getTemplateArgs().asArray();
+    }
+  } else if (auto *FD = dyn_cast<FunctionDecl>(Ctx)) {
+    FunctionTemplateDecl *FT = FD->getPrimaryTemplate();
+    if (!FT ||
+        FD->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return APValue();
+    Params = FT->getTemplateParameters();
+    Args = FD->getTemplateSpecializationArgs()->asArray();
+  }
+  if (!Params)
+    return APValue();
+  for (unsigned I = 0, E = Params->size(); I != E && I != Args.size(); ++I) {
+    if (Params->getParam(I)->getDeclName() != Name)
+      continue;
+    ReflectionValue R;
+    if (!meta::reflectTemplateArgument(C, Args[I], R))
+      return APValue();
+    return APValue(R);
+  }
+  return APValue();
+}
+
+/// The unqualified lookup of \p R's name as if written at \p DC: the scope,
+/// then the enclosing ones; in a function, its own declarations (a local
+/// class) declared before \p Loc, the last one (4.4,
+/// FIX-NATIVE-4-ACCESS-SCOPE); after a specialization's own members, its
+/// template parameters. What a template parameter names (its argument) is
+/// returned, \p R then empty; otherwise absent.
+static APValue lookUpAsWritten(Sema &S, DeclContext *DC, SourceLocation Loc,
+                               LookupResult &R) {
+  APValue Param;
+  for (DeclContext *Ctx = DC; Ctx && R.empty() && Param.isAbsent();
+       Ctx = Ctx->getParent()) {
+    if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
+      continue;
+    if (!Ctx->isFunctionOrMethod()) {
+      S.LookupQualifiedName(R, Ctx);
+    } else {
+      NamedDecl *Last = nullptr;
+      for (Decl *D : Ctx->decls())
+        if (auto *ND = dyn_cast<NamedDecl>(D);
+            ND && ND->getDeclName() == R.getLookupName() &&
+            (Loc.isInvalid() || S.getSourceManager().isBeforeInTranslationUnit(
+                                    ND->getLocation(), Loc)))
+          Last = ND;
+      if (Last) {
+        R.addDecl(Last);
+        R.resolveKind();
+      }
+    }
+    if (R.empty())
+      Param = templateParameterArgument(S.Context, Ctx, R.getLookupName());
+  }
+  return Param;
+}
+
+/// In the tokens \p Toks of a type-id or an expression to be parsed at
+/// \p DC, each name of a template parameter there (an identifier not after
+/// '.', '->' or '::') as an entity token of its argument: the parser at
+/// \p DC has no template parameter scope.
+static void bindTemplateParameters(Sema &S, DeclContext *DC,
+                                   SourceLocation Loc,
+                                   SmallVectorImpl<Token> &Toks) {
+  for (size_t I = 0; I != Toks.size(); ++I) {
+    Token &T = Toks[I];
+    if (T.isNot(tok::identifier) ||
+        (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+      continue;
+    LookupResult R(S, T.getIdentifierInfo(), Loc, Sema::LookupOrdinaryName);
+    R.suppressDiagnostics();
+    APValue Param = lookUpAsWritten(S, DC, Loc, R);
+    if (!Param.isAbsent())
+      T = TokenSequence::makeBoundToken(S.Context, S.Context.MetaInfoTy, Param,
+                                        T.getLocation());
+  }
 }
 
 bool SemaNative::lookup(const APValue &Scope, StringRef Name,
@@ -2273,8 +2476,8 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
           dyn_cast<DeclContext>(RV.castAsDeclaration()));
   }
   if (!DC) {
-    Error = "std::meta::lookup: the scope is not a namespace, class or "
-            "function";
+    Error = "cannot look up a name in the scope: it is not a namespace, class "
+            "or function";
     return false;
   }
   if (Loc.isInvalid() && !Frames.empty())
@@ -2323,6 +2526,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       Result = APValue(ReflectionValue());
       return true;
     }
+    bindTemplateParameters(S, DC, Loc, Toks);
     return lookupParsed(S, DC, Loc, Toks, Whole, Result, Error);
   }
   NamedDecl *Found = nullptr;
@@ -2333,24 +2537,22 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       // As written in the scope: the scope, then the enclosing ones. In a
       // function, its own declarations (a local class) declared before the
       // call, the last one (4.4, FIX-NATIVE-4-ACCESS-SCOPE).
-      for (DeclContext *Ctx = DC; Ctx && R.empty(); Ctx = Ctx->getParent()) {
-        if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
-          continue;
-        if (!Ctx->isFunctionOrMethod()) {
-          S.LookupQualifiedName(R, Ctx);
-          continue;
+      APValue Param = lookUpAsWritten(S, DC, Loc, R);
+      if (!Param.isAbsent()) {
+        if (Parts.size() == 1) {
+          Result = Param;
+          return true;
         }
-        NamedDecl *Last = nullptr;
-        for (Decl *D : Ctx->decls())
-          if (auto *ND = dyn_cast<NamedDecl>(D);
-              ND && ND->getDeclName() == R.getLookupName() &&
-              (Loc.isInvalid() || S.getSourceManager().isBeforeInTranslationUnit(
-                                      ND->getLocation(), Loc)))
-            Last = ND;
-        if (Last) {
-          R.addDecl(Last);
-          R.resolveKind();
+        // T::member: on in the class T names.
+        const ReflectionValue &PR = Param.getReflection();
+        Found = PR.isType() ? PR.castAsType()->getAsCXXRecordDecl() : nullptr;
+        if (!Found) {
+          Error = ("cannot look up '" + Name + "': '" + Parts[0] +
+                   "' is not a namespace or class")
+                      .str();
+          return false;
         }
+        continue;
       }
     } else {
       DeclContext *In = I == 0 ? C.getTranslationUnitDecl()
@@ -2360,7 +2562,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       if (auto *TD = dyn_cast_if_present<TypedefNameDecl>(Found))
         In = TD->getUnderlyingType()->getAsCXXRecordDecl();
       if (!In) {
-        Error = ("std::meta::lookup: '" + Parts[I - 1] +
+        Error = ("cannot look up '" + Name + "': '" + Parts[I - 1] +
                  "' is not a namespace or class")
                     .str();
         return false;
@@ -2372,8 +2574,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
       return true;
     }
     if (R.isAmbiguous() || !R.isSingleResult()) {
-      Error = ("std::meta::lookup: '" + Name +
-               "' does not name one entity (ambiguous or overloaded)")
+      Error = ("cannot look up '" + Name + "': it names more than one entity")
                   .str();
       return false;
     }
@@ -2381,7 +2582,7 @@ bool SemaNative::lookup(const APValue &Scope, StringRef Name,
   }
   Result = reflectionOfDecl(C, Found);
   if (Result.isAbsent()) {
-    Error = ("std::meta::lookup: '" + Name + "' names nothing reflectable")
+    Error = ("cannot look up '" + Name + "': it names nothing that can be reflected")
                 .str();
     return false;
   }

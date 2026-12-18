@@ -43,7 +43,7 @@ namespace other {
 struct A {};
 consteval only!(this const lib::P &, A) = lib::at_int;
 } // namespace other
-constexpr int bad = p.only!(other::A{}); // expected-error {{there is no macro 'only!'}}
+constexpr int bad = p.only!(other::A{}); // expected-error {{no macro named 'only!'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s

@@ -19,7 +19,7 @@ consteval operator+(Pt, Pt) = plus_impl;
 }
 
 constexpr lib::Pt p{1};
-constexpr int a = show!(p);       // expected-error {{there is no macro 'show!'}}
+constexpr int a = show!(p);       // expected-error {{no macro named 'show!'}}
 constexpr int b = lib::show!(p);  // qualified
 static_assert(b == 1);
 constexpr int c = p.len!();       // receiver form: found through lib::Pt

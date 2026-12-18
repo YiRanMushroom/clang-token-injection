@@ -24,13 +24,13 @@ int s() { return 1; }
 
 template <class T> @addq struct T1 : Base {
   const char* f() { return this->q(); }   // "added": looked up in T1<int>, after addq ran
-  const char* g() { return q(); }         // expected-warning {{'q' refers to 'Base::q', found at the definition; 'T1<int>' has its own 'q', added by decorator 'addq'; write 'this->q' to use it}}
-  int h() { return m(); }                 // expected-warning {{'m' refers to 'Base::m', found at the definition; 'T1<int>' has its own 'm', added by decorator 'addq'}}
+  const char* g() { return q(); }         // expected-warning {{'q' refers to 'Base::q', not to the member 'q' that decorator 'addq' adds to 'T1<int>'}}
+  int h() { return m(); }                 // expected-warning {{'m' refers to 'Base::m', not to the member 'm' that decorator 'addq' adds to 'T1<int>'}}
   int w() { return v(); }                 // virtual, overridden: no warning
 };
 template <class T> struct T2 : R {
   consteval { queue_injection(^^{ static int s() { return 2; } }); }
-  int f() { return r() + s(); } // expected-warning {{'r' refers to 'R::r', found at the definition; 'T2<int>' has its own 'r', added by an on_derived hook}} def-warning {{'s' refers to 's', found at the definition; 'T2<int>' has its own 's', added by a consteval block}}
+  int f() { return r() + s(); } // expected-warning {{'r' refers to 'R::r', not to the member 'r' that an on_derived hook adds to 'T2<int>'}} def-warning {{'s' refers to 's', not to the member 's' that a consteval block adds to 'T2<int>'}}
 };
 int x = T1<int>{}.f()[0] + T1<int>{}.g()[0] + T1<int>{}.h() + T1<int>{}.w() + T2<int>{}.f();
 
@@ -38,6 +38,13 @@ int x = T1<int>{}.f()[0] + T1<int>{}.g()[0] + T1<int>{}.h() + T1<int>{}.w() + T2
 consteval decorator_result addo(info) { return add_members(^^{ static int o(long) { return 2; } int p(long) { return 2; } }); }
 struct OBase { static int o(int) { return 1; } static int o(char) { return 1; } int p(int) { return 1; } int p(char) { return 1; } };
 template <class T> @addo struct T3 : OBase {
-  int f(T t) { return o(t) + p(t); } // expected-warning {{'o' refers to 'OBase::o', found at the definition; 'T3<int>' has its own 'o'}} expected-warning {{'p' refers to 'OBase::p', found at the definition; 'T3<int>' has its own 'p'}}
+  int f(T t) { return o(t) + p(t); } // expected-warning {{'o' refers to 'OBase::o', not to the member 'o'}} expected-warning {{'p' refers to 'OBase::p', not to the member 'p'}}
 };
 int y = T3<int>{}.f(1);
+
+// A member function of a nested class: the name is looked up in the enclosing
+// specialization too (review O9).
+template <class T> @addq struct T4 : Base {
+  struct N { const char* g() { return q(); } }; // expected-warning {{'q' refers to 'Base::q', not to the member 'q' that decorator 'addq' adds to 'T4<int>'}}
+};
+int z = T4<int>::N{}.g()[0];

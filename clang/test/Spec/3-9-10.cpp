@@ -24,7 +24,7 @@ consteval {
   queue_injection(gtl::import_macro(macro_definitions_of(lib), "WHERE", "where2"));
   queue_injection(gtl::import_macro(macro_definitions_of(lib), "UNIQUE", "unique2"));
 }
-consteval { queue_injection(gtl::import_macro(macro_definitions_of(lib), "NO_SUCH", "x")); }   // expected-error {{gtl::import_macro: the macro definitions have no such macro}}
+consteval { queue_injection(gtl::import_macro(macro_definitions_of(lib), "NO_SUCH", "x")); }   // expected-error {{cannot import macro 'NO_SUCH': the macro definitions have no such macro}}
 
 // Added: whether namespace ns has an int variable named v<n>.
 consteval bool has_v(info ns, int n) {

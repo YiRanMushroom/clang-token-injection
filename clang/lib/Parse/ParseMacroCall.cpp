@@ -896,6 +896,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   size_t Kept = Toks.size();
   if (!Unterminated && Site != MacroCallSite::Declaration &&
       Site != MacroCallSite::MemberDeclaration &&
+      Site != MacroCallSite::Enumerator &&
       TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) &&
       Toks.size() != Kept &&
       Toks.back().getLocation() == P.Tok.getLocation()) {
@@ -1248,7 +1249,8 @@ void TokenInjectionParser::MacroCallParser::splice(
                               ParsedType::make(P.Actions.Context.IntTy));
     Expansion.push_back(Placeholder);
   } else if (Site != MacroCallSite::Declaration &&
-             Site != MacroCallSite::MemberDeclaration) {
+             Site != MacroCallSite::MemberDeclaration &&
+             Site != MacroCallSite::Enumerator) {
     // Where an expression can stand, an erroneous call is an invalid one, so
     // that the error does not cascade.
     Token Placeholder;
@@ -1412,6 +1414,8 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
           Newest->getKind() == SrcMgr::ExpansionKind::MacroCall);
       InjectedLog.back().DumpWho = O.Who;
       InjectedLog.back().DumpWhere = O.Where;
+      InjectedLog.back().DumpKind = O.Kind;
+      InjectedLog.back().DumpDecorator = O.Decorator;
     }
   }
   for (unsigned I = 0, N = Toks.size(); I != N; ++I)
@@ -2154,7 +2158,12 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
         T.getIdentifierInfo()->isTIPlainMacro() &&
         !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
                                    tok::caretcaret)) &&
-        !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim));
+        !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim)) &&
+        // The name a macro declaration declares (Preprocessor::
+        // expandTIPlainMacro).
+        !(I && Toks[I - 1].is(tok::kw_consteval) && I + 4 < Toks.size() &&
+          Toks[I + 1].is(tok::l_paren) && Toks[I + 2].is(tok::ellipsis) &&
+          Toks[I + 3].is(tok::r_paren) && Toks[I + 4].is(tok::equal));
     FunctionDecl *Macro =
         Candidate ? P.Actions.TokenInjection().findPlainMacro(
                         P.getCurScope(), NoSS, T.getIdentifierInfo(),
@@ -2442,6 +2451,13 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   return true;
 }
 
+void TokenInjectionParser::convertKeywordMacroName() {
+  if (P.NextToken().is(tok::exclaim) &&
+      P.GetLookAheadToken(2).isOneOf(tok::l_paren, tok::l_square,
+                                     tok::l_brace))
+    P.Tok.setKind(tok::identifier);
+}
+
 bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   const LangOptions &LangOpts = P.getLangOpts();
   if (P.Tok.is(tok::l_paren)) {
@@ -2519,7 +2535,8 @@ void TokenInjectionParser::addErrorPlaceholder(MacroCallSite Site,
   // An invalid expression stands for the construct, so that nothing more is
   // reported about it.
   if (Site == MacroCallSite::Declaration ||
-      Site == MacroCallSite::MemberDeclaration)
+      Site == MacroCallSite::MemberDeclaration ||
+      Site == MacroCallSite::Enumerator)
     return;
   Token Placeholder;
   Placeholder.startToken();
@@ -2766,6 +2783,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   }
   if (BadKeywordName) {
     P.Diag(NameTok, diag::err_ti_macro_keyword_name) << NameII->getName();
+    P.Diag(NameTok, diag::note_ti_macro_keyword_name) << NameII->getName();
     Erroneous = true;
   }
   // Take the tokens.
@@ -2800,9 +2818,12 @@ void TokenInjectionParser::rewriteMacroDeclaration(
        {tok::kw_decltype, tok::l_paren, tok::kw_auto, tok::r_paren})
     Rewrite.push_back(makeRewriteToken(P.PP, K, NameLoc));
   if (IsOperator || NoBang) {
-    // 3.10: a macro without '!' is declared with its name.
+    // 3.10: a macro without '!' is declared with its name, which is not a
+    // use of a visible macro of the name when it is read again.
     Rewrite.append(Written.begin() + NameIdx,
                    Written.begin() + NameIdx + NameLen);
+    if (NoBang)
+      Rewrite.back().setFlag(Token::DisableExpand);
   } else {
     // The name is the identifier "name!" (3.5), followed by the template
     // arguments of an explicit specialization.

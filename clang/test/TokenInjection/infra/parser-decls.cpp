@@ -70,7 +70,7 @@ int access(C &c) {
 // Not into an outer class of the class being parsed.
 struct Outer {
   struct Nested {
-    static_assert(!__builtin_ti_test_parse_members((Outer *)0, "int x;")); // expected-error {{cannot inject members into 'Outer' while the definition of the nested class 'Nested' is being parsed}}
+    static_assert(!__builtin_ti_test_parse_members((Outer *)0, "int x;")); // expected-error {{cannot inject declarations into class 'Outer' while its nested class 'Nested' is being defined}}
   };
 };
 

@@ -29,6 +29,7 @@
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/ParsedTemplate.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/SemaCodeCompletion.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -4097,6 +4098,11 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
       ParseCXXClassMemberDeclarationWithPragmas(
           CurAS, AccessAttrs, static_cast<DeclSpec::TST>(TagType), TagDecl);
       MaybeDestroyTemplateIds();
+      // Spec 15.1: what code outside the class injected into it while the
+      // member was read, right after it.
+      if (getLangOpts().TokenInjection)
+        if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
+          Actions.OpenEntity().injectQueuedFromOutside(RD, CurAS);
     }
     T.consumeClose();
   } else {
@@ -4157,6 +4163,12 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   // Leave the class scope.
   ParsingDef.Pop();
   ClassScope.Exit();
+
+  // A decorated local class read with the arguments known (DECO-15).
+  if (NonNestedClass && getLangOpts().Decorators &&
+      Actions.TokenInjection().isParsingTemplateCode())
+    if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
+      Actions.TokenInjection().instantiateDecoratedLocalInRead(RD);
 
   // What the decorators of members define outside waits for the outermost
   // class (T4-DEC).

@@ -20,7 +20,7 @@ consteval seq m_impl(seq, seq) {
 }
 consteval m!(...) = m_impl;
 m!()
-// MACRO: error: macro expansions and injections nested more than 8 deep
+// MACRO: error: nested macro expansions and injections exceeded maximum depth of 8
 #endif
 
 #ifdef TRIAL
@@ -28,14 +28,14 @@ consteval bool check() {
   return is_well_formed(^^{ consteval { if (!check()) throw 1; } });
 }
 consteval { (void)check(); }
-// TRIAL: error: macro expansions and injections nested more than 8 deep
+// TRIAL: error: nested macro expansions and injections exceeded maximum depth of 8
 #endif
 
 #ifdef META
 consteval void again(info r) { queue_meta_function(r, ^^again); }
 struct S {};
 consteval { again(^^S); }
-// META: error: metafunctions applied with 'queue_meta_function' nested more than 8 deep
+// META: error: nested metafunctions applied with 'queue_meta_function' exceeded maximum depth of 8
 #endif
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

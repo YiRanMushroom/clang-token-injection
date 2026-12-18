@@ -205,8 +205,10 @@ Stmt *clang::getKeptBodyStandIn(const Stmt *Body) {
       MD ? MD->getParent()->getDescribedClassTemplate() : nullptr;
   if (!CTD)
     return nullptr;
+  // (By name: a walk of every member of every specialization is quadratic
+  // over the members of a class.)
   for (ClassTemplateSpecializationDecl *Spec : CTD->specializations())
-    for (Decl *D : Spec->decls())
+    for (NamedDecl *D : Spec->lookup(FD->getDeclName()))
       if (auto *M = dyn_cast<CXXMethodDecl>(D);
           M && M->getInstantiatedFromMemberFunction() == FD)
         if (Stmt *B = M->getBody())
@@ -228,11 +230,8 @@ CXXRecordDecl *clang::getKeptMembersStandIn(const CXXRecordDecl *RD) {
 }
 
 Stmt *clang::getStaticBlockCode(const Decl *D) {
-  const auto *ND = dyn_cast<NamedDecl>(D);
-  const IdentifierInfo *II = ND ? ND->getIdentifier() : nullptr;
-  if (!D->isImplicit() || !II ||
-      !II->getName().starts_with("__static_block.") ||
-      II->getName().ends_with(".run"))
+  const auto *A = D->getAttr<TIStaticBlockAttr>();
+  if (!A || A->getRunner())
     return nullptr;
   if (const auto *FD = dyn_cast<FunctionDecl>(D))
     return FD->getBody();

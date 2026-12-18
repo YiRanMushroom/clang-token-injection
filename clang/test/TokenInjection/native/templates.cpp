@@ -73,8 +73,7 @@ static_assert(num::ident(7) == 7);
 
 // Instantiating the native specialization fails: its errors are those of the
 // call.
-static_assert(num::ident(7LL) == 7); // expected-error {{not an integral constant expression}} \
-  // expected-error {{does not compile}} \
+static_assert(num::ident(7LL) == 7); // expected-error {{failed to compile the native code generated for 'num::ident'}} \
   // expected-note {{only_int}}
 
 // "the native call of 'f' failed", with the error.

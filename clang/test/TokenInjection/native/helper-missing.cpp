@@ -16,8 +16,8 @@
 // RUN:   -freflection -ftoken-injection -fdecorators -fnative-calls=isolated \
 // RUN:   -fnative-macro-lib=./does-not-exist.so -fsyntax-only %s 2>&1 \
 // RUN:   | FileCheck --check-prefix=PATH -DDIR=%t %s
-// PATH: error: -fnative-calls=isolated runs native calls in the helper process '[[DIR]]/bin/clang-native-helper', which is not there
-// PATH-NOT: which is not there
+// PATH: error: helper program '[[DIR]]/bin/clang-native-helper' for '-fnative-calls=isolated' does not exist
+// PATH-NOT: does not exist
 // RUN: %t/bin/clang -resource-dir=%resource_dir/.. %{cxx-stdlib} -std=c++26 \
 // RUN:   -freflection -ftoken-injection -fdecorators -fnative-calls=isolated \
 // RUN:   -Xclang -fnative-helper-optional -Rnative-calls \
@@ -34,7 +34,7 @@
 // RUN:   2>&1 | grep "cannot load" > isolated.txt
 // RUN: FileCheck --check-prefix=LOAD --input-file=in-process.txt %s
 // RUN: diff in-process.txt isolated.txt
-// LOAD: error: cannot load the native library './does-not-exist.so':
+// LOAD: error: cannot load native library './does-not-exist.so':
 
 #include <meta>
 
@@ -43,9 +43,9 @@ consteval std::meta::decorator_result nc(std::meta::info f) {
 }
 @nc consteval long twice(int);
 
-// missing-error@+3 {{runs native calls in the helper process}}
+// missing-error@+3 {{for '-fnative-calls=isolated' does not exist}}
 // optional-remark@+2 {{native calls are not run here (-fnative-calls=isolated: the helper process for them, clang-native-helper, is not next to this program); what depends on their results is left out}}
-// missing-error@+1 {{static assertion expression is not an integral constant expression}} optional-error@+1 {{static assertion expression is not an integral constant expression}}
+// optional-error@+1 {{static assertion expression is not an integral constant expression}}
 static_assert(twice(2) == 4);
 static_assert(twice(3) == 6); // missing-error {{static assertion}} optional-error {{static assertion}}
 // The same with -fexperimental-macro-support:
