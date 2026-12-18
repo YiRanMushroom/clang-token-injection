@@ -14,6 +14,7 @@
 #include "Diagnostics.h"
 #include "DraftStore.h"
 #include "FeatureModule.h"
+#include "GeneratedView.h"
 #include "GlobalCompilationDatabase.h"
 #include "Hover.h"
 #include "ModulesBuilder.h"
@@ -561,9 +562,15 @@ private:
   std::optional<AsyncTaskRunner> ViewTasks;
   void refreshGeneratedView(const ParseInputs &Inputs, llvm::StringRef View);
 
-  /// The source file of the generated view \p File, when it is open: then
-  /// names in the view are answered from the source file's AST.
-  std::optional<std::string> openSourceOfView(PathRef File) const;
+  /// For a request at \p Pos in the generated view \p File, whose source file
+  /// is \p Source: runs \p Action on a worker thread with the full AST of the
+  /// source file (null if it cannot be built) and the name at \p Pos (none if
+  /// there is no name there that the AST has).
+  void runInView(
+      llvm::StringRef Name, PathRef File, PathRef Source, Position Pos,
+      llvm::unique_function<void(ParsedAST *, std::optional<ViewReference>)>
+          Action);
+  ViewSourceASTs ViewASTs;
   // Where the last full parse of each file injected its token sequence
   // literals, for completion in them (TokenSequenceCompletion.h).
   std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;
