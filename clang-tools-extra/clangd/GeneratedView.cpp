@@ -7,10 +7,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "GeneratedView.h"
+#include "FindTarget.h"
+#include "ParsedAST.h"
+#include "SourceCode.h"
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/TokenInjectionDump.h"
+#include "clang/Basic/SourceManager.h"
 #include "clang/Frontend/FrontendActions.h"
 #include "clang/Frontend/GeneratedView.h"
+#include "clang/Lex/Lexer.h"
+#include "clang/Tooling/Syntax/Tokens.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringMap.h"
+#include "llvm/ADT/StringSet.h"
 #include "llvm/Support/FileSystem.h"
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
@@ -18,6 +27,26 @@
 
 namespace clang {
 namespace clangd {
+
+/// The source directory named in \p BuildDir's CMakeCache.txt; std::nullopt
+/// if there is no cache there, an empty string if it names none.
+static std::optional<std::string>
+cmakeSourceDirectory(llvm::StringRef BuildDir) {
+  llvm::SmallString<256> Cache(BuildDir);
+  llvm::sys::path::append(Cache, "CMakeCache.txt");
+  auto Buf = llvm::MemoryBuffer::getFile(Cache);
+  if (!Buf)
+    return std::nullopt;
+  llvm::StringRef Text = (*Buf)->getBuffer();
+  while (!Text.empty()) {
+    auto [Line, Rest] = Text.split('\n');
+    Text = Rest;
+    Line = Line.rtrim("\r");
+    if (Line.consume_front("CMAKE_HOME_DIRECTORY:INTERNAL="))
+      return Line.str();
+  }
+  return std::string();
+}
 
 std::optional<std::string>
 generatedViewPath(const tooling::CompileCommand &Cmd) {
@@ -30,25 +59,13 @@ generatedViewPath(const tooling::CompileCommand &Cmd) {
   path::remove_dots(File, /*remove_dot_dot=*/true);
   for (llvm::StringRef Dir = Cmd.Directory; !Dir.empty();
        Dir = path::parent_path(Dir)) {
-    llvm::SmallString<256> Cache(Dir);
-    path::append(Cache, "CMakeCache.txt");
-    auto Buf = llvm::MemoryBuffer::getFile(Cache);
-    if (!Buf)
+    std::optional<std::string> Source = cmakeSourceDirectory(Dir);
+    if (!Source)
       continue;
-    llvm::StringRef Text = (*Buf)->getBuffer(), Source;
-    while (!Text.empty()) {
-      auto [Line, Rest] = Text.split('\n');
-      Text = Rest;
-      Line = Line.rtrim("\r");
-      if (Line.consume_front("CMAKE_HOME_DIRECTORY:INTERNAL=")) {
-        Source = Line;
-        break;
-      }
-    }
-    if (Source.empty())
+    if (Source->empty())
       return std::nullopt;
     // The path from the source directory, as file(RELATIVE_PATH) gives it.
-    llvm::SmallString<256> Root(Source);
+    llvm::SmallString<256> Root(*Source);
     path::remove_dots(Root, /*remove_dot_dot=*/true);
     auto F = path::begin(File), FE = path::end(File);
     auto R = path::begin(Root), RE = path::end(Root);
@@ -66,6 +83,35 @@ generatedViewPath(const tooling::CompileCommand &Cmd) {
     return std::string(View);
   }
   return std::nullopt;
+}
+
+std::optional<std::string> generatedViewSource(llvm::StringRef ViewPath) {
+  namespace path = llvm::sys::path;
+  if (!ViewPath.ends_with(".gen.cpp"))
+    return std::nullopt;
+  // ViewPath is <build>/gcpp/generated/<relative path>.gen.cpp.
+  llvm::SmallVector<llvm::StringRef> Rel;
+  llvm::StringRef Dir = path::parent_path(ViewPath);
+  for (; !Dir.empty() && !(path::filename(Dir) == "generated" &&
+                           path::filename(path::parent_path(Dir)) == "gcpp");
+       Dir = path::parent_path(Dir))
+    Rel.push_back(path::filename(Dir));
+  if (Dir.empty())
+    return std::nullopt;
+  std::optional<std::string> Source =
+      cmakeSourceDirectory(path::parent_path(path::parent_path(Dir)));
+  if (!Source || Source->empty())
+    return std::nullopt;
+  llvm::SmallString<256> File(*Source);
+  for (llvm::StringRef Component : llvm::reverse(Rel)) {
+    if (Component == "__")
+      File = path::parent_path(File);
+    else
+      path::append(File, Component);
+  }
+  path::append(File, path::filename(ViewPath).drop_back(strlen(".gen.cpp")));
+  path::native(File);
+  return std::string(File);
 }
 
 void prepareGeneratedViewDirectory(llvm::StringRef ViewPath) {
@@ -135,23 +181,175 @@ llvm::Error writeGeneratedViewNow(const ParseInputs &Inputs,
   return llvm::Error::success();
 }
 
+/// The entries of the view's line map: line (from 1) and key.
+static std::vector<std::pair<unsigned, std::string>>
+generatedViewKeys(llvm::StringRef ViewPath) {
+  std::vector<std::pair<unsigned, std::string>> Keys;
+  auto Buf = llvm::MemoryBuffer::getFile(generatedViewLinesPath(ViewPath));
+  if (!Buf)
+    return Keys;
+  llvm::StringRef Text = (*Buf)->getBuffer();
+  while (!Text.empty()) {
+    auto [Line, Rest] = Text.split('\n');
+    Text = Rest;
+    auto [Number, Key] = Line.split('\t');
+    unsigned N;
+    if (!Number.getAsInteger(10, N))
+      Keys.emplace_back(N, Key.str());
+  }
+  return Keys;
+}
+
 std::optional<unsigned> generatedViewLine(llvm::StringRef ViewPath,
                                           llvm::StringRef MainFile,
                                           const Decl *D) {
   if (generatedViewIsStale(ViewPath, MainFile))
     return std::nullopt;
-  auto Buf = llvm::MemoryBuffer::getFile(generatedViewLinesPath(ViewPath));
-  if (!Buf)
-    return std::nullopt;
   std::string Key = TokenInjectionDump::viewKey(D);
-  llvm::StringRef Text = (*Buf)->getBuffer();
-  while (!Text.empty()) {
-    auto [Line, Rest] = Text.split('\n');
-    Text = Rest;
-    auto [Number, LineKey] = Line.split('\t');
-    unsigned N;
-    if (LineKey == Key && !Number.getAsInteger(10, N))
-      return N;
+  for (const auto &[Line, LineKey] : generatedViewKeys(ViewPath))
+    if (LineKey == Key)
+      return Line;
+  return std::nullopt;
+}
+
+namespace {
+/// An identifier of the view: its text and offset.
+struct ViewWord {
+  llvm::StringRef Text;
+  unsigned Offset;
+};
+} // namespace
+
+/// The identifiers of \p Text, in order.
+static std::vector<ViewWord> viewIdentifiers(llvm::StringRef Text,
+                                             const LangOptions &LangOpts) {
+  std::string Code = Text.str();
+  SourceManagerForFile FileSM("view.cpp", Code);
+  const SourceManager &SM = FileSM.get();
+  std::vector<ViewWord> Words;
+  for (const syntax::Token &T :
+       syntax::tokenize(SM.getMainFileID(), SM, LangOpts))
+    if (T.kind() == tok::identifier) {
+      unsigned Offset = SM.getFileOffset(T.location());
+      Words.push_back({Text.substr(Offset, T.length()), Offset});
+    }
+  return Words;
+}
+
+/// The declarations of \p AST's main file whose view keys are in \p Keys,
+/// specializations included: the view shows each of them.
+static llvm::StringMap<const Decl *>
+declarationsByKey(ParsedAST &AST, const llvm::StringSet<> &Keys) {
+  struct Collector : RecursiveASTVisitor<Collector> {
+    const llvm::StringSet<> &Keys;
+    llvm::StringMap<const Decl *> Found;
+    explicit Collector(const llvm::StringSet<> &Keys) : Keys(Keys) {}
+    bool shouldVisitTemplateInstantiations() const { return true; }
+    bool VisitDecl(Decl *D) {
+      std::string Key = TokenInjectionDump::viewKey(D);
+      if (Keys.contains(Key))
+        Found.try_emplace(Key, D);
+      return true;
+    }
+  } C(Keys);
+  for (Decl *D : AST.getLocalTopLevelDecls())
+    C.TraverseDecl(D);
+  return std::move(C.Found);
+}
+
+/// The \p N-th (from 0) reference named \p Name in \p D, in the order the
+/// view prints them.
+static std::optional<ReferenceLoc> nthReferenceNamed(ParsedAST &AST,
+                                                     const Decl &D,
+                                                     llvm::StringRef Name,
+                                                     unsigned N) {
+  const SourceManager &SM = AST.getSourceManager();
+  std::optional<ReferenceLoc> Found;
+  findExplicitReferences(
+      &D,
+      [&](ReferenceLoc R) {
+        if (Found || R.NameLoc.isInvalid())
+          return;
+        llvm::StringRef Spelled = Lexer::getSourceText(
+            CharSourceRange::getTokenRange(SM.getSpellingLoc(R.NameLoc)), SM,
+            AST.getLangOpts());
+        if (Spelled == Name && N-- == 0)
+          Found = std::move(R);
+      },
+      AST.getHeuristicResolver());
+  return Found;
+}
+
+/// The entries of the view's line map at or above \p Line (from 1), nearest
+/// first.
+static std::vector<std::pair<unsigned, std::string>>
+generatedViewKeysAbove(llvm::StringRef ViewPath, unsigned Line) {
+  std::vector<std::pair<unsigned, std::string>> Keys =
+      generatedViewKeys(ViewPath);
+  llvm::erase_if(Keys, [&](const auto &Entry) { return Entry.first > Line; });
+  llvm::sort(Keys,
+             [](const auto &A, const auto &B) { return A.first > B.first; });
+  return Keys;
+}
+
+/// The reference in \p D that \p Word is, when the view shows \p D from
+/// offset \p Start: the reference with \p Word's name that has as many
+/// before it as \p Word has from \p Start.
+static std::optional<ReferenceLoc>
+referenceOfWord(ParsedAST &AST, const Decl &D, llvm::ArrayRef<ViewWord> Words,
+                const ViewWord &Word, size_t Start) {
+  unsigned N = llvm::count_if(Words, [&](const ViewWord &W) {
+    return W.Offset >= Start && W.Offset < Word.Offset && W.Text == Word.Text;
+  });
+  return nthReferenceNamed(AST, D, Word.Text, N);
+}
+
+std::optional<ViewReference> referenceInView(ParsedAST &AST,
+                                             llvm::StringRef ViewPath,
+                                             llvm::StringRef ViewText,
+                                             Position Pos) {
+  llvm::Expected<size_t> Offset = positionToOffset(ViewText, Pos);
+  if (!Offset) {
+    llvm::consumeError(Offset.takeError());
+    return std::nullopt;
+  }
+  std::vector<ViewWord> Words = viewIdentifiers(ViewText, AST.getLangOpts());
+  auto Word = llvm::find_if(Words, [&](const ViewWord &W) {
+    return W.Offset <= *Offset && *Offset <= W.Offset + W.Text.size();
+  });
+  if (Word == Words.end())
+    return std::nullopt;
+  // The word is in the nearest declaration above it that has a reference
+  // with its name at its place.
+  std::vector<std::pair<unsigned, std::string>> Keys =
+      generatedViewKeysAbove(ViewPath, Pos.line + 1);
+  llvm::StringSet<> KeySet;
+  for (const auto &Entry : Keys)
+    KeySet.insert(Entry.second);
+  llvm::StringMap<const Decl *> Decls = declarationsByKey(AST, KeySet);
+  for (const auto &[Line, Key] : Keys) {
+    auto D = Decls.find(Key);
+    if (D == Decls.end())
+      continue;
+    llvm::Expected<size_t> Start =
+        positionToOffset(ViewText, Position{int(Line) - 1, 0});
+    if (!Start) {
+      llvm::consumeError(Start.takeError());
+      continue;
+    }
+    std::optional<ReferenceLoc> Ref =
+        referenceOfWord(AST, *D->second, Words, *Word, *Start);
+    if (!Ref)
+      continue;
+    const SourceManager &SM = AST.getSourceManager();
+    ViewReference Result;
+    Result.NameRange = {
+        offsetToPosition(ViewText, Word->Offset),
+        offsetToPosition(ViewText, Word->Offset + Word->Text.size())};
+    if (Ref->NameLoc.isFileID() && SM.isInMainFile(Ref->NameLoc))
+      Result.SourcePos = sourceLocToPosition(SM, Ref->NameLoc);
+    Result.Targets.assign(Ref->Targets.begin(), Ref->Targets.end());
+    return Result;
   }
   return std::nullopt;
 }

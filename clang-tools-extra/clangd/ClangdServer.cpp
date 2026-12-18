@@ -950,8 +950,47 @@ void ClangdServer::applyTweak(PathRef File, Range Sel, StringRef TweakID,
   WorkScheduler->runWithAST("ApplyTweak", File, std::move(Action));
 }
 
+std::optional<std::string> ClangdServer::openSourceOfView(PathRef File) const {
+  std::optional<std::string> Source = generatedViewSource(File);
+  if (!Source)
+    return std::nullopt;
+  for (const auto &Open : WorkScheduler->fileStats())
+    if (pathEqual(Open.getKey(), *Source))
+      return Open.getKey().str();
+  return std::nullopt;
+}
+
+/// The name at \p Pos in the generated view \p View, found in \p AST, the
+/// AST of the view's source file.
+static std::optional<ViewReference> referenceInViewFile(ParsedAST &AST,
+                                                        const ThreadsafeFS &TFS,
+                                                        PathRef View,
+                                                        Position Pos) {
+  auto Text = TFS.view(std::nullopt)->getBufferForFile(View);
+  if (!Text)
+    return std::nullopt;
+  return referenceInView(AST, View, (*Text)->getBuffer(), Pos);
+}
+
 void ClangdServer::locateSymbolAt(PathRef File, Position Pos,
                                   Callback<std::vector<LocatedSymbol>> CB) {
+  if (std::optional<std::string> Source = openSourceOfView(File)) {
+    auto Action = [View = File.str(), Pos, CB = std::move(CB),
+                   this](llvm::Expected<InputsAndAST> InpAST) mutable {
+      if (!InpAST)
+        return CB(InpAST.takeError());
+      ParsedAST &AST = InpAST->AST;
+      std::optional<ViewReference> Ref =
+          referenceInViewFile(AST, TFS, View, Pos);
+      if (!Ref)
+        return CB(std::vector<LocatedSymbol>());
+      if (Ref->SourcePos)
+        return CB(clangd::locateSymbolAt(AST, *Ref->SourcePos, Index));
+      CB(locateDeclarations(AST, Ref->Targets, Index));
+    };
+    WorkScheduler->runWithAST("Definitions", *Source, std::move(Action));
+    return;
+  }
   auto Action = [Pos, CB = std::move(CB),
                  this](llvm::Expected<InputsAndAST> InpAST) mutable {
     if (!InpAST)
@@ -1022,6 +1061,30 @@ void ClangdServer::findDocumentHighlights(
 
 void ClangdServer::findHover(PathRef File, Position Pos,
                              Callback<std::optional<HoverInfo>> CB) {
+  if (std::optional<std::string> Source = openSourceOfView(File)) {
+    auto Action = [View = File.str(), Source = *Source, Pos, CB = std::move(CB),
+                   this](llvm::Expected<InputsAndAST> InpAST) mutable {
+      if (!InpAST)
+        return CB(InpAST.takeError());
+      ParsedAST &AST = InpAST->AST;
+      std::optional<ViewReference> Ref =
+          referenceInViewFile(AST, TFS, View, Pos);
+      if (!Ref)
+        return CB(std::nullopt);
+      format::FormatStyle Style = getFormatStyleForFile(
+          Source, InpAST->Inputs.Contents, *InpAST->Inputs.TFS, false);
+      std::optional<HoverInfo> HI;
+      if (Ref->SourcePos)
+        HI = clangd::getHover(AST, *Ref->SourcePos, Style, Index);
+      else if (!Ref->Targets.empty())
+        HI = getHoverForDecl(AST, *Ref->Targets.front(), Style, Index);
+      if (HI)
+        HI->SymRange = Ref->NameRange;
+      CB(std::move(HI));
+    };
+    WorkScheduler->runWithAST("Hover", *Source, std::move(Action), Transient);
+    return;
+  }
   auto Action = [File = File.str(), Pos, CB = std::move(CB),
                  this](llvm::Expected<InputsAndAST> InpAST) mutable {
     if (!InpAST)
@@ -1189,6 +1252,25 @@ void ClangdServer::findImplementations(
 void ClangdServer::findReferences(PathRef File, Position Pos, uint32_t Limit,
                                   bool AddContainer,
                                   Callback<ReferencesResult> CB) {
+  if (std::optional<std::string> Source = openSourceOfView(File)) {
+    auto Action = [View = File.str(), Pos, Limit, AddContainer,
+                   CB = std::move(CB),
+                   this](llvm::Expected<InputsAndAST> InpAST) mutable {
+      if (!InpAST)
+        return CB(InpAST.takeError());
+      ParsedAST &AST = InpAST->AST;
+      std::optional<ViewReference> Ref =
+          referenceInViewFile(AST, TFS, View, Pos);
+      if (!Ref)
+        return CB(ReferencesResult());
+      if (Ref->SourcePos)
+        return CB(clangd::findReferences(AST, *Ref->SourcePos, Limit, Index,
+                                         AddContainer));
+      CB(findReferencesTo(AST, Ref->Targets, Limit, Index, AddContainer));
+    };
+    WorkScheduler->runWithAST("References", *Source, std::move(Action));
+    return;
+  }
   auto Action = [Pos, Limit, AddContainer, CB = std::move(CB),
                  this](llvm::Expected<InputsAndAST> InpAST) mutable {
     if (!InpAST)

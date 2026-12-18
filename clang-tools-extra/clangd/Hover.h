@@ -174,6 +174,11 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
                                   const format::FormatStyle &Style,
                                   const SymbolIndex *Index);
 
+/// The hover for a name that refers to \p D. Its range is left to the caller.
+HoverInfo getHoverForDecl(ParsedAST &AST, const NamedDecl &D,
+                          const format::FormatStyle &Style,
+                          const SymbolIndex *Index);
+
 } // namespace clangd
 } // namespace clang
 

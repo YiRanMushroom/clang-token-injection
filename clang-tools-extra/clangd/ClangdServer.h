@@ -560,6 +560,10 @@ private:
   // view first, waiting for it this long at most.
   std::optional<AsyncTaskRunner> ViewTasks;
   void refreshGeneratedView(const ParseInputs &Inputs, llvm::StringRef View);
+
+  /// The source file of the generated view \p File, when it is open: then
+  /// names in the view are answered from the source file's AST.
+  std::optional<std::string> openSourceOfView(PathRef File) const;
   // Where the last full parse of each file injected its token sequence
   // literals, for completion in them (TokenSequenceCompletion.h).
   std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;

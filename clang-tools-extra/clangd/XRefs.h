@@ -57,6 +57,12 @@ bool targetsGeneratedEntity(ParsedAST &AST, Position Pos);
 std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
                                           const SymbolIndex *Index = nullptr);
 
+/// The go-to-definition results for \p Decls, as for a name that refers to
+/// them.
+std::vector<LocatedSymbol>
+locateDeclarations(ParsedAST &AST, llvm::ArrayRef<const NamedDecl *> Decls,
+                   const SymbolIndex *Index = nullptr);
+
 // Tries to provide a textual fallback for locating a symbol by looking up the
 // word under the cursor as a symbol name in the index.
 // The aim is to pick up references to symbols in contexts where
@@ -118,6 +124,13 @@ std::vector<LocatedSymbol> findType(ParsedAST &AST, Position Pos,
 ReferencesResult findReferences(ParsedAST &AST, Position Pos, uint32_t Limit,
                                 const SymbolIndex *Index = nullptr,
                                 bool AddContext = false);
+
+/// The references to \p Decls, as for a name that refers to them.
+ReferencesResult findReferencesTo(ParsedAST &AST,
+                                  llvm::ArrayRef<const NamedDecl *> Decls,
+                                  uint32_t Limit,
+                                  const SymbolIndex *Index = nullptr,
+                                  bool AddContext = false);
 
 /// Get info about symbols at \p Pos.
 std::vector<SymbolDetails> getSymbolInfo(ParsedAST &AST, Position Pos);
