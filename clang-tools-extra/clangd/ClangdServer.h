@@ -556,6 +556,10 @@ private:
   std::atomic<unsigned> WorkTokens{0};
   std::optional<AsyncTaskRunner> NativeBuilds;
   void startNativeBuild(NativeBuild B);
+  // gcpp (spec 18.3): go-to-definition on a generated entity rewrites a stale
+  // view first, waiting for it this long at most.
+  std::optional<AsyncTaskRunner> ViewTasks;
+  void refreshGeneratedView(const ParseInputs &Inputs, llvm::StringRef View);
   // Where the last full parse of each file injected its token sequence
   // literals, for completion in them (TokenSequenceCompletion.h).
   std::unique_ptr<TokenSequenceInjectionStore> TokenSequences;

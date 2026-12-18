@@ -1589,7 +1589,8 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         HI = getHoverContents(DeclToUse, PP, Index, TB);
         if (!AST.generatedView().empty())
           if (std::optional<unsigned> Line =
-                  generatedViewLine(AST.generatedView(), DeclToUse))
+                  generatedViewLine(AST.generatedView(), AST.tuPath(),
+                                    DeclToUse))
             HI->GeneratedView =
                 URIForFile::canonicalize(AST.generatedView(), AST.tuPath())
                     .uri() +

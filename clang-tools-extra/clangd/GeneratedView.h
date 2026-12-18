@@ -16,7 +16,10 @@
 #ifndef LLVM_CLANG_TOOLS_EXTRA_CLANGD_GENERATEDVIEW_H
 #define LLVM_CLANG_TOOLS_EXTRA_CLANGD_GENERATEDVIEW_H
 
+#include "Compiler.h"
+#include "clang/AST/Decl.h"
 #include "clang/Tooling/CompilationDatabase.h"
+#include "llvm/Support/Error.h"
 #include "llvm/ADT/StringRef.h"
 #include <optional>
 #include <string>
@@ -38,10 +41,24 @@ generatedViewPath(const tooling::CompileCommand &Cmd);
 /// that turns diagnostics off there, if the package has not.
 void prepareGeneratedViewDirectory(llvm::StringRef ViewPath);
 
-/// The line (from 1) of \p D in the view at \p ViewPath, from its line map;
-/// none if the view does not show it (or there is none).
+/// The line (from 1) of \p D in the view at \p ViewPath of \p MainFile,
+/// from its line map; none if the view does not show it, or is older than
+/// \p MainFile (generatedViewIsStale), or there is none.
 std::optional<unsigned> generatedViewLine(llvm::StringRef ViewPath,
+                                          llvm::StringRef MainFile,
                                           const Decl *D);
+
+/// The view at \p ViewPath is missing or older than \p MainFile.
+bool generatedViewIsStale(llvm::StringRef ViewPath, llvm::StringRef MainFile);
+
+/// \p D was made by token injection (a block, a decorator, a macro).
+bool isGeneratedEntity(const NamedDecl &D, const SourceManager &SM);
+
+/// Writes the view of \p Inputs' file to \p ViewPath now, from a compile
+/// that reads the file whole (spec 18.3: go-to-definition refreshes a stale
+/// view).
+llvm::Error writeGeneratedViewNow(const ParseInputs &Inputs,
+                                  llvm::StringRef ViewPath);
 
 } // namespace clangd
 } // namespace clang
