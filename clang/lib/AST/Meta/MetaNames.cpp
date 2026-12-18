@@ -33,6 +33,7 @@
 
 #include "MetaEval.h"
 #include "clang/AST/MetaDirect.h"
+#include "clang/AST/MetaSema.h"
 #include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
@@ -722,6 +723,9 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   }
   if (!DC)
     DC = C.getTranslationUnitDecl();
+  if (Loc.isMacroID())
+    if (MetaSema *Sema = Ctx.getMetaSema())
+      Sema->noteSourceLocationOf(Loc);
   // The std::source_location::__impl object __builtin_source_location() gives
   // at that location, in that context (the call's type is the type of
   // __builtin_source_location(); SemaMetaNames.cpp). Evaluated nested, so
@@ -733,7 +737,7 @@ static bool evaluateSourceLocationOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 }
 
 //===----------------------------------------------------------------------===//
-// hash (__builtin_meta_hash; an extension, spec shared with the GCC fork)
+// hash (__builtin_meta_hash; a project extension)
 //===----------------------------------------------------------------------===//
 
 // FNV-1a 64 over the Itanium mangling of the reflection as a template

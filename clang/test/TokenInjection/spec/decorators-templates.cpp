@@ -226,8 +226,13 @@ int vwi = vw<int>;                                   // expected-error@* {{same 
 // decorator_result is an error (review D9).
 consteval decorator_result sub_result(info) { return keep(); }
 consteval decorator_result bad_sub(info) { return on_substitution(^^sub_result); }
-@bad_sub template <class T> struct BadSub { };
-BadSub<int> *bad_sub_p; // expected-error@* {{an 'on_substitution' function must return 'void', not 'decorator_result'}}
+@bad_sub template <class T> struct BadSub { }; // expected-error {{an 'on_substitution' function must return 'void', not 'decorator_result'}}
+BadSub<int> *bad_sub_p;
+// A function template: its return type is known where it is called (O20).
+template <class R = int> consteval R sub_tmpl(info) { return R{}; }
+consteval decorator_result bad_sub2(info) { return on_substitution(^^sub_tmpl); }
+@bad_sub2 template <class T> struct BadSub2 { };
+BadSub2<int> *bad_sub2_p; // expected-error {{an 'on_substitution' function must return 'void', not 'int'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

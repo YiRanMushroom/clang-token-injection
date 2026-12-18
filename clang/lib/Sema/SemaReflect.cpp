@@ -46,9 +46,9 @@ static bool isReflectionNameForm(DeclarationName Name, bool HasTemplateArgs) {
 /// entity (coordinator decision 2026-12-03, FIX-REFLECT-UNQUAL-MEMBER).
 ///
 /// A qualified destructor name (^^C::~C) is not an overload set and
-/// represents the destructor, although its address cannot be taken (as the
-/// GCC fork does; clang-p2996 rejects it, but its own libc++ test is-final.cpp
-/// reflects destructors this way).
+/// represents the destructor, although its address cannot be taken
+/// (clang-p2996 rejects it, but its own libc++ test is-final.cpp reflects
+/// destructors this way).
 static bool diagnoseIllFormedAddressOfFunction(Sema &S, SourceLocation Loc,
                                                const NamedDecl *D,
                                                DeclarationName Name,
@@ -92,8 +92,7 @@ static bool diagnoseUnreflectableVar(Sema &S, const VarDecl *VD,
 
 /// Diagnoses a reflection of a block-scope extern declaration, and returns
 /// whether it did. The declaration it names is local and has no reflection of
-/// its own (its parameters may differ in default arguments); [expr.reflect],
-/// as the GCC fork (pr123612).
+/// its own (its parameters may differ in default arguments); [expr.reflect].
 static bool diagnoseLocalExtern(Sema &S, const NamedDecl *D,
                                 SourceRange Range) {
   if (!D->isLocalExternDecl())
@@ -223,9 +222,7 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   // [expr.reflect]/5.1: a reflection-name found through a using-declarator
   // is ill-formed; an id-expression names the entity it introduced. A
   // using-enum-declaration is equivalent to a using-declaration for each
-  // enumerator ([enum.udecl]), so the same holds for it (the GCC fork accepts
-  // and reflects a separate entity, ^^S::R != ^^Color::R; recorded in
-  // gcc-divergences.md).
+  // enumerator ([enum.udecl]), so the same holds for it.
   if (auto *USD = dyn_cast<UsingShadowDecl>(D)) {
     if (IsReflectionName && !isSameNamespaceUsing(USD)) {
       Diag(Loc, diag::err_reflect_using_declaration);

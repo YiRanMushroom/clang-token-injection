@@ -610,6 +610,15 @@ static void readNativeModuleNames(CompilerInstance &CI) {
     llvm::sys::fs::file_status St;
     if (!llvm::sys::fs::status(Abs, St))
       R.FileTime = St.getLastModificationTime();
+    // Read into memory, not mapped: Windows cannot replace a mapped file, and
+    // the build rewrites these files while an editor's clangd compiles. (A
+    // file is read rather than mapped only with a null terminator.)
+    if (auto Buf = llvm::MemoryBuffer::getFile(Abs, /*IsText=*/false,
+                                               /*RequiresNullTerminator=*/true,
+                                               /*IsVolatile=*/true))
+      NoModules->getInMemoryModuleCache().addPCM(
+          Abs, std::move(*Buf), St.getSize(),
+          llvm::sys::toTimeT(St.getLastModificationTime()));
     if (ASTReader::readASTFileControlBlock(
             Abs, DiskFiles, *NoModules, CI.getPCHContainerReader(),
             /*FindModuleFileExtensions=*/false, R,

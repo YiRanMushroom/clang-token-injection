@@ -973,12 +973,62 @@ std::string specializationOf(ParsedAST &AST,
   return Name;
 }
 
+/// The line of the generated view that shows what \p Out produced: the first
+/// declaration it made, else the innermost declaration that holds the call (a
+/// macro call that expanded to an expression or statements).
+std::optional<unsigned> outputViewLine(ParsedAST &AST,
+                                       const TokenInjectionOutput &Out) {
+  llvm::DenseSet<SourceLocation::UIntTy> Produced;
+  for (const auto *Runs : {&Out.Runs, &Out.Injected})
+    for (const TokenInjectionOutput::Run &Run : *Runs)
+      for (SourceLocation L : Run.Locations)
+        Produced.insert(L.getRawEncoding());
+  struct Finder : RecursiveASTVisitor<Finder> {
+    const SourceManager &SM;
+    const llvm::DenseSet<SourceLocation::UIntTy> &Produced;
+    SourceLocation Call;
+    std::vector<const NamedDecl *> Made, Holders;
+    Finder(const SourceManager &SM,
+           const llvm::DenseSet<SourceLocation::UIntTy> &Produced,
+           SourceLocation Call)
+        : SM(SM), Produced(Produced), Call(Call) {}
+    bool VisitNamedDecl(NamedDecl *D) {
+      if (Produced.contains(D->getLocation().getRawEncoding()))
+        Made.push_back(D);
+      else if (SM.isPointWithin(Call, SM.getExpansionLoc(D->getBeginLoc()),
+                                SM.getExpansionLoc(D->getEndLoc())))
+        Holders.push_back(D);
+      return true;
+    }
+  } F(AST.getSourceManager(), Produced, Out.First->location());
+  for (Decl *D : AST.getLocalTopLevelDecls())
+    F.TraverseDecl(D);
+  std::optional<unsigned> First;
+  for (const NamedDecl *D : F.Made)
+    if (std::optional<unsigned> Line =
+            generatedViewLine(AST.generatedView(), AST.tuPath(), D);
+        Line && (!First || *Line < *First))
+      First = Line;
+  if (First)
+    return First;
+  for (const NamedDecl *D : llvm::reverse(F.Holders))
+    if (std::optional<unsigned> Line =
+            generatedViewLine(AST.generatedView(), AST.tuPath(), D))
+      return Line;
+  return std::nullopt;
+}
+
 /// Adds to \p HI what the macro call, block or decorator at \p Tok produced
-/// (spec 18.2), laid out by \p Style.
+/// (spec 18.2), laid out by \p Style, and where it is in the generated view.
 void addTokenInjectionOutput(HoverInfo &HI, ParsedAST &AST,
                              const TokenInjectionOutput &Out,
                              const format::FormatStyle &Style) {
   const SourceManager &SM = AST.getSourceManager();
+  if (!AST.generatedView().empty())
+    if (std::optional<unsigned> Line = outputViewLine(AST, Out))
+      HI.GeneratedOutput =
+          URIForFile::canonicalize(AST.generatedView(), AST.tuPath()).uri() +
+          "#L" + std::to_string(*Line);
   auto Layout = [&](std::string Text) {
     auto Replacements =
         format::reformat(Style, Text, tooling::Range(0, Text.size()));
@@ -1001,6 +1051,8 @@ void addTokenInjectionOutput(HoverInfo &HI, ParsedAST &AST,
             !In.empty())
           Heading = "In " + In + ", expands to";
       Add(Heading, Layout(Out.Runs.front().Text));
+      for (const TokenInjectionOutput::Run &Run : Out.Injected)
+        Add(injectionHeading(AST, Run), Layout(Run.Text));
       return;
     }
     // The expansion failed: its first error.
@@ -1589,7 +1641,8 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         HI = getHoverContents(DeclToUse, PP, Index, TB);
         if (!AST.generatedView().empty())
           if (std::optional<unsigned> Line =
-                  generatedViewLine(AST.generatedView(), DeclToUse))
+                  generatedViewLine(AST.generatedView(), AST.tuPath(),
+                                    DeclToUse))
             HI->GeneratedView =
                 URIForFile::canonicalize(AST.generatedView(), AST.tuPath())
                     .uri() +
@@ -1920,6 +1973,9 @@ markup::Document HoverInfo::presentDoxygen() const {
 
   if (GeneratedView)
     Output.addParagraph().appendLink("In the generated view", *GeneratedView);
+  if (GeneratedOutput)
+    Output.addParagraph().appendLink("Open in the generated view",
+                                     *GeneratedOutput);
 
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();
@@ -2005,6 +2061,9 @@ markup::Document HoverInfo::presentDefault() const {
 
   if (GeneratedView)
     Output.addParagraph().appendLink("In the generated view", *GeneratedView);
+  if (GeneratedOutput)
+    Output.addParagraph().appendLink("Open in the generated view",
+                                     *GeneratedOutput);
 
   if (!UsedSymbolNames.empty()) {
     Output.addRuler();

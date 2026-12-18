@@ -1,0 +1,20 @@
+# Hovering over a macro call whose expansion holds a consteval block shows,
+# below what the call expanded to, what the block injected, under the same
+# heading as the block's own hover.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t.dir && mkdir -p %t.dir
+# RUN: echo '[{"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} main.cpp", "file": "main.cpp"}]' > %t.dir/compile_commands.json
+# RUN: sed -e "s|INPUT_DIR|%/t.dir|g" %s > %t.test.1
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t.dir < %t.test.1 | FileCheck -strict-whitespace %t.test.1
+
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"textDocument":{"hover":{"contentFormat":["plaintext"]}}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <meta>\n#include <string_view>\nusing namespace std::meta;\nnamespace lib {\nconsteval void bind(std::string_view name) { queue_injection(^^{ int \\(id(name, \"_count\"))(); }); }\n}\nconsteval token_sequence reg_impl(token_sequence, token_sequence args) { return ^^{ consteval { lib::bind(\\(args)); } }; }\nconsteval register_jar!(...) = reg_impl;\nregister_jar!(\"shapes\");\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":8,"character":3}}}
+#      CHECK:  "id": 1,
+#      CHECK:      "value": "macro register_jar!\n\nconsteval register_jar!(...) = reg_impl\n\n// Expands to\nconsteval { lib::bind(\"shapes\"); }\n\n// Adds\nint shapes_count();"
+---
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

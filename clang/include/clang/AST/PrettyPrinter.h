@@ -115,7 +115,8 @@ struct PrintingPolicy {
         UseEnumerators(true), UseEnumeratorsInValues(false),
         CallingConvInDeclarator(false),
         UseHLSLTypes(LO.HLSL),
-        SuppressDeclAttributes(false), SuppressLambdaBody(false) {}
+        SuppressDeclAttributes(false), SuppressLambdaBody(false),
+        GlobalScopeQualifiedNames(false) {}
 
   /// Adjust this printing policy for cases where it's known that we're
   /// printing C++ code (for instance, if AST dumping reaches a C++-only
@@ -398,7 +399,7 @@ struct PrintingPolicy {
   /// Whether APValue::printPretty prints an integer of enumeration type as
   /// APValue::printIntegral does with the type included: the qualified name of
   /// the matching enumerator, else a cast of the integer. Reflection display
-  /// strings use it (as the GCC fork); diagnostics print the integer.
+  /// strings use it; diagnostics print the integer.
   LLVM_PREFERRED_TYPE(bool)
   unsigned UseEnumeratorsInValues : 1;
 
@@ -422,6 +423,12 @@ struct PrintingPolicy {
   /// Whether to suppress printing the body of a lambda.
   LLVM_PREFERRED_TYPE(bool)
   unsigned SuppressLambdaBody : 1;
+
+  /// Whether a name that refers to an entity of a namespace or class is
+  /// written fully qualified and beginning with '::', whatever the source
+  /// wrote, so that each entity is spelled one way in the output.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned GlobalScopeQualifiedNames : 1;
 
   /// Callbacks to use to allow the behavior of printing to be customized.
   const PrintingCallbacks *Callbacks = nullptr;

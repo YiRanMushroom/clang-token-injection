@@ -202,8 +202,7 @@ public:
 
   /// \name Symbol names of added members (SemaAddedMembers.cpp)
   ///
-  /// T4-HASH (IMPLEMENTATION_NOTES of the GCC fork, "Symbol names of added
-  /// members"): a member that metaprogramming adds to a class attached to the
+  /// T4-HASH: a member that metaprogramming adds to a class attached to the
   /// global module keeps its external linkage, but its name carries the ABI
   /// tag "inj" + 16 hex digits, a hash of the tokens of the added
   /// member-declaration.
@@ -671,7 +670,8 @@ public:
   /// Unqualified names in tokens parsed at an instantiation, as code of the
   /// specialization, are looked up as if the tokens were written in the
   /// template: they do not find members of a base that depends on a
-  /// template parameter (TIDependentBaseAttr), as in standard C++.
+  /// template parameter (CXXBaseSpecifier::isTIDependentInTemplate), as in
+  /// standard C++.
   ///@{
   /// A parse of tokens whose site is at an instantiation begins / ends.
   void beginParseAtInstantiation() { ++ParsesAtInstantiation; }
@@ -950,6 +950,8 @@ private:
   /// (instantiateDecoratedLocalInRead), and the locals instantiated so.
   TemplateCodeParse *EarlyRead = nullptr;
   llvm::DenseSet<const Decl *> InstantiatedInRead;
+  /// noteSourceLocationOf.
+  llvm::DenseMap<SourceLocation, SourceLocation> ExpansionLocationsOf;
 
 public:
   /// Whether a kept member list of a class template, or a kept out-of-class
@@ -1150,6 +1152,17 @@ public:
   /// arguments: its declared type substituted, or deduced from the known
   /// type of its initializer. Null if neither is known.
   Expr *knownReceiver(Expr *E);
+  /// The type a local \p D of the template code being parsed (a variable or
+  /// a function declaration, not a parameter) gets with the known
+  /// arguments: its declared type substituted, or, for a variable with a
+  /// placeholder type, deduced from the known type of its initializer. Null
+  /// if \p D is no such local or its type is not known.
+  QualType knownTypeOf(const ValueDecl *D);
+
+  /// std::meta::source_location_of gave \p Loc, in an expansion: the latest
+  /// such location at each file location, for the where() of an escaping
+  /// std::meta::exception (diagnoseEscapedMetaException).
+  void noteSourceLocationOf(SourceLocation Loc);
 
   /// A consteval block in template code parsed at an instantiation: its call
   /// is substituted with the arguments of the instantiation and the block is

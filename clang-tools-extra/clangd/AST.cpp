@@ -23,6 +23,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/Stmt.h"
 #include "clang/AST/TemplateBase.h"
+#include "clang/AST/TokenSequence.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/Basic/Builtins.h"
@@ -887,10 +888,12 @@ tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
           R.Locations.push_back(T.getLocation());
           if (!R.Text.empty())
             R.Text += ' ';
+          // Injected tokens are located at their site, not where their text
+          // is: spell them from the tokens themselves.
           if (T.isAnnotation())
-            R.Text += Lexer::getSourceText(
-                CharSourceRange::getTokenRange(T.getAnnotationRange()), SM,
-                AST.getLangOpts());
+            R.Text += TokenSequence::printToken(T, AST.getASTContext());
+          else if (StringRef S = TokenSequence::spelling(T); !S.empty())
+            R.Text += S;
           else
             R.Text += PP.getSpelling(T);
         }
@@ -915,23 +918,29 @@ tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
   };
   TokenInjectionOutput Out{Kind, First, Last, {}};
   for (const Preprocessor::InjectedSequence &S : Seqs) {
-    bool Of;
-    if (Kind == TokenInjectionOutput::MacroCall)
-      Of = S.Kind == SrcMgr::ExpansionKind::MacroCall &&
-           S.Site.getBegin() == First->location();
-    else if (S.Kind == SrcMgr::ExpansionKind::SetBody ||
-             S.Kind == SrcMgr::ExpansionKind::SetInitializer)
-      Of = Kind == TokenInjectionOutput::Decorator &&
-           InRange(S.Site.getBegin(), DeclEnd);
-    else
-      Of = S.Kind != SrcMgr::ExpansionKind::MacroCall &&
-           InRange(S.Site.getBegin(), End);
-    if (!Of)
+    bool IsCall = S.Kind == SrcMgr::ExpansionKind::MacroCall;
+    std::vector<TokenInjectionOutput::Run> *Into = nullptr;
+    if (Kind == TokenInjectionOutput::MacroCall) {
+      // The call's own expansion, and what the blocks and decorators it
+      // expanded to injected: those are located in the call.
+      if (IsCall && S.Site.getBegin() == First->location())
+        Into = &Out.Runs;
+      else if (!IsCall && InRange(S.Site.getBegin(), End))
+        Into = &Out.Injected;
+    } else if (S.Kind == SrcMgr::ExpansionKind::SetBody ||
+               S.Kind == SrcMgr::ExpansionKind::SetInitializer) {
+      if (Kind == TokenInjectionOutput::Decorator &&
+          InRange(S.Site.getBegin(), DeclEnd))
+        Into = &Out.Runs;
+    } else if (!IsCall && InRange(S.Site.getBegin(), End)) {
+      Into = &Out.Runs;
+    }
+    if (!Into)
       continue;
     TokenInjectionOutput::Run R{S.Kind, "", {}};
     Spell(S, R, 0);
     if (!R.Text.empty())
-      Out.Runs.push_back(std::move(R));
+      Into->push_back(std::move(R));
   }
   return Out;
 }

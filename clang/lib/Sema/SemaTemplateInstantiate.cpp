@@ -4067,11 +4067,8 @@ substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
 /// Spec 3a.1: \p New is instantiated from a base-specifier that depends on a
 /// template parameter.
 static void markDependentBase(Sema &S, CXXBaseSpecifier *New) {
-  if (!S.getLangOpts().TokenInjection)
-    return;
-  SmallVector<const Attr *, 2> Attrs(New->attrs());
-  Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
-  New->setAttrs(S.Context, Attrs);
+  if (S.getLangOpts().TokenInjection)
+    New->setTIDependentInTemplate();
 }
 
 void clang::substCXX26Annotation(
@@ -5195,7 +5192,11 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
     } else if (auto *Field = dyn_cast<FieldDecl>(D)) {
       // No need to instantiate in-class initializers during explicit
       // instantiation.
-      if (Field->hasInClassInitializer() && TSK == TSK_ImplicitInstantiation) {
+      // Token injection: a member parsed from tokens (a decorator's, or the
+      // class's replacement, spec 11.1) has the initializer it was parsed
+      // with; an instantiated one gets it here.
+      if (Field->hasInClassInitializer() && !Field->getInClassInitializer() &&
+          TSK == TSK_ImplicitInstantiation) {
         // Handle local classes which could have substituted template params.
         CXXRecordDecl *ClassPattern =
             Instantiation->isLocalClass()

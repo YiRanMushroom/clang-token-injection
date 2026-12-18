@@ -22,7 +22,7 @@ namespace meta {
 // [meta.reflection.scope] (P3795): the function, class or namespace of the
 // point the call appears in, the scope of access_context::current() (also as
 // a default argument: then the caller's; a consteval block is not a scope of
-// its own). Behaviour and messages as the GCC fork.
+// its own).
 
 consteval info current_function() {
   info __s = __builtin_meta_access_context();

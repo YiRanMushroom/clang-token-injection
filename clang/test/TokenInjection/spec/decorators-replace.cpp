@@ -202,6 +202,12 @@ template <class T> constexpr int lv() { @rvl int m = 1; return m + sizeof(T); }
 template <class T> constexpr int la() { int k = 2; @ral using A = T; return sizeof(A) + k; }
 template <class T> constexpr int le() { @rel enum E { e }; return e; }
 static_assert(lv<char>() == 8 && la<char>() == sizeof(long) + 2 && le<int>() == 5);
+// A local class with a default member initializer, replaced by one with
+// another (FIX-REPLACE-LOCAL-CLASS-NSDMI: the replacement's initializer is
+// the one it was parsed with).
+consteval decorator_result rcl(info c) { return replace(^^{ struct \(id(identifier_of(c))) { int v = 7; }; }); }
+template <class T> constexpr int lc() { @rcl struct L { int v = 1; }; return L{}.v + sizeof(T); }
+static_assert(lc<char>() == 8);
 consteval decorator_result boom(info) { throw exception(u8"boom ran", ^^int); }   // expected-error {{boom ran}}
 template <class T> int lb() { @boom int m = 1; return m; }
 int lbx = lb<int>();

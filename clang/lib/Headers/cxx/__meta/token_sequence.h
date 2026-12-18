@@ -349,8 +349,7 @@ consteval token_sequence __tokens_literal(__ti_info __r) {
 //===--------------------------------------------------------------------===//
 
 /// Whether the class \p __c or a base of it declares a conversion function
-/// to info that is not explicit, whatever its access (as in the GCC
-/// implementation's <meta>).
+/// to info that is not explicit, whatever its access.
 consteval bool __has_info_conversion(__ti_info __c) {
   // Query 0: the members, 1: the direct bases (clang::meta::MemberQuery);
   // null scopes: unchecked access.
@@ -394,8 +393,7 @@ template <class _Up> consteval bool __interpolable_class() {
 /// \(std::meta::str_lit(s)). The compiler checks the operands of every
 /// interpolator call against this concept where the call is built and again
 /// where a template is instantiated (the parameters marked
-/// __ti_constant_value; SemaTokenInjection::CheckInterpolationOperand), as
-/// the GCC implementation does.
+/// __ti_constant_value; SemaTokenInjection::CheckInterpolationOperand).
 template <class _Tp>
 concept __interpolable =
     __is_convertible(_Tp, token_sequence) || __is_convertible(_Tp, __ti_info) ||
@@ -409,7 +407,7 @@ concept __interpolable =
 /// as static_cast would. In this order: a token sequence gives its tokens; a
 /// token itself; an operators or punctuator value its token(s); a reflection
 /// (also through a conversion function that is ambiguous or not accessible:
-/// the usual error of the conversion, as in the GCC implementation) one
+/// the usual error of the conversion) one
 /// entity token, which is parsed as the splice [: r :] where it is injected.
 /// The compiler rejects every other operand at the call of an interpolator
 /// (see __interpolable), so the last branch is not reached. The functions

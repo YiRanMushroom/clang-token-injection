@@ -178,6 +178,13 @@ class CXXBaseSpecifier {
   LLVM_PREFERRED_TYPE(bool)
   unsigned InheritConstructors : 1;
 
+  /// Token injection (spec 3a.1): the base depends on a template parameter
+  /// in the template it is a base of a specialization of (instantiated from
+  /// a dependent base-specifier, or added there by add_base with a dependent
+  /// argument), so unqualified names are not looked up in it.
+  LLVM_PREFERRED_TYPE(bool)
+  unsigned TIDependentInTemplate : 1;
+
   /// The type of the base class.
   ///
   /// This will be a class or struct (or a typedef of such). The source code
@@ -196,7 +203,8 @@ public:
   CXXBaseSpecifier(SourceRange R, bool V, bool BC, AccessSpecifier A,
                    TypeSourceInfo *TInfo, SourceLocation EllipsisLoc)
     : Range(R), EllipsisLoc(EllipsisLoc), Virtual(V), BaseOfClass(BC),
-      Access(A), InheritConstructors(false), BaseTypeInfo(TInfo) {}
+      Access(A), InheritConstructors(false), TIDependentInTemplate(false),
+      BaseTypeInfo(TInfo) {}
 
   /// Retrieves the source range that contains the entire base specifier.
   SourceRange getSourceRange() const LLVM_READONLY { return Range; }
@@ -224,6 +232,13 @@ public:
   /// Set that this base class's constructors should be inherited.
   void setInheritConstructors(bool Inherit = true) {
     InheritConstructors = Inherit;
+  }
+
+  /// Token injection: whether the base depends on a template parameter in
+  /// the template (spec 3a.1).
+  bool isTIDependentInTemplate() const { return TIDependentInTemplate; }
+  void setTIDependentInTemplate(bool Dependent = true) {
+    TIDependentInTemplate = Dependent;
   }
 
   /// For a pack expansion, determine the location of the ellipsis.

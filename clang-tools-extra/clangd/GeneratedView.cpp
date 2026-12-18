@@ -8,6 +8,7 @@
 
 #include "GeneratedView.h"
 #include "clang/AST/TokenInjectionDump.h"
+#include "clang/Frontend/FrontendActions.h"
 #include "clang/Frontend/GeneratedView.h"
 #include "llvm/ADT/SmallString.h"
 #include "llvm/Support/FileSystem.h"
@@ -88,8 +89,57 @@ void prepareGeneratedViewDirectory(llvm::StringRef ViewPath) {
            "Diagnostics:\n  Suppress: '*'\n";
 }
 
+bool generatedViewIsStale(llvm::StringRef ViewPath, llvm::StringRef MainFile) {
+  llvm::sys::fs::file_status View, Main;
+  if (llvm::sys::fs::status(ViewPath, View) ||
+      !llvm::sys::fs::exists(View))
+    return true;
+  return !llvm::sys::fs::status(MainFile, Main) &&
+         View.getLastModificationTime() < Main.getLastModificationTime();
+}
+
+bool isGeneratedEntity(const NamedDecl &D, const SourceManager &SM) {
+  SourceLocation L = D.getLocation();
+  while (L.isMacroID()) {
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (E.isTokenInjectionExpansion())
+      return true;
+    L = E.getExpansionLocStart();
+  }
+  return false;
+}
+
+llvm::Error writeGeneratedViewNow(const ParseInputs &Inputs,
+                                  llvm::StringRef ViewPath) {
+  IgnoreDiagnostics IgnoreDiags;
+  std::unique_ptr<CompilerInvocation> CI =
+      buildCompilerInvocation(Inputs, IgnoreDiags);
+  if (!CI)
+    return llvm::createStringError("cannot build the compiler invocation");
+  std::unique_ptr<CompilerInstance> Clang = prepareCompilerInstance(
+      std::move(CI), /*Preamble=*/nullptr,
+      llvm::MemoryBuffer::getMemBufferCopy(Inputs.Contents,
+                                           Inputs.CompileCommand.Filename),
+      Inputs.TFS->view(Inputs.CompileCommand.Directory), IgnoreDiags);
+  if (!Clang || Clang->getFrontendOpts().Inputs.empty())
+    return llvm::createStringError("cannot build the compiler instance");
+  prepareGeneratedViewDirectory(ViewPath);
+  Clang->getFrontendOpts().GeneratedViewFile = ViewPath.str();
+  SyntaxOnlyAction Action;
+  if (!Action.BeginSourceFile(*Clang, Clang->getFrontendOpts().Inputs[0]))
+    return llvm::createStringError("cannot read the file");
+  if (llvm::Error E = Action.Execute())
+    return E;
+  Action.EndSourceFile();
+  return llvm::Error::success();
+}
+
 std::optional<unsigned> generatedViewLine(llvm::StringRef ViewPath,
+                                          llvm::StringRef MainFile,
                                           const Decl *D) {
+  if (generatedViewIsStale(ViewPath, MainFile))
+    return std::nullopt;
   auto Buf = llvm::MemoryBuffer::getFile(generatedViewLinesPath(ViewPath));
   if (!Buf)
     return std::nullopt;

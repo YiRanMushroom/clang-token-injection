@@ -40,6 +40,7 @@ class AttributeCommonInfo;
 class FunctionDecl;
 class OMPAdjustArgsDescriptor;
 class OMPTraitInfo;
+class TokenSequence;
 class OpenACCClause;
 struct StructuralEquivalenceContext;
 

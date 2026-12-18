@@ -73,6 +73,7 @@ std::optional<int64_t> decodeVersion(llvm::StringRef Encoded) {
 }
 
 const llvm::StringLiteral ApplyFixCommand = "clangd.applyFix";
+const llvm::StringLiteral BuildNativeCommand = "clangd.gcpp.buildNative";
 const llvm::StringLiteral ApplyTweakCommand = "clangd.applyTweak";
 const llvm::StringLiteral ApplyRenameCommand = "clangd.applyRename";
 
@@ -543,6 +544,7 @@ void ClangdLSPServer::onInitialize(const InitializeParams &Params,
   SupportsOffsetsInSignatureHelp = Params.capabilities.OffsetsInSignatureHelp;
   if (Params.capabilities.WorkDoneProgress)
     BackgroundIndexProgressState = BackgroundIndexProgress::Empty;
+  SupportsWorkDoneProgress = Params.capabilities.WorkDoneProgress;
   BackgroundIndexSkipCreate = Params.capabilities.ImplicitProgressCreation;
   Opts.ImplicitCancellation = !Params.capabilities.CancelsStaleRequests;
   Opts.PublishInactiveRegions = Params.capabilities.InactiveRegions;
@@ -771,6 +773,7 @@ void ClangdLSPServer::onDocumentDidChange(
 void ClangdLSPServer::onDocumentDidSave(
     const DidSaveTextDocumentParams &Params) {
   Server->reparseOpenFilesIfNeeded([](llvm::StringRef) { return true; });
+  Server->fileSaved(Params.textDocument.uri.file());
 }
 
 void ClangdLSPServer::onFileEvent(const DidChangeWatchedFilesParams &Params) {
@@ -843,6 +846,18 @@ void ClangdLSPServer::onCommandApplyTweak(const TweakArgs &Args,
   };
   Server->applyTweak(Args.file.file(), Args.selection, Args.tweakID,
                      std::move(Action));
+}
+
+bool fromJSON(const llvm::json::Value &P, BuildNativeArgs &R,
+              llvm::json::Path Path) {
+  llvm::json::ObjectMapper O(P, Path);
+  return O && O.map("file", R.file) && O.map("module", R.module);
+}
+
+void ClangdLSPServer::onCommandBuildNative(const BuildNativeArgs &A,
+                                           Callback<llvm::json::Value> Reply) {
+  Server->buildNativeModule(A.file.file(), A.module);
+  Reply(nullptr);
 }
 
 void ClangdLSPServer::onCommandApplyRename(const RenameParams &R,
@@ -1078,6 +1093,26 @@ void ClangdLSPServer::onCodeAction(const CodeActionParams &Params,
   std::map<ClangdServer::DiagRef, clangd::Diagnostic> ToLSPDiags;
   ClangdServer::CodeActionInputs Inputs;
 
+  // gcpp (spec 18.3): "native library for module 'geo' is out of date" has
+  // the quick fix "Build native code".
+  std::vector<CodeAction> NativeFixes;
+  for (const auto &LSPDiag : Params.context.diagnostics) {
+    llvm::StringRef Message = LSPDiag.message;
+    if (LSPDiag.code != "native_library_out_of_date" ||
+        !Message.consume_front_insensitive("native library for module '"))
+      continue;
+    CodeAction CA;
+    CA.title = "Build native code";
+    CA.kind = std::string(CodeAction::QUICKFIX_KIND);
+    CA.diagnostics = {LSPDiag};
+    Command C;
+    C.title = CA.title;
+    C.command = std::string(BuildNativeCommand);
+    C.argument = llvm::json::Object{
+        {"file", File}, {"module", Message.split('\'').first}};
+    CA.command = std::move(C);
+    NativeFixes.push_back(std::move(CA));
+  }
   for (const auto& LSPDiag : Params.context.diagnostics) {
     if (auto DiagRef = getDiagRef(File.file(), LSPDiag)) {
       ToLSPDiags[*DiagRef] = LSPDiag;
@@ -1093,11 +1128,11 @@ void ClangdLSPServer::onCodeAction(const CodeActionParams &Params,
   auto CB = [this,
              Reply = std::move(Reply),
              ToLSPDiags = std::move(ToLSPDiags), File,
-             Selection = Params.range](
+             Selection = Params.range, NativeFixes = std::move(NativeFixes)](
                 llvm::Expected<ClangdServer::CodeActionResult> Fixits) mutable {
     if (!Fixits)
       return Reply(Fixits.takeError());
-    std::vector<CodeAction> CAs;
+    std::vector<CodeAction> CAs = std::move(NativeFixes);
     auto Version = decodeVersion(Fixits->Version);
     for (const auto &QF : Fixits->QuickFixes) {
       CAs.push_back(toCodeAction(QF.F, File, Version, SupportsDocumentChanges,
@@ -1738,6 +1773,7 @@ void ClangdLSPServer::bindMethods(LSPBinder &Bind,
   Bind.command(ApplyFixCommand, this, &ClangdLSPServer::onCommandApplyEdit);
   Bind.command(ApplyTweakCommand, this, &ClangdLSPServer::onCommandApplyTweak);
   Bind.command(ApplyRenameCommand, this, &ClangdLSPServer::onCommandApplyRename);
+  Bind.command(BuildNativeCommand, this, &ClangdLSPServer::onCommandBuildNative);
 
   ApplyWorkspaceEdit = Bind.outgoingMethod("workspace/applyEdit");
   PublishDiagnostics = Bind.outgoingNotification("textDocument/publishDiagnostics");
@@ -1856,6 +1892,65 @@ void ClangdLSPServer::onInactiveRegionsReady(
   Notification.InactiveRegions = std::move(InactiveRegions);
 
   PublishInactiveRegions(Notification);
+}
+
+void ClangdLSPServer::onWorkBegin(llvm::StringRef Token,
+                                  llvm::StringRef Title) {
+  if (!SupportsWorkDoneProgress)
+    return;
+  auto Begin = [this, Token = Token.str(), Title = Title.str()] {
+    WorkDoneProgressBegin B;
+    B.title = Title;
+    BeginWorkDoneProgress({Token, std::move(B)});
+  };
+  std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+  if (BackgroundIndexSkipCreate) {
+    WorkProgresses[Token].Created = true;
+    Begin();
+    return;
+  }
+  WorkProgresses[Token];
+  WorkDoneProgressCreateParams Create;
+  Create.token = Token.str();
+  CreateWorkDoneProgress(
+      Create, [this, Token = Token.str(),
+               Begin](llvm::Expected<std::nullptr_t> E) {
+        std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+        auto It = WorkProgresses.find(Token);
+        if (It == WorkProgresses.end())
+          return;
+        if (!E) {
+          llvm::consumeError(E.takeError());
+          WorkProgresses.erase(It);
+          return;
+        }
+        Begin();
+        It->second.Created = true;
+        if (It->second.Ended) {
+          WorkDoneProgressEnd End;
+          if (!It->second.Ended->empty())
+            End.message = *It->second.Ended;
+          EndWorkDoneProgress({Token, std::move(End)});
+          WorkProgresses.erase(It);
+        }
+      });
+}
+
+void ClangdLSPServer::onWorkEnd(llvm::StringRef Token,
+                                llvm::StringRef Failure) {
+  std::lock_guard<std::mutex> Lock(WorkProgressMutex);
+  auto It = WorkProgresses.find(Token);
+  if (It == WorkProgresses.end())
+    return;
+  if (!It->second.Created) {
+    It->second.Ended = Failure.str();
+    return;
+  }
+  WorkDoneProgressEnd End;
+  if (!Failure.empty())
+    End.message = Failure.str();
+  EndWorkDoneProgress({Token.str(), std::move(End)});
+  WorkProgresses.erase(It);
 }
 
 void ClangdLSPServer::onBackgroundIndexProgress(

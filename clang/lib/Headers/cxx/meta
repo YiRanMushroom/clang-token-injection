@@ -52,8 +52,8 @@
 // Token reflections (-ftoken-reflections).
 #include <__meta/token-reflections.h>
 
-// Feature-test macros ([version.syn]); the values are those of the GCC
-// implementation of the same draft. The vector-returning queries, and
+// Feature-test macros ([version.syn]), with the values of the drafts
+// implemented. The vector-returning queries, and
 // define_static_string/array/object, need the standard library's containers.
 #if !defined(__cpp_lib_reflection) && __has_include(<vector>)
 #define __cpp_lib_reflection 202603L

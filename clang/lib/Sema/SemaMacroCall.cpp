@@ -11,8 +11,7 @@
 // arguments that hold the tokens as written, and its constant evaluation. The
 // parser splices the expansion into the token stream (ParseMacroCall.cpp).
 //
-// The rules are those of the GCC implementation (IMPLEMENTATION_NOTES.md M4
-// and the round "! matches macros only"): a macro is whatever ordinary
+// The rules (spec 3.1, 3.4, 3.5): a macro is whatever ordinary
 // overload resolution selects for the two arguments, if it is 'consteval';
 // the result converts to token_sequence as by 'return'; no argument-dependent
 // lookup; an unqualified name that finds something other than functions (a
@@ -31,8 +30,7 @@
 // macro of that name is found, a static token_sequence member name of the
 // class of the object replaces name! (the receiver stays).
 //
-// Expression and operator macros (T2-OPER, GCC 2bedb6d8cf3, IMPLEMENTATION_NOTES
-// M8, R6 and "Operator macro declarations"): 'consteval name!(params) =
+// Expression and operator macros (T2-OPER, spec 3.6): 'consteval name!(params) =
 // impl;' declares a function 'consteval decltype(auto) name(params);' (the
 // parser's rewrite) with a TIMacroAttr. A name whose lookup finds such
 // functions (or, unqualified, finds nothing: argument-dependent lookup may

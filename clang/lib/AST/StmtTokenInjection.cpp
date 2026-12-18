@@ -15,6 +15,7 @@
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/DependenceFlags.h"
 #include "clang/AST/TokenInjectionStandIn.h"
+#include "clang/Basic/SourceManager.h"
 
 using namespace clang;
 
@@ -226,6 +227,26 @@ CXXRecordDecl *clang::getKeptMembersStandIn(const CXXRecordDecl *RD) {
     if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
         Spec->isCompleteDefinition())
       return Spec;
+  return nullptr;
+}
+
+const NamedDecl *clang::getKeptMemberStandIn(const NamedDecl *D) {
+  const auto *Spec =
+      dyn_cast<ClassTemplateSpecializationDecl>(D->getDeclContext());
+  if (!Spec)
+    return nullptr;
+  const CXXRecordDecl *StandIn =
+      getKeptMembersStandIn(Spec->getSpecializedTemplate()->getTemplatedDecl());
+  if (!StandIn)
+    return nullptr;
+  if (StandIn == Spec)
+    return D;
+  const SourceManager &SM = D->getASTContext().getSourceManager();
+  SourceLocation Spelling = SM.getSpellingLoc(D->getLocation());
+  for (const NamedDecl *M : StandIn->lookup(D->getDeclName()))
+    if (M->getKind() == D->getKind() && !M->isImplicit() &&
+        SM.getSpellingLoc(M->getLocation()) == Spelling)
+      return M;
   return nullptr;
 }
 

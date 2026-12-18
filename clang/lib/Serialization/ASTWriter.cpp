@@ -6440,7 +6440,6 @@ void ASTWriter::writeDecoratorHooks(Sema &SemaRef, RecordDataImpl &Out) {
         for (const TemplateArgument &A : E.Args)
           Rec.AddTemplateArgument(A);
         Rec.AddTypeRef(E.Result);
-        Rec.push_back(E.Index);
         Rec.push_back(E.Op.Kind);
         Rec.push_back(E.Op.Tokens != nullptr);
         if (E.Op.Tokens)
@@ -7149,6 +7148,7 @@ void ASTWriter::WriteDeclUpdatesBlocks(ASTContext &Context,
         break;
 
       case DeclUpdateKind::AddedAttrToRecord:
+      case DeclUpdateKind::AddedTokenInjectionAttr:
         Record.AddAttributes(llvm::ArrayRef(Update.getAttr()));
         break;
       }
@@ -7818,6 +7818,7 @@ void ASTRecordWriter::AddCXXBaseSpecifier(const CXXBaseSpecifier &Base) {
   Record->push_back(Base.isBaseOfClass());
   Record->push_back(Base.getAccessSpecifierAsWritten());
   Record->push_back(Base.getInheritConstructors());
+  Record->push_back(Base.isTIDependentInTemplate());
   AddTypeSourceInfo(Base.getTypeSourceInfo());
   AddSourceRange(Base.getSourceRange());
   AddSourceLocation(Base.isPackExpansion()? Base.getEllipsisLoc()
@@ -8522,6 +8523,16 @@ void ASTWriter::RedefinedHiddenDefinition(const NamedDecl *D, Module *M) {
   assert(!WritingAST && "Already writing the AST!");
   assert(!D->isUnconditionallyVisible() && "expected a hidden declaration");
   DeclUpdates[D].push_back(DeclUpdate(DeclUpdateKind::DeclExported, M));
+}
+
+void ASTWriter::AddedTokenInjectionAttr(const Attr *Attr, const Decl *D) {
+  if (Chain && Chain->isProcessingUpdateRecords())
+    return;
+  assert(!WritingAST && "Already writing the AST!");
+  if (!D->isFromASTFile())
+    return;
+  DeclUpdates[D].push_back(
+      DeclUpdate(DeclUpdateKind::AddedTokenInjectionAttr, Attr));
 }
 
 void ASTWriter::AddedAttributeToRecord(const Attr *Attr,

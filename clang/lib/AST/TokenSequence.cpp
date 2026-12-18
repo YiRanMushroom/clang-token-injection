@@ -996,7 +996,7 @@ static bool isInertToken(const Token &T) {
 }
 
 /// Whether a space is printed between \p Prev (text \p P) and \p Cur (text
-/// \p C). As the GCC implementation (token_needs_space_p): where the source
+/// \p C): where the source
 /// had one; otherwise none next to an inert token; between two words or two
 /// punctuators; between a word and a punctuator only next to a numeric
 /// literal (1 . 5, 1 - 1). And always where the two texts written together
@@ -1122,7 +1122,7 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
   print(OS, C, 0);
 }
 
-/// The text of \p T as the GCC implementation prints it (print_token); with
+/// The text of \p T as display_string_of prints it; with
 /// \p Marks, the mark of an entity or value token goes to \p Mark.
 static std::string displayText(const Token &T, const ASTContext &C,
                                bool Marks, std::string &Mark) {

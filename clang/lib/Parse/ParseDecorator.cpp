@@ -8,10 +8,8 @@
 //
 // The parser side of decorators '@d1 @d2 ... declaration' (T4-DEC;
 // TokenInjectionParser.h): their grammar, which declaration takes them, and
-// when they run. Sema runs them (SemaDecorator.cpp). The behaviour is that of
-// the GCC implementation (IMPLEMENTATION_NOTES.md, "Decorators on the open
-// entity", "Decorator grammar", "One entity per decorated declaration",
-// "Decorators run in the order written").
+// when they run. Sema runs them (SemaDecorator.cpp). The rules are spec 7-13
+// (recon/spec/behavior.md).
 //
 //===----------------------------------------------------------------------===//
 
@@ -642,7 +640,7 @@ TokenInjectionParser::DecoratedDeclaration::~DecoratedDeclaration() {
   // runs now, in the block (spec 9.2).
   if (P.ClassStack.empty())
     SD.flushFinal();
-  else if (Taken && Taken->getDeclContext()->isFunctionOrMethod())
+  else if (Taken && Taken->getLexicalDeclContext()->isFunctionOrMethod())
     SD.flushLocalFinals();
 }
 
@@ -869,7 +867,7 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   // nameMetafunctionIn.)
   SmallVector<Expr *, 2> KnownDecorators;
   if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      Owner->getDeclContext()->isFunctionOrMethod() && [&] {
+      Owner->getLexicalDeclContext()->isFunctionOrMethod() && [&] {
         EnterExpressionEvaluationContext Eval(
             P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
         return P.Actions.TokenInjection().substituteKnown(
@@ -1084,7 +1082,7 @@ void TokenInjectionParser::parseDeferredDefaultArguments(
 
 void TokenInjectionParser::takeSetDefaultArgument(
     ParmVarDecl *Param, std::unique_ptr<CachedTokens> &Toks) {
-  const SemaDecorator::GivenCode *G =
+  std::optional<SemaDecorator::GivenCode> G =
       P.Actions.TokenInjection().decorators().getSetInitializer(Param);
   if (G) {
     if (G->Tokens->empty()) {
@@ -1117,7 +1115,7 @@ void TokenInjectionParser::noteSetDefaultArguments(Decl *Method) {
     return;
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   for (const ParmVarDecl *PVD : FD->parameters())
-    if (const SemaDecorator::GivenCode *G = SD.getSetInitializer(PVD))
+    if (std::optional<SemaDecorator::GivenCode> G = SD.getSetInitializer(PVD))
       P.Diag(G->Site, diag::note_ti_expansion)
           << static_cast<unsigned>(SrcMgr::ExpansionKind::SetInitializer) - 1
           << "";
@@ -1264,7 +1262,7 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
     SemaDecorator &SD = P.Actions.TokenInjection().decorators();
     bool Given = false, Waits = false;
     for (const ParmVarDecl *PVD : FD->parameters()) {
-      Given |= SD.getSetInitializer(PVD) != nullptr;
+      Given |= SD.getSetInitializer(PVD).has_value();
       Waits |= PVD->hasUnparsedDefaultArg();
     }
     if (const auto *FPT = FD->getType()->getAs<FunctionProtoType>())
@@ -1277,7 +1275,7 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
     }
   }
   if (auto *Field = dyn_cast_or_null<FieldDecl>(D)) {
-    const SemaDecorator::GivenCode *G =
+    std::optional<SemaDecorator::GivenCode> G =
         P.Actions.TokenInjection().decorators().getSetInitializer(Field);
     if (!G || G->Tokens->empty() || Field->isInvalidDecl() ||
         Field->hasInClassInitializer() || P.ClassStack.empty())
@@ -1325,7 +1323,7 @@ void TokenInjectionParser::applyGivenCode(Decl *D) {
 
 bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
                                        CachedTokens &Body) {
-  const SemaDecorator::GivenCode *B =
+  std::optional<SemaDecorator::GivenCode> B =
       P.Actions.TokenInjection().decorators().getSetBody(FD);
   if (!B)
     return false;
@@ -1363,7 +1361,7 @@ bool TokenInjectionParser::takeSetBody(const FunctionDecl *FD,
 
 bool TokenInjectionParser::takeSetInitializer(const Decl *D,
                                               CachedTokens &Init) {
-  const SemaDecorator::GivenCode *G =
+  std::optional<SemaDecorator::GivenCode> G =
       P.Actions.TokenInjection().decorators().getSetInitializer(D);
   if (!G)
     return false;
@@ -1468,7 +1466,7 @@ void TokenInjectionParser::onInitializerEnd(Decl *D, SourceLocation InitStart,
     return;
   }
   unsigned ErrorsBefore = InitializerErrors.pop_back_val();
-  const SemaDecorator::GivenCode *G =
+  std::optional<SemaDecorator::GivenCode> G =
       P.Actions.TokenInjection().decorators().getSetInitializer(D);
   if (P.Tok.isNot(tok::eof) && G)
     P.Diag(P.Tok, diag::err_ti_unexpected_injected_token);

@@ -1393,11 +1393,38 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
                       const FunctionDecl *Caller) {
   unsigned Errors = S.getDiagnostics().getNumErrors();
   llvm::SaveAndRestore SaveCaller(CallCaller, Caller);
+  if (diagnoseOutOfDate(FD, Loc))
+    return false;
   if (runCall(FD, In, Out, Loc, Source))
     return true;
   if (S.getDiagnostics().getNumErrors() != Errors)
     noteOutOfDate(FD, Loc);
   return false;
+}
+
+bool SemaNative::diagnoseOutOfDate(const FunctionDecl *FD,
+                                   SourceLocation Loc) {
+  const Module *M = FD ? FD->getOwningModule() : nullptr;
+  if (!M || !M->isNamedModule())
+    return false;
+  std::string Owner = M->getPrimaryModuleInterfaceName().str();
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  bool Stale = false;
+  for (size_t I = 0; I != PPOpts.NativeModuleNames.size(); ++I) {
+    StringRef N = PPOpts.NativeModuleNames[I];
+    if ((N == Owner || N.starts_with(Owner + ":")) &&
+        I < PPOpts.NativeModuleBuilds.size() &&
+        !PPOpts.NativeModuleBuilds[I].ChangedInput.empty())
+      Stale = true;
+  }
+  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+  for (const std::string &L : S.getLangOpts().NativeMacroLibs)
+    if (!llvm::sys::fs::exists(absolutePath(L)))
+      Stale = true;
+  if (!Stale)
+    return false;
+  S.Diag(Loc, diag::err_native_library_out_of_date) << Owner;
+  return true;
 }
 
 void SemaNative::noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
@@ -1559,10 +1586,13 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
     auto [It, New] = ModuleFileHashes.try_emplace(F);
     if (New) {
       auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+      // Read, not mapped: Windows cannot replace a mapped file, and the
+      // build rewrites module files while an editor's clangd compiles. (A
+      // file is read rather than mapped only with a null terminator.)
       if (auto Buf = llvm::MemoryBuffer::getFile(absolutePath(F),
                                                  /*IsText=*/false,
                                                  /*RequiresNullTerminator=*/
-                                                 false))
+                                                 true, /*IsVolatile=*/true))
         It->second = md5Hex((*Buf)->getBuffer());
     }
     const std::string &Hash = It->second;

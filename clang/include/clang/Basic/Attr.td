@@ -265,6 +265,9 @@ class DeclArgument<DeclNode kind, string name, bit opt = 0, bit fake = 0>
 //   OMPTraitProperty := {Kind}
 //
 class OMPTraitInfoArgument<string name> : Argument<name, 0>;
+// Token injection: a token sequence (clang/AST/TokenSequence.h), owned by the
+// ASTContext.
+class TokenSequenceArgument<string name> : Argument<name, 0>;
 class VariadicOMPInteropInfoArgument<string name> : Argument<name, 0>;
 class VariadicOMPAdjustArgsDescriptorArgument<string name> : Argument<name, 0>;
 
@@ -1075,23 +1078,74 @@ def TIDecorators : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (spec 3a.1): a base of a class template specialization whose
-// base-specifier in the template depends on a template parameter, or that
-// add_base added with an argument that does (in a block of the template).
-// Unqualified names in tokens parsed at the instantiation do not find its
-// members, as in standard C++.
-def TIDependentBase : Attr {
-  let Spellings = [];
-  let SemaHandler = 0;
-  let Documentation = [InternalOnly];
-}
-
 // Token injection: a class template that gains members in each
 // specialization beyond its pattern's (spec 3a.3, 12.2: the on_derived hooks
 // of a base; spec 3a.2, 12.1 with -fexperimental-macro-support: a decorator's
 // members read for each specialization). Its own members name them as
 // members of a class whose members are not all known
 // (CXXRecordDecl::hasUnknownMembers).
+// Token injection: what the decorators did to a declaration, kept with it in
+// an AST file (a PCH, a preamble, a module) so that an importer sees it when
+// it reads the declaration (review D1, D2, O18). Implicit; added once and
+// never changed (SemaDecorator::mark), and not given to instantiations.
+//
+// The decorators of a specialization (canonical) ran (spec 12.4).
+def TIDecoratorsRan : Attr {
+  let Spellings = [];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// set_body or set_initializer gave the declaration
+// (SemaDecorator::givenKey) the code Tokens; the attribute's location is the
+// call (spec 10.4, 10.5). The last one counts: an undone call adds the code
+// before it, or one Withdrawn (no code; Tokens empty).
+def TIGivenCode : Attr {
+  let Spellings = [];
+  let Args = [TokenSequenceArgument<"Tokens">, BoolArgument<"Withdrawn">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// A variable template specialization (canonical) replaced by replace (spec
+// 12.4): its type and initializer are the replacement's.
+def TIReplacedSpecialization : Attr {
+  let Spellings = [];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// The first declaration of a replacement (SemaDecorator::definitionKey): its
+// tokens, for a token decorator brought in later (spec 11.2, 13.2).
+def TIReplacementTokens : Attr {
+  let Spellings = [];
+  let Args = [TokenSequenceArgument<"Tokens">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// A friend in a class template that declares one function (spec 12.4): its
+// annotations are given to the function once, with the first specialization
+// that declares it; TIFriendAnnotationGiven marks each one given (by its
+// index among the friend's annotations).
+def TIOnceFriend : Attr {
+  let Spellings = [];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+def TIFriendAnnotationGiven : Attr {
+  let Spellings = [];
+  let Args = [UnsignedArgument<"Index">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 def TIGainsMembers : Attr {
   let Spellings = [];
   let SemaHandler = 0;

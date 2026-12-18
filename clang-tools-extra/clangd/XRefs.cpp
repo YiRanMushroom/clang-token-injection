@@ -462,6 +462,20 @@ bool objcMethodIsTouched(const SourceManager &SM, const ObjCMethodDecl *OMD,
 // The AST contains at least a declaration, maybe a definition.
 // These are up-to-date, and so generally preferred over index results.
 // We perform a single batch index lookup to find additional definitions.
+/// \p D at line \p Line (from 1) of the generated view of \p AST's file.
+static LocatedSymbol locatedInView(ParsedAST &AST, const NamedDecl &D,
+                                   unsigned Line,
+                                   llvm::StringRef MainFilePath) {
+  LocatedSymbol View;
+  View.Name = printName(AST.getASTContext(), D);
+  View.ID = getSymbolID(&D);
+  View.PreferredDeclaration.uri =
+      URIForFile::canonicalize(AST.generatedView(), MainFilePath);
+  View.PreferredDeclaration.range.start = {int(Line) - 1, 0};
+  View.PreferredDeclaration.range.end = View.PreferredDeclaration.range.start;
+  return View;
+}
+
 std::vector<LocatedSymbol>
 locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
                   ParsedAST &AST, llvm::StringRef MainFilePath,
@@ -613,16 +627,8 @@ locateASTReferent(SourceLocation CurLoc, const syntax::Token *TouchedIdentifier,
   if (!AST.generatedView().empty())
     for (const NamedDecl *D : Found)
       if (std::optional<unsigned> Line =
-              generatedViewLine(AST.generatedView(), D)) {
-        LocatedSymbol View;
-        View.Name = printName(AST.getASTContext(), *D);
-        View.ID = getSymbolID(D);
-        View.PreferredDeclaration.uri =
-            URIForFile::canonicalize(AST.generatedView(), MainFilePath);
-        View.PreferredDeclaration.range.start = {int(*Line) - 1, 0};
-        View.PreferredDeclaration.range.end = {int(*Line) - 1, 0};
-        Result.push_back(std::move(View));
-      }
+              generatedViewLine(AST.generatedView(), MainFilePath, D))
+        Result.push_back(locatedInView(AST, *D, *Line, MainFilePath));
 
   auto Overrides = findImplementors(VirtualMethods, RelationKind::OverriddenBy,
                                     Index, MainFilePath);
@@ -893,6 +899,120 @@ const syntax::Token *findNearbyIdentifier(const SpelledWord &Word,
   return BestTok;
 }
 
+/// The token that starts the code-producing construct under \p Loc, as
+/// tokenInjectionOutput takes it: a block's 'consteval', a macro call's name,
+/// or the '@' of a decorator when \p Loc is on its '@' or on its (possibly
+/// qualified) name. Null if \p Loc is on none of these.
+static const syntax::Token *producerToken(ParsedAST &AST, SourceLocation Loc) {
+  const syntax::TokenBuffer &TB = AST.getTokens();
+  const syntax::Token *T = TB.spelledTokenContaining(Loc);
+  if (!T || !AST.getLangOpts().TokenInjection)
+    return nullptr;
+  if (T->kind() == tok::kw_consteval || T->kind() == tok::at)
+    return T;
+  if (T->kind() != tok::identifier)
+    return nullptr;
+  llvm::ArrayRef<syntax::Token> File =
+      TB.spelledTokens(AST.getSourceManager().getFileID(T->location()));
+  if (File.end() - T > 2 && T[1].kind() == tok::exclaim &&
+      T[2].kind() == tok::l_paren)
+    return T;
+  // @a::b::name: back over '::' and a name each time, to the '@'.
+  for (const syntax::Token *P = T; P != File.begin();) {
+    --P;
+    if (P->kind() == tok::at)
+      return P;
+    if (P->kind() != tok::coloncolon || P == File.begin() ||
+        (--P)->kind() != tok::identifier)
+      return nullptr;
+  }
+  return nullptr;
+}
+
+/// The declarations of the main file whose names are among the tokens \p Out
+/// produced, without those nested in another of them. Specializations are
+/// included: the generated view shows each of them.
+static std::vector<const NamedDecl *>
+producedDeclarations(ParsedAST &AST, const TokenInjectionOutput &Out) {
+  llvm::DenseSet<SourceLocation::UIntTy> Produced;
+  for (const TokenInjectionOutput::Run &R : Out.Runs)
+    for (SourceLocation L : R.Locations)
+      Produced.insert(L.getRawEncoding());
+  struct Collector : RecursiveASTVisitor<Collector> {
+    const llvm::DenseSet<SourceLocation::UIntTy> &Produced;
+    std::vector<const NamedDecl *> Found;
+    llvm::DenseSet<const Decl *> FoundSet;
+    explicit Collector(const llvm::DenseSet<SourceLocation::UIntTy> &P)
+        : Produced(P) {}
+    bool shouldVisitTemplateInstantiations() const { return true; }
+    bool VisitNamedDecl(NamedDecl *D) {
+      if (Produced.contains(D->getLocation().getRawEncoding()) &&
+          FoundSet.insert(D).second)
+        Found.push_back(D);
+      return true;
+    }
+  } C(Produced);
+  for (Decl *D : AST.getLocalTopLevelDecls())
+    C.TraverseDecl(D);
+  auto InsideAnother = [&](const NamedDecl *D) {
+    for (const DeclContext *DC = D->getLexicalDeclContext(); DC;
+         DC = DC->getLexicalParent())
+      if (C.FoundSet.contains(Decl::castFromDeclContext(DC)))
+        return true;
+    return false;
+  };
+  llvm::erase_if(C.Found, InsideAnother);
+  return C.Found;
+}
+
+/// For a cursor on a block, a macro call or a decorator: the lines of the
+/// generated view that show what it produced, one per declaration. Empty when
+/// the cursor is on none of these or the view does not show their output.
+static std::vector<LocatedSymbol>
+locateProducedInView(ParsedAST &AST, SourceLocation CurLoc,
+                     llvm::StringRef MainFilePath) {
+  if (AST.generatedView().empty())
+    return {};
+  const syntax::Token *Producer = producerToken(AST, CurLoc);
+  if (!Producer)
+    return {};
+  std::optional<TokenInjectionOutput> Out =
+      tokenInjectionOutput(AST, *Producer);
+  if (!Out)
+    return {};
+  std::vector<LocatedSymbol> Result;
+  llvm::DenseSet<unsigned> Lines;
+  for (const NamedDecl *D : producedDeclarations(AST, *Out))
+    if (std::optional<unsigned> Line =
+            generatedViewLine(AST.generatedView(), MainFilePath, D);
+        Line && Lines.insert(*Line).second)
+      Result.push_back(locatedInView(AST, *D, *Line, MainFilePath));
+  llvm::sort(Result, [](const LocatedSymbol &A, const LocatedSymbol &B) {
+    return A.PreferredDeclaration.range.start.line <
+           B.PreferredDeclaration.range.start.line;
+  });
+  return Result;
+}
+
+bool targetsGeneratedEntity(ParsedAST &AST, Position Pos) {
+  const auto &SM = AST.getSourceManager();
+  auto CurLoc = sourceLocationInMainFile(SM, Pos);
+  if (!CurLoc) {
+    llvm::consumeError(CurLoc.takeError());
+    return false;
+  }
+  // A block, macro call or decorator: what it produced is in the view.
+  if (producerToken(AST, *CurLoc))
+    return true;
+  *CurLoc = decoratorNameLoc(*CurLoc, AST.getTokens());
+  for (const NamedDecl *D :
+       getDeclAtPosition(AST, *CurLoc,
+                         DeclRelation::TemplatePattern | DeclRelation::Alias))
+    if (isGeneratedEntity(*D, SM))
+      return true;
+  return false;
+}
+
 std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
                                           const SymbolIndex *Index) {
   const auto &SM = AST.getSourceManager();
@@ -907,6 +1027,12 @@ std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
          CurLoc.takeError());
     return {};
   }
+  // A block, a macro call or a decorator leads to what it produced, in the
+  // generated view.
+  if (std::vector<LocatedSymbol> Produced =
+          locateProducedInView(AST, *CurLoc, MainFilePath);
+      !Produced.empty())
+    return Produced;
   *CurLoc = decoratorNameLoc(*CurLoc, AST.getTokens());
 
   const syntax::Token *TouchedIdentifier = nullptr;

@@ -359,13 +359,13 @@ bool MetaSemaImpl::isOpenEntity(const Decl *D) {
 }
 
 const TokenSequence *MetaSemaImpl::getSetBody(const FunctionDecl *FD) {
-  const SemaDecorator::GivenCode *B =
+  std::optional<SemaDecorator::GivenCode> B =
       S.TokenInjection().decorators().getSetBody(FD);
   return B ? B->Tokens : nullptr;
 }
 
 const TokenSequence *MetaSemaImpl::getSetInitializer(const Decl *D) {
-  const SemaDecorator::GivenCode *G =
+  std::optional<SemaDecorator::GivenCode> G =
       S.TokenInjection().decorators().getSetInitializer(D);
   return G ? G->Tokens : nullptr;
 }

@@ -629,7 +629,7 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   }
 
   // Token injection: every option implies -ftoken-injection, which implies
-  // -freflection (as in the GCC implementation).
+  // -freflection.
   if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
       LangOpts.TokenInjectionTestHooks || LangOpts.ExperimentalMacroSupport)
     LangOpts.TokenInjection = true;

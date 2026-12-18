@@ -1287,7 +1287,7 @@ llvm::DIType *CGDebugInfo::CreateType(const BuiltinType *BT) {
     break;
   case BuiltinType::MetaInfo:
     // A null reflection can reach run time (P4101: only non-null reflections
-    // are consteval-only). Described as the GCC fork does.
+    // are consteval-only), as an unspecified type named decltype(^^int).
     return DBuilder.createUnspecifiedType("decltype(^^int)");
   }
 
@@ -2831,7 +2831,7 @@ CGDebugInfo::CollectTemplateParams(std::optional<TemplateArgs> OArgs,
       llvm::DIType *TTy = getOrCreateType(T, Unit);
       // A consteval-only value (P4101: a non-null reflection, a pointer to an
       // immediate function or object) has no run-time representation: the
-      // parameter is described without a value (as the GCC fork does).
+      // parameter is described without a value.
       llvm::Constant *V =
           hasConstevalOnlyConstituent(CGM.getContext(),
                                       TA.getAsStructuralValue(), T)

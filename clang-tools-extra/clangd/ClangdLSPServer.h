@@ -36,6 +36,13 @@ namespace clangd {
 /// MessageHandler binds the implemented LSP methods (e.g. onInitialize) to
 /// corresponding JSON-RPC methods ("initialize").
 /// The server also supports $/cancelRequest (MessageHandler provides this).
+/// gcpp (spec 18.3): the argument of the command "Build native code".
+struct BuildNativeArgs {
+  URIForFile file;
+  std::string module;
+};
+bool fromJSON(const llvm::json::Value &, BuildNativeArgs &, llvm::json::Path);
+
 class ClangdLSPServer : private ClangdServer::Callbacks,
                         private LSPBinder::RawOutgoing {
 public:
@@ -92,6 +99,8 @@ private:
   void onFileUpdated(PathRef File, const TUStatus &Status) override;
   void onBackgroundIndexProgress(const BackgroundQueue::Stats &Stats) override;
   void onSemanticsMaybeChanged(PathRef File) override;
+  void onWorkBegin(llvm::StringRef Token, llvm::StringRef Title) override;
+  void onWorkEnd(llvm::StringRef Token, llvm::StringRef Failure) override;
   void onInactiveRegionsReady(PathRef File,
                               std::vector<Range> InactiveRegions) override;
 
@@ -186,6 +195,8 @@ private:
   void onCommandApplyEdit(const WorkspaceEdit &, Callback<llvm::json::Value>);
   void onCommandApplyTweak(const TweakArgs &, Callback<llvm::json::Value>);
   void onCommandApplyRename(const RenameParams &, Callback<llvm::json::Value>);
+  void onCommandBuildNative(const BuildNativeArgs &,
+                            Callback<llvm::json::Value>);
 
   /// Outgoing LSP calls.
   LSPBinder::OutgoingMethod<ApplyWorkspaceEditParams,
@@ -308,6 +319,14 @@ private:
   /// Whether the client supports change annotations on text edits.
   bool SupportsChangeAnnotation = false;
 
+  // gcpp's work for the user's build (onWorkBegin): a progress bar each.
+  std::mutex WorkProgressMutex;
+  bool SupportsWorkDoneProgress = false;
+  struct WorkProgress {
+    bool Created = false;
+    std::optional<std::string> Ended;
+  };
+  llvm::StringMap<WorkProgress> WorkProgresses;
   std::mutex BackgroundIndexProgressMutex;
   enum class BackgroundIndexProgress {
     // Client doesn't support reporting progress. No transitions possible.

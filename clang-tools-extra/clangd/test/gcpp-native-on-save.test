@@ -1,0 +1,65 @@
+# gcpp (spec 18.3, CLANGD-NATIVE-ON-SAVE): when a file with native code is
+# saved, clangd builds its module's native library with the build's own step
+# (gcpp/native.ninja, that library only), holding gcpp/build.lock, and shows
+# the progress "Building native code for module 'geo'". The build directory
+# is a CMake one with the gcpp package's plan; its native.ninja here only
+# makes the library file. Ninja comes from PATH (CMakeCache.txt names none).
+# UNSUPPORTED: system-windows
+# RUN: rm -rf %t && mkdir -p %t
+# RUN: split-file %s %t
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/build/gcpp/plan.json.tmpl > %t/build/gcpp/plan.json
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/build/gcpp/native.ninja.tmpl > %t/build/gcpp/native.ninja
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ -std=c++26 -c %/t/src/geo.cppm", "file": "%/t/src/geo.cppm"}, {"directory": "%/t/build", "command": "clang++ -std=c++26 -c %/t/src/other.cppm", "file": "%/t/src/other.cppm"}]' > %t/build/compile_commands.json
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/test.jsonrpc.tmpl > %t/test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t/build < %t/test.jsonrpc | FileCheck -strict-whitespace %t/test.jsonrpc
+# RUN: ls %t/build/gcpp/native/libgeo.native.so %t/build/gcpp/build.lock
+# Only the saved file's library: the other module's is not built.
+# RUN: not ls %t/build/gcpp/native/libother.native.so
+
+#--- build/CMakeCache.txt
+CMAKE_HOME_DIRECTORY:INTERNAL=/src
+#--- build/gcpp/plan.json.tmpl
+{"version": 1, "dir": "@ROOT@/build/gcpp",
+ "compiles": [
+  {"file": "@ROOT@/src/geo.cppm", "module-version": "target", "machine": "program", "provides": "geo"},
+  {"file": "@ROOT@/src/geo.cppm", "module-version": "native", "machine": "native", "provides": "geo@native",
+   "outputs": ["@ROOT@/build/geo.cppm.n.o"]},
+  {"file": "@ROOT@/src/other.cppm", "module-version": "native", "machine": "native", "provides": "other@native",
+   "outputs": ["@ROOT@/build/other.cppm.n.o"]}],
+ "links": [
+  {"target": "geo", "kind": "native", "inputs": ["@ROOT@/build/geo.cppm.n.o"],
+   "outputs": ["@ROOT@/build/gcpp/native/libgeo.native.so"]},
+  {"target": "other", "kind": "native", "inputs": ["@ROOT@/build/other.cppm.n.o"],
+   "outputs": ["@ROOT@/build/gcpp/native/libother.native.so"]}]}
+#--- build/gcpp/native.ninja.tmpl
+rule make
+  command = mkdir -p @ROOT@/build/gcpp/native && touch $out
+build @ROOT@/build/gcpp/native/libgeo.native.so: make
+build @ROOT@/build/gcpp/native/libother.native.so: make
+#--- src/geo.cppm
+export native target module geo;
+#--- src/other.cppm
+export native target module other;
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"window":{"workDoneProgress":true,"implicitWorkDoneProgressCreate":true}},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://@ROOT@/src/geo.cppm","languageId":"cpp","version":1,"text":"export native target module geo;\n"}}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":"file://@ROOT@/src/geo.cppm"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"sync","params":null}
+#      CHECK:  "method": "$/progress",
+# CHECK-NEXT:  "params": {
+# CHECK-NEXT:    "token": "gcpp/native/1",
+# CHECK-NEXT:    "value": {
+# CHECK-NEXT:      "kind": "begin",
+# CHECK-NEXT:      "title": "Building native code for module 'geo'"
+#      CHECK:  "method": "$/progress",
+# CHECK-NEXT:  "params": {
+# CHECK-NEXT:    "token": "gcpp/native/1",
+# CHECK-NEXT:    "value": {
+# CHECK-NEXT:      "kind": "end"
+---
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

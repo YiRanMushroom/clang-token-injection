@@ -784,6 +784,39 @@ OverlayCDB::OverlayCDB(const GlobalCompilationDatabase *Base,
 
 std::optional<tooling::CompileCommand>
 OverlayCDB::getCompileCommand(PathRef File) const {
+  std::optional<tooling::CompileCommand> Cmd = commandOf(File);
+  // A header with a guessed command (or none) that a file with a command
+  // includes: that file's command.
+  if (!Cmd || !Cmd->Heuristic.empty()) {
+    std::string Includer;
+    {
+      std::lock_guard<std::mutex> Lock(Mutex);
+      auto It = Includers.find(removeDots(File));
+      if (It != Includers.end())
+        Includer = It->second;
+    }
+    if (!Includer.empty())
+      if (std::optional<tooling::CompileCommand> Inc = commandOf(Includer);
+          Inc && Inc->Heuristic.empty())
+        Cmd = tooling::transferCompileCommand(std::move(*Inc), File);
+  }
+  if (!Cmd)
+    return std::nullopt;
+  if (Mangler)
+    Mangler(*Cmd, File);
+  return Cmd;
+}
+
+void OverlayCDB::noteIncluders(PathRef MainFile,
+                               llvm::ArrayRef<std::string> Headers) const {
+  std::string Main = removeDots(MainFile);
+  std::lock_guard<std::mutex> Lock(Mutex);
+  for (const std::string &Header : Headers)
+    Includers.try_emplace(removeDots(Header), Main);
+}
+
+std::optional<tooling::CompileCommand>
+OverlayCDB::commandOf(PathRef File) const {
   std::optional<tooling::CompileCommand> Cmd;
   {
     std::lock_guard<std::mutex> Lock(Mutex);
@@ -809,10 +842,6 @@ OverlayCDB::getCompileCommand(PathRef File) const {
   }
   if (!Cmd)
     Cmd = DelegatingCDB::getCompileCommand(File);
-  if (!Cmd)
-    return std::nullopt;
-  if (Mangler)
-    Mangler(*Cmd, File);
   return Cmd;
 }
 
@@ -878,6 +907,12 @@ DelegatingCDB::DelegatingCDB(
     std::optional<std::string> FallbackWorkingDirectory)
     : DelegatingCDB(Base.get(), FallbackWorkingDirectory) {
   BaseOwner = std::move(Base);
+}
+
+void DelegatingCDB::noteIncluders(PathRef MainFile,
+                                  llvm::ArrayRef<std::string> Headers) const {
+  if (Base)
+    Base->noteIncluders(MainFile, Headers);
 }
 
 std::optional<tooling::CompileCommand>

@@ -101,6 +101,7 @@ add_clang_library(clangDaemon STATIC
   JSONTransport.cpp
   LSPBinder.cpp
   ModulesBuilder.cpp
+  NativeBuild.cpp
   NativeWatcher.cpp
   PathMapping.cpp
   ProjectModules.cpp

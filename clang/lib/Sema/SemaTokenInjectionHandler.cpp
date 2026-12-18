@@ -38,6 +38,7 @@
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
@@ -418,7 +419,7 @@ bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
   // that add_base added there depends on a template parameter as its
   // argument does.
   return (ParsesAtInstantiation || InnermostTemplateCode) &&
-         llvm::any_of(Base.attrs(), llvm::IsaPred<TIDependentBaseAttr>);
+         Base.isTIDependentInTemplate();
 }
 
 NamedDecl *SemaTokenInjection::takeSkippedBaseMember(DeclarationName Name) {
@@ -575,9 +576,10 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
         }
       }
   }
-  // Who added it: the site of its tokens' injection (a decorator of the
-  // class, at its name; a consteval block, at 'consteval'; otherwise an
-  // on_derived hook of a base).
+  // Who added it: the site of its tokens' injection, a consteval block of
+  // the class (of the pattern, or of the member list read for this
+  // specialization) or a decorator of the class; otherwise an on_derived
+  // hook of a base.
   SourceManager &SM = SR.getSourceManager();
   unsigned Who = 2;
   std::string Decorator;
@@ -589,27 +591,26 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
         SM.getSLocEntry(SM.getFileID(L)).getExpansion();
     if (E.getKind() != SrcMgr::ExpansionKind::Injection)
       continue;
-    SourceLocation Site = E.getExpansionLocStart();
-    Token T;
-    if (Lexer::getRawToken(SM.getSpellingLoc(Site), T, SM, SR.getLangOpts(),
-                           /*IgnoreWhiteSpace=*/true))
-      break;
-    if (T.is(tok::raw_identifier) && T.getRawIdentifier() == "consteval") {
+    SourceLocation Site = SM.getFileLoc(E.getExpansionLocStart());
+    auto IsBlockAtSite = [&](const Decl *D) {
+      return isa<ConstevalBlockDecl>(D) &&
+             SM.getFileLoc(D->getLocation()) == Site;
+    };
+    if (llvm::any_of(Pattern->decls(), IsBlockAtSite) ||
+        llvm::any_of(Spec->decls(), IsBlockAtSite)) {
       Who = 1;
-    } else if (T.is(tok::raw_identifier)) {
-      if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>())
-        for (const Expr *Dec : A->decorators())
-          if (SM.getFileLoc(Dec->getBeginLoc()) == SM.getFileLoc(Site)) {
-            Who = 0;
-            Decorator = T.getRawIdentifier().str();
-          }
+    } else if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>()) {
+      for (const Expr *Dec : A->decorators())
+        if (SM.getFileLoc(Dec->getBeginLoc()) == Site) {
+          Who = 0;
+          Decorator = TokenInjectionDump::calleeName(Dec);
+        }
     }
     break;
   }
   SR.Diag(Loc, diag::warn_ti_hidden_by_added_member)
       << Name.getAsString() << Bound->getQualifiedNameAsString() << Spec
-      << Who << Decorator
-      << FixItHint::CreateInsertion(Loc, "this->");
+      << Who << Decorator;
   SR.Diag(Added->getLocation(), diag::note_ti_added_member) << Added;
 }
 
@@ -969,6 +970,26 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
   SourceLocation FromLoc = From ? From->getLocation() : SourceLocation();
   SourceLocation Where = SourceLocation::getFromRawEncoding(
       static_cast<SourceLocation::UIntTy>(St->DiagArgumentsVal[3]));
+  // where() is rebuilt from its file, line and column; when they are those
+  // of the from() entity (source_location_of(from())), the place is the
+  // entity's own location, with its expansion (an injected member: the
+  // levels of its injection), and no note repeats it. Those of another
+  // entity in an expansion that source_location_of gave: that entity's
+  // location (the latest one there).
+  bool AtFrom = false;
+  if (Where.isValid() && InUserCode(FromLoc)) {
+    PresumedLoc W = SM.getPresumedLoc(Where), F = SM.getPresumedLoc(FromLoc);
+    if (W.isValid() && F.isValid() && W.getLine() == F.getLine() &&
+        W.getColumn() == F.getColumn() &&
+        StringRef(W.getFilename()) == F.getFilename()) {
+      Where = FromLoc;
+      AtFrom = true;
+    }
+  }
+  if (!AtFrom && Where.isValid())
+    if (auto Known = ExpansionLocationsOf.find(Where);
+        Known != ExpansionLocationsOf.end())
+      Where = Known->second;
   SourceLocation At = InUserCode(Where)     ? Where
                       : InUserCode(FromLoc) ? FromLoc
                                             : Fallback;
@@ -1959,20 +1980,39 @@ Expr *SemaTokenInjection::knownReceiver(Expr *E) {
     return nullptr;
   auto *DRE = dyn_cast<DeclRefExpr>(E->IgnoreParens());
   auto *V = DRE ? dyn_cast<VarDecl>(DRE->getDecl()) : nullptr;
+  QualType T = V ? knownTypeOf(V) : QualType();
+  if (T.isNull())
+    return nullptr;
+  // The variable names an lvalue of the type it is declared with.
+  return new (SemaRef.Context) OpaqueValueExpr(
+      E->getBeginLoc(), T.getNonReferenceType(), VK_LValue);
+}
+
+void SemaTokenInjection::noteSourceLocationOf(SourceLocation Loc) {
+  ExpansionLocationsOf[SemaRef.getSourceManager().getFileLoc(Loc)] = Loc;
+}
+
+QualType SemaTokenInjection::knownTypeOf(const ValueDecl *D) {
+  if (!isParsingTemplateCode())
+    return QualType();
   // A local of the code being read: in the pattern's body, not
   // instantiated (a local of the pattern that is would have been
   // substituted).
-  if (!V || !V->isLocalVarDeclOrParm() || isa<ParmVarDecl>(V) ||
-      !V->getDeclContext()->isDependentContext() ||
-      !InnermostTemplateCode->Pattern->Encloses(V->getDeclContext()))
-    return nullptr;
-  QualType T;
-  if (V->getType()->getContainedDeducedType()) {
-    Expr *Init = V->getInit();
+  auto *V = dyn_cast<VarDecl>(D);
+  auto *F = dyn_cast<FunctionDecl>(D);
+  const DeclContext *DC = D->getLexicalDeclContext();
+  if (!(V ? V->isLocalVarDecl() : F && DC->isFunctionOrMethod()) ||
+      !DC->isDependentContext() ||
+      !InnermostTemplateCode->Pattern->Encloses(DC))
+    return QualType();
+  TypeSourceInfo *TSI = cast<DeclaratorDecl>(D)->getTypeSourceInfo();
+  if (!TSI)
+    return QualType();
+  if (V && V->getType()->getContainedDeducedType()) {
+    Expr *Init = const_cast<Expr *>(V->getInit());
     Expr *KnownInit = Init ? knownReceiver(Init) : nullptr;
-    TypeSourceInfo *TSI = V->getTypeSourceInfo();
-    if (!KnownInit || !TSI)
-      return nullptr;
+    if (!KnownInit)
+      return QualType();
     QualType Deduced;
     if (!withKnownArguments([&] {
           sema::TemplateDeductionInfo Info(V->getLocation());
@@ -1981,24 +2021,17 @@ Expr *SemaTokenInjection::knownReceiver(Expr *E) {
                      TemplateDeductionResult::Success &&
                  !Deduced->isDependentType();
         }))
-      return nullptr;
-    T = Deduced;
-  } else {
-    TypeSourceInfo *TSI = V->getTypeSourceInfo();
-    if (!TSI)
-      return nullptr;
-    TypeSourceInfo *Known = nullptr;
-    if (!withKnownArguments([&] {
-          Known = SemaRef.SubstType(TSI, *InnermostTemplateCode->Args,
-                                    V->getLocation(), V->getDeclName());
-          return Known && !Known->getType()->isDependentType();
-        }))
-      return nullptr;
-    T = Known->getType();
+      return QualType();
+    return Deduced;
   }
-  // The variable names an lvalue of the type it is declared with.
-  return new (SemaRef.Context) OpaqueValueExpr(
-      E->getBeginLoc(), T.getNonReferenceType(), VK_LValue);
+  TypeSourceInfo *Known = nullptr;
+  if (!withKnownArguments([&] {
+        Known = SemaRef.SubstType(TSI, *InnermostTemplateCode->Args,
+                                  D->getLocation(), D->getDeclName());
+        return Known && !Known->getType()->isDependentType();
+      }))
+    return QualType();
+  return Known->getType();
 }
 
 Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,

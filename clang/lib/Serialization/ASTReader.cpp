@@ -9720,7 +9720,6 @@ void ASTReader::UpdateSema() {
         for (unsigned I = 0, N = R.readInt(); I != N; ++I)
           E.Args.push_back(R.readTemplateArgument(/*Canonicalize=*/true));
         E.Result = R.readQualType();
-        E.Index = R.readInt();
         E.Op.Kind = R.readInt();
         if (R.readBool())
           E.Op.Tokens = R.readTokenSequenceRef();
@@ -10772,12 +10771,14 @@ ASTRecordReader::readCXXBaseSpecifier() {
   bool isBaseOfClass = readBool();
   AccessSpecifier AS = static_cast<AccessSpecifier>(readInt());
   bool inheritConstructors = readBool();
+  bool tiDependent = readBool();
   TypeSourceInfo *TInfo = readTypeSourceInfo();
   SourceRange Range = readSourceRange();
   SourceLocation EllipsisLoc = readSourceLocation();
   CXXBaseSpecifier Result(Range, isVirtual, isBaseOfClass, AS, TInfo,
                           EllipsisLoc);
   Result.setInheritConstructors(inheritConstructors);
+  Result.setTIDependentInTemplate(tiDependent);
   AttrVec Attrs;
   readAttributes(Attrs);
   Result.setAttrs(getContext(),

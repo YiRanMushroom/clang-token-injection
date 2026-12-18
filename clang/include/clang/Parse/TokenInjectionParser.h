@@ -783,8 +783,7 @@ public:
 
   /// One member-declaration of the class \p TagDecl
   /// (ParseCXXClassMemberDeclarationWithPragmas), for the symbol names of
-  /// added members (T4-HASH, IMPLEMENTATION_NOTES "Symbol names of added
-  /// members") and the final class definitions (-fdump-lang-class-final,
+  /// added members (T4-HASH, SemaAddedMembers.cpp) and the final class definitions (-fdump-lang-class-final,
   /// T4-DUMP-CLASS): a member-declaration is added if its first token comes
   /// from injected tokens (a token sequence, a macro expansion) other than
   /// those the class is defined in. finish() hands what an added one

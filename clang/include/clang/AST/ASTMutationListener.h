@@ -173,6 +173,11 @@ public:
   virtual void AddedAttributeToRecord(const Attr *Attr,
                                       const RecordDecl *Record) {}
 
+  /// Token injection: an implicit attribute recording what the decorators
+  /// did (SemaDecorator::mark) was added to \p D, a declaration from an AST
+  /// file, so that an AST file written now has it.
+  virtual void AddedTokenInjectionAttr(const Attr *Attr, const Decl *D) {}
+
   /// An mangling number was added to a Decl
   ///
   /// \param D The decl that got a mangling number

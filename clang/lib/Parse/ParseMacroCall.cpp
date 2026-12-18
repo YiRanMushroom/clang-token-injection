@@ -1372,8 +1372,7 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
 // Receiver calls obj.name!(...) (T2-RECV)
 //===----------------------------------------------------------------------===//
 //
-// GCC (current tests, superseding IMPLEMENTATION_NOTES 100024/27/28): the
-// receiver is the tokens as written of the postfix-expression left of the
+// The receiver is the tokens as written of the postfix-expression left of the
 // '.' or '->', within the layer of its first token: the source, or the
 // expansion that token comes from; a receiver that starts inside an
 // expansion is the rest of that expansion and then the tokens after the
@@ -1546,8 +1545,7 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
 // Operator macros (T2-OPER-FORM)
 //===----------------------------------------------------------------------===//
 //
-// GCC (IMPLEMENTATION_NOTES M8 item 100040, rounds 2026-12-01 b and
-// 2026-12-02 b): the selection is made on the parse of the operator
+// The selection is made on the parse of the operator
 // expression and stands; receiver = the left or only operand as written,
 // args = the right operand or what is between the brackets; the tokens of
 // the expression are replaced by the expansion in parentheses (one operand,
