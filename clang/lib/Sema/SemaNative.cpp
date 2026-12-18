@@ -187,8 +187,7 @@ void SemaNative::release() {
 
 bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
                           SourceRange Site) {
-  enum { NotNamespaceScope, NotConsteval, Consteval, HasBody, NoBody,
-         NotFunction };
+  enum { NotNamespaceScope, NotConsteval, Consteval, HasBody, NotFunction };
   auto Fail = [&](unsigned Why) {
     S.Diag(Site.getBegin(), diag::err_native_decorate_kind)
         << Implementation << Why;
@@ -213,11 +212,11 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NotConsteval);
   if (Implementation && FD->isConsteval())
     return Fail(Consteval);
-  bool Body = FD->doesThisDeclarationHaveABody() || FD->willHaveBody();
-  if (!Implementation && Body)
+  // An implementation may be a declaration: its definition is in another
+  // unit of the same native library.
+  if (!Implementation &&
+      (FD->doesThisDeclarationHaveABody() || FD->willHaveBody()))
     return Fail(HasBody);
-  if (Implementation && !Body)
-    return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
   if (Implementation) {

@@ -13,6 +13,8 @@
 //   @gtl::native_eval std::string read_upper(std::string path) { ... }
 //   @gtl::native_eval({.export_from_target = false})
 //   std::string helper(std::string s, auto... args) { ... }
+//   @gtl::native_eval std::string read_file(std::string path);  // defined in
+//                                    // a `native module text;` unit
 //
 // It writes the declarations the function needs in both versions (the sql
 // pattern of 4.5 in one decorator):
@@ -199,16 +201,16 @@ consteval std::meta::decorator_result __native_call(std::meta::info __f) {
   return std::meta::native_consteval_as(__f, "");
 }
 
-/// The target version: __decl, the tokens of the decorated definition, is
+/// The target version: __decl, the tokens of the decorated function, is
 /// replaced by a consteval declaration of the same name and type (the head as
-/// written, with consteval in place of constexpr, without the body), declared
-/// @native_consteval (exported if _Export).
+/// written, with consteval in place of constexpr, without the body or the
+/// ';'), declared @native_consteval (exported if _Export).
 template <bool _Export>
 consteval std::meta::decorator_result
 __target_version(std::meta::token_sequence __decl) {
   std::size_t __body = __body_begin(__decl);
-  if (__body == __decl.size())
-    __fail("decorator 'gtl::native_eval' requires a function with a body");
+  if (__body == __decl.size() && __is(__decl, __body - 1, ";"))
+    --__body;
   std::size_t __specs = __specifiers_begin(__decl);
   if (__specs > __body)
     __specs = 0;
@@ -284,7 +286,8 @@ target_only(std::meta::token_sequence) {
 }
 
 /// The decorator @gtl::native_eval: on a function or function template at
-/// namespace scope, defined there, in a module with both versions.
+/// namespace scope, in a module with both versions. A declaration without a
+/// body is defined in a native implementation unit of the module.
 consteval std::meta::decorator_result native_eval(std::meta::info __f) {
   return __native_eval_detail::__decorator{}(__f);
 }
