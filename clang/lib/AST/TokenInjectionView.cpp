@@ -121,6 +121,13 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   /// Blocks and macro declarations are not printed again.
   bool commentUnnameable() const override { return true; }
 
+  /// Where each name the view writes is: names written into a temporary
+  /// string (a function's declarator, template arguments) have no place.
+  void printingName(raw_ostream &OS, const NamedDecl *ND) const override {
+    if (Entries && &OS == &Out)
+      Entries->push_back({Out.tell(), viewKey(ND), /*Reference=*/true});
+  }
+
   bool skipDecl(const Decl *X) const override {
     if (isa<ConstevalBlockDecl>(X))
       return true;

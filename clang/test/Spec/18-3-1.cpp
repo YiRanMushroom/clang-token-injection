@@ -114,12 +114,15 @@ int plain() { return 1; }   // nothing generated: not printed
 // LINES:5 widget
 // LINES-NEXT:8 widget::id
 // LINES-NEXT:9 widget::twice int (void) const
+// LINES-NEXT:9 30 =widget::id
 // LINES-NEXT:12 box<double>
 // LINES-NEXT:14 box<double>::value
 // LINES-NEXT:17 ref<circle>
 // LINES-NEXT:19 ref<circle>::area int (void) const
 // LINES-NEXT:20 ref<circle>::unused int (void) const
 // LINES-NEXT:24 sq int (int)
+// LINES-NEXT:24 26 =x
+// LINES-NEXT:24 32 =x
 // LINES-NEXT:27 f1 int (void)
 // LINES-NEXT:31 ns::made
 // LINES-EMPTY:

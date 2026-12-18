@@ -1696,11 +1696,15 @@ void NamedDecl::printQualifiedName(raw_ostream &OS) const {
 void NamedDecl::printQualifiedName(raw_ostream &OS,
                                    const PrintingPolicy &P) const {
   if (getDeclContext()->isFunctionOrMethod()) {
+    if (P.Callbacks)
+      P.Callbacks->printingName(OS, this);
     // We do not print '(anonymous)' for function parameters without name.
     printName(OS, P);
     return;
   }
   printNestedNameSpecifier(OS, P);
+  if (P.Callbacks)
+    P.Callbacks->printingName(OS, this);
   if (getDeclName()) {
     printName(OS, P);
   } else {
