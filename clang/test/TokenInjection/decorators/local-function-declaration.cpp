@@ -3,8 +3,8 @@
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fsyntax-only -Xclang -verify -DP %s
 // expected-no-diagnostics
 
-// Spec 7.5: a block-scope function declaration may be decorated. The
-// decorator receives the function it names (as ^^ names it after a
+// Spec 7.5: a block-scope function or extern variable declaration may be
+// decorated. The decorator receives the entity it names (as ^^ names it after a
 // declaration at namespace scope; ^^ of the block-scope one is ill-formed,
 // P2996), and what it injects goes at the block, as for a local variable.
 #include <meta>
@@ -28,6 +28,20 @@ void h() {
 void h2() {
   @tf void g(int);
   static_assert(g_takes_int);
+}
+// An extern variable declaration.
+consteval decorator_result tv(info c) {
+  return define_outside(^^{
+    constexpr bool \(id(identifier_of(c), "_is_long")) =
+        \(reflect_constant(type_of(c) == ^^long));
+  });
+}
+extern long ev2;
+void h3() {
+  @tv extern long ev;
+  static_assert(ev_is_long);
+  @tv extern long ev2; // the variable declared at namespace scope above
+  static_assert(ev2_is_long);
 }
 constexpr bool same = [] {
   @tf int g2(char);
