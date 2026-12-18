@@ -10772,12 +10772,14 @@ ASTRecordReader::readCXXBaseSpecifier() {
   bool isBaseOfClass = readBool();
   AccessSpecifier AS = static_cast<AccessSpecifier>(readInt());
   bool inheritConstructors = readBool();
+  bool tiDependent = readBool();
   TypeSourceInfo *TInfo = readTypeSourceInfo();
   SourceRange Range = readSourceRange();
   SourceLocation EllipsisLoc = readSourceLocation();
   CXXBaseSpecifier Result(Range, isVirtual, isBaseOfClass, AS, TInfo,
                           EllipsisLoc);
   Result.setInheritConstructors(inheritConstructors);
+  Result.setTIDependentInTemplate(tiDependent);
   AttrVec Attrs;
   readAttributes(Attrs);
   Result.setAttrs(getContext(),

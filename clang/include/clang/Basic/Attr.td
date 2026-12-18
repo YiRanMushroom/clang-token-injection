@@ -1075,17 +1075,6 @@ def TIDecorators : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (spec 3a.1): a base of a class template specialization whose
-// base-specifier in the template depends on a template parameter, or that
-// add_base added with an argument that does (in a block of the template).
-// Unqualified names in tokens parsed at the instantiation do not find its
-// members, as in standard C++.
-def TIDependentBase : Attr {
-  let Spellings = [];
-  let SemaHandler = 0;
-  let Documentation = [InternalOnly];
-}
-
 // Token injection: a class template that gains members in each
 // specialization beyond its pattern's (spec 3a.3, 12.2: the on_derived hooks
 // of a base; spec 3a.2, 12.1 with -fexperimental-macro-support: a decorator's

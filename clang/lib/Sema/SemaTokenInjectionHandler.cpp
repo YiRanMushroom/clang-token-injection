@@ -418,7 +418,7 @@ bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
   // that add_base added there depends on a template parameter as its
   // argument does.
   return (ParsesAtInstantiation || InnermostTemplateCode) &&
-         llvm::any_of(Base.attrs(), llvm::IsaPred<TIDependentBaseAttr>);
+         Base.isTIDependentInTemplate();
 }
 
 NamedDecl *SemaTokenInjection::takeSkippedBaseMember(DeclarationName Name) {

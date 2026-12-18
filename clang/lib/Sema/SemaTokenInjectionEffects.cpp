@@ -831,10 +831,8 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     return AddBaseResult::Failed;
   // Spec 3a.1: as a written base that depends on a template parameter.
   if (S.TokenInjection().addedBaseIsDependent(RD, Calls)) {
-    auto &Added = const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before]);
-    SmallVector<const Attr *, 2> Attrs(Added.attrs());
-    Attrs.push_back(TIDependentBaseAttr::CreateImplicit(S.Context));
-    Added.setAttrs(S.Context, Attrs);
+    const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before])
+        .setTIDependentInTemplate();
   }
   // Spec 3a.2: a member list read for a specialization is read into a copy
   // of the pattern; the copy has the base too, so that what is read after
