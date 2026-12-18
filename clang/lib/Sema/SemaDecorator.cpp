@@ -2324,7 +2324,8 @@ Expr *SemaDecorator::nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
 
 bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                          SmallVectorImpl<Operation> &Ops,
-                         const QualType *EntityType) {
+                         const QualType *EntityType,
+                         SourceLocation AppliedAt) {
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
   Source.Decorated = D;
@@ -2388,6 +2389,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     // returns nothing.
     if (M == Mode::Substitution && !ResultTy->isVoidType()) {
       S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << ResultTy;
+      S.Diag(AppliedAt, diag::note_ti_on_substitution_applied);
       return false;
     }
     // A decorator returns a decorator_result; a metafunction a decorator
@@ -3416,6 +3418,16 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_substitution_misplaced);
     return false;
   }
+  // 12.3: the function returns nothing; known at once for a function whose
+  // return type is not deduced later (a template's is known at a
+  // specialization: call).
+  if (const auto *FD = dyn_cast<FunctionDecl>(Metafn)) {
+    QualType R = FD->getReturnType();
+    if (!R->isDependentType() && !R->isUndeducedType() && !R->isVoidType()) {
+      S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << R;
+      return false;
+    }
+  }
   SubstitutionHooks[TD->getCanonicalDecl()].push_back({Metafn, Loc});
   // The specializations formed before (spec 15.3: a metafunction applied
   // later).
@@ -3486,20 +3498,17 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
       continue;
     Expr *Callee = nameMetafunction(TD, Metafn, Loc);
     SmallVector<Operation, 4> Ops;
-    if (!Callee ||
-        !call(TD, Spec, Callee, Mode::Substitution, Ops, Spec ? nullptr : &T))
+    if (!Callee || !call(TD, Spec, Callee, Mode::Substitution, Ops,
+                         Spec ? nullptr : &T, HookLoc))
       continue;
     // What it injects takes effect at once, in the namespace of the
-    // template unless it names one (spec 12.3).
+    // template unless it names one (spec 12.3). It returns void, so it has
+    // no other operations.
     for (const Operation &Op : Ops) {
       if (Op.Kind == Keep)
         continue;
-      if (Op.Kind != DefineOutside) {
-        S.Diag(Op.Site.isValid() ? Op.Site : Loc,
-               diag::err_ti_on_substitution_result)
-            << actionName(Op.Kind);
-        continue;
-      }
+      assert(Op.Kind == DefineOutside &&
+             "an on_substitution metafunction returns void");
       DeclContext *NS = Op.Namespace;
       if (!NS)
         NS = TD->getDeclContext()->getEnclosingNamespaceContext();
