@@ -257,7 +257,7 @@ if ($cmakeVersion -ge [version]'3.30') {
   Add-Result "cmake import std (CMake $cmakeVersion; needs 3.30)" 'SKIP'
 }
 
-$knownSet = @{}; $known = @(); $knownPassed = @()
+$knownSet = @{}; $knownFailed = @(); $knownPassed = @()
 if ($Known -and (Test-Path $Known)) {
   foreach ($k in Get-Content $Known) { $k = ($k -replace '#.*$', '').Trim(); if ($k) { $knownSet[$k] = $true } }
 }
@@ -266,14 +266,14 @@ foreach ($rel in Get-Content $List) {
   if (-not $rel) { continue }
   $res = Test-One $rel
   if ($knownSet.ContainsKey($rel)) {
-    if ($res -eq 'FAIL') { Write-Host "KNOWN`t$rel (known stale expectation: $Known)"; $known += $rel; continue }
+    if ($res -eq 'FAIL') { Write-Host "KNOWN`t$rel (known stale expectation: $Known)"; $knownFailed += $rel; continue }
     if ($res -eq 'PASS') { $knownPassed += $rel }
   }
   Add-Result $rel $res
 }
 
-Write-Host "`npassed $pass, failed $fail, xfail $xfail, skipped $skip, known $($known.Count)"
-if ($known) { Write-Host "known stale (not counted as failures):"; $known | ForEach-Object { Write-Host "  $_" } }
+Write-Host "`npassed $pass, failed $fail, xfail $xfail, skipped $skip, known $($knownFailed.Count)"
+if ($knownFailed) { Write-Host "known stale (not counted as failures):"; $knownFailed | ForEach-Object { Write-Host "  $_" } }
 if ($knownPassed) { Write-Host "listed as known but passed (drop from ${Known}):"; $knownPassed | ForEach-Object { Write-Host "  $_" } }
 if ($failed) { Write-Host "failed:"; $failed | ForEach-Object { Write-Host "  $_" } }
 if (Test-Path $work) { [IO.Directory]::Delete($work, $true) }
