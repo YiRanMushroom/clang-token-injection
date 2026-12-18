@@ -1,7 +1,11 @@
 # Smoke test of an unpacked Windows package (see build-win.sh) on Windows.
 #
 #   smoke-win.ps1 -Prefix <unpacked package> -Tests <copy of clang/test> [-List <file>]
-#                 [-Example <dir>]
+#                 [-Example <dir>] [-Known <file>]
+#
+# -Known: tests (same format as the list) whose failure is a known stale expectation, the compiler's behavior
+# checked right by hand (main 2026-12-17: such a failure neither blocks nor re-cuts a tag). They still run; a
+# failure is reported as KNOWN and does not fail the run; a pass is reported, so the entry can be dropped.
 #
 # First builds the CMake example of native code (default: ../example next to this script, if it
 # is there: a program whose module geo has a native version) with the package's lib/cmake/gcpp,
@@ -19,7 +23,8 @@ param(
   [Parameter(Mandatory = $true)][string]$Prefix,
   [Parameter(Mandatory = $true)][string]$Tests,
   [string]$List,
-  [string]$Example
+  [string]$Example,
+  [string]$Known
 )
 $ErrorActionPreference = 'Stop'
 # Here, not in param(): Windows PowerShell 5.1 has no $PSScriptRoot there.
@@ -252,12 +257,24 @@ if ($cmakeVersion -ge [version]'3.30') {
   Add-Result "cmake import std (CMake $cmakeVersion; needs 3.30)" 'SKIP'
 }
 
+$knownSet = @{}; $known = @(); $knownPassed = @()
+if ($Known -and (Test-Path $Known)) {
+  foreach ($k in Get-Content $Known) { $k = ($k -replace '#.*$', '').Trim(); if ($k) { $knownSet[$k] = $true } }
+}
 foreach ($rel in Get-Content $List) {
   $rel = ($rel -replace '#.*$', '').Trim()
-  if ($rel) { Add-Result $rel (Test-One $rel) }
+  if (-not $rel) { continue }
+  $res = Test-One $rel
+  if ($knownSet.ContainsKey($rel)) {
+    if ($res -eq 'FAIL') { Write-Host "KNOWN`t$rel (known stale expectation: $Known)"; $known += $rel; continue }
+    if ($res -eq 'PASS') { $knownPassed += $rel }
+  }
+  Add-Result $rel $res
 }
 
-Write-Host "`npassed $pass, failed $fail, xfail $xfail, skipped $skip"
+Write-Host "`npassed $pass, failed $fail, xfail $xfail, skipped $skip, known $($known.Count)"
+if ($known) { Write-Host "known stale (not counted as failures):"; $known | ForEach-Object { Write-Host "  $_" } }
+if ($knownPassed) { Write-Host "listed as known but passed (drop from ${Known}):"; $knownPassed | ForEach-Object { Write-Host "  $_" } }
 if ($failed) { Write-Host "failed:"; $failed | ForEach-Object { Write-Host "  $_" } }
 if (Test-Path $work) { [IO.Directory]::Delete($work, $true) }
 exit ([int]($fail -ne 0))
