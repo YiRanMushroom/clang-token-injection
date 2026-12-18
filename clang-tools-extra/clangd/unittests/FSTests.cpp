@@ -8,6 +8,9 @@
 
 #include "FS.h"
 #include "TestFS.h"
+#include "support/ThreadsafeFS.h"
+#include "llvm/Support/FileSystem.h"
+#include "llvm/Support/raw_ostream.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
@@ -51,6 +54,25 @@ TEST(FSTests, PreambleStatusCache) {
   EXPECT_TRUE(CachedDotDot);
   EXPECT_EQ(CachedDotDot->getName(), testPath("temp/../real"));
   EXPECT_EQ(CachedDotDot->getUniqueID(), S.getUniqueID());
+}
+
+// A file another program may rewrite, such as a module file the build writes,
+// is read into memory, not mapped (Windows cannot replace a mapped file),
+// also when no null terminator is asked for, as module files are read.
+TEST(FSTests, RealFilesAreNotMapped) {
+  llvm::SmallString<128> Path;
+  int FD;
+  ASSERT_FALSE(llvm::sys::fs::createTemporaryFile("geo", "pcm", FD, Path));
+  {
+    llvm::raw_fd_ostream Out(FD, /*shouldClose=*/true);
+    Out << std::string(1 << 20, 'x');
+  }
+  auto Buf = RealThreadsafeFS().view(std::nullopt)->getBufferForFile(
+      Path, /*FileSize=*/-1, /*RequiresNullTerminator=*/false);
+  ASSERT_TRUE(Buf);
+  EXPECT_EQ((*Buf)->getBufferKind(), llvm::MemoryBuffer::MemoryBuffer_Malloc);
+  EXPECT_EQ((*Buf)->getBufferSize(), size_t(1) << 20);
+  llvm::sys::fs::remove(Path);
 }
 
 } // namespace

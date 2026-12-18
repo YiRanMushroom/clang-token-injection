@@ -18,6 +18,22 @@ namespace clang {
 namespace clangd {
 
 namespace {
+/// Files that only clangd writes: its preambles and the module files it
+/// builds (under .../clangd/modules/). These can stay memory-mapped.
+bool isOwnedByClangd(llvm::StringRef Path) {
+  llvm::StringRef FileName = llvm::sys::path::filename(Path);
+  if (FileName.starts_with("preamble-") && FileName.ends_with(".pch"))
+    return true;
+  llvm::StringRef Parent;
+  for (llvm::StringRef Component : llvm::make_range(
+           llvm::sys::path::begin(Path), llvm::sys::path::end(Path))) {
+    if (Parent == "clangd" && Component == "modules")
+      return true;
+    Parent = Component;
+  }
+  return false;
+}
+
 /// Always opens files in the underlying filesystem as "volatile", meaning they
 /// won't be memory-mapped. Memory-mapping isn't desirable for clangd:
 ///   - edits to the underlying files change contents MemoryBuffers owned by
@@ -34,12 +50,7 @@ public:
     InPath.toVector(Path);
 
     auto File = getUnderlyingFS().openFileForRead(Path);
-    if (!File)
-      return File;
-    // Try to guess preamble files, they can be memory-mapped even on Windows as
-    // clangd has exclusive access to those and nothing else should touch them.
-    llvm::StringRef FileName = llvm::sys::path::filename(Path);
-    if (FileName.starts_with("preamble-") && FileName.ends_with(".pch"))
+    if (!File || isOwnedByClangd(Path))
       return File;
     return std::make_unique<VolatileFile>(std::move(*File));
   }
@@ -54,8 +65,11 @@ private:
 
     llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>>
     getBuffer(const llvm::Twine &Name, int64_t FileSize,
-              bool RequiresNullTerminator, bool /*IsVolatile*/) override {
-      return Wrapped->getBuffer(Name, FileSize, RequiresNullTerminator,
+              bool /*RequiresNullTerminator*/, bool /*IsVolatile*/) override {
+      // A volatile file is still mapped when no null terminator is asked for
+      // (as module files are read); asking for one always reads it into
+      // memory, and the extra terminator does not hurt callers.
+      return Wrapped->getBuffer(Name, FileSize, /*RequiresNullTerminator=*/true,
                                 /*IsVolatile=*/true);
     }
 
