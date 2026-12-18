@@ -122,6 +122,12 @@ public:
   /// type undeduced (no diagnostic) when there is no definition.
   virtual void deduceReturnType(SourceLocation Loc, FunctionDecl *FD) = 0;
 
+  /// The type of \p D, a local of template code read for a specialization
+  /// whose declared type depends on its template parameters, with the
+  /// arguments of the specialization (spec 3a.2, 11.3: what its decorators
+  /// are passed); null if it is not known.
+  virtual QualType knownTypeOfReadLocal(const ValueDecl *D) = 0;
+
   //===--------------------------------------------------------------------===//
   // G3: members, scopes and templates
   //===--------------------------------------------------------------------===//

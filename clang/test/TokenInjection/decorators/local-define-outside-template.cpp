@@ -7,6 +7,8 @@
 // (GAP-P-DECORATED-LOCAL-KNOWN-ARGS), and what it declares with
 // define_outside is seen by the rest of the body.
 
+// expected-no-diagnostics
+
 #include <meta>
 using namespace std::meta;
 
@@ -66,17 +68,18 @@ template <class T> constexpr int e() {
 static_assert(e<int>() == 204);
 static_assert(e<char>() == 201);
 
-// A decorated local declaration that is not a class is passed as read: a
-// query that needs the arguments is not implemented yet.
+// A decorated local variable is passed as read, its type the one it has
+// with the arguments of the specialization (GAP-P-DECORATED-LOCAL-KNOWN-ARGS).
 consteval decorator_result tv(info c) {
   return define_outside(^^{
-    constexpr bool v_int = \(reflect_constant(type_of(c) == ^^int)); // expected-note {{in call to 'type_of(^^x)'}}
+    constexpr bool \(id(identifier_of(c), "_int")) = \(reflect_constant(type_of(c) == ^^int));
   });
 }
 
 template <class T> constexpr bool v() {
-  @tv T x = 0; // expected-error {{the call of the decorator is not a constant expression}} expected-note {{in call to 'tv(^^x)'}}
-  return x == 0;
+  @tv T x = 0;
+  @tv T* p = nullptr;
+  return x == 0 && x_int == (sizeof(T) == sizeof(int)) && !p_int;
 }
-static_assert(v<int>()); // expected-note {{in instantiation}}
-// expected-note@* {{type_of of a decorated local declaration in a template body read for a specialization (GAP-P-DECORATED-LOCAL-KNOWN-ARGS) is not implemented yet}}
+static_assert(v<int>());
+static_assert(v<char>());
