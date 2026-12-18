@@ -294,13 +294,19 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
 
 /// The entity a decorator of the declaration \p D receives: the template
 /// that \p D is the pattern of, or what \p D declares.
-/// The function a block-scope declaration \p FD names, as ^^ names it at
-/// namespace scope: its declaration there, or \p FD if it has none.
-static FunctionDecl *namespaceScopeDeclaration(FunctionDecl *FD) {
-  for (FunctionDecl *R : FD->redecls())
+/// The function or variable a block-scope declaration \p D names, as ^^
+/// names it at namespace scope: its declaration there, or \p D if it has
+/// none.
+template <class DeclT> static DeclT *namespaceScopeDeclaration(DeclT *D) {
+  for (DeclT *R : D->redecls())
     if (!R->isLocalExternDecl())
       return R;
-  return FD;
+  return D;
+}
+static ValueDecl *namespaceScopeDeclaration(Decl *D) {
+  if (auto *FD = dyn_cast<FunctionDecl>(D))
+    return namespaceScopeDeclaration(FD);
+  return namespaceScopeDeclaration(cast<VarDecl>(D));
 }
 
 static Decl *decoratedEntity(Decl *D) {
@@ -2368,7 +2374,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   {
     // Called where the declaration is written, outside the entity (whose
     // definition may be in progress): in its block for a block-scope
-    // function declaration.
+    // function or extern variable declaration.
     Sema::ContextRAII Context(S, D->isLocalExternDecl()
                                      ? D->getLexicalDeclContext()
                                      : D->getDeclContext());
@@ -2388,14 +2394,15 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
         : EntityType
             ? S.BuildCXXReflectExpr(
                   Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc))
-        // Spec 7.5: a block-scope function declaration passes the function
-        // it names, as ^^ names it after a declaration at namespace scope
-        // (^^ of the block-scope one is ill-formed, P2996 [expr.reflect]).
-        : isa<FunctionDecl>(Entity) && Entity->isLocalExternDecl()
+        // Spec 7.5: a block-scope function or extern variable declaration
+        // passes the entity it names, as ^^ names it after a declaration at
+        // namespace scope (^^ of the block-scope one is ill-formed, P2996
+        // [expr.reflect]).
+        : isa<FunctionDecl, VarDecl>(Entity) && Entity->isLocalExternDecl()
             ? CXXReflectExpr::Create(
                   S.Context, Loc, SourceRange(Loc),
                   ReflectionValue::makeDeclaration(
-                      namespaceScopeDeclaration(cast<FunctionDecl>(Entity))))
+                      namespaceScopeDeclaration(Entity)))
             : S.Reflection().BuildCXXReflectExpr(
                   Loc, SourceRange(Loc), cast<NamedDecl>(Entity),
                   /*IsReflectionName=*/false, /*IsQualified=*/true);
