@@ -1209,9 +1209,10 @@ const llvm::StringMap<Binding> &customBindings() {
         std::vector<APValue> Cs =
             Q_::chars(A[1].S, Q.C.CharTy, Q.C);
         APValue R;
-        if (A[0].K == 'h' && Sev == 0) {
-          // error_at(info, message) (native.h).
+        if (A[0].K == 'h' && Sev != 1) {
+          // error_at(info, message) and note_at(info, message) (native.h).
           meta::DirectArg NA[] = {Q.integer(Q.C.IntTy, 13), Q.info(A[0].R),
+                                  Q.integer(Q.C.IntTy, Sev),
                                   Q.array(Q.C.CharTy, Cs),
                                   Q.integer(Q.C.getSizeType(), Cs.size())};
           if (!Q.call(Builtin::BI__builtin_ti_native, NA, R))
