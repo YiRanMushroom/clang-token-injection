@@ -650,9 +650,8 @@ bool SemaOpenEntity::addAddedBaseInitializers(
         S.TokenInjection().requireTokenInjectionHandler(A.Range.getBegin());
     if (!H)
       return Any;
-    // Parsed in the constructor: its members and parameters (GCC
-    // cp_parse_base_initializer), with the template-parameter frames of the
-    // site where add_base was called.
+    // Parsed in the constructor: its members and parameters, with the
+    // template-parameter frames of the site where add_base was called.
     InjectionContext Ctx(*A.Site);
     Ctx.Context = Ctor;
     InjectionSite::Frame Params;
@@ -685,9 +684,9 @@ void SemaOpenEntity::checkAddedBaseInits(const CXXRecordDecl *RD) {
     return;
   Sema &S = SemaRef;
   ASTContext &C = getASTContext();
-  // Only user-provided constructors use the initializers (GCC
-  // cp_check_added_base_inits): an implicit or defaulted default
-  // constructor, and constructors inherited from another base, would not.
+  // Only user-provided constructors use the initializers: an implicit or
+  // defaulted default constructor, and constructors inherited from another
+  // base, would not.
   enum { ImplicitDefault, DefaultedDefault, Inherited };
   for (const AddedBaseInit &A : I->second) {
     auto Report = [&](SourceLocation Loc, unsigned Kind,
@@ -843,6 +842,18 @@ void SemaOpenEntity::forgetMember(CXXRecordDecl *RD, OpenClass *OC, Decl *D) {
   }
 }
 
+/// Removes \p ND from the innermost scope from \p Sc out that declares it,
+/// and from name lookup.
+static void removeFromScopes(Sema &S, Scope *Sc, NamedDecl *ND) {
+  for (; Sc; Sc = Sc->getParent()) {
+    if (Sc->isDeclScope(ND)) {
+      Sc->RemoveDecl(ND);
+      S.IdResolver.RemoveDecl(ND);
+      return;
+    }
+  }
+}
+
 void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
   Sema &S = SemaRef;
   Decl *Pattern = D;
@@ -868,12 +879,7 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
   // go with it.
   if (auto *ED = dyn_cast_or_null<EnumDecl>(Pattern); ED && !ED->isScoped())
     for (EnumConstantDecl *EC : ED->enumerators()) {
-      for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent())
-        if (Sc->isDeclScope(EC)) {
-          Sc->RemoveDecl(EC);
-          S.IdResolver.RemoveDecl(EC);
-          break;
-        }
+      removeFromScopes(S, S.getCurScope(), EC);
       unlinkFriend(EC);
     }
   // A class first declared by a friend declaration is hidden in its
@@ -883,14 +889,14 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
   DeclContext *DC = D->getLexicalDeclContext();
   if (auto *Cls = dyn_cast<CXXRecordDecl>(DC)) {
     // A friend function is a member of the class only through its friend
-    // declaration (spec 7.5); removing that one takes the function out of
+    // declaration; removing that one takes the function out of
     // its namespace too.
     Decl *Member = D;
     if (D->getFriendObjectKind() != Decl::FOK_None)
       if (FriendDecl *FrD = friendDeclarationOf(Cls, D))
         Member = FrD;
     // A class template being defined has no layout to recompute (a friend
-    // of it is replaced where the template is defined, spec 12.4).
+    // of it is replaced where the template is defined).
     if (OpenClass *OC = getOpenClass(Cls); OC && !Cls->isDependentContext()) {
       removeMembers(*OC, Member);
       return;
@@ -901,15 +907,8 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
       return;
     }
   }
-  if (auto *ND = dyn_cast<NamedDecl>(D)) {
-    for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
-      if (Sc->isDeclScope(ND)) {
-        Sc->RemoveDecl(ND);
-        S.IdResolver.RemoveDecl(ND);
-        break;
-      }
-    }
-  }
+  if (auto *ND = dyn_cast<NamedDecl>(D))
+    removeFromScopes(S, S.getCurScope(), ND);
   if (DC->containsDecl(D))
     DC->removeDecl(D);
   markRemovedMember(D);
@@ -1069,7 +1068,7 @@ static CompleteClassAdditionKind classifyCompleteClassAddition(const Decl *D) {
     else if (MD->isMoveAssignmentOperator())
       What = MoveAssignment;
     else if (MD->getOverloadedOperator() == OO_Equal)
-      // Spec 15.1: any assignment operator, not only copy and move.
+      // Any assignment operator, not only copy and move.
       What = AssignmentOperator;
     else if (MD->isVirtualAsWritten())
       What = VirtualFunction;
@@ -1108,7 +1107,7 @@ bool SemaOpenEntity::rejectCompleteClassMember(Decl *D) {
   }
 
   // A name the class already has may be added again (another overload, a
-  // member hiding one of a base): recon/spec/behavior.md 15.1.
+  // member hiding one of a base).
   return false;
 }
 
