@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/detail/raw: the parts of <gtl/string> and <gtl/vector> that are the same
-// (recon/spec/behavior.md 17.6): the error of a misuse, and the growth of a
+// gtl/detail/raw: the parts of <gtl/string> and <gtl/vector> that are the same:
+// the error of a misuse, and the growth of a
 // block of std::meta::raw memory.
 
 #ifndef GTL_DETAIL_RAW

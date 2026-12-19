@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/native (recon/spec/behavior.md 4.5): @gtl::native_eval, written with
+// gtl/native: @gtl::native_eval, written with
 // std::meta::is_native_module() and the decorators of 4.3.
 //
 //   export native target module text;
@@ -32,7 +32,7 @@
 //   @gtl::target_only consteval int table_size() { return 16; }
 //
 // export need not be written: native_eval decides it. A written export is
-// accepted; it stays outside the decorated declaration (7.3), so the target
+// accepted; it stays outside the decorated declaration, so the target
 // version is then exported in any case.
 // Importers get whichever version they import: the program calls the
 // function at compile time only; native code that native-imports the module
@@ -177,7 +177,7 @@ consteval std::size_t __body_begin(const std::meta::token_sequence &__s) {
 /// __s with each `native ::` dropped before `info` or `token_sequence`: in
 /// the target version, std::meta::native::info and
 /// std::meta::native::token_sequence of the signature are std::meta::info
-/// and std::meta::token_sequence (4.5).
+/// and std::meta::token_sequence.
 consteval std::meta::token_sequence
 __target_types(const std::meta::token_sequence &__s) {
   std::meta::token_sequence __res;
@@ -266,7 +266,7 @@ struct __decorator {
 /// The decorator @gtl::native_only: the declaration is kept where
 /// std::meta::is_native_module() is true (the native version of a module,
 /// native code), and dropped elsewhere. It takes the tokens of the declaration
-/// (13.2), so a dropped declaration is never parsed: lookup does not find it,
+///, so a dropped declaration is never parsed: lookup does not find it,
 /// and its body, initializer and members may use names the other version
 /// lacks. Any declaration, in a module or not; a written export goes with the
 /// kept declaration.

@@ -6,7 +6,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Native compile-time code (recon/spec/behavior.md 4.2): std::meta::wire<T>
+ * Native compile-time code: std::meta::wire<T>
  * says how a value of type T is copied between the compiler and native code;
  * what goes over is always a std::meta::wire_data (one arithmetic value, one
  * string, or a list of wire_data). wire_data is an ordinary type, used at
@@ -256,7 +256,7 @@ constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
   return __v;
 }
 
-// The memory of a wire_data (4.2): one block holding its encoded bytes. In
+// The memory of a wire_data: one block holding its encoded bytes. In
 // constant evaluation it is raw memory (std::meta::raw, 17.6; the builtins are
 // used directly), at run time (native code) the heap. Either way an address is
 // an integer, and the compiler and native code read a block in place.
@@ -435,7 +435,7 @@ constexpr ::std::string_view __wire_view(__wire_address __a, ::std::size_t __n) 
 }
 
 template <class _Dp = void> class __wire_data;
-/// A value as it crosses between the program and native code (4.2).
+/// A value as it crosses between the program and native code.
 using wire_data = __wire_data<>;
 
 template <class _Dp> class __wire_data {
@@ -1062,7 +1062,7 @@ concept __wire_sendable = requires(const _Tp &__t) {
 };
 
 /// The type the native code reads a _Tp as, for a _Tp that can be written
-/// (wire<_Tp>::to) but not read back as itself (recon/spec/behavior.md 4.2);
+/// (wire<_Tp>::to) but not read back as itself;
 /// not defined: _Tp is not translated.
 template <class _Tp> struct translate_wire;
 
@@ -1132,7 +1132,7 @@ struct wire<_Tp> {
   }
 };
 
-// The views (4.2): written as what they show, read in the native code as
+// The views: written as what they show, read in the native code as
 // std::string and std::vector; never read back as themselves.
 template <class _Tp>
   requires same_as<_Tp, ::std::string_view>

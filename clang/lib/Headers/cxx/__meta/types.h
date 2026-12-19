@@ -7,7 +7,7 @@
  *===-----------------------------------------------------------------------===
  *
  * [meta.reflection.queries] (type queries), [meta.reflection.layout],
- * [meta.reflection.traits] (G5), on the __builtin_meta_* builtins of
+ * [meta.reflection.traits], on the __builtin_meta_* builtins of
  * clang/include/clang/Basic/BuiltinsMetaTypes.td, working with any standard
  * library (the overloads that take a range of reflections only if it has
  * <initializer_list>, type_order and member_offset's operator<=> only if it
@@ -17,7 +17,7 @@
  * is_invocable*, common_type, common_reference, invoke_result,
  * unwrap_reference, unwrap_ref_decay; tuple_size, tuple_element;
  * variant_size, variant_alternative) substitute into the library's trait
- * (G6) and exist only if it has <type_traits>, <tuple> and <variant>
+ * and exist only if it has <type_traits>, <tuple> and <variant>
  * respectively.
  */
 
@@ -193,7 +193,7 @@ consteval bool is_enumerable_type(info __r) {
   return __builtin_meta_is_enumerable_type(__r);
 }
 
-// Placeholder types (recon/spec/behavior.md 3.3a).
+// Placeholder types.
 
 /// \return \c true if \p __r represents a placeholder type, cv ignored
 /// (auto, decltype(auto), a constrained auto); auto& and auto* are a

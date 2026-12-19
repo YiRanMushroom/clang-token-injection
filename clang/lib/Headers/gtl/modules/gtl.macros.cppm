@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl.macros; gives what #include <gtl/macros> gives
-// (recon/spec/behavior.md 17): its declarations, exported, and the modules
+// import gtl.macros; gives what #include <gtl/macros> gives:
+// its declarations, exported, and the modules
 // of the gtl headers it includes. The global module fragment includes what
 // the header includes, in its order (test/Headers/gtl-module-includes.cpp
 // checks that the lists match); the header itself, included with quotes, is
@@ -41,8 +41,8 @@ export extern "C++" {
 #include "gtl/macros"
 }
 
-// The queries import_c_macros takes its definitions from (3.9), so that
-// import std; import gtl.macros; is enough (recon/spec/behavior.md 17.4).
+// The queries import_c_macros takes its definitions from, so that
+// import std; import gtl.macros; is enough.
 export namespace std::meta {
 using std::meta::current_preprocessor_context;
 using std::meta::macro_definitions_of;

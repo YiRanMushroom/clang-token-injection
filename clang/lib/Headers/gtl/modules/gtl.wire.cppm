@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import gtl.wire; gives what #include <gtl/wire> gives
-// (recon/spec/behavior.md 17): its declarations, exported, and the modules
+// import gtl.wire; gives what #include <gtl/wire> gives:
+// its declarations, exported, and the modules
 // of the gtl headers it includes. The global module fragment includes what
 // the header includes, in its order (test/Headers/gtl-module-includes.cpp
 // checks that the lists match); the header itself, included with quotes, is

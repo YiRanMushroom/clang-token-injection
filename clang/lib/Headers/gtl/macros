@@ -7,9 +7,9 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/macros: gtl::import_c_macros(definitions, select, rename, options)
-// (recon/spec/behavior.md 17.4) declares, where the consteval block calling it
-// stands, for each selected macro of the definitions (3.9), a macro called
-// without '!' (3.10) that forwards to the preprocessor, so that the name is
+// declares, where the consteval block calling it
+// stands, for each selected macro of the definitions, a macro called
+// without '!' that forwards to the preprocessor, so that the name is
 // used as in C.
 //
 //   namespace gl {
@@ -93,7 +93,7 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
 /// __name of __defs followed by the arguments of the use (3.10: the brackets
 /// included, or nothing), preprocessed with the translation unit and the
 /// place of the use __user; qualified names of the other imported macros in
-/// the arguments as plain ones (__plain_names, spec 3.10).
+/// the arguments as plain ones (__plain_names).
 consteval std::meta::token_sequence
 __c_call(std::meta::info __defs, std::meta::info __user, std::string_view __name,
          std::meta::token_sequence __args, const char *__qualify,
@@ -117,7 +117,7 @@ __c_impl(std::meta::token_sequence, std::meta::token_sequence __a,
                   __a, __qualify, __ctx.scope());
 }
 
-/// The tokens declaring the macro __new_name, called without '!' (3.10),
+/// The tokens declaring the macro __new_name, called without '!',
 /// that forwards to the preprocessor macro __pp_name of __defs: one short
 /// declaration, its implementation a specialization of __c_impl.
 consteval std::meta::token_sequence __plain_macro(std::meta::info __defs,
@@ -163,7 +163,7 @@ consteval int __declared(const std::string &__prefix, std::string_view __name,
 }
 
 /// The record of one import_c_macros call where the block stands, by which a
-/// later one knows the macros imported already (spec 17.4): the variable
+/// later one knows the macros imported already: the variable
 /// __gtl_imported_<hash of the definitions>_<n>, " name=macro " for each.
 consteval std::string __record_name(const std::string &__prefix,
                                     std::size_t __hash, std::size_t __n) {
@@ -230,7 +230,7 @@ consteval void __used_names(const std::meta::token_sequence &__v,
 }
 
 /// export using ::name; for each of __names that names an entity of the
-/// global namespace that is not exported (spec 17.4); returns, by number,
+/// global namespace that is not exported; returns, by number,
 /// whether it did.
 consteval std::vector<char>
 __export_used(const __name_table &__names,
@@ -276,10 +276,10 @@ __qualify_list(const std::string &__prefix, const std::vector<unsigned> &__mine,
 } // namespace __macros
 
 /// Declares, for each macro of __defs that __select(name, replacement)
-/// accepts, a macro called without '!' (3.10) named __rename(name) that
+/// accepts, a macro called without '!' named __rename(name) that
 /// forwards to the preprocessor, where the calling consteval block stands
 /// (exported with __options.exported), and returns what it declared, in the
-/// order of preprocessor_definitions (spec 17.4). Nothing is checked: a
+/// order of preprocessor_definitions. Nothing is checked: a
 /// macro's meaning is decided where it is used, as in C. A name taken
 /// already, or by an earlier macro, is declared only as name!; a name that
 /// an earlier call (in an earlier consteval block: the queued declarations
@@ -307,7 +307,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
   bool __exported = __options.exported;
   // With __exported: the names the expansions use, and those each macro's
   // uses, by its index in __result; each macro's result qualifies only its
-  // own (spec 17.4).
+  // own.
   __macros::__name_table __used;
   std::vector<std::vector<unsigned>> __names_of;
   __names_of.reserve(__all.size());
@@ -346,7 +346,7 @@ import_c_macros(std::meta::info __defs, _Select __select = {},
       __free = __what == 0;
       if (__what != 0) {
         // Taken: the same macro imported before is skipped; another macro
-        // without '!' is an error; anything else gives name! (spec 17.4).
+        // without '!' is an error; anything else gives name!.
         if (!__before_read) {
           __records = __macros::__imported_before(__here, __hash, __before);
           __before_read = true;
