@@ -1262,6 +1262,27 @@ public:
 private:
   /// getCalledMacro: the macro of each call, by the location of its name.
   llvm::DenseMap<SourceLocation::UIntTy, const FunctionDecl *> CalledMacros;
+  /// In template code read with the arguments known, looks the macro name of
+  /// \p R up in the specialization of the class the qualifier \p SS names
+  /// or, unqualified, of each enclosing class from \p Sc.
+  void lookupMacroInSpecialization(LookupResult &R, Scope *Sc, CXXScopeSpec &SS,
+                                   SourceLocation NameLoc);
+  /// name!(args) of \p Plain, a macro declared without '!': it is passed
+  /// '( args )' (\p Bracketless: no brackets).
+  MacroExpansion expandPlainMacroCall(Scope *Sc, FunctionDecl *Plain,
+                                      SourceLocation NameLoc,
+                                      ArrayRef<Token> Args, bool Bracketless,
+                                      SourceRange Site);
+  /// Arguments \p ArgExprs (or the receiver) of a macro call that depend on
+  /// a template parameter: substituted with the known arguments, or, in a
+  /// part read at the definition, replaced by plain tokens if the choice of
+  /// the macro does not depend on them. False if the call waits.
+  bool resolveDependentArguments(
+      Scope *Sc, LookupResult &R, bool UseADL,
+      const TemplateArgumentListInfo *TemplateArgs,
+      const MacroReceiver *&Receiver, MacroReceiver &KnownReceiver,
+      bool UnknownReceiver, const SmallVectorImpl<Expr *> &ADLArgs,
+      unsigned Analyzed, SmallVectorImpl<Expr *> &ArgExprs, bool &PackArgs);
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
