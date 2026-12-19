@@ -11,7 +11,7 @@
 // This file gives tokens injected by token injection (token sequences, macro
 // calls name!(...), at_runtime, set_body, set_initializer) expansion
 // locations, so that a diagnostic in them points at the injection site with a
-// note at their spelling (architecture.md section 7, spike S6).
+// note at their spelling.
 //
 // relocateInjectedTokens is adapted from brevzin/llvm-project, branch
 // compiler-explorer/barry, commit 954c3daea842,
@@ -65,6 +65,80 @@ SourceLocation Preprocessor::createInsertedExpansionLoc(
   return Loc;
 }
 
+/// The file range of an injection site. A point (the site of an injection,
+/// or of template code read where it stands) holds no token, also not one
+/// that starts there.
+namespace {
+struct SiteRange {
+  FileIDAndOffset Begin, End;
+  bool contains(FileID FID, unsigned Off) const {
+    return Begin != End && FID == Begin.first && FID == End.first &&
+           Off >= Begin.second && Off <= End.second;
+  }
+};
+} // namespace
+
+/// The end offset of the extent of \p Tok, at \p Off in the buffer \p FID; an
+/// annotation (which has no length) spans to its end location when that is
+/// in the same buffer.
+static unsigned tokenExtentEnd(const SourceManager &SM, const Token &Tok,
+                               FileID FID, unsigned Off) {
+  if (!Tok.isAnnotation())
+    return Off + std::max(Tok.getLength(), 1u);
+  SourceLocation AnnotEnd = Tok.getAnnotationEndLoc();
+  if (AnnotEnd.isFileID()) {
+    auto [EndFID, AnnotEndOff] = SM.getDecomposedLoc(AnnotEnd);
+    if (EndFID == FID && AnnotEndOff >= Off)
+      return AnnotEndOff + 1;
+  }
+  return Off + 1;
+}
+
+/// The run of \p Runs the extent [\p Off, \p EndOff) of \p FID goes into:
+/// the last one if it is close enough or covers it, else a new one.
+static unsigned addToRuns(SmallVectorImpl<Run> &Runs, FileID FID, unsigned Off,
+                          unsigned EndOff) {
+  Run *R = Runs.empty() ? nullptr : &Runs.back();
+  if (R && R->FID == FID && Off >= R->End && Off - R->End <= MaxRunGap) {
+    R->End = std::max(R->End, EndOff);
+  } else if (R && R->FID == FID && Off >= R->Begin && EndOff <= R->End) {
+    // Inside the current run (an annotation's inner token).
+  } else {
+    Runs.push_back({FID, Off, EndOff, SourceLocation()});
+  }
+  return Runs.size() - 1;
+}
+
+/// Gives each relocated token of \p Toks (\p RunOf not negative) the location
+/// \p Loc.
+static void moveRelocatedTo(MutableArrayRef<Token> Toks, ArrayRef<int> RunOf,
+                            SourceLocation Loc) {
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    if (RunOf[I] < 0)
+      continue;
+    if (Toks[I].isAnnotation())
+      Toks[I].setAnnotationEndLoc(Loc);
+    Toks[I].setLocation(Loc);
+  }
+}
+
+/// Gives each relocated token of \p Toks its location in the expansion of
+/// its run, at its offset in the run.
+static void placeInRuns(MutableArrayRef<Token> Toks, ArrayRef<int> RunOf,
+                        ArrayRef<Run> Runs,
+                        ArrayRef<std::pair<unsigned, unsigned>> Extents) {
+  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
+    if (RunOf[I] < 0)
+      continue;
+    const Run &R = Runs[RunOf[I]];
+    auto [Off, EndOff] = Extents[I];
+    if (Toks[I].isAnnotation())
+      Toks[I].setAnnotationEndLoc(
+          R.Base.getLocWithOffset(EndOff - 1 - R.Begin));
+    Toks[I].setLocation(R.Base.getLocWithOffset(Off - R.Begin));
+  }
+}
+
 void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
                                           SourceRange Site,
                                           SrcMgr::ExpansionKind Kind) {
@@ -84,15 +158,8 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
   // declaration they go to.
   bool GivenCode = Kind == SrcMgr::ExpansionKind::SetBody ||
                    Kind == SrcMgr::ExpansionKind::SetInitializer;
-  FileIDAndOffset SiteBegin = SM.getDecomposedLoc(SM.getFileLoc(Begin));
-  FileIDAndOffset SiteEnd = SM.getDecomposedLoc(SM.getFileLoc(End));
-  // A point (the site of an injection, or of template code read where it
-  // stands) holds no token, also not one that starts there.
-  bool PointSite = SiteBegin == SiteEnd;
-  auto InSite = [&](FileID FID, unsigned Off) {
-    return !PointSite && FID == SiteBegin.first && FID == SiteEnd.first &&
-           Off >= SiteBegin.second && Off <= SiteEnd.second;
-  };
+  SiteRange InSite{SM.getDecomposedLoc(SM.getFileLoc(Begin)),
+                   SM.getDecomposedLoc(SM.getFileLoc(End))};
 
   // A relocated token's run, or -1 for a token that keeps its location.
   SmallVector<int, 64> RunOf(Toks.size(), -1);
@@ -104,17 +171,17 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
     if (Loc.isInvalid())
       continue;
     if (Loc.isMacroID()) {
-      // Spec 0.3a: a token of a preprocessor macro expanded in the token
-      // sequence, outside the site, is an inserted token too: it gets a
-      // location at the site, spelled where it is. One re-injected from an
-      // earlier expansion keeps its location.
+      // A token of a preprocessor macro expanded in the token sequence,
+      // outside the site, is an inserted token too: it gets a location at the
+      // site, spelled where it is. One re-injected from an earlier expansion
+      // keeps its location.
       const SrcMgr::ExpansionInfo &E =
           SM.getSLocEntry(SM.getFileID(Loc)).getExpansion();
       if (E.getKind() != SrcMgr::ExpansionKind::Macro || GivenCode ||
           Tok.isAnnotation())
         continue;
       auto [EFID, EOff] = SM.getDecomposedLoc(SM.getExpansionLoc(Loc));
-      if (InSite(EFID, EOff))
+      if (InSite.contains(EFID, EOff))
         continue;
       Tok.setLocation(createInsertedExpansionLoc(
           SM.getSpellingLoc(Loc), Begin, End, std::max(Tok.getLength(), 1u),
@@ -122,31 +189,10 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
       continue;
     }
     auto [FID, Off] = SM.getDecomposedLoc(Loc);
-    if (!GivenCode && InSite(FID, Off))
+    if (!GivenCode && InSite.contains(FID, Off))
       continue;
-    // The token's extent in its spelling buffer; an annotation (which has no
-    // length) spans to its end location when that is in the same buffer.
-    unsigned EndOff = Off + 1;
-    if (!Tok.isAnnotation()) {
-      EndOff = Off + std::max(Tok.getLength(), 1u);
-    } else {
-      SourceLocation AnnotEnd = Tok.getAnnotationEndLoc();
-      if (AnnotEnd.isFileID()) {
-        auto [EndFID, AnnotEndOff] = SM.getDecomposedLoc(AnnotEnd);
-        if (EndFID == FID && AnnotEndOff >= Off)
-          EndOff = AnnotEndOff + 1;
-      }
-    }
-    Extents[I] = {Off, EndOff};
-    Run *R = Runs.empty() ? nullptr : &Runs.back();
-    if (R && R->FID == FID && Off >= R->End && Off - R->End <= MaxRunGap) {
-      R->End = std::max(R->End, EndOff);
-    } else if (R && R->FID == FID && Off >= R->Begin && EndOff <= R->End) {
-      // Inside the current run (an annotation's inner token).
-    } else {
-      Runs.push_back({FID, Off, EndOff, SourceLocation()});
-    }
-    RunOf[I] = Runs.size() - 1;
+    Extents[I] = {Off, tokenExtentEnd(SM, Tok, FID, Off)};
+    RunOf[I] = addToRuns(Runs, FID, Off, Extents[I].second);
   }
   if (Runs.empty())
     return;
@@ -162,29 +208,14 @@ void Preprocessor::relocateInjectedTokens(MutableArrayRef<Token> Toks,
       InjectionLocationsExhausted = true;
       Diag(Begin, diag::warn_ti_injection_locations_exhausted);
     }
-    for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
-      if (RunOf[I] < 0)
-        continue;
-      if (Toks[I].isAnnotation())
-        Toks[I].setAnnotationEndLoc(Begin);
-      Toks[I].setLocation(Begin);
-    }
+    moveRelocatedTo(Toks, RunOf, Begin);
     return;
   }
-
   for (Run &R : Runs)
     R.Base = createInsertedExpansionLoc(SM.getComposedLoc(R.FID, R.Begin),
                                         Begin, End, R.End - R.Begin,
                                         /*TokenRange=*/true, Kind);
-  for (unsigned I = 0, N = Toks.size(); I != N; ++I) {
-    if (RunOf[I] < 0)
-      continue;
-    const Run &R = Runs[RunOf[I]];
-    auto [Off, EndOff] = Extents[I];
-    if (Toks[I].isAnnotation())
-      Toks[I].setAnnotationEndLoc(R.Base.getLocWithOffset(EndOff - 1 - R.Begin));
-    Toks[I].setLocation(R.Base.getLocWithOffset(Off - R.Begin));
-  }
+  placeInRuns(Toks, RunOf, Runs, Extents);
 }
 
 void Preprocessor::recordTokenSequenceInjection(SourceLocation Point,
@@ -250,8 +281,8 @@ void Preprocessor::spellTokensInScratch(MutableArrayRef<Token> Toks,
   }
 }
 
-/// The kind of module or import declaration that starts at \p Toks[I], as
-/// GCC recognizes it (cp_reject_module_tokens): a module directive keyword of
+/// The kind of module or import declaration that starts at \p Toks[I]: a
+/// module directive keyword of
 /// the preprocessor anywhere (tokens lexed at the start of a line, e.g. in the
 /// arguments of a macro call), or, at the start of a declaration or statement,
 /// an optional 'export', then 'module' followed by ';', ':' or an identifier,
@@ -283,7 +314,7 @@ bool Preprocessor::dropInjectedModuleDeclarations(
     SmallVectorImpl<Token> &Toks) {
   // Tokens produced by metaprogramming come after preprocessing and after
   // dependency scanning, so they cannot change the module structure of the
-  // translation unit (GCC: owner decision).
+  // translation unit.
   bool Any = false;
   unsigned LiteralDepth = 0;
   bool AtStart = true;
@@ -326,7 +357,7 @@ bool Preprocessor::dropInjectedModuleDeclarations(
 }
 
 //===----------------------------------------------------------------------===//
-// std::meta::preprocess (recon/spec/behavior.md 3.9)
+// std::meta::preprocess
 //===----------------------------------------------------------------------===//
 
 PreprocessMacroSource::~PreprocessMacroSource() = default;
@@ -389,20 +420,16 @@ void Preprocessor::expandWithMacroSource(ArrayRef<Token> Toks,
     EnterCachingLexModeUnchecked();
 }
 
-bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
-  auto IsPragma = [&](const Token &T) {
-    return !T.isAnnotation() && isPragmaOperator(T.getIdentifierInfo());
-  };
-  if (llvm::none_of(Toks, IsPragma))
-    return false;
-  // A diagnostic pragma takes effect from its location on (the diagnostic
-  // state is kept by position in each file and expansion). Relocated tokens
-  // spelled in several buffers are in several expansions, all at the same
-  // position of the site, which would not order a pragma with the tokens
-  // after it. So the relocated tokens are spelled again, in order, in one
-  // scratch buffer and relocated once more: one expansion, in which each
-  // token comes after the ones before it.
-  SourceManager &SM = getSourceManager();
+/// A diagnostic pragma takes effect from its location on (the diagnostic
+/// state is kept by position in each file and expansion). Relocated tokens
+/// spelled in several buffers are in several expansions, all at the same
+/// position of the site, which would not order a pragma with the tokens
+/// after it. So the relocated tokens of \p Toks (those of the first site)
+/// are spelled again, in order, in one scratch buffer and relocated once
+/// more: one expansion, in which each token comes after the ones before it.
+static void respellInOneExpansion(Preprocessor &PP,
+                                  MutableArrayRef<Token> Toks) {
+  SourceManager &SM = PP.getSourceManager();
   std::optional<SourceRange> Site;
   SrcMgr::ExpansionKind Kind = SrcMgr::ExpansionKind::Macro;
   SmallVector<Token, 32> Respell;
@@ -412,7 +439,8 @@ bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
     SourceLocation L = Toks[I].getLocation();
     if (Toks[I].isAnnotation() || !L.isMacroID())
       continue;
-    const SrcMgr::ExpansionInfo &E = SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
     if (!E.isTokenInjectionExpansion())
       continue;
     SourceRange R(E.getExpansionLocStart(), E.getExpansionLocEnd());
@@ -424,15 +452,24 @@ bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
     }
     Index.push_back(I);
     Respell.push_back(Toks[I]);
-    Spellings.push_back(getSpelling(Toks[I]));
+    Spellings.push_back(PP.getSpelling(Toks[I]));
   }
-  if (Site && !Respell.empty()) {
-    SmallVector<StringRef, 32> Refs(Spellings.begin(), Spellings.end());
-    spellTokensInScratch(Respell, Refs);
-    relocateInjectedTokens(Respell, *Site, Kind);
-    for (unsigned K = 0, N = Index.size(); K != N; ++K)
-      Toks[Index[K]] = Respell[K];
-  }
+  if (!Site || Respell.empty())
+    return;
+  SmallVector<StringRef, 32> Refs(Spellings.begin(), Spellings.end());
+  PP.spellTokensInScratch(Respell, Refs);
+  PP.relocateInjectedTokens(Respell, *Site, Kind);
+  for (unsigned K = 0, N = Index.size(); K != N; ++K)
+    Toks[Index[K]] = Respell[K];
+}
+
+bool Preprocessor::runInjectedPragmas(SmallVectorImpl<Token> &Toks) {
+  auto IsPragma = [&](const Token &T) {
+    return !T.isAnnotation() && isPragmaOperator(T.getIdentifierInfo());
+  };
+  if (llvm::none_of(Toks, IsPragma))
+    return false;
+  respellInOneExpansion(*this, Toks);
   // The operator is handled as the preprocessor handles it in a source file:
   // the tokens after it go on the lexer stack (the caching layer of tentative
   // parsing is left and entered again), followed by an end of file that
