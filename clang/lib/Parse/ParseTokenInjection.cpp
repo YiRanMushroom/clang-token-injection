@@ -2887,24 +2887,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::MemberSpecification:
     parseMemberSpecification(IPS, Toks, Ctx, Result);
     break;
-  case InjectedPosition::DeclarationSeq: {
-    // Into a namespace from elsewhere (queue_injection(^^ns, ...),
-    // define_outside): its block in this module unit.
-    InjectionContext Into = Ctx;
-    if (auto *NS = dyn_cast<NamespaceDecl>(Ctx.Context); NS && !Ctx.InPlace) {
-      Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
-      Into.Owner = cast<Decl>(Into.Context);
-    }
-    // Tokens put into a namespace from elsewhere are declarations
-    // at this point of the translation unit, whatever template code is being
-    // read: what was declared before is seen (a second definition is a
-    // redefinition), not only the names of the template's definition.
-    std::optional<SemaTokenInjection::LookupMarkScope> NoMark;
-    if (!Ctx.InPlace)
-      NoMark.emplace(P.Actions.TokenInjection(), /*Mark=*/0);
-    parseDeclarationSeq(IPS, Toks, Into, ReachConsumerWithEnclosing);
+  case InjectedPosition::DeclarationSeq:
+    parseInjectedDeclarations(IPS, Toks, Ctx, ReachConsumerWithEnclosing);
     break;
-  }
   case InjectedPosition::Expression:
     parseExpression(IPS, Toks, Ctx, Result);
     break;
@@ -2937,6 +2922,26 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
     break;
   }
   return IPS.succeeded();
+}
+
+void TokenInjectionParser::parseInjectedDeclarations(
+    InjectedParseScope &IPS, ArrayRef<Token> Toks, const InjectionContext &Ctx,
+    bool ReachConsumerWithEnclosing) {
+  // Into a namespace from elsewhere (queue_injection(^^ns, ...),
+  // define_outside): its block in this module unit.
+  InjectionContext Into = Ctx;
+  if (auto *NS = dyn_cast<NamespaceDecl>(Ctx.Context); NS && !Ctx.InPlace) {
+    Into.Context = reopenInCurrentModule(P.Actions, NS, Ctx.Loc);
+    Into.Owner = cast<Decl>(Into.Context);
+  }
+  // Tokens put into a namespace from elsewhere are declarations at this
+  // point of the translation unit, whatever template code is being read:
+  // what was declared before is seen (a second definition is a
+  // redefinition), not only the names of the template's definition.
+  std::optional<SemaTokenInjection::LookupMarkScope> NoMark;
+  if (!Ctx.InPlace)
+    NoMark.emplace(P.Actions.TokenInjection(), /*Mark=*/0);
+  parseDeclarationSeq(IPS, Toks, Into, ReachConsumerWithEnclosing);
 }
 
 bool TokenInjectionParser::reachesConsumerWithEnclosing(
@@ -4260,6 +4265,59 @@ void TokenInjectionParser::expandPackPatterns(SmallVectorImpl<Token> &Toks,
   Toks.assign(Expanded.begin(), Expanded.end());
 }
 
+namespace {
+/// What memberFunctionBodies has read of the member declaration being read.
+struct MemberDeclState {
+  bool Params = false, Equal = false, Head = false, Trailing = false;
+
+  /// Notes the token \p T, at the declaration's own level (not '{').
+  void note(const Token &T) {
+    if (T.is(tok::l_paren))
+      Params = true;
+    else if (T.is(tok::equal))
+      Equal = true;
+    else if (T.isOneOf(tok::kw_class, tok::kw_struct, tok::kw_union) && !Params)
+      Head = true;
+    else if (T.is(tok::kw_enum) && !Params)
+      Equal = true; // its enumerators: no member list
+    else if (T.isOneOf(tok::arrow, tok::kw_requires))
+      Trailing = true;
+  }
+};
+} // namespace
+
+/// The index of the bracket that closes the one at \p I, or Toks.size().
+static size_t matchingClose(ArrayRef<Token> Toks, size_t I) {
+  unsigned Depth = 0;
+  for (size_t N = Toks.size(); I != N; ++I) {
+    Depth += isOpenBracket(Toks[I]);
+    Depth -= isCloseBracket(Toks[I]);
+    if (!Depth)
+      return I;
+  }
+  return Toks.size();
+}
+
+/// Whether the '{' at \p I follows a name or a template-id, so opens an
+/// initializer (a member's, or a ctor-initializer's): not after 'override'
+/// or 'final'.
+static bool followsName(ArrayRef<Token> Toks, size_t I) {
+  if (!I)
+    return false;
+  const Token &Prev = Toks[I - 1];
+  return Prev.isOneOf(tok::greater, tok::greatergreater) ||
+         (Prev.is(tok::identifier) &&
+          !Prev.getIdentifierInfo()->isStr("override") &&
+          !Prev.getIdentifierInfo()->isStr("final"));
+}
+
+/// Whether the ':' at \p I ends an access specifier.
+static bool isAccessSpecifierColon(ArrayRef<Token> Toks, size_t I) {
+  return Toks[I].is(tok::colon) && I &&
+         Toks[I - 1].isOneOf(tok::kw_public, tok::kw_private,
+                             tok::kw_protected);
+}
+
 /// The '{' and '}' of the bodies of the member functions defined in \p Toks,
 /// a member list, and in the member lists of the classes it defines: at a
 /// member list's level, a '{' after a declarator with parameters, not after
@@ -4271,25 +4329,12 @@ static SmallVector<std::pair<size_t, size_t>, 8>
 memberFunctionBodies(ArrayRef<Token> Toks) {
   SmallVector<std::pair<size_t, size_t>, 8> Bodies;
   // The member declaration being read, at each member list's level.
-  struct MemberDecl {
-    bool Params = false, Equal = false, Head = false, Trailing = false;
-  };
-  SmallVector<MemberDecl, 4> Lists(1);
-  unsigned Depth = 0; // brackets within the declaration
+  SmallVector<MemberDeclState, 4> Lists(1);
   for (size_t I = 0, N = Toks.size(); I != N; ++I) {
     const Token &T = Toks[I];
-    bool Opens = T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-    bool Closes = T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
-    if (Depth) {
-      Depth += Opens;
-      Depth -= Closes;
-      continue;
-    }
-    MemberDecl &D = Lists.back();
-    if (T.is(tok::semi) || (T.is(tok::colon) && I &&
-                            Toks[I - 1].isOneOf(tok::kw_public, tok::kw_private,
-                                                tok::kw_protected))) {
-      D = MemberDecl();
+    MemberDeclState &D = Lists.back();
+    if (T.is(tok::semi) || isAccessSpecifierColon(Toks, I)) {
+      D = MemberDeclState();
       continue;
     }
     if (T.is(tok::r_brace)) {
@@ -4299,49 +4344,27 @@ memberFunctionBodies(ArrayRef<Token> Toks) {
       Lists.pop_back();
       continue;
     }
-    if (T.is(tok::l_brace)) {
-      const Token *Prev = I ? &Toks[I - 1] : nullptr;
-      bool AfterName =
-          Prev && (Prev->isOneOf(tok::greater, tok::greatergreater) ||
-                   (Prev->is(tok::identifier) &&
-                    !Prev->getIdentifierInfo()->isStr("override") &&
-                    !Prev->getIdentifierInfo()->isStr("final")));
-      if (D.Head && !D.Params && !D.Equal) {
-        Lists.emplace_back();
-        continue;
-      }
-      if (D.Params && !D.Equal && !D.Head && (!AfterName || D.Trailing)) {
-        size_t Close = I + 1;
-        for (unsigned B = 1; Close != N; ++Close) {
-          B += Toks[Close].isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
-          B -= Toks[Close].isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
-          if (!B)
-            break;
-        }
-        if (Close == N)
-          break;
-        Bodies.push_back({I, Close});
-        I = Close;
-        D = MemberDecl();
-        continue;
-      }
-      ++Depth;
+    if (T.is(tok::l_brace) && D.Head && !D.Params && !D.Equal) {
+      Lists.emplace_back();
       continue;
     }
-    if (Opens) {
-      D.Params |= T.is(tok::l_paren);
-      ++Depth;
+    if (T.is(tok::l_brace) && D.Params && !D.Equal && !D.Head &&
+        (!followsName(Toks, I) || D.Trailing)) {
+      size_t Close = matchingClose(Toks, I);
+      if (Close == N)
+        break;
+      Bodies.push_back({I, Close});
+      I = Close;
+      D = MemberDeclState();
       continue;
     }
-    if (T.is(tok::equal))
-      D.Equal = true;
-    else if (T.isOneOf(tok::kw_class, tok::kw_struct, tok::kw_union) &&
-             !D.Params)
-      D.Head = true;
-    else if (T.is(tok::kw_enum) && !D.Params)
-      D.Equal = true; // its enumerators: no member list
-    else if (T.isOneOf(tok::arrow, tok::kw_requires))
-      D.Trailing = true;
+    D.note(T);
+    // A group within the declaration is skipped.
+    if (isOpenBracket(T)) {
+      I = matchingClose(Toks, I);
+      if (I == N)
+        break;
+    }
   }
   return Bodies;
 }
@@ -4656,6 +4679,110 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
 
 // The arguments and the expansion of an expression macro (T2-OPER,
 // ParseMacroCall.cpp).
+/// Whether the error \p ID is one that members declared later in the class
+/// could remove: a name not declared yet, an overload set or a type still
+/// incomplete.
+static bool isRemovableByLaterMembers(unsigned ID) {
+  switch (ID) {
+  case diag::err_undeclared_var_use:
+  case diag::err_undeclared_var_use_suggest:
+  case diag::err_undeclared_use:
+  case diag::err_undeclared_use_suggest:
+  case diag::err_unknown_typename:
+  case diag::err_unknown_typename_suggest:
+  case diag::err_no_member:
+  case diag::err_no_member_suggest:
+  case diag::err_no_member_overloaded_arrow:
+  case diag::err_no_member_template:
+  case diag::err_no_member_template_suggest:
+  case diag::err_ovl_no_viable_function_in_call:
+  case diag::err_ovl_no_viable_member_function_in_call:
+  case diag::err_ovl_ambiguous_call:
+  case diag::err_ovl_ambiguous_member_call:
+  case diag::err_ovl_no_viable_oper:
+  case diag::err_ovl_ambiguous_oper_unary:
+  case diag::err_ovl_ambiguous_oper_binary:
+  case diag::err_ovl_no_viable_object_call:
+  case diag::err_ovl_no_viable_subscript:
+  case diag::err_ovl_no_viable_function_in_init:
+  case diag::err_ovl_ambiguous_init:
+  case diag::err_incomplete_type:
+  case diag::err_incomplete_member_access:
+  case diag::err_incomplete_nested_name_spec:
+  case diag::err_typecheck_incomplete_tag:
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// Whether \p D is \p Class or is declared in it.
+static bool isInClass(const Decl *D, const CXXRecordDecl *Class) {
+  if (!D)
+    return false;
+  if (D == Class)
+    return true;
+  const DeclContext *DC =
+      isa<DeclContext>(D) ? cast<DeclContext>(D) : D->getDeclContext();
+  return DC && Class->Encloses(DC);
+}
+
+/// Whether \p T, through references, pointers, arrays and member pointers,
+/// is a type of \p Class or of a class in it.
+static bool isTypeInClass(QualType T, const CXXRecordDecl *Class) {
+  if (T.isNull())
+    return false;
+  T = T.getNonReferenceType();
+  while (T->isPointerType() || T->isArrayType() || T->isMemberPointerType())
+    T = T->isPointerType() ? T->getPointeeType()
+        : T->isArrayType() ? QualType(T->getArrayElementTypeNoTypeQual(), 0)
+                           : T->getAs<MemberPointerType>()->getPointeeType();
+  return isInClass(T->getAsTagDecl(), Class);
+}
+
+static QualType opaqueType(intptr_t Raw) {
+  return QualType::getFromOpaquePtr(reinterpret_cast<void *>(Raw));
+}
+
+/// Whether the argument \p I of \p Info names \p Class, a member of it or one
+/// of its types.
+static bool argumentIsInClass(const Diagnostic &Info, unsigned I,
+                              const CXXRecordDecl *Class) {
+  switch (Info.getArgKind(I)) {
+  case DiagnosticsEngine::ak_qualtype:
+    return isTypeInClass(opaqueType(Info.getRawArg(I)), Class);
+  case DiagnosticsEngine::ak_qualtype_pair: {
+    const auto *TD =
+        reinterpret_cast<const TemplateDiffTypes *>(Info.getRawArg(I));
+    return isTypeInClass(opaqueType(TD->FromType), Class) ||
+           isTypeInClass(opaqueType(TD->ToType), Class);
+  }
+  case DiagnosticsEngine::ak_nameddecl:
+    return isInClass(reinterpret_cast<const NamedDecl *>(Info.getRawArg(I)),
+                     Class);
+  case DiagnosticsEngine::ak_declcontext:
+    return isInClass(
+        Decl::castFromDeclContext(
+            reinterpret_cast<const DeclContext *>(Info.getRawArg(I))),
+        Class);
+  default:
+    return false;
+  }
+}
+
+/// Whether members declared later in the class being defined \p Class could
+/// remove the error \p Info: by its kind, or because it names the class or
+/// its members.
+static bool laterMembersCouldRemove(const Diagnostic &Info,
+                                    const CXXRecordDecl *Class) {
+  if (isRemovableByLaterMembers(Info.getID()))
+    return true;
+  for (unsigned I = 0, N = Info.getNumArgs(); I != N; ++I)
+    if (argumentIsInClass(Info, I, Class))
+      return true;
+  return false;
+}
+
 namespace {
 /// The diagnostics of an is_well_formed parse, which are withheld:
 /// an error counts if the parser had not passed the cut-off token when it was
@@ -4708,93 +4835,6 @@ public:
       return;
     Error = true;
   }
-
-private:
-  static bool laterMembersCouldRemove(const Diagnostic &Info,
-                                      const CXXRecordDecl *Class) {
-    switch (Info.getID()) {
-    case diag::err_undeclared_var_use:
-    case diag::err_undeclared_var_use_suggest:
-    case diag::err_undeclared_use:
-    case diag::err_undeclared_use_suggest:
-    case diag::err_unknown_typename:
-    case diag::err_unknown_typename_suggest:
-    case diag::err_no_member:
-    case diag::err_no_member_suggest:
-    case diag::err_no_member_overloaded_arrow:
-    case diag::err_no_member_template:
-    case diag::err_no_member_template_suggest:
-    case diag::err_ovl_no_viable_function_in_call:
-    case diag::err_ovl_no_viable_member_function_in_call:
-    case diag::err_ovl_ambiguous_call:
-    case diag::err_ovl_ambiguous_member_call:
-    case diag::err_ovl_no_viable_oper:
-    case diag::err_ovl_ambiguous_oper_unary:
-    case diag::err_ovl_ambiguous_oper_binary:
-    case diag::err_ovl_no_viable_object_call:
-    case diag::err_ovl_no_viable_subscript:
-    case diag::err_ovl_no_viable_function_in_init:
-    case diag::err_ovl_ambiguous_init:
-    case diag::err_incomplete_type:
-    case diag::err_incomplete_member_access:
-    case diag::err_incomplete_nested_name_spec:
-    case diag::err_typecheck_incomplete_tag:
-      return true;
-    default:
-      break;
-    }
-    auto InClass = [&](const Decl *D) {
-      if (!D)
-        return false;
-      if (D == Class)
-        return true;
-      const DeclContext *DC = isa<DeclContext>(D) ? cast<DeclContext>(D)
-                                                  : D->getDeclContext();
-      return DC && Class->Encloses(DC);
-    };
-    auto TypeInClass = [&](QualType T) {
-      if (T.isNull())
-        return false;
-      T = T.getNonReferenceType();
-      while (T->isPointerType() || T->isArrayType() ||
-             T->isMemberPointerType())
-        T = T->isPointerType()       ? T->getPointeeType()
-            : T->isArrayType()       ? QualType(T->getArrayElementTypeNoTypeQual(), 0)
-                                     : T->getAs<MemberPointerType>()->getPointeeType();
-      return InClass(T->getAsTagDecl());
-    };
-    for (unsigned I = 0, N = Info.getNumArgs(); I != N; ++I) {
-      switch (Info.getArgKind(I)) {
-      case DiagnosticsEngine::ak_qualtype:
-        if (TypeInClass(QualType::getFromOpaquePtr(
-                reinterpret_cast<void *>(Info.getRawArg(I)))))
-          return true;
-        break;
-      case DiagnosticsEngine::ak_qualtype_pair: {
-        const auto *TD =
-            reinterpret_cast<const TemplateDiffTypes *>(Info.getRawArg(I));
-        if (TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->FromType))) ||
-            TypeInClass(QualType::getFromOpaquePtr(reinterpret_cast<void *>(TD->ToType))))
-          return true;
-        break;
-      }
-      case DiagnosticsEngine::ak_nameddecl:
-        if (InClass(reinterpret_cast<const NamedDecl *>(Info.getRawArg(I))))
-          return true;
-        break;
-      case DiagnosticsEngine::ak_declcontext:
-        if (InClass(Decl::castFromDeclContext(
-                reinterpret_cast<const DeclContext *>(Info.getRawArg(I)))))
-          return true;
-        break;
-      default:
-        break;
-      }
-    }
-    return false;
-  }
-
-public:
 
 private:
   const TokenInjectionParser &TIP;
@@ -4908,20 +4948,10 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   TrialSessions.push_back(std::move(T));
 }
 
-sema::TokenInjectionHandler::WellFormedTrial
-TokenInjectionParser::RunWellFormedTrial(
-    ArrayRef<sema::PendingInjection> Before, const TokenSequence *Seq,
-    SourceRange Site) {
-  Sema &S = P.Actions;
-  TrialSession &T = *TrialSessions.back();
-  // A check nested in the tokens of a check counts toward
-  // -fexpansion-depth.
-  unsigned Depth = nestingDepth(Site.getBegin()) + TrialSessions.size();
-  if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth > Max) {
-    P.Diag(Site.getBegin(), diag::err_ti_expansion_depth) << Max;
-    return {false, false};
-  }
-  // What the evaluation queued for this place so far, then the tokens.
+SmallVector<Token, 64>
+TokenInjectionParser::trialTokens(ArrayRef<sema::PendingInjection> Before,
+                                  const TokenSequence *Seq, SourceRange Site,
+                                  unsigned Depth) {
   SmallVector<Token, 64> Toks;
   auto Add = [&](const TokenSequence *TS, SourceRange At) {
     SmallVector<Token, 32> V;
@@ -4933,7 +4963,65 @@ TokenInjectionParser::RunWellFormedTrial(
     Add(E.Seq, E.Site);
   if (Seq)
     Add(Seq, Site);
+  return Toks;
+}
 
+void TokenInjectionParser::parseTrialTokens(TrialSession &T,
+                                            ArrayRef<Token> Toks,
+                                            const InjectionContext &Ctx,
+                                            bool InKeptBody) {
+  Sema &S = P.Actions;
+  if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
+    // Members of the class being defined, at the access of the block.
+    if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
+      // In a specialization, the names of the template parameters are bound
+      // to the arguments (as for the tokens the block injects).
+      InjectionSite At;
+      if (T.InstantiationSite)
+        At = *T.InstantiationSite;
+      At.Context = RD;
+      At.Loc = Ctx.Loc;
+      S.OpenEntity().addMembers(*OC, Toks, At, T.Access);
+    }
+    return;
+  }
+  InjectedResult Result;
+  ParseInjected(T.Place->isFunctionOrMethod()
+                    ? InjectedPosition::StatementSeq
+                    : InjectedPosition::DeclarationSeq,
+                Toks, Ctx, Result);
+  // Into a kept body read at an instantiation: checked as at it too.
+  if (InKeptBody && !T.Diagnostics.Error && !Result.Stmts.empty() &&
+      !S.TokenInjection().checkWithKnownArguments(Result.Stmts))
+    T.Diagnostics.Error = true;
+}
+
+bool TokenInjectionParser::endTrial(TrialSession &T) {
+  Sema &S = P.Actions;
+  PendingCutOff = false;
+  // Open: the parse did not end at a boundary of what it parsed.
+  bool Open = !CutOffAtBoundary || S.CurContext != T.SavedContext ||
+              S.FunctionScopes.size() != T.SavedFunctionScopes;
+  while (S.FunctionScopes.size() > T.SavedFunctionScopes)
+    S.PopFunctionScopeInfo();
+  S.CurContext = T.SavedContext;
+  return Open;
+}
+
+sema::TokenInjectionHandler::WellFormedTrial
+TokenInjectionParser::RunWellFormedTrial(
+    ArrayRef<sema::PendingInjection> Before, const TokenSequence *Seq,
+    SourceRange Site) {
+  Sema &S = P.Actions;
+  TrialSession &T = *TrialSessions.back();
+  // A check nested in the tokens of a check counts toward -fexpansion-depth.
+  unsigned Depth = nestingDepth(Site.getBegin()) + TrialSessions.size();
+  if (unsigned Max = P.getLangOpts().ExpansionDepth; Max && Depth > Max) {
+    P.Diag(Site.getBegin(), diag::err_ti_expansion_depth) << Max;
+    return {false, false};
+  }
+  // What the evaluation queued for this place so far, then the tokens.
+  SmallVector<Token, 64> Toks = trialTokens(Before, Seq, Site, Depth);
   // Each trial starts from the error state of the session's start (the
   // errors of earlier trials would count toward the error limit).
   P.Diags.setErrorState(T.Errors);
@@ -4957,35 +5045,8 @@ TokenInjectionParser::RunWellFormedTrial(
   std::optional<Sema::ContextRAII> InContext;
   if (T.InPlace && S.CurContext != T.Place)
     InContext.emplace(S, T.Place, /*NewThisContext=*/false);
-  if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
-    // Members of the class being defined, at the access of the block.
-    if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
-      // In a specialization, the names of the template parameters are bound
-      // to the arguments (as for the tokens the block injects).
-      InjectionSite At;
-      if (T.InstantiationSite)
-        At = *T.InstantiationSite;
-      At.Context = RD;
-      At.Loc = Ctx.Loc;
-      S.OpenEntity().addMembers(*OC, Toks, At, T.Access);
-    }
-  } else {
-    InjectedResult Result;
-    ParseInjected(T.Place->isFunctionOrMethod()
-                      ? InjectedPosition::StatementSeq
-                      : InjectedPosition::DeclarationSeq,
-                  Toks, Ctx, Result);
-    // Into a kept body read at an instantiation: checked as at it too.
-    if (InContext && !T.Diagnostics.Error && !Result.Stmts.empty() &&
-        !S.TokenInjection().checkWithKnownArguments(Result.Stmts))
-      T.Diagnostics.Error = true;
-  }
-  PendingCutOff = false;
-  bool Open = !CutOffAtBoundary || S.CurContext != T.SavedContext ||
-              S.FunctionScopes.size() != T.SavedFunctionScopes;
-  while (S.FunctionScopes.size() > T.SavedFunctionScopes)
-    S.PopFunctionScopeInfo();
-  S.CurContext = T.SavedContext;
+  parseTrialTokens(T, Toks, Ctx, /*InKeptBody=*/InContext.has_value());
+  bool Open = endTrial(T);
   return {!T.Diagnostics.Error, Open};
 }
 
