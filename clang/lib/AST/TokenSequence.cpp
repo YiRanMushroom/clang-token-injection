@@ -7,19 +7,19 @@
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/TokenSequence.h"
-#include "clang/AST/TokenSequenceLexing.h"
-#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/APValue.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
 #include "clang/AST/Reflection.h"
+#include "clang/AST/TokenRecorder.h"
+#include "clang/AST/TokenSequenceLexing.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/IdentifierTable.h"
 #include "clang/Basic/SourceManager.h"
-#include "clang/Basic/TextOrigin.h"
 #include "clang/Basic/TargetInfo.h"
+#include "clang/Basic/TextOrigin.h"
 #include "clang/Basic/TokenKinds.h"
 #include "clang/Lex/Lexer.h"
 #include "llvm/ADT/APFloat.h"
@@ -37,9 +37,9 @@
 using namespace clang;
 
 TokenSequence::Buffer *TokenSequence::makeBuffer(const ASTContext &C,
-                                                ArrayRef<Token> A,
-                                                ArrayRef<Token> B,
-                                                unsigned Capacity) {
+                                                 ArrayRef<Token> A,
+                                                 ArrayRef<Token> B,
+                                                 unsigned Capacity) {
   assert(A.size() + B.size() <= Capacity && "buffer too small");
   Token *Data = new (C) Token[Capacity];
   std::copy(B.begin(), B.end(), std::copy(A.begin(), A.end(), Data));
@@ -159,7 +159,7 @@ StringRef TokenSequence::spelling(const Token &Tok) {
     return Tok.getRawIdentifier();
   if (Tok.isLiteral() && Tok.getLiteralData())
     return StringRef(Tok.getLiteralData(), Tok.getLength());
-  // A digraph keeps its spelling: '<:' is not '[' (as GCC).
+  // A digraph keeps its spelling: '<:' is not '['.
   if (Tok.isDigraph())
     if (const char *D = getDigraphSpelling(Tok.getKind()))
       return D;
@@ -181,9 +181,9 @@ std::optional<StrayToken> clang::getStrayToken(const Token &Tok,
   if (Tok.isNot(tok::unknown))
     return std::nullopt;
   // Clang lexes a character that begins no token as one unknown token, and
-  // an unterminated literal as one with the rest of the line. GCC names the
-  // character, or the quote; a literal with a prefix ("u8'x") is a stray
-  // first character of the prefix there.
+  // an unterminated literal as one with the rest of the line. The stray
+  // token is the character, or the quote; for a literal with a prefix
+  // ("u8'x") it is the first character of the prefix.
   StringRef Text(SM.getCharacterData(Tok.getLocation()), Tok.getLength());
   unsigned char C = Text.empty() ? 0 : Text[0];
   if (C == '\'' || C == '"')
@@ -204,11 +204,12 @@ static FileID createTextBuffer(SourceManager &SM, StringRef Text,
   // An include location in an AST file (code of a module evaluated here)
   // cannot be written to an AST file of this translation unit: the buffer is
   // included at the start of the main file instead.
-  if (IncludeLoc.isValid() && SM.isLoadedSourceLocation(SM.getFileLoc(IncludeLoc)))
+  if (IncludeLoc.isValid() &&
+      SM.isLoadedSourceLocation(SM.getFileLoc(IncludeLoc)))
     IncludeLoc = SM.getLocForStartOfFile(SM.getMainFileID());
-  return SM.createFileID(
-      llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName), SrcMgr::C_User,
-      /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);
+  return SM.createFileID(llvm::MemoryBuffer::getMemBufferCopy(Text, BufferName),
+                         SrcMgr::C_User,
+                         /*LoadedID=*/0, /*LoadedOffset=*/0, IncludeLoc);
 }
 
 /// A buffer of \p Text at \p Origin (lexTokenTextAt), and the number of
@@ -234,16 +235,15 @@ static bool lexBuffer(ASTContext &C, FileID FID, SmallVectorImpl<Token> &Out,
 bool clang::lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
                          SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
                          llvm::function_ref<bool(const StrayToken &)> OnStray) {
-  return lexBuffer(C,
-                   createTextBuffer(C.getSourceManager(), Text, BufferName,
-                                    IncludeLoc),
-                   Out, OnStray);
+  return lexBuffer(
+      C, createTextBuffer(C.getSourceManager(), Text, BufferName, IncludeLoc),
+      Out, OnStray);
 }
 
-bool clang::lexTokenTextAt(ASTContext &C, StringRef Text,
-                           const TextOrigin &Origin, SourceLocation IncludeLoc,
-                           SmallVectorImpl<Token> &Out,
-                           llvm::function_ref<bool(const StrayToken &)> OnStray) {
+bool clang::lexTokenTextAt(
+    ASTContext &C, StringRef Text, const TextOrigin &Origin,
+    SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
+    llvm::function_ref<bool(const StrayToken &)> OnStray) {
   SourceManager &SM = C.getSourceManager();
   auto [FID, Pad] = createOriginBuffer(SM, Text, Origin, IncludeLoc);
   size_t First = Out.size();
@@ -299,7 +299,7 @@ static bool lexBuffer(ASTContext &C, FileID FID, SmallVectorImpl<Token> &Out,
     }
     Out.push_back(T);
   }
-  // The first token keeps the whitespace written before it (as GCC): text
+  // The first token keeps the whitespace written before it: text
   // appended to a sequence, "x" then tokenize(" = y"), displays as x = y.
   return true;
 }
@@ -540,7 +540,10 @@ std::string TokenSequence::getNumericLiteralKey(StringRef Spelling) {
     F.bitcastToAPInt().toStringUnsigned(Bits, 16);
     return ("f" + Bits + "|" + floatingSuffixKey(Suffix)).str();
   }
-  unsigned Radix = Hex ? 16 : Bin ? 2 : Num.size() > 1 && Num[0] == '0' ? 8 : 10;
+  unsigned Radix = Hex                               ? 16
+                   : Bin                             ? 2
+                   : Num.size() > 1 && Num[0] == '0' ? 8
+                                                     : 10;
   llvm::APInt V;
   if (Num.substr(DigitsBegin).getAsInteger(Radix, V))
     return {};
@@ -619,6 +622,87 @@ static std::optional<bool> bitIntSuffix(StringRef S) {
   return U;
 }
 
+/// The length of the number at the start of \p R, a numeric literal without
+/// digit separators, before its suffix; sets \p IsFloat if it is a floating
+/// literal. \p DigitsBegin: where the digits begin (after 0x or 0b).
+static size_t numberLength(StringRef R, bool Hex, bool Bin, size_t DigitsBegin,
+                           bool &IsFloat) {
+  size_t I = DigitsBegin;
+  auto IsDigit = [&](char Ch) { return Hex ? isHexDigit(Ch) : isDigit(Ch); };
+  while (I < R.size() && IsDigit(R[I]))
+    ++I;
+  if (Bin)
+    return I;
+  if (I < R.size() && R[I] == '.') {
+    IsFloat = true;
+    for (++I; I < R.size() && IsDigit(R[I]);)
+      ++I;
+  }
+  if (I < R.size() && toLowercase(R[I]) == (Hex ? 'p' : 'e')) {
+    size_t J = I + 1;
+    if (J < R.size() && (R[J] == '+' || R[J] == '-'))
+      ++J;
+    if (J < R.size() && isDigit(R[J])) {
+      IsFloat = true;
+      for (I = J; I < R.size() && isDigit(R[I]);)
+        ++I;
+    }
+  }
+  return I;
+}
+
+/// Sets the value and type of the floating literal \p Num with the suffix
+/// \p S (lower case) in \p L.
+static void analyzeFloatLiteral(const ASTContext &C, StringRef Num, StringRef S,
+                                NumericLiteral &L) {
+  QualType T = S.empty()     ? C.DoubleTy
+               : S == "f"    ? C.FloatTy
+               : S == "l"    ? C.LongDoubleTy
+               : S == "f16"  ? C.Float16Ty
+               : S == "bf16" ? C.BFloat16Ty
+               : S == "q" && C.getTargetInfo().hasFloat128Type() ? C.Float128Ty
+                                                                 : QualType();
+  if (T.isNull())
+    return;
+  llvm::APFloat F(C.getFloatTypeSemantics(T));
+  auto Status = F.convertFromString(Num, llvm::APFloat::rmNearestTiesToEven);
+  if (!Status) {
+    llvm::consumeError(Status.takeError());
+    return;
+  }
+  L.Float = F;
+  L.Type = T;
+  L.Valid = true;
+}
+
+/// Sets the type of the integer literal of value L.Int with the suffix
+/// \p Suffix as written in \p L.
+static void analyzeIntegerSuffix(const ASTContext &C, StringRef Suffix,
+                                 unsigned Radix, NumericLiteral &L) {
+  // A bit-precise literal (__wb, __uwb): the least width that holds the
+  // value, one more bit when it is signed (as Sema gives it).
+  if (std::optional<bool> Unsigned =
+          C.getLangOpts().CPlusPlus ? bitIntSuffix(Suffix) : std::nullopt) {
+    unsigned Width =
+        std::max(L.Int.getActiveBits(), 1u) + (*Unsigned ? 0u : 1u);
+    if (Width > C.getTargetInfo().getMaxBitIntWidth())
+      return;
+    L.Int = L.Int.zextOrTrunc(Width);
+    L.Type = C.getBitIntType(*Unsigned, Width);
+    L.Valid = true;
+    return;
+  }
+  // u, l, ll, z and their combinations, in either order ([lex.icon]).
+  static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
+                                           "ull", "llu", "z", "uz", "zu"};
+  std::string S = Suffix.lower();
+  if (!llvm::is_contained(Standard, StringRef(S)) || Suffix.contains("lL") ||
+      Suffix.contains("Ll"))
+    return;
+  L.Type = integerLiteralType(C, L.Int, S, Radix);
+  L.Valid = !L.Type.isNull();
+}
+
 /// Analyzes the spelling of a numeric literal token.
 static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                                             StringRef Spelling) {
@@ -630,51 +714,13 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
   StringRef R(Str);
   bool Hex = R.starts_with_insensitive("0x");
   bool Bin = R.starts_with_insensitive("0b");
-  size_t DigitsBegin = Hex || Bin ? 2 : 0, I = DigitsBegin;
-  auto IsDigit = [&](char Ch) { return Hex ? isHexDigit(Ch) : isDigit(Ch); };
-  while (I < R.size() && IsDigit(R[I]))
-    ++I;
-  if (!Bin) {
-    if (I < R.size() && R[I] == '.') {
-      L.IsFloat = true;
-      for (++I; I < R.size() && IsDigit(R[I]);)
-        ++I;
-    }
-    if (I < R.size() && toLowercase(R[I]) == (Hex ? 'p' : 'e')) {
-      size_t J = I + 1;
-      if (J < R.size() && (R[J] == '+' || R[J] == '-'))
-        ++J;
-      if (J < R.size() && isDigit(R[J])) {
-        L.IsFloat = true;
-        for (I = J; I < R.size() && isDigit(R[I]);)
-          ++I;
-      }
-    }
-  }
-  StringRef Num = R.substr(0, I), Suffix = R.substr(I);
+  size_t DigitsBegin = Hex || Bin ? 2 : 0;
+  size_t Length = numberLength(R, Hex, Bin, DigitsBegin, L.IsFloat);
+  StringRef Num = R.substr(0, Length), Suffix = R.substr(Length);
   if (Num.size() <= DigitsBegin || Num == ".")
     return L;
-  std::string S = Suffix.lower();
   if (L.IsFloat) {
-    QualType T = S.empty()     ? C.DoubleTy
-                 : S == "f"    ? C.FloatTy
-                 : S == "l"    ? C.LongDoubleTy
-                 : S == "f16"  ? C.Float16Ty
-                 : S == "bf16" ? C.BFloat16Ty
-                 : S == "q" && C.getTargetInfo().hasFloat128Type()
-                     ? C.Float128Ty
-                     : QualType();
-    if (T.isNull())
-      return L;
-    llvm::APFloat F(C.getFloatTypeSemantics(T));
-    auto Status = F.convertFromString(Num, llvm::APFloat::rmNearestTiesToEven);
-    if (!Status) {
-      llvm::consumeError(Status.takeError());
-      return L;
-    }
-    L.Float = F;
-    L.Type = T;
-    L.Valid = true;
+    analyzeFloatLiteral(C, Num, Suffix.lower(), L);
     return L;
   }
   unsigned Radix = Hex                               ? 16
@@ -683,27 +729,7 @@ static NumericLiteral analyzeNumericLiteral(const ASTContext &C,
                                                      : 10;
   if (Num.substr(DigitsBegin).getAsInteger(Radix, L.Int))
     return L;
-  // A bit-precise literal (__wb, __uwb): the least width that holds the
-  // value, one more bit when it is signed (as Sema gives it).
-  if (std::optional<bool> Unsigned =
-          C.getLangOpts().CPlusPlus ? bitIntSuffix(Suffix) : std::nullopt) {
-    unsigned Width =
-        std::max(L.Int.getActiveBits(), 1u) + (*Unsigned ? 0u : 1u);
-    if (Width > C.getTargetInfo().getMaxBitIntWidth())
-      return L;
-    L.Int = L.Int.zextOrTrunc(Width);
-    L.Type = C.getBitIntType(*Unsigned, Width);
-    L.Valid = true;
-    return L;
-  }
-  // u, l, ll, z and their combinations, in either order ([lex.icon]).
-  static constexpr StringRef Standard[] = {"",    "u",   "l", "ul", "lu", "ll",
-                                           "ull", "llu", "z", "uz", "zu"};
-  if (!llvm::is_contained(Standard, StringRef(S)) || Suffix.contains("lL") ||
-      Suffix.contains("Ll"))
-    return L;
-  L.Type = integerLiteralType(C, L.Int, S, Radix);
-  L.Valid = !L.Type.isNull();
+  analyzeIntegerSuffix(C, Suffix, Radix, L);
   return L;
 }
 
@@ -722,7 +748,7 @@ bool TokenSequence::getNumericLiteralValue(const ASTContext &C,
   return true;
 }
 
-/// The suffix GCC prints for a literal of type \p T.
+/// The suffix printed for a literal of type \p T.
 static StringRef literalSuffix(const ASTContext &C, QualType T) {
   T = C.getCanonicalType(T);
   if (const auto *BT = T->getAs<BuiltinType>()) {
@@ -754,11 +780,11 @@ static StringRef literalSuffix(const ASTContext &C, QualType T) {
   return "";
 }
 
-/// A floating value as GCC prints it: as many significant digits as the type
+/// A floating value as tokens print it: as many significant digits as the type
 /// needs to round-trip (max_digits10), trailing zeros dropped, one digit kept
 /// after the point; an exponent without leading zeros (1.5e+0,
 /// 1.0000000000000001e-1); zero as 0.0.
-static void printFloatLikeGCC(raw_ostream &OS, const llvm::APFloat &F) {
+static void printFloatValue(raw_ostream &OS, const llvm::APFloat &F) {
   if (F.isZero()) {
     OS << (F.isNegative() ? "-0.0" : "0.0");
     return;
@@ -774,14 +800,14 @@ static void printFloatLikeGCC(raw_ostream &OS, const llvm::APFloat &F) {
   OS << Str;
 }
 
-/// A constant of type \p T as GCC prints it in a token: a floating value as
+/// A constant of type \p T as a token prints it: a floating value as
 /// a literal with its suffix (1.5e+0, 1.5e+0f16), a character as a character
 /// literal with its encoding prefix ('a', u8'b', L'c'), others as the value
 /// (an enumeration value as its enumerator, also inside a class value).
 static void printConstant(raw_ostream &OS, const ASTContext &C, QualType T,
                           const APValue &V) {
   if (V.isFloat()) {
-    printFloatLikeGCC(OS, V.getFloat());
+    printFloatValue(OS, V.getFloat());
     OS << literalSuffix(C, T);
     return;
   }
@@ -908,8 +934,8 @@ static bool endsWithNumber(StringRef P) {
                P[I - 1] == '\''))
     --I;
   StringRef Run = P.substr(I);
-  return !Run.empty() &&
-         (isDigit(Run[0]) || (Run.size() > 1 && Run[0] == '.' && isDigit(Run[1])));
+  return !Run.empty() && (isDigit(Run[0]) ||
+                          (Run.size() > 1 && Run[0] == '.' && isDigit(Run[1])));
 }
 
 /// Whether the punctuator text \p Joined begins a punctuator, in its primary
@@ -937,8 +963,8 @@ static bool textsMerge(StringRef P, StringRef C) {
   };
   // Identifiers, keywords and numbers merge; so do a word and a literal
   // (a prefix or suffix such as u8"x" or 1_km).
-  if (IsWordChar(P.back()) && (IsWordChar(C.front()) || C.front() == '"' ||
-                               C.front() == '\''))
+  if (IsWordChar(P.back()) &&
+      (IsWordChar(C.front()) || C.front() == '"' || C.front() == '\''))
     return true;
   if ((P.back() == '"' || P.back() == '\'') && IsWordChar(C.front()))
     return true;
@@ -1000,7 +1026,7 @@ static bool isInertToken(const Token &T) {
 /// had one; otherwise none next to an inert token; between two words or two
 /// punctuators; between a word and a punctuator only next to a numeric
 /// literal (1 . 5, 1 - 1). And always where the two texts written together
-/// would lex differently, which GCC's rule misses in a few cases ('-' before
+/// would lex differently, which the rules above miss in a few cases ('-' before
 /// the value token -1, the value token 1 before '.', '[' before ':').
 static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
                        StringRef C) {
@@ -1013,55 +1039,61 @@ static bool needsSpace(const Token &Prev, StringRef P, const Token &Cur,
   return textsMerge(P, C);
 }
 
-/// Prints \p Toks; \p Spell(T, Mark) gives the text of each token, and in
-/// \p Mark a comment printed after it (not taken into account for the
-/// spacing). \p Lines: line breaks and indentation as
-/// TokenSequence::PrintLines describes.
-template <class SpellFn>
-static void printTokens(raw_ostream &OS, ArrayRef<Token> Toks,
-                        bool SpaceAnnotations, bool Lines, SpellFn Spell) {
-  // The open braces: a block, a braced list or an empty block.
+namespace {
+/// The line breaks and indentation of printed tokens
+/// (TokenSequence::PrintLines), and the braces, parentheses and brackets
+/// open at each token.
+class TokenLayout {
+  /// The open braces: a block, a braced list or an empty block.
   enum BraceKind { Block, List, Empty };
+  raw_ostream &OS;
+  bool Lines;
   SmallVector<BraceKind, 16> Braces;
   unsigned Depth = 0;   // open blocks
   unsigned Nesting = 0; // open parentheses and brackets
   bool LineStart = true;
-  auto EndLine = [&] {
+  /// Of the token being printed: whether it is in a braced list, and
+  /// whether it closes a block.
+  bool InList = false, ClosesBlock = false;
+
+  void endLine() {
     if (!LineStart)
       OS << '\n';
     LineStart = true;
-  };
-  const Token *Prev = nullptr;
-  std::string PrevText;
-  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
-    const Token &T = Toks[I];
-    tok::TokenKind Next = I + 1 != N ? Toks[I + 1].getKind() : tok::eof;
-    bool InList = !Braces.empty() && Braces.back() == List;
-    // A closing brace: the end of what its opening brace began. A block's
-    // closing brace goes on a line of its own, one level out.
-    bool ClosesBlock = false;
-    if (T.is(tok::r_brace) && !Braces.empty()) {
-      BraceKind K = Braces.pop_back_val();
-      ClosesBlock = K != List;
-      if (Lines && K == Block) {
-        if (Depth)
-          --Depth;
-        EndLine();
-      }
-    }
+  }
 
-    std::string Mark;
-    std::string Text = Spell(T, Mark);
-    if (Lines && LineStart) {
-      OS.indent(2 * Depth);
-    } else if (Prev && ((SpaceAnnotations &&
-                         (Prev->isAnnotation() || T.isAnnotation())) ||
-                        needsSpace(*Prev, PrevText, T, Text))) {
-      OS << ' ';
+public:
+  TokenLayout(raw_ostream &OS, bool Lines) : OS(OS), Lines(Lines) {}
+
+  /// Before the token \p T. A closing brace ends what its opening brace
+  /// began; a block's closing brace goes on a line of its own, one level
+  /// out.
+  void before(const Token &T) {
+    InList = !Braces.empty() && Braces.back() == List;
+    ClosesBlock = false;
+    if (!T.is(tok::r_brace) || Braces.empty())
+      return;
+    BraceKind K = Braces.pop_back_val();
+    ClosesBlock = K != List;
+    if (Lines && K == Block) {
+      if (Depth)
+        --Depth;
+      endLine();
     }
-    OS << Text << Mark;
+  }
+
+  /// Whether the token starts a line; it is then indented.
+  bool startsLine() {
+    if (!Lines || !LineStart)
+      return false;
+    OS.indent(2 * Depth);
+    return true;
+  }
+
+  /// After the token \p T, which follows \p Prev; \p Next is the kind of the
+  /// token after it.
+  void after(const Token &T, const Token *Prev, tok::TokenKind Next) {
     LineStart = false;
-
     switch (T.getKind()) {
     case tok::l_paren:
     case tok::l_square:
@@ -1074,48 +1106,72 @@ static void printTokens(raw_ostream &OS, ArrayRef<Token> Toks,
       break;
     case tok::l_brace: {
       bool IsList = Nesting || InList ||
-                    (Prev && Prev->isOneOf(tok::equal, tok::comma,
-                                           tok::l_paren, tok::l_square,
-                                           tok::kw_return));
+                    (Prev && Prev->isOneOf(tok::equal, tok::comma, tok::l_paren,
+                                           tok::l_square, tok::kw_return));
       BraceKind K = IsList ? List : Next == tok::r_brace ? Empty : Block;
       Braces.push_back(K);
       if (Lines && K == Block) {
         ++Depth;
-        EndLine();
+        endLine();
       }
       break;
     }
     case tok::r_brace:
       if (Lines && ClosesBlock &&
           !llvm::is_contained({tok::semi, tok::comma, tok::r_paren}, Next))
-        EndLine();
+        endLine();
       break;
     case tok::semi:
       if (Lines && !Nesting && !InList)
-        EndLine();
+        endLine();
       break;
     case tok::colon:
       // After an access label.
       if (Lines && Prev &&
           Prev->isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private))
-        EndLine();
+        endLine();
       break;
     default:
       break;
     }
+  }
+};
+} // namespace
+
+/// Prints \p Toks; \p Spell(T, Mark) gives the text of each token, and in
+/// \p Mark a comment printed after it (not taken into account for the
+/// spacing). \p Lines: line breaks and indentation as
+/// TokenSequence::PrintLines describes.
+template <class SpellFn>
+static void printTokens(raw_ostream &OS, ArrayRef<Token> Toks,
+                        bool SpaceAnnotations, bool Lines, SpellFn Spell) {
+  TokenLayout Layout(OS, Lines);
+  const Token *Prev = nullptr;
+  std::string PrevText;
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    Layout.before(T);
+    std::string Mark;
+    std::string Text = Spell(T, Mark);
+    if (!Layout.startsLine() && Prev &&
+        ((SpaceAnnotations && (Prev->isAnnotation() || T.isAnnotation())) ||
+         needsSpace(*Prev, PrevText, T, Text)))
+      OS << ' ';
+    OS << Text << Mark;
+    Layout.after(T, Prev, I + 1 != N ? Toks[I + 1].getKind() : tok::eof);
     Prev = &T;
     PrevText = std::move(Text);
   }
 }
 
 void TokenSequence::print(raw_ostream &OS) const {
-  printTokens(OS, tokens(), /*SpaceAnnotations=*/true, /*Lines=*/false,
-              [](const Token &T, std::string &) {
-                if (T.isAnnotation())
-                  return ("<" + Twine(tok::getTokenName(T.getKind())) + ">")
-                      .str();
-                return spelling(T).str();
-              });
+  printTokens(
+      OS, tokens(), /*SpaceAnnotations=*/true, /*Lines=*/false,
+      [](const Token &T, std::string &) {
+        if (T.isAnnotation())
+          return ("<" + Twine(tok::getTokenName(T.getKind())) + ">").str();
+        return spelling(T).str();
+      });
 }
 
 void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
@@ -1124,19 +1180,19 @@ void TokenSequence::print(raw_ostream &OS, const ASTContext &C) const {
 
 /// The text of \p T as display_string_of prints it; with
 /// \p Marks, the mark of an entity or value token goes to \p Mark.
-static std::string displayText(const Token &T, const ASTContext &C,
-                               bool Marks, std::string &Mark) {
+static std::string displayText(const Token &T, const ASTContext &C, bool Marks,
+                               std::string &Mark) {
   std::string Text;
   llvm::raw_string_ostream TOS(Text);
   if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
     APValue V = CE->getAPValueResult();
     QualType Ty = CE->getType();
-    if (Marks && (V.isInt() || V.isFloat() || V.isStruct() ||
-                  V.isUnion() || V.isArray()))
+    if (Marks && (V.isInt() || V.isFloat() || V.isStruct() || V.isUnion() ||
+                  V.isArray()))
       Mark = " /*value*/";
     if (V.isReflection() && V.getReflection().isValue()) {
       // A constant reflection as the call that makes it, so that the text
-      // parses again (GCC 70a151375c7).
+      // parses again.
       const ReflectedConstant *RC = V.getReflection().castAsConstant();
       TOS << "std::meta::reflect_constant(";
       printConstant(TOS, C, RC->getType(), RC->getValue());
@@ -1156,7 +1212,7 @@ static std::string displayText(const Token &T, const ASTContext &C,
     }
   } else if (const ParsedOperand *PO = TokenSequence::getParsedOperand(T);
              PO && PO->Element) {
-    // An element token: its expression (GCC prints the element's tokens).
+    // An element token: its expression.
     TOS << PO->Text;
   } else if (T.isAnnotation()) {
     TOS << '<' << tok::getTokenName(T.getKind()) << '>';
