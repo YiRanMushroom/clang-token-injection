@@ -963,6 +963,25 @@ private:
   /// Runs what waits for the final entity of \p F.D (GCC
   /// cp_metaclass_run_thens).
   void runFinal(const Final &F);
+  /// The metafunctions still to run on a final entity, with where each was
+  /// named.
+  using MetafunctionQueue =
+      SmallVectorImpl<std::pair<const Decl *, SourceLocation>>;
+  /// Applies \p Op, returned by a metafunction run on the final entity
+  /// \p Entity of \p F: more metafunctions go into \p Queue, define_outside
+  /// into \p Outside.
+  void applyFinalResult(const Final &F, Decl *Entity, const Operation &Op,
+                        MetafunctionQueue &Queue,
+                        SmallVectorImpl<Operation> &Outside);
+  /// define_outside (\p Op) of the final declaration \p D: right after it,
+  /// in its namespace or the block it was declared in.
+  void defineOutside(Decl *D, const Operation &Op);
+  /// define_outside of a declaration in a block: the tokens are parsed into
+  /// that block.
+  void defineInLocalBlock(const Operation &Op);
+  /// discard() (at \p Site) of the final entity \p Entity: hidden from name
+  /// lookup.
+  void discardAfterFinal(Decl *Entity, SourceLocation Site);
   /// Parses \p Seq, injected at \p Site, as declarations of \p NS.
   /// Parses the tokens of the add_members (or queue_injection into the
   /// class) \p Op of an on_finalize metafunction as members added to the

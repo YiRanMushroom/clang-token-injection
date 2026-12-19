@@ -3184,6 +3184,123 @@ bool SemaDecorator::callLate(const Decl *D, Expr *Callable,
   return callOnTokens(Callable, Toks, Callable->getBeginLoc(), Ops);
 }
 
+void SemaDecorator::applyFinalResult(const Final &F, Decl *Entity,
+                                     const Operation &Op,
+                                     MetafunctionQueue &Queue,
+                                     SmallVectorImpl<Operation> &Outside) {
+  Decl *D = F.D;
+  switch (Op.Kind) {
+  case Keep:
+    break;
+  case DefineOutside:
+    Outside.push_back(Op);
+    break;
+  case OnFinalize:
+  case Then:
+    // The next metafunction on the final entity (one that takes tokens: on
+    // the tokens of the declaration).
+    Queue.push_back({Op.Metafn, Op.Site});
+    break;
+  case OnDefinition: {
+    SmallVector<Operation, 1> Now;
+    attachOnDefinition(Entity, Op, Now);
+    for (const Operation &N : Now)
+      Queue.push_back({N.Metafn, N.Site});
+    break;
+  }
+  case OnDerived:
+    attachOnDerived(Entity, Op.Metafn, Op.Site);
+    break;
+  case OnSubstitution:
+    attachOnSubstitution(Entity, Op.Metafn, Op.Site);
+    break;
+  case OnInstantiation:
+    attachOnInstantiation(Entity, Op.Metafn, Op.Site, F.Specialization);
+    break;
+  case AddMembers:
+    // Members added to the complete class, the decorated one or the class of
+    // the decorated member, at once.
+    addToCompleteClass(classOf(D), Op);
+    break;
+  case OnClassCompleting:
+    // The moment has passed: at once, on the complete class, when this
+    // metafunction's results are applied.
+    if (CXXRecordDecl *C = classOf(D); C && C->isCompleteDefinition())
+      PassedHooks.push_back({C, Op});
+    else
+      S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
+    break;
+  default:
+    S.Diag(Op.Site, diag::err_ti_on_finalize_result)
+        << actionName(Op.Kind) << (MetaFunctionDepth != 0);
+    break;
+  }
+}
+
+void SemaDecorator::defineInLocalBlock(const Operation &Op) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+  if (!H || Op.Tokens->empty() || !generatedDepthOk(Op.Tokens, Op.Site))
+    return;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+  // Template code read with the arguments known is parsed into its block, as
+  // code that is not a template.
+  if (S.inTemplateInstantiation() &&
+      !S.TokenInjection().isParsingTemplateCode()) {
+    SmallVector<Decl *, 2> Declared;
+    [[maybe_unused]] bool InBlock =
+        S.TokenInjection().injectIntoInstantiatedBlock(
+            Op.Tokens, SourceRange(Op.Site), Declared);
+    assert(InBlock && "a decorated local declaration is instantiated "
+                      "in its block (onBlockStatementEnd)");
+    return;
+  }
+  H->defineInBlock(Op.Tokens, Op.Site);
+}
+
+void SemaDecorator::defineOutside(Decl *D, const Operation &Op) {
+  DeclContext *NS = Op.Namespace;
+  if (!NS) {
+    NS = D->getDeclContext()->getEnclosingNamespaceContext();
+    // Right after the entity (of the outermost class, for a nested one):
+    // inside the export block or linkage specification it stands in, as
+    // written declarations there would be.
+    const Decl *Outer = D;
+    while (const auto *RD =
+               dyn_cast<CXXRecordDecl>(Outer->getLexicalDeclContext()))
+      Outer = RD;
+    // In the block it was declared in: the one being parsed, or the one being
+    // instantiated (TransformInjectedTokens, Declaration form).
+    if (Outer->getLexicalDeclContext()->isFunctionOrMethod()) {
+      defineInLocalBlock(Op);
+      return;
+    }
+    // A block with braces only: export or extern written on the declaration
+    // itself does not extend to what follows it.
+    auto *Lex = const_cast<DeclContext *>(Outer->getLexicalDeclContext());
+    bool Block = false;
+    if (const auto *ED = dyn_cast<ExportDecl>(Lex))
+      Block = ED->hasBraces();
+    else if (const auto *LS = dyn_cast<LinkageSpecDecl>(Lex))
+      Block = LS->hasBraces();
+    if (Block && Lex->getRedeclContext()->Equals(NS))
+      NS = Lex;
+  }
+  parseOutside(Op.Tokens, NS, Op.Site, D);
+}
+
+void SemaDecorator::discardAfterFinal(Decl *Entity, SourceLocation Site) {
+  if (Entity->isInvalidDecl())
+    return;
+  // A class is known to be an anonymous union only after its declaration,
+  // when its decorators have run (checkDiscard did not see it).
+  if (const auto *RD = dyn_cast<RecordDecl>(Entity);
+      RD && RD->isAnonymousStructOrUnion())
+    S.Diag(Site, diag::err_ti_discard_not_allowed) << 2;
+  else
+    S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+}
+
 void SemaDecorator::runFinal(const Final &F) {
   Decl *D = F.D;
   if (D->isInvalidDecl())
@@ -3191,8 +3308,8 @@ void SemaDecorator::runFinal(const Final &F) {
   Decl *Entity = decoratedEntity(D);
   // It runs at the depth of the declaration that queued it.
   llvm::SaveAndRestore DepthRAII(GenDepth, F.Depth);
-  // The on_finalize metafunctions first, in order (those they return
-  // after them), then the define_outside of all of them, in order.
+  // The on_finalize metafunctions first, in order (those they return after
+  // them), then the define_outside of all of them, in order.
   SmallVector<std::pair<const Decl *, SourceLocation>, 4> Queue;
   SmallVector<Operation, 2> Outside;
   std::optional<SourceLocation> Discarded;
@@ -3200,7 +3317,7 @@ void SemaDecorator::runFinal(const Final &F) {
     if (Op.Kind == OnFinalize)
       Queue.push_back({Op.Metafn, Op.Site});
     else if (Op.Kind == AddMembers && TemplateAdditionTokens.count(Op.Tokens)) {
-      // Template code added by queue_meta_function (spec 15.3).
+      // Template code added by queue_meta_function.
       if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(D))
         addToSpecialization(Spec, Op);
     } else if (Op.Kind == Discard)
@@ -3216,113 +3333,15 @@ void SemaDecorator::runFinal(const Final &F) {
                          ? callLate(D, Callee, Ops)
                          : call(D, Entity, Callee, Mode::Final, Ops)))
       continue;
-    for (Operation &Op : Ops) {
-      switch (Op.Kind) {
-      case Keep:
-        break;
-      case DefineOutside:
-        Outside.push_back(Op);
-        break;
-      case OnFinalize:
-      case Then:
-        // The next metafunction on the final entity (one that takes tokens:
-        // on the tokens of the declaration, spec 13.2).
-        Queue.push_back({Op.Metafn, Op.Site});
-        break;
-      case OnDefinition: {
-        SmallVector<Operation, 1> Now;
-        attachOnDefinition(Entity, Op, Now);
-        for (const Operation &N : Now)
-          Queue.push_back({N.Metafn, N.Site});
-        break;
-      }
-      case OnDerived:
-        attachOnDerived(Entity, Op.Metafn, Op.Site);
-        break;
-      case OnSubstitution:
-        attachOnSubstitution(Entity, Op.Metafn, Op.Site);
-        break;
-      case OnInstantiation:
-        attachOnInstantiation(Entity, Op.Metafn, Op.Site, F.Specialization);
-        break;
-      case AddMembers:
-        // Members added to the complete class, the decorated one or the
-        // class of the decorated member, at once.
-        addToCompleteClass(classOf(D), Op);
-        break;
-      case OnClassCompleting:
-        // The moment has passed: at once, on the complete class, when this
-        // metafunction's results are applied (spec 8.1, 15.3).
-        if (CXXRecordDecl *C = classOf(D); C && C->isCompleteDefinition())
-          PassedHooks.push_back({C, Op});
-        else
-          S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
-        break;
-      default:
-        S.Diag(Op.Site, diag::err_ti_on_finalize_result)
-            << actionName(Op.Kind) << (MetaFunctionDepth != 0);
-        break;
-      }
-    }
+    for (Operation &Op : Ops)
+      applyFinalResult(F, Entity, Op, Queue, Outside);
     drainPassed();
   }
-  for (const Operation &Op : Outside) {
-    DeclContext *NS = Op.Namespace;
-    if (!NS) {
-      NS = D->getDeclContext()->getEnclosingNamespaceContext();
-      // Right after the entity (of the outermost class, for a nested one):
-      // inside the export block or linkage specification it stands in, as
-      // written declarations there would be (spec 9.2).
-      const Decl *Outer = D;
-      while (const auto *RD = dyn_cast<CXXRecordDecl>(
-                 Outer->getLexicalDeclContext()))
-        Outer = RD;
-      // In the block it was declared in: the one being parsed, or the one
-      // being instantiated (TransformInjectedTokens, Declaration form).
-      if (Outer->getLexicalDeclContext()->isFunctionOrMethod()) {
-        sema::TokenInjectionHandler *H =
-            S.TokenInjection().requireTokenInjectionHandler(Op.Site);
-        if (H && !Op.Tokens->empty() && generatedDepthOk(Op.Tokens, Op.Site)) {
-          llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-          // (Template code read with the arguments known is parsed into
-          // its block, as code that is not a template.)
-          if (S.inTemplateInstantiation() &&
-              !S.TokenInjection().isParsingTemplateCode()) {
-            SmallVector<Decl *, 2> Declared;
-            [[maybe_unused]] bool InBlock =
-                S.TokenInjection().injectIntoInstantiatedBlock(
-                    Op.Tokens, SourceRange(Op.Site), Declared);
-            assert(InBlock && "a decorated local declaration is instantiated "
-                              "in its block (onBlockStatementEnd)");
-          } else {
-            H->defineInBlock(Op.Tokens, Op.Site);
-          }
-        }
-        continue;
-      }
-      // A block with braces only: export or extern written on the
-      // declaration itself does not extend to what follows it.
-      auto *Lex = const_cast<DeclContext *>(Outer->getLexicalDeclContext());
-      bool Block = false;
-      if (const auto *ED = dyn_cast<ExportDecl>(Lex))
-        Block = ED->hasBraces();
-      else if (const auto *LS = dyn_cast<LinkageSpecDecl>(Lex))
-        Block = LS->hasBraces();
-      if (Block && Lex->getRedeclContext()->Equals(NS))
-        NS = Lex;
-    }
-    parseOutside(Op.Tokens, NS, Op.Site, D);
-  }
-  // discard(): hidden from name lookup, after everything else (spec 11.5).
-  // A class is known to be an anonymous union only after its declaration,
-  // when its decorators have run (checkDiscard did not see it).
-  if (Discarded && !Entity->isInvalidDecl()) {
-    if (const auto *RD = dyn_cast<RecordDecl>(Entity);
-        RD && RD->isAnonymousStructOrUnion())
-      S.Diag(*Discarded, diag::err_ti_discard_not_allowed) << 2;
-    else
-      S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, *Discarded);
-  }
+  for (const Operation &Op : Outside)
+    defineOutside(D, Op);
+  // discard(): hidden from name lookup, after everything else.
+  if (Discarded)
+    discardAfterFinal(Entity, *Discarded);
 }
 
 const void *SemaDecorator::awaitingId(const Operation &Op) {
