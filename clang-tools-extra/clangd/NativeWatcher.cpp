@@ -59,12 +59,13 @@ void NativeWatcher::dropUnused() {
   for (const auto &M : Mains)
     for (const std::string &D : M.second)
       Used.insert(D);
-  for (auto It = Files.begin(); It != Files.end();) {
-    auto Next = std::next(It);
-    if (!Used.contains(It->first()))
-      Files.erase(It);
-    It = Next;
-  }
+  // Erasing invalidates the map's iterators: the keys are collected first.
+  llvm::SmallVector<std::string> Unused;
+  for (const auto &F : Files)
+    if (!Used.contains(F.first()))
+      Unused.push_back(F.first().str());
+  for (const std::string &Path : Unused)
+    Files.erase(Path);
 }
 
 void NativeWatcher::observe(PathRef MainFile, std::vector<std::string> Deps) {

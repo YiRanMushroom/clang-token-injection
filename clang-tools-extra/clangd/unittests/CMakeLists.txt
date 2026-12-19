@@ -77,6 +77,7 @@ add_unittest(ClangdUnitTests ClangdTests
   LSPClient.cpp
   PrerequisiteModulesTest.cpp
   ModulesTests.cpp
+  NativeWatcherTests.cpp
   ParsedASTTests.cpp
   PathMappingTests.cpp
   PreambleTests.cpp
