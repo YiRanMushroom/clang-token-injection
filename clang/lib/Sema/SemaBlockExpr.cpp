@@ -113,6 +113,38 @@ private:
   bool endsSwitch(Group &Last);
   /// Whether the switch's value is \p Gr's group test: null after an error.
   Expr *groupTest(Group &Gr, llvm::function_ref<Expr *()> Ref);
+  /// The value of an if written last (has(If)), with its init-statement and
+  /// condition variable around it; null after an error.
+  Expr *buildIf(IfStmt *If);
+  /// The value of the branches of \p If: the branch taken of an if
+  /// constexpr, else c ? then : else.
+  Expr *ifBranchesValue(IfStmt *If);
+  /// The value of a switch written last (has(Sw)): a chain of ?: on the
+  /// value of its condition; null after an error.
+  Expr *buildSwitch(SwitchStmt *Sw);
+  /// The declarations of the groups \p G of \p Sw that go ahead of the
+  /// runs, into \p Hoisted; false after an error.
+  bool hoistDeclarations(SwitchStmt *Sw, ArrayRef<Group> G,
+                         SmallVectorImpl<Stmt *> &Hoisted,
+                         llvm::SmallPtrSetImpl<Stmt *> &IsHoisted);
+  /// The value of the run of groups [\p B, \p E) of \p G; \p HasDefault:
+  /// it has the default label. Null after an error.
+  Expr *runValue(MutableArrayRef<Group> G, unsigned B, unsigned E,
+                 const llvm::SmallPtrSetImpl<Stmt *> &IsHoisted,
+                 llvm::function_ref<Expr *()> Ref, SourceLocation Loc,
+                 bool &HasDefault);
+  /// The statements of a run [\p B, \p E) of several groups but the last,
+  /// into \p Body: each guarded by the group the run is entered at
+  /// (\p Entry when no case matches). False after an error.
+  bool guardedRunBody(MutableArrayRef<Group> G, unsigned B, unsigned E,
+                      unsigned Entry,
+                      const llvm::SmallPtrSetImpl<Stmt *> &IsHoisted,
+                      llvm::function_ref<Expr *()> Ref, SourceLocation Loc,
+                      SmallVectorImpl<Stmt *> &Body);
+  /// Whether the switch's value enters the run [\p B, \p E): the group
+  /// tests joined by ||. Null after an error.
+  Expr *runTest(MutableArrayRef<Group> G, unsigned B, unsigned E,
+                llvm::function_ref<Expr *()> Ref, SourceLocation Loc);
   /// T::operator return void() for a missing else or default (16c), the
   /// value type \p T; else the error that the part is missing (\p Sw a
   /// switch, else an if at \p Loc). Null after an error.
@@ -410,93 +442,74 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
   }
   if (auto *C = dyn_cast<CompoundStmt>(St))
     return blockValue(C->body(), C->getLBracLoc(), C->getRBracLoc());
-  if (auto *If = dyn_cast<IfStmt>(St)) {
-    Expr *V;
-    bool Unused;
-    std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
-    if (Taken) {
-      // if constexpr: the branch taken; the other is discarded.
-      if (Stmt *Other = *Taken == If->getThen() ? If->getElse() : If->getThen())
-        consume(Other);
-      V = build(*Taken, Unused);
-      if (!V)
-        return nullptr;
-      if (Unused) {
-        // A branch is a block, so it is never a tail as written; kept for
-        // safety.
-        ExprResult F = S.ActOnFinishFullExpr(V, false);
-        V = F.isUsable() ? F.get() : nullptr;
-      }
-    } else {
-      Expr *T = branch(If->getThen(), Unused);
-      if (!T)
-        return nullptr;
-      Expr *E = If->getElse()
-                    ? branch(If->getElse(), Unused)
-                    : missingPart(T->getType(), If->getIfLoc(), nullptr, {});
-      if (!E)
-        return nullptr;
-      Expr *Cond = If->getCond();
-      if (If->isConsteval()) {
-        // if consteval: the then-branch in a constant evaluation; if
-        // !consteval: the else-branch.
-        Cond = constevalFlag(If->getIfLoc());
-        if (!Cond)
-          return nullptr;
-        if (If->isNegatedConsteval())
-          std::swap(T, E);
-      }
-      ExprResult R = S.ActOnConditionalOp(If->getIfLoc(), If->getElseLoc(),
-                                          Cond, T, E);
-      if (R.isInvalid())
-        return nullptr;
-      V = R.get();
-    }
-    SmallVector<Stmt *, 2> Before;
-    if (If->getInit())
-      Before.push_back(If->getInit());
-    if (DeclStmt *CV = If->getConditionVariableDeclStmt())
-      Before.push_back(CV);
-    if (Before.empty())
-      return V;
-    ExprResult F = S.ActOnFinishFullExpr(V, false);
-    if (F.isInvalid())
-      return nullptr;
-    return wrap(Before, F.get(), If->getBeginLoc(), If->getEndLoc());
-  }
-  auto *Sw = cast<SwitchStmt>(St);
-  SmallVector<Group, 4> G;
-  groups(Sw, G);
-  ASTContext &Ctx = S.Context;
-  SourceLocation Loc = Sw->getSwitchLoc();
-  // The condition's value, once, in a variable of its (promoted) type.
-  Expr *Cond = Sw->getCond();
-  QualType T = Cond->getType().getUnqualifiedType();
-  VarDecl *VD = VarDecl::Create(Ctx, S.CurContext, Loc, Loc, nullptr, T,
-                                Ctx.getTrivialTypeSourceInfo(T, Loc), SC_None);
-  VD->setImplicit();
-  S.AddInitializerToDecl(VD, Cond, /*DirectInit=*/false);
-  if (VD->isInvalidDecl())
-    return nullptr;
-  auto *DS = new (Ctx) DeclStmt(DeclGroupRef(VD), Loc, Loc);
-  auto Ref = [&]() -> Expr * {
-    return S.BuildDeclRefExpr(VD, T.getNonReferenceType(), VK_LValue, Loc);
-  };
+  if (auto *If = dyn_cast<IfStmt>(St))
+    return buildIf(If);
+  return buildSwitch(cast<SwitchStmt>(St));
+}
 
-  // Runs of groups: up to one that ends with a value, or the last group.
-  SmallVector<std::pair<unsigned, unsigned>, 4> Runs;
-  for (unsigned I = 0, B = 0; I != G.size(); ++I)
-    if (has(G[I].Stmts.back()) || I + 1 == G.size()) {
-      Runs.push_back({B, I + 1});
-      B = I + 1;
-    }
+Expr *BlockValue::ifBranchesValue(IfStmt *If) {
+  bool Unused;
+  std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context);
+  if (Taken) {
+    // if constexpr: the branch taken; the other is discarded.
+    if (Stmt *Other = *Taken == If->getThen() ? If->getElse() : If->getThen())
+      consume(Other);
+    Expr *V = build(*Taken, Unused);
+    if (!V || !Unused)
+      return V;
+    // A branch is a block, so it is never a tail as written; kept for
+    // safety.
+    ExprResult F = S.ActOnFinishFullExpr(V, false);
+    return F.isUsable() ? F.get() : nullptr;
+  }
+  Expr *T = branch(If->getThen(), Unused);
+  if (!T)
+    return nullptr;
+  Expr *E = If->getElse()
+                ? branch(If->getElse(), Unused)
+                : missingPart(T->getType(), If->getIfLoc(), nullptr, {});
+  if (!E)
+    return nullptr;
+  Expr *Cond = If->getCond();
+  if (If->isConsteval()) {
+    // if consteval: the then-branch in a constant evaluation; if
+    // !consteval: the else-branch.
+    Cond = constevalFlag(If->getIfLoc());
+    if (!Cond)
+      return nullptr;
+    if (If->isNegatedConsteval())
+      std::swap(T, E);
+  }
+  ExprResult R =
+      S.ActOnConditionalOp(If->getIfLoc(), If->getElseLoc(), Cond, T, E);
+  return R.isInvalid() ? nullptr : R.get();
+}
+
+Expr *BlockValue::buildIf(IfStmt *If) {
+  Expr *V = ifBranchesValue(If);
+  if (!V)
+    return nullptr;
+  SmallVector<Stmt *, 2> Before;
+  if (If->getInit())
+    Before.push_back(If->getInit());
+  if (DeclStmt *CV = If->getConditionVariableDeclStmt())
+    Before.push_back(CV);
+  if (Before.empty())
+    return V;
+  ExprResult F = S.ActOnFinishFullExpr(V, false);
+  if (F.isInvalid())
+    return nullptr;
+  return wrap(Before, F.get(), If->getBeginLoc(), If->getEndLoc());
+}
+
+bool BlockValue::hoistDeclarations(SwitchStmt *Sw, ArrayRef<Group> G,
+                                   SmallVectorImpl<Stmt *> &Hoisted,
+                                   llvm::SmallPtrSetImpl<Stmt *> &IsHoisted) {
   // The declarations of the groups are in the scope of the whole switch, so
   // later groups and runs may use them. Those that need no initialization
   // go ahead of the runs; one that is initialized (or variably modified)
   // and followed by a label is the switch's error, entering past it. Static
   // and thread-local variables stay where they are written.
-  SmallVector<Stmt *, 4> Hoisted;
-  llvm::SmallPtrSet<Stmt *, 4> IsHoisted;
   for (unsigned I = 0; I != G.size(); ++I)
     for (Stmt *X : G[I].Stmts) {
       auto *D = dyn_cast<DeclStmt>(X);
@@ -522,7 +535,7 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
           S.Diag(V->getLocation(), VM ? diag::note_protected_by_vla
                                       : diag::note_protected_by_variable_init);
           consume(Sw);
-          return nullptr;
+          return false;
         }
       }
       if (Hoist) {
@@ -530,98 +543,155 @@ Expr *BlockValue::build(Stmt *St, bool &IsTail) {
         IsHoisted.insert(D);
       }
     }
+  return true;
+}
+
+bool BlockValue::guardedRunBody(MutableArrayRef<Group> G, unsigned B,
+                                unsigned E, unsigned Entry,
+                                const llvm::SmallPtrSetImpl<Stmt *> &IsHoisted,
+                                llvm::function_ref<Expr *()> Ref,
+                                SourceLocation Loc,
+                                SmallVectorImpl<Stmt *> &Body) {
+  // int entry = test(B) ? 0 : test(B+1) ? 1 : ... : Entry - B;
+  // the statements of group B+k are run when entry <= k. Declarations left
+  // in it (static variables) are not guarded, so later groups see them.
+  ASTContext &Ctx = S.Context;
+  QualType IntTy = Ctx.IntTy;
+  auto Lit = [&](unsigned N) -> Expr * {
+    return IntegerLiteral::Create(Ctx, llvm::APInt(Ctx.getIntWidth(IntTy), N),
+                                  IntTy, Loc);
+  };
+  Expr *Index = Lit(Entry - B);
+  for (unsigned I = E; I-- != B;) {
+    if (I == Entry)
+      continue;
+    Expr *Test = groupTest(G[I], Ref);
+    if (!Test)
+      return false;
+    ExprResult C = S.ActOnConditionalOp(Loc, Loc, Test, Lit(I - B), Index);
+    if (C.isInvalid())
+      return false;
+    Index = C.get();
+  }
+  VarDecl *EV =
+      VarDecl::Create(Ctx, S.CurContext, Loc, Loc, nullptr, IntTy,
+                      Ctx.getTrivialTypeSourceInfo(IntTy, Loc), SC_None);
+  EV->setImplicit();
+  S.AddInitializerToDecl(EV, Index, /*DirectInit=*/false);
+  if (EV->isInvalidDecl())
+    return false;
+  Body.push_back(new (Ctx) DeclStmt(DeclGroupRef(EV), Loc, Loc));
+  for (unsigned I = B; I + 1 < E; ++I)
+    for (Stmt *X : G[I].Stmts) {
+      if (IsHoisted.count(X))
+        continue;
+      if (isa<DeclStmt>(X)) {
+        Body.push_back(X);
+        continue;
+      }
+      ExprResult Le = S.BuildBinOp(
+          Sc, Loc, BO_LE, S.BuildDeclRefExpr(EV, IntTy, VK_LValue, Loc),
+          Lit(I - B));
+      if (Le.isInvalid())
+        return false;
+      ExprResult F = S.ActOnFinishFullExpr(Le.get(), false);
+      if (F.isInvalid())
+        return false;
+      SourceLocation XL = X->getBeginLoc();
+      Body.push_back(IfStmt::Create(Ctx, XL, IfStatementKind::Ordinary, nullptr,
+                                    nullptr, F.get(), XL, XL, X));
+    }
+  return true;
+}
+
+Expr *BlockValue::runValue(MutableArrayRef<Group> G, unsigned B, unsigned E,
+                           const llvm::SmallPtrSetImpl<Stmt *> &IsHoisted,
+                           llvm::function_ref<Expr *()> Ref, SourceLocation Loc,
+                           bool &HasDefault) {
   // The statements of group I that stay in its run.
   auto Kept = [&](unsigned I) {
     return llvm::make_filter_range(
         G[I].Stmts, [&](Stmt *X) { return !IsHoisted.count(X); });
   };
+  SmallVector<Stmt *, 16> Body;
+  HasDefault = false;
+  unsigned Entry = E - 1; // where a run is entered when no case matches
+  for (unsigned I = B; I != E; ++I)
+    if (G[I].Default) {
+      HasDefault = true;
+      Entry = I;
+    }
+  if (E - B > 1 && !guardedRunBody(G, B, E, Entry, IsHoisted, Ref, Loc, Body))
+    return nullptr;
+  llvm::append_range(Body, Kept(E - 1));
+  SourceLocation L = G[B].Labels.front()->getBeginLoc(),
+                 RL = G[E - 1].Stmts.back()->getEndLoc();
+  return has(G[E - 1].Stmts.back()) ? blockValue(Body, L, RL)
+                                    : wrap(Body, nullptr, L, RL);
+}
 
+Expr *BlockValue::runTest(MutableArrayRef<Group> G, unsigned B, unsigned E,
+                          llvm::function_ref<Expr *()> Ref,
+                          SourceLocation Loc) {
+  Expr *Test = nullptr;
+  for (unsigned I = B; I != E; ++I) {
+    Expr *One = groupTest(G[I], Ref);
+    if (!One)
+      return nullptr;
+    if (Test) {
+      ExprResult Or = S.BuildBinOp(Sc, Loc, BO_LOr, Test, One);
+      if (Or.isInvalid())
+        return nullptr;
+      One = Or.get();
+    }
+    Test = One;
+  }
+  return Test;
+}
+
+Expr *BlockValue::buildSwitch(SwitchStmt *Sw) {
+  SmallVector<Group, 4> G;
+  groups(Sw, G);
+  ASTContext &Ctx = S.Context;
+  SourceLocation Loc = Sw->getSwitchLoc();
+  // The condition's value, once, in a variable of its (promoted) type.
+  Expr *Cond = Sw->getCond();
+  QualType T = Cond->getType().getUnqualifiedType();
+  VarDecl *VD = VarDecl::Create(Ctx, S.CurContext, Loc, Loc, nullptr, T,
+                                Ctx.getTrivialTypeSourceInfo(T, Loc), SC_None);
+  VD->setImplicit();
+  S.AddInitializerToDecl(VD, Cond, /*DirectInit=*/false);
+  if (VD->isInvalidDecl())
+    return nullptr;
+  auto *DS = new (Ctx) DeclStmt(DeclGroupRef(VD), Loc, Loc);
+  auto Ref = [&]() -> Expr * {
+    return S.BuildDeclRefExpr(VD, T.getNonReferenceType(), VK_LValue, Loc);
+  };
+  // Runs of groups: up to one that ends with a value, or the last group.
+  SmallVector<std::pair<unsigned, unsigned>, 4> Runs;
+  for (unsigned I = 0, B = 0; I != G.size(); ++I)
+    if (has(G[I].Stmts.back()) || I + 1 == G.size()) {
+      Runs.push_back({B, I + 1});
+      B = I + 1;
+    }
+  SmallVector<Stmt *, 4> Hoisted;
+  llvm::SmallPtrSet<Stmt *, 4> IsHoisted;
+  if (!hoistDeclarations(Sw, G, Hoisted, IsHoisted))
+    return nullptr;
   Expr *Default = nullptr;
   SmallVector<std::pair<Expr *, Expr *>, 4> Arms; // (test, value)
   for (auto [B, E] : Runs) {
-    SmallVector<Stmt *, 16> Body;
-    bool HasDefault = false;
-    unsigned Entry = E - 1; // where a run is entered when no case matches
-    for (unsigned I = B; I != E; ++I)
-      if (G[I].Default) {
-        HasDefault = true;
-        Entry = I;
-      }
-    if (E - B > 1) {
-      // int entry = test(B) ? 0 : test(B+1) ? 1 : ... : Entry - B;
-      // the statements of group B+k are run when entry <= k. Declarations
-      // left in it (static variables) are not guarded, so later groups see
-      // them.
-      QualType IntTy = Ctx.IntTy;
-      auto Lit = [&](unsigned N) -> Expr * {
-        return IntegerLiteral::Create(
-            Ctx, llvm::APInt(Ctx.getIntWidth(IntTy), N), IntTy, Loc);
-      };
-      Expr *Index = Lit(Entry - B);
-      for (unsigned I = E; I-- != B;) {
-        if (I == Entry)
-          continue;
-        Expr *Test = groupTest(G[I], Ref);
-        if (!Test)
-          return nullptr;
-        ExprResult C = S.ActOnConditionalOp(Loc, Loc, Test, Lit(I - B), Index);
-        if (C.isInvalid())
-          return nullptr;
-        Index = C.get();
-      }
-      VarDecl *EV =
-          VarDecl::Create(Ctx, S.CurContext, Loc, Loc, nullptr, IntTy,
-                          Ctx.getTrivialTypeSourceInfo(IntTy, Loc), SC_None);
-      EV->setImplicit();
-      S.AddInitializerToDecl(EV, Index, /*DirectInit=*/false);
-      if (EV->isInvalidDecl())
-        return nullptr;
-      Body.push_back(new (Ctx) DeclStmt(DeclGroupRef(EV), Loc, Loc));
-      for (unsigned I = B; I + 1 < E; ++I)
-        for (Stmt *X : Kept(I)) {
-          if (isa<DeclStmt>(X)) {
-            Body.push_back(X);
-            continue;
-          }
-          ExprResult Le = S.BuildBinOp(
-              Sc, Loc, BO_LE,
-              S.BuildDeclRefExpr(EV, IntTy, VK_LValue, Loc), Lit(I - B));
-          if (Le.isInvalid())
-            return nullptr;
-          ExprResult F = S.ActOnFinishFullExpr(Le.get(), false);
-          if (F.isInvalid())
-            return nullptr;
-          SourceLocation XL = X->getBeginLoc();
-          Body.push_back(IfStmt::Create(Ctx, XL, IfStatementKind::Ordinary,
-                                        nullptr, nullptr, F.get(), XL, XL, X));
-        }
-      llvm::append_range(Body, Kept(E - 1));
-    } else {
-      llvm::append_range(Body, Kept(B));
-    }
-    SourceLocation L = G[B].Labels.front()->getBeginLoc(),
-                   RL = G[E - 1].Stmts.back()->getEndLoc();
-    Expr *V = has(G[E - 1].Stmts.back()) ? blockValue(Body, L, RL)
-                                         : wrap(Body, nullptr, L, RL);
+    bool HasDefault;
+    Expr *V = runValue(G, B, E, IsHoisted, Ref, Loc, HasDefault);
     if (!V)
       return nullptr;
     if (HasDefault) {
       Default = V;
       continue;
     }
-    Expr *Test = nullptr;
-    for (unsigned I = B; I != E; ++I) {
-      Expr *One = groupTest(G[I], Ref);
-      if (!One)
-        return nullptr;
-      if (Test) {
-        ExprResult Or = S.BuildBinOp(Sc, Loc, BO_LOr, Test, One);
-        if (Or.isInvalid())
-          return nullptr;
-        One = Or.get();
-      }
-      Test = One;
-    }
+    Expr *Test = runTest(G, B, E, Ref, Loc);
+    if (!Test)
+      return nullptr;
     Arms.push_back({Test, V});
   }
   Expr *V = Default;
