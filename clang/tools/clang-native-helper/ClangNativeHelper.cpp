@@ -90,6 +90,12 @@ struct Lib {
   EntryFn Call = nullptr;
   FreeFn Free = nullptr;
 };
+/// The libraries loaded, by handle.
+std::vector<Lib> Libs;
+/// Where the libraries find theirs (loadNativeLibrary): the arguments after
+/// the parent's.
+std::vector<std::string> Dirs;
+
 /// The helper ends when the program that started it does, even while native
 /// code runs (it may never return). argv[1]: on Windows, a handle of the
 /// parent process, inherited; elsewhere its process ID, which stops being
@@ -115,10 +121,48 @@ void watchParent(const char *Arg) {
   }).detach();
 #endif
 }
-std::vector<Lib> Libs;
-/// Where the libraries find theirs (loadNativeLibrary): the arguments after
-/// the parent's.
-std::vector<std::string> Dirs;
+/// Loads the library \p Path; replies its handle, or why it cannot be
+/// loaded. False if the reply cannot be written.
+bool load(const std::string &Path) {
+  std::string Err;
+  llvm::sys::DynamicLibrary DL = clang::loadNativeLibrary(Path, Dirs, &Err);
+  clang::quietNativeRuntimes();
+  if (!DL.isValid())
+    return writeAll(frame(Error, Err));
+  Lib L;
+  L.Call =
+      reinterpret_cast<EntryFn>(DL.getAddressOfSymbol("__tin_native_entry"));
+  L.Free = reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
+  std::string Out;
+  putU32(Out, uint32_t(Libs.size()));
+  Libs.push_back(L);
+  return writeAll(frame(Loaded, Out));
+}
+
+/// Calls the entry of the library whose handle starts \p In with the rest of
+/// \p In; replies its status and result. False if the reply cannot be
+/// written.
+bool call(const std::string &In) {
+  uint32_t H = getU32(In, 0);
+  if (H >= Libs.size() || !Libs[H].Call || !Libs[H].Free)
+    return writeAll(frame(Error, "no native entry in that library"));
+  char *Buf = nullptr;
+  unsigned long long N = 0;
+  std::string Arg = In.substr(4);
+  int Status;
+  {
+    clang::native::CallStateScope State;
+    Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
+  }
+  std::string Out;
+  putU32(Out, uint32_t(Status));
+  if (Buf) {
+    Out.append(Buf, size_t(N));
+    Libs[H].Free(Buf);
+  }
+  fflush(stdout);
+  return writeAll(frame(Result, Out));
+}
 
 /// Serves requests until 'Q' or the end of input (true: 'Q'), or, with
 /// \p Answer, until the answer 'V' to a query (true: one came).
@@ -135,60 +179,20 @@ bool serve(std::string *Answer, int *AnswerStatus) {
       *Answer = In.size() > 4 ? In.substr(4) : std::string();
       return true;
     }
-    if (Kind == Load) {
-      std::string Err;
-      llvm::sys::DynamicLibrary DL = clang::loadNativeLibrary(In, Dirs, &Err);
-      clang::quietNativeRuntimes();
-      if (!DL.isValid()) {
-        if (!writeAll(frame(Error, Err)))
-          return false;
-        continue;
-      }
-      Lib L;
-      L.Call = reinterpret_cast<EntryFn>(
-          DL.getAddressOfSymbol("__tin_native_entry"));
-      L.Free =
-          reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
-      std::string Out;
-      putU32(Out, uint32_t(Libs.size()));
-      Libs.push_back(L);
-      if (!writeAll(frame(Loaded, Out)))
-        return false;
-      continue;
-    }
-    if (Kind == Call && In.size() >= 4) {
-      uint32_t H = getU32(In, 0);
-      std::string Out;
-      if (H >= Libs.size() || !Libs[H].Call || !Libs[H].Free) {
-        if (!writeAll(frame(Error, "no native entry in that library")))
-          return false;
-        continue;
-      }
-      char *Buf = nullptr;
-      unsigned long long N = 0;
-      std::string Arg = In.substr(4);
-      int Status;
-      {
-        clang::native::CallStateScope State;
-        Status = Libs[H].Call(Arg.data(), Arg.size(), &Buf, &N);
-      }
-      putU32(Out, uint32_t(Status));
-      if (Buf) {
-        Out.append(Buf, size_t(N));
-        Libs[H].Free(Buf);
-      }
-      fflush(stdout);
-      if (!writeAll(frame(Result, Out)))
-        return false;
-      continue;
-    }
-    if (!writeAll(frame(Error, "malformed request")))
+    bool Written;
+    if (Kind == Load)
+      Written = load(In);
+    else if (Kind == Call && In.size() >= 4)
+      Written = call(In);
+    else
+      Written = writeAll(frame(Error, "malformed request"));
+    if (!Written)
       return false;
   }
   return false;
 }
 
-/// std::meta::native (4.4): a query of native code goes to the compiler,
+/// std::meta::native: a query of native code goes to the compiler,
 /// which answers it ('A', then 'V').
 int hostQuery(const char *Q, unsigned long long N, char **Out,
               unsigned long long *OutN) {
