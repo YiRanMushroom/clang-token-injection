@@ -4476,7 +4476,7 @@ static void RenderCharacterOptions(const ArgList &Args, const llvm::Triple &T,
 /// it compiles: diagnostics (warnings, remarks, how they are shown), time and
 /// constant-evaluation profiles, crash reports. A native build does not take
 /// it: its output, and so its cache key, is the same with it or without.
-/// (A native build takes every other option of the program, 4.5: one not
+/// (A native build takes every other option of the program: one not
 /// listed here costs a rebuild, never different code.)
 static bool isReportOnlyOption(const Option &O) {
   if (O.matches(options::OPT_Diag_Group) ||
@@ -4557,42 +4557,20 @@ static bool isReportOnlyOption(const Option &O) {
   return llvm::any_of(Report, [&](options::ID ID) { return O.matches(ID); });
 }
 
-/// Native builds (recon/spec/behavior.md 4.1, 4.5): the code generated for
-/// native calls and the modules the compiler builds natively are compiled by
-/// this driver again. The language options of this command line go to every
-/// native build; its preprocessor options to the modules built natively;
-/// its other compile options too, except those that choose the target, its
-/// system and its runtime (isNativeTargetChoice); those, and the options of
-/// the link and the toolchain, only when the native build is for this
-/// command line's target (the front end decides); -Xnative arguments last.
-static void RenderNativeOptions(const Driver &D, const ArgList &Args,
-                                ArgStringList &CmdArgs) {
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_override_EQ);
-  Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
-  Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
-  // The native options reach the front end once the language extensions are
-  // on (4.5).
-  if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
-                   options::OPT_fnative_macro_lib_EQ,
-                   options::OPT_ftoken_injection, options::OPT_freflection,
-                   options::OPT_Xnative))
-    return;
-  for (const Arg *A : Args.filtered(options::OPT_Xnative)) {
-    A->claim();
-    CmdArgs.push_back(
-        Args.MakeArgString(Twine("-fnative-extra-arg=") + A->getValue()));
-  }
-  auto Render = [&](const Arg *A, const char *As) {
-    ArgStringList Rendered;
-    A->render(Args, Rendered);
-    for (const char *S : Rendered)
-      CmdArgs.push_back(Args.MakeArgString(Twine(As) + S));
-  };
-  llvm::SmallPtrSet<const Arg *, 16> Done;
+/// Passes \p A on to the native builds as \p As followed by each word of it.
+static void renderNativeArg(const ArgList &Args, ArgStringList &CmdArgs,
+                            const Arg *A, const char *As) {
+  ArgStringList Rendered;
+  A->render(Args, Rendered);
+  for (const char *S : Rendered)
+    CmdArgs.push_back(Args.MakeArgString(Twine(As) + S));
+}
+
+/// The language and preprocessor options of the program, which the native
+/// builds take as they are; each is added to \p Done.
+static void
+renderNativeLanguageOptions(const ArgList &Args, ArgStringList &CmdArgs,
+                            llvm::SmallPtrSetImpl<const Arg *> &Done) {
   for (const Arg *A : Args.filtered(
            options::OPT_std_EQ, options::OPT_freflection,
            options::OPT_fno_reflection, options::OPT_ftoken_injection,
@@ -4611,7 +4589,7 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
            options::OPT_frtti, options::OPT_fno_rtti, options::OPT_fchar8__t,
            options::OPT_fno_char8__t, options::OPT_fsigned_char,
            options::OPT_funsigned_char)) {
-    Render(A, "-fnative-compile-arg=");
+    renderNativeArg(Args, CmdArgs, A, "-fnative-compile-arg=");
     Done.insert(A);
   }
   for (const Arg *A : Args.filtered(options::OPT_D, options::OPT_U,
@@ -4620,55 +4598,95 @@ static void RenderNativeOptions(const Driver &D, const ArgList &Args,
     if (A->getOption().matches(options::OPT_isysroot) ||
         A->getOption().matches(options::OPT_include_pch))
       continue;
-    Render(A, "-fnative-preprocessor-arg=");
+    renderNativeArg(Args, CmdArgs, A, "-fnative-preprocessor-arg=");
     Done.insert(A);
   }
+}
+
+/// Whether the native builds take the option \p A of the program: not what
+/// this compilation produces or reports, nor its own inputs.
+static bool isForNativeBuilds(const Arg &A) {
+  const Option &O = A.getOption();
+  if (O.getKind() == Option::InputClass ||
+      O.getKind() == Option::UnknownClass || O.matches(options::OPT_M_Group) ||
+      O.matches(options::OPT_o) ||
+      // What this compilation produces (-c, -S, -emit-llvm, --precompile,
+      // ...): a native build produces its own.
+      O.matches(options::OPT_Action_Group) ||
+      O.matches(options::OPT_fsyntax_only) ||
+      O.matches(options::OPT_emit_ast) || O.matches(options::OPT_x) ||
+      O.matches(options::OPT__serialize_diags) ||
+      O.matches(options::OPT_target) ||
+      O.matches(options::OPT_target_legacy_spelling) ||
+      O.matches(options::OPT_driver_mode) ||
+      O.matches(options::OPT_include_pch) || O.matches(options::OPT_Xnative) ||
+      // Options of this compiler's own front end (-Xclang -verify) and of
+      // this driver run; remarks are about this compilation and change no
+      // output (nor the cache keys of the native builds).
+      O.matches(options::OPT_Xclang) ||
+      O.matches(options::OPT__HASH_HASH_HASH) || isReportOnlyOption(O))
+    return false;
+  if (tools::isSymbolExportChoice(A))
+    return false;
+  // This compilation's own native code, dumps and module files: the
+  // native builds get their own.
+  if (O.matches(options::OPT_gcpp_Group) ||
+      O.matches(options::OPT_fmodule_file) ||
+      O.matches(options::OPT_fmodule_file_deps) ||
+      O.matches(options::OPT_fmodule_file_deps_EQ) ||
+      O.matches(options::OPT_fmodule_output) ||
+      O.matches(options::OPT_fmodule_output_EQ) ||
+      O.matches(options::OPT_fprebuilt_module_path))
+    return false;
+  return true;
+}
+
+/// Native builds: the code generated for native calls and the modules the
+/// compiler builds natively are compiled by this driver again. The language
+/// options of this command line go to every native build; its preprocessor
+/// options to the modules built natively; its other compile options too, except
+/// those that choose the target, its system and its runtime
+/// (isNativeTargetChoice); those, and the options of the link and the
+/// toolchain, only when the native build is for this command line's target (the
+/// front end decides); -Xnative arguments last.
+static void RenderNativeOptions(const Driver &D, const ArgList &Args,
+                                ArgStringList &CmdArgs) {
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_macro_lib_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_module_file_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_cache_path_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_calls_override_EQ);
+  Args.AddLastArg(CmdArgs, options::OPT_fnative_target_EQ);
+  Args.AddAllArgs(CmdArgs, options::OPT_fnative_library_dir_EQ);
+  // The native options reach the front end once the language extensions are
+  // on.
+  if (!Args.hasArg(options::OPT_fnative_module_file_EQ,
+                   options::OPT_fnative_macro_lib_EQ,
+                   options::OPT_ftoken_injection, options::OPT_freflection,
+                   options::OPT_Xnative))
+    return;
+  for (const Arg *A : Args.filtered(options::OPT_Xnative)) {
+    A->claim();
+    CmdArgs.push_back(
+        Args.MakeArgString(Twine("-fnative-extra-arg=") + A->getValue()));
+  }
+  llvm::SmallPtrSet<const Arg *, 16> Done;
+  renderNativeLanguageOptions(Args, CmdArgs, Done);
   // A cl-mode command line is not one for the g++-mode native builds.
   if (D.IsCLMode())
     return;
   for (const Arg *A : Args) {
-    if (Done.count(A))
+    if (Done.count(A) || !isForNativeBuilds(*A))
       continue;
     const Option &O = A->getOption();
-    if (O.getKind() == Option::InputClass ||
-        O.getKind() == Option::UnknownClass ||
-        O.matches(options::OPT_M_Group) || O.matches(options::OPT_o) ||
-        // What this compilation produces (-c, -S, -emit-llvm, --precompile,
-        // ...): a native build produces its own.
-        O.matches(options::OPT_Action_Group) ||
-        O.matches(options::OPT_fsyntax_only) ||
-        O.matches(options::OPT_emit_ast) ||
-        O.matches(options::OPT_x) || O.matches(options::OPT__serialize_diags) ||
-        O.matches(options::OPT_target) ||
-        O.matches(options::OPT_target_legacy_spelling) ||
-        O.matches(options::OPT_driver_mode) ||
-        O.matches(options::OPT_include_pch) || O.matches(options::OPT_Xnative) ||
-        // Options of this compiler's own front end (-Xclang -verify) and of
-        // this driver run; remarks are about this compilation and change no
-        // output (nor the cache keys of the native builds).
-        O.matches(options::OPT_Xclang) || O.matches(options::OPT__HASH_HASH_HASH) ||
-        isReportOnlyOption(O))
-      continue;
-    if (tools::isSymbolExportChoice(*A))
-      continue;
-    // This compilation's own native code, dumps and module files: the
-    // native builds get their own.
-    if (O.matches(options::OPT_gcpp_Group) ||
-        O.matches(options::OPT_fmodule_file) ||
-        O.matches(options::OPT_fmodule_file_deps) ||
-        O.matches(options::OPT_fmodule_file_deps_EQ) ||
-        O.matches(options::OPT_fmodule_output) ||
-        O.matches(options::OPT_fmodule_output_EQ) ||
-        O.matches(options::OPT_fprebuilt_module_path))
-      continue;
     bool Compile = O.matches(options::OPT_CompileOnly_Group) ||
                    O.matches(options::OPT_DebugInfo_Group);
-    Render(A, Compile && !tools::isNativeTargetChoice(*A)
-                  ? "-fnative-compile-arg="
-                  : "-fnative-program-arg=");
+    renderNativeArg(Args, CmdArgs, A,
+                    Compile && !tools::isNativeTargetChoice(*A)
+                        ? "-fnative-compile-arg="
+                        : "-fnative-program-arg=");
   }
 }
-
 static void RenderObjCOptions(const ToolChain &TC, const Driver &D,
                               const llvm::Triple &T, const ArgList &Args,
                               ObjCRuntime &Runtime, bool InferCovariantReturns,
@@ -7644,7 +7662,7 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
   Args.AddLastArg(CmdArgs, options::OPT_malign_double);
   Args.AddLastArg(CmdArgs, options::OPT_fno_temp_file);
 
-  // -fconsteval-profile (recon/spec/behavior.md 19): the report goes next to
+  // -fconsteval-profile: the report goes next to
   // the output. A compile whose object is a temporary (compile and link in
   // one step) writes it next to the link's output: <output>.consteval-
   // profile.txt, or with several sources <output>-<source>.consteval-
@@ -7926,7 +7944,7 @@ void Clang::ConstructJob(Compilation &C, const JobAction &JA,
     CmdArgs.push_back("-fshort-enums");
 
   RenderCharacterOptions(Args, AuxTriple ? *AuxTriple : RawTriple, CmdArgs);
-  // Spec 3a.6: the setting applies to template code read at an
+  // The setting applies to template code read at an
   // instantiation, which only -fexperimental-macro-support reads; without
   // it the argument is unused.
   if (const Arg *A = Args.getLastArg(options::OPT_frelaxed_dependent_names,
