@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 3.9: __builtin_ti_preprocessor,
+// Preprocessor macros from code: __builtin_ti_preprocessor,
 // __builtin_ti_preprocessor_query and __builtin_ti_preprocessor_text, for the
 // <meta> functions of clang/lib/Headers/cxx/__meta/preprocessor.h.
 //
@@ -40,7 +40,7 @@ static bool getPart(MetaContext &Ctx, ReflectionValue R, Part::PartKind Kind,
     Out = R.castAsPreprocessor();
     return true;
   }
-  StringRef Expected = Kind == Part::Context            ? "a preprocessor context"
+  StringRef Expected = Kind == Part::Context ? "a preprocessor context"
                        : Kind == Part::MacroDefinitions ? "macro definitions"
                        : Kind == Part::TranslationUnit  ? "a translation unit"
                                                         : "an evaluation place";
@@ -57,6 +57,44 @@ static TokenInjectionSema *requireHost(MetaContext &Ctx) {
   if (!TIS && Ctx.getEvaluatorKind() == EvaluatorKind::Classic)
     Ctx.failUnsupported();
   return TIS;
+}
+
+/// 4 (d, tu, pl, s): preprocess, the token sequence s with the macros of
+/// the parts d, tu and pl replaced.
+static bool preprocess(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                       APValue &Result) {
+  const Part *Defs, *TU, *Place;
+  if (!getPart(Ctx, Args[1].getReflection(), Part::MacroDefinitions,
+               "preprocess", Defs) ||
+      !getPart(Ctx, Args[2].getReflection(), Part::TranslationUnit,
+               "preprocess", TU) ||
+      !getPart(Ctx, Args[3].getReflection(), Part::EvaluationPlace,
+               "preprocess", Place))
+    return false;
+  ReflectionValue Seq = Args[4].getReflection();
+  if (!Seq.isTokenSequence()) {
+    Ctx.failHard(diag::note_meta_library_error)
+        << "preprocess: the tokens are not a token sequence";
+    return false;
+  }
+  // Nothing can be replaced: the tokens as they are.
+  if (!Defs && !TU && !Place) {
+    Result = APValue(Seq);
+    return true;
+  }
+  TokenInjectionSema *TIS = requireHost(Ctx);
+  if (!TIS)
+    return false;
+  std::string Error;
+  const TokenSequence *Out =
+      TIS->preprocess(Defs, TU, Place, Seq.castAsTokenSequence(),
+                      Ctx.getMetafunctionCallRange().getBegin(), Error);
+  if (!Out) {
+    Ctx.fail(diag::note_meta_library_error) << ("preprocess: " + Error);
+    return false;
+  }
+  Result = APValue(ReflectionValue::makeTokenSequence(Out));
+  return true;
 }
 
 /// 0 (): current_preprocessor_context. 1 (c): macro_definitions_of.
@@ -79,9 +117,8 @@ bool meta::evaluatePreprocessor(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   case 1:
   case 2:
   case 3: {
-    static const char *const Names[] = {"macro_definitions_of",
-                                        "translation_unit_of",
-                                        "evaluation_place_of"};
+    static const char *const Names[] = {
+        "macro_definitions_of", "translation_unit_of", "evaluation_place_of"};
     const Part *Ctxt;
     if (!getPart(Ctx, Args[1].getReflection(), Part::Context, Names[Op - 1],
                  Ctxt))
@@ -91,40 +128,8 @@ bool meta::evaluatePreprocessor(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                           : ReflectionValue());
     return true;
   }
-  case 4: {
-    const Part *Defs, *TU, *Place;
-    if (!getPart(Ctx, Args[1].getReflection(), Part::MacroDefinitions,
-                 "preprocess", Defs) ||
-        !getPart(Ctx, Args[2].getReflection(), Part::TranslationUnit,
-                 "preprocess", TU) ||
-        !getPart(Ctx, Args[3].getReflection(), Part::EvaluationPlace,
-                 "preprocess", Place))
-      return false;
-    ReflectionValue Seq = Args[4].getReflection();
-    if (!Seq.isTokenSequence()) {
-      Ctx.failHard(diag::note_meta_library_error)
-          << "preprocess: the tokens are not a token sequence";
-      return false;
-    }
-    // Nothing can be replaced: the tokens as they are.
-    if (!Defs && !TU && !Place) {
-      Result = APValue(Seq);
-      return true;
-    }
-    TokenInjectionSema *TIS = requireHost(Ctx);
-    if (!TIS)
-      return false;
-    std::string Error;
-    const TokenSequence *Out =
-        TIS->preprocess(Defs, TU, Place, Seq.castAsTokenSequence(),
-                        Ctx.getMetafunctionCallRange().getBegin(), Error);
-    if (!Out) {
-      Ctx.fail(diag::note_meta_library_error) << ("preprocess: " + Error);
-      return false;
-    }
-    Result = APValue(ReflectionValue::makeTokenSequence(Out));
-    return true;
-  }
+  case 4:
+    return preprocess(Ctx, Args, Result);
   }
   Ctx.failHard(diag::note_meta_library_error)
       << "unknown operation of __builtin_ti_preprocessor";
@@ -146,7 +151,8 @@ bool meta::evaluatePreprocessorQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return false;
     int64_t Kind = -1;
     if (Defs)
-      for (const Part::Definition &D : Defs->getDefinitions(Ctx.getASTContext())) {
+      for (const Part::Definition &D :
+           Defs->getDefinitions(Ctx.getASTContext())) {
         // The name only: a function-like macro is listed with its
         // parameters ("SQ(x)"), which are not part of its name.
         StringRef N = D.Name;
@@ -159,8 +165,8 @@ bool meta::evaluatePreprocessorQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(static_cast<uint64_t>(Kind));
     return true;
   }
-  Result = Ctx.makeInt(
-      Defs ? Defs->getDefinitions(Ctx.getASTContext()).size() : 0);
+  Result =
+      Ctx.makeInt(Defs ? Defs->getDefinitions(Ctx.getASTContext()).size() : 0);
   return true;
 }
 
