@@ -67,6 +67,7 @@ class Token;
 class TokenSequence;
 class QualType;
 namespace sema {
+struct MandatedEvaluation;
 struct PendingInjection;
 class TokenInjectionHandler;
 } // namespace sema
@@ -925,6 +926,21 @@ private:
   bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
             SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr,
             SourceLocation AppliedAt = SourceLocation());
+  /// What a run of \p Callable in mode \p M is called in the injection
+  /// dump.
+  std::string runKind(Mode M, const Expr *Callable) const;
+  /// The argument of a decorator or hook on \p Entity (\p EntityType: on
+  /// that type): its reflection; null if it could not be formed.
+  Expr *entityReflection(Decl *Entity, const QualType *EntityType,
+                         SourceLocation Loc);
+  /// Whether \p ResultTy is a result \p Callable may return in mode \p M;
+  /// an error otherwise.
+  bool checkResultType(Mode M, const Expr *Callable, QualType ResultTy,
+                       SourceLocation Loc, SourceLocation AppliedAt);
+  /// Reports that the call at \p Loc on the entity at \p EntityLoc was not
+  /// a constant expression, unless \p Result already did.
+  void diagnoseNotConstant(const sema::MandatedEvaluation &Result,
+                           SourceLocation EntityLoc, SourceLocation Loc);
   /// An expression that names the metafunction \p Metafn, at \p Loc, in the
   /// context of \p D; null after a diagnostic.
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);

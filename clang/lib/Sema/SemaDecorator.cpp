@@ -2416,6 +2416,93 @@ Expr *SemaDecorator::nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
   return E.isInvalid() ? nullptr : E.get();
 }
 
+std::string SemaDecorator::runKind(Mode M, const Expr *Callable) const {
+  if (M == Mode::Final)
+    return "hook:on_finalize";
+  if (M == Mode::Queue)
+    return "hook:on_class_completing";
+  if (M == Mode::Substitution)
+    return "hook:on_substitution";
+  auto Hook = HookCallees.find(Callable);
+  if (Hook != HookCallees.end())
+    return std::string("hook:") + actionName(Hook->second);
+  return "decorator";
+}
+
+Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
+                                      SourceLocation Loc) {
+  ExprResult Refl;
+  if (EntityType) {
+    Refl = S.BuildCXXReflectExpr(
+        Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc));
+  } else if (isa<ClassTemplatePartialSpecializationDecl,
+                 VarTemplatePartialSpecializationDecl>(Entity)) {
+    // A partial specialization: std::meta::info{} for now.
+    Refl = new (S.Context) CXXScalarValueInitExpr(
+        S.Context.MetaInfoTy,
+        S.Context.getTrivialTypeSourceInfo(S.Context.MetaInfoTy, Loc), Loc);
+  } else if (isa<FunctionDecl, VarDecl>(Entity) &&
+             Entity->isLocalExternDecl()) {
+    // A block-scope function or extern variable declaration passes the
+    // entity it names, as ^^ names it after a declaration at namespace scope
+    // (^^ of the block-scope one is ill-formed, P2996 [expr.reflect]).
+    Refl = CXXReflectExpr::Create(
+        S.Context, Loc, SourceRange(Loc),
+        ReflectionValue::makeDeclaration(namespaceScopeDeclaration(Entity)));
+  } else {
+    Refl = S.Reflection().BuildCXXReflectExpr(
+        Loc, SourceRange(Loc), cast<NamedDecl>(Entity),
+        /*IsReflectionName=*/false, /*IsQualified=*/true);
+  }
+  if (Refl.isInvalid())
+    return nullptr;
+  // In template code read with the arguments known, the reflection of the
+  // entity is the entity as read, a constant; ^^ of a declaration in the
+  // template's context would wait for instantiation.
+  if (auto *RE = dyn_cast<CXXReflectExpr>(Refl.get());
+      RE && RE->isValueDependent() && !RE->hasDependentOperand() &&
+      S.TokenInjection().isParsingTemplateCode()) {
+    TemplateArgument Arg(S.Context, S.Context.MetaInfoTy,
+                         APValue(RE->getReflection()));
+    Refl = S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
+  }
+  return Refl.isInvalid() ? nullptr : Refl.get();
+}
+
+bool SemaDecorator::checkResultType(Mode M, const Expr *Callable,
+                                    QualType ResultTy, SourceLocation Loc,
+                                    SourceLocation AppliedAt) {
+  // The function of on_substitution only injects declarations; it returns
+  // nothing.
+  if (M == Mode::Substitution && !ResultTy->isVoidType()) {
+    S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << ResultTy;
+    S.Diag(AppliedAt, diag::note_ti_on_substitution_applied);
+    return false;
+  }
+  // A decorator returns a decorator_result; a metafunction a decorator result
+  // runs may also return void.
+  if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl()) &&
+      ((M == Mode::Decorator && !HookCallees.count(Callable)) ||
+       !ResultTy->isVoidType())) {
+    S.Diag(Loc, M == Mode::Decorator ? diag::err_ti_decorator_bad_return
+                                     : diag::err_ti_metafunction_bad_return)
+        << ResultTy;
+    return false;
+  }
+  return true;
+}
+
+void SemaDecorator::diagnoseNotConstant(const sema::MandatedEvaluation &Result,
+                                        SourceLocation EntityLoc,
+                                        SourceLocation Loc) {
+  if (Result.alreadyDiagnosed() ||
+      S.TokenInjection().diagnoseEscapedMetaException(Result.Notes, EntityLoc))
+    return;
+  S.Diag(Loc, diag::err_ti_decorator_not_constant);
+  for (const PartialDiagnosticAt &Note : Result.Notes)
+    S.Diag(Note.first, Note.second);
+}
+
 bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                          SmallVectorImpl<Operation> &Ops,
                          const QualType *EntityType,
@@ -2423,17 +2510,10 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
   Source.Decorated = D;
-  auto Hook = HookCallees.find(Callable);
-  std::string DumpKind = M == Mode::Final          ? "hook:on_finalize"
-                         : M == Mode::Queue        ? "hook:on_class_completing"
-                         : M == Mode::Substitution ? "hook:on_substitution"
-                         : Hook != HookCallees.end()
-                             ? std::string("hook:") + actionName(Hook->second)
-                             : "decorator";
-  DumpedRun Dumped(S.TokenInjection().getInjectionDump(), DumpKind, Callable,
-                   TokenInjectionDump::entityName(Entity ? Entity : D), Loc,
-                   WorkQueueRound ? "round " + std::to_string(WorkQueueRound)
-                                  : "");
+  DumpedRun Dumped(
+      S.TokenInjection().getInjectionDump(), runKind(M, Callable), Callable,
+      TokenInjectionDump::entityName(Entity ? Entity : D), Loc,
+      WorkQueueRound ? "round " + std::to_string(WorkQueueRound) : "");
   sema::MandatedEvaluation Result;
   QualType ResultTy;
   {
@@ -2446,68 +2526,17 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     EnterExpressionEvaluationContext Eval(
         S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
     Sema::NonSFINAEContext Reported(S);
-    // A partial specialization: std::meta::info{} for now (review [3.11]).
-    bool Partial = !EntityType &&
-                   isa<ClassTemplatePartialSpecializationDecl,
-                       VarTemplatePartialSpecializationDecl>(Entity);
-    ExprResult Refl =
-        Partial
-            ? ExprResult(new (S.Context) CXXScalarValueInitExpr(
-                  S.Context.MetaInfoTy,
-                  S.Context.getTrivialTypeSourceInfo(S.Context.MetaInfoTy, Loc),
-                  Loc))
-        : EntityType
-            ? S.BuildCXXReflectExpr(
-                  Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc))
-        // Spec 7.5: a block-scope function or extern variable declaration
-        // passes the entity it names, as ^^ names it after a declaration at
-        // namespace scope (^^ of the block-scope one is ill-formed, P2996
-        // [expr.reflect]).
-        : isa<FunctionDecl, VarDecl>(Entity) && Entity->isLocalExternDecl()
-            ? CXXReflectExpr::Create(
-                  S.Context, Loc, SourceRange(Loc),
-                  ReflectionValue::makeDeclaration(
-                      namespaceScopeDeclaration(Entity)))
-            : S.Reflection().BuildCXXReflectExpr(
-                  Loc, SourceRange(Loc), cast<NamedDecl>(Entity),
-                  /*IsReflectionName=*/false, /*IsQualified=*/true);
-    if (Refl.isInvalid())
+    Expr *Refl = entityReflection(Entity, EntityType, Loc);
+    if (!Refl)
       return false;
-    // DECO-15 (a): in template code read with the arguments known, the
-    // reflection of the entity is the entity as read, a constant; ^^ of a
-    // declaration in the template's context would wait for instantiation.
-    if (auto *RE = dyn_cast<CXXReflectExpr>(Refl.get());
-        RE && RE->isValueDependent() && !RE->hasDependentOperand() &&
-        S.TokenInjection().isParsingTemplateCode()) {
-      TemplateArgument Arg(S.Context, S.Context.MetaInfoTy,
-                           APValue(RE->getReflection()));
-      Refl = S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
-      if (Refl.isInvalid())
-        return false;
-    }
-    Expr *Args[] = {Refl.get()};
+    Expr *Args[] = {Refl};
     ExprResult Call = S.BuildCallExpr(/*Scope=*/nullptr, Callable, Loc, Args,
                                       Loc);
     if (Call.isInvalid() || Call.get()->containsErrors())
       return false;
     ResultTy = Call.get()->getType();
-    // 12.3: the function of on_substitution only injects declarations; it
-    // returns nothing.
-    if (M == Mode::Substitution && !ResultTy->isVoidType()) {
-      S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << ResultTy;
-      S.Diag(AppliedAt, diag::note_ti_on_substitution_applied);
+    if (!checkResultType(M, Callable, ResultTy, Loc, AppliedAt))
       return false;
-    }
-    // A decorator returns a decorator_result; a metafunction a decorator
-    // result runs may also return void.
-    if (!isDecoratorResult(ResultTy->getAsCXXRecordDecl()) &&
-        ((M == Mode::Decorator && !HookCallees.count(Callable)) ||
-         !ResultTy->isVoidType())) {
-      S.Diag(Loc, M == Mode::Decorator ? diag::err_ti_decorator_bad_return
-                                       : diag::err_ti_metafunction_bad_return)
-          << ResultTy;
-      return false;
-    }
     ExprResult Full = S.ActOnFinishFullExpr(Call.get(), Loc,
                                             /*DiscardedValue=*/false,
                                             /*IsConstexpr=*/true);
@@ -2522,13 +2551,8 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
   SmallVector<sema::PendingInjection, 2> Queued =
       S.TokenInjection().getEffectJournal().takePendingInjections(Source);
   if (!Result.EffectsKept) {
-    if (!Result.alreadyDiagnosed() &&
-        !S.TokenInjection().diagnoseEscapedMetaException(
-            Result.Notes, Entity ? Entity->getLocation() : D->getLocation())) {
-      S.Diag(Loc, diag::err_ti_decorator_not_constant);
-      for (const PartialDiagnosticAt &Note : Result.Notes)
-        S.Diag(Note.first, Note.second);
-    }
+    diagnoseNotConstant(Result,
+                        Entity ? Entity->getLocation() : D->getLocation(), Loc);
     return false;
   }
   size_t Start = Ops.size();
