@@ -2930,55 +2930,56 @@ void SemaDecorator::definitionDone(Decl *Def) {
   queueFinal(Def, Ops, /*AtEnd=*/true);
 }
 
-void SemaDecorator::declarationTokens(const Decl *D,
-                                      SmallVectorImpl<Token> &Out) const {
-  const TokenRecorder *R = S.TokenInjection().getTokenRecorder();
-  if (!R)
-    return;
+/// A token of kind \p K at \p Loc that spells nothing in the source.
+static Token zeroLengthToken(tok::TokenKind K, SourceLocation Loc) {
+  Token T;
+  T.startToken();
+  T.setKind(K);
+  T.setLocation(Loc);
+  T.setLength(0);
+  return T;
+}
+
+std::optional<TokenRecorder::Range>
+SemaDecorator::writtenDeclarationTokens(const Decl *D, const TokenRecorder &R,
+                                        SmallVectorImpl<Token> &Out) const {
   std::optional<TokenRecorder::Range> Range =
-      R->getPart(TokenRecorder::Part::Declaration, definitionKey(D));
+      R.getPart(TokenRecorder::Part::Declaration, definitionKey(D));
   if (Range) {
-    Out.append(R->tokens(*Range).begin(), R->tokens(*Range).end());
-  } else if (const auto *A =
-                 definitionKey(D)->getAttr<TIReplacementTokensAttr>()) {
-    // The first declaration of a replacement: its tokens.
+    Out.append(R.tokens(*Range).begin(), R.tokens(*Range).end());
+    return Range;
+  }
+  // The first declaration of a replacement: its tokens.
+  if (const auto *A = definitionKey(D)->getAttr<TIReplacementTokensAttr>()) {
     Out.append(A->getTokens()->tokens().begin(),
                A->getTokens()->tokens().end());
-  } else {
-    // A declaration without decorators (a metafunction applied with
-    // queue_meta_function brings in a token decorator): its tokens as
-    // written, lexed again from its source (spec 15.3, b195062).
-    lexDeclaration(D, Out);
-    // The source range of a class ends at its '}'.
-    if (isa<TagDecl, TemplateDecl>(D) && !Out.empty() &&
-        Out.back().isNot(tok::semi)) {
-      Token T;
-      T.startToken();
-      T.setKind(tok::semi);
-      T.setLocation(Out.back().getLocation());
-      T.setLength(0);
-      Out.push_back(T);
-    }
+    return Range;
   }
-  if (Out.empty())
-    return;
-  SourceLocation Loc = Out.back().getLocation();
-  auto Punct = [&](tok::TokenKind K) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Loc);
-    T.setLength(0);
-    Out.push_back(T);
-  };
+  // A declaration without decorators (a metafunction applied with
+  // queue_meta_function brings in a token decorator): its tokens as written,
+  // lexed again from its source.
+  lexDeclaration(D, Out);
+  // The source range of a class ends at its '}'.
+  if (isa<TagDecl, TemplateDecl>(D) && !Out.empty() &&
+      Out.back().isNot(tok::semi))
+    Out.push_back(zeroLengthToken(tok::semi, Out.back().getLocation()));
+  return Range;
+}
+
+bool SemaDecorator::appendCachedBodyOrInitializer(
+    const Decl *D, const TokenRecorder &R,
+    std::optional<TokenRecorder::Range> Range,
+    SmallVectorImpl<Token> &Out) const {
+  if (!Range)
+    return false;
   // A function defined at its decorators: its body was cached.
   if (const FunctionDecl *FD = asFunction(D)) {
     if (std::optional<TokenRecorder::Range> Body =
-            R->getPart(TokenRecorder::Part::FunctionBody, FD);
-        Range && Body && Body->First > Range->Last) {
-      ArrayRef<Token> B = R->tokens(*Body);
+            R.getPart(TokenRecorder::Part::FunctionBody, FD);
+        Body && Body->First > Range->Last) {
+      ArrayRef<Token> B = R.tokens(*Body);
       Out.append(B.begin(), B.end());
-      return;
+      return true;
     }
   }
   // A variable at its decorators: its initializer was cached.
@@ -2987,94 +2988,117 @@ void SemaDecorator::declarationTokens(const Decl *D,
     VarPattern = VT->getTemplatedDecl();
   if (const auto *VD = dyn_cast_or_null<VarDecl>(VarPattern)) {
     if (std::optional<TokenRecorder::Range> Init =
-            R->getPart(TokenRecorder::Part::Initializer, VD);
-        Range && Init && Init->First > Range->Last) {
-      ArrayRef<Token> I = R->tokens(*Init);
+            R.getPart(TokenRecorder::Part::Initializer, VD);
+        Init && Init->First > Range->Last) {
+      ArrayRef<Token> I = R.tokens(*Init);
       Out.append(I.begin(), I.end());
     }
   }
+  return false;
+}
+
+void SemaDecorator::insertAddedBases(const TagDecl *Tag,
+                                     SmallVectorImpl<Token> &Out) const {
+  auto It = AddedBases.find(Tag->getCanonicalDecl());
+  if (It == AddedBases.end() || It->second.empty())
+    return;
+  // The base clause ends at the '{' of the body, outside brackets.
+  unsigned Depth = 0;
+  size_t Body = Out.size(), Colon = Out.size();
+  for (size_t I = 0; I != Out.size(); ++I) {
+    const Token &T = Out[I];
+    if (T.isOneOf(tok::l_paren, tok::l_square))
+      ++Depth;
+    else if (T.isOneOf(tok::r_paren, tok::r_square) && Depth)
+      --Depth;
+    else if (!Depth && T.is(tok::colon) && Colon == Out.size())
+      Colon = I;
+    else if (!Depth && T.is(tok::l_brace)) {
+      Body = I;
+      break;
+    }
+  }
+  SmallVector<Token, 8> Bases;
+  bool First = Colon >= Body;
+  SourceLocation Loc =
+      Body < Out.size() ? Out[Body].getLocation() : Out.back().getLocation();
+  auto Kw = [&](tok::TokenKind K) {
+    Token T = zeroLengthToken(K, Loc);
+    if (const char *Spelling = tok::getKeywordSpelling(K))
+      T.setIdentifierInfo(&S.Context.Idents.get(Spelling));
+    Bases.push_back(T);
+  };
+  for (const AddedBase &B : It->second) {
+    Kw(First ? tok::colon : tok::comma);
+    First = false;
+    if (B.Virtual)
+      Kw(tok::kw_virtual);
+    if (B.Access == AS_public)
+      Kw(tok::kw_public);
+    else if (B.Access == AS_protected)
+      Kw(tok::kw_protected);
+    else if (B.Access == AS_private)
+      Kw(tok::kw_private);
+    Bases.push_back(TokenSequence::makeBoundToken(
+        S.Context, S.Context.MetaInfoTy,
+        APValue(ReflectionValue::makeType(B.Base)), Loc));
+  }
+  Out.insert(Out.begin() + std::min(Body, Out.size()), Bases.begin(),
+             Bases.end());
+}
+
+void SemaDecorator::completeClassBeingDefined(
+    const Decl *D, const TagDecl *Tag, SourceLocation End,
+    SmallVectorImpl<Token> &Out) const {
+  int Open = 0;
+  for (const Token &T : Out)
+    Open += T.is(tok::l_brace) - T.is(tok::r_brace);
+  // The members its decorators added stand at the end of its body: the
+  // declaration as it is now.
+  SmallVector<Token, 16> Added;
+  if (auto It = AddedMembers.find(D->getCanonicalDecl());
+      It != AddedMembers.end())
+    for (const Operation &Op : It->second)
+      Added.append(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+  // The bases they added, after the written ones.
+  insertAddedBases(Tag, Out);
+  if (Open > 0) {
+    Out.append(Added.begin(), Added.end());
+    Out.push_back(zeroLengthToken(tok::r_brace, End));
+  } else if (!Added.empty()) {
+    auto Close = std::find_if(Out.rbegin(), Out.rend(), [](const Token &T) {
+      return T.is(tok::r_brace);
+    });
+    if (Close != Out.rend())
+      Out.insert(std::prev(Close.base()), Added.begin(), Added.end());
+  }
+  if (Out.back().isNot(tok::semi))
+    Out.push_back(zeroLengthToken(tok::semi, End));
+}
+
+void SemaDecorator::declarationTokens(const Decl *D,
+                                      SmallVectorImpl<Token> &Out) const {
+  const TokenRecorder *R = S.TokenInjection().getTokenRecorder();
+  if (!R)
+    return;
+  std::optional<TokenRecorder::Range> Range =
+      writtenDeclarationTokens(D, *R, Out);
+  if (Out.empty())
+    return;
+  SourceLocation End = Out.back().getLocation();
+  if (appendCachedBodyOrInitializer(D, *R, Range, Out))
+    return;
   // A class at its '}' (which may not be among the tokens yet).
   const Decl *Pattern = D;
   if (const auto *TD = dyn_cast<TemplateDecl>(D))
     Pattern = TD->getTemplatedDecl();
   if (const auto *Tag = dyn_cast_or_null<TagDecl>(Pattern);
       Tag && Tag->isBeingDefined()) {
-    int Open = 0;
-    for (const Token &T : Out)
-      Open += T.is(tok::l_brace) - T.is(tok::r_brace);
-    // The members its decorators added stand at the end of its body (spec
-    // 13.2, b195062: the declaration as it is now).
-    SmallVector<Token, 16> Added;
-    if (auto It = AddedMembers.find(D->getCanonicalDecl());
-        It != AddedMembers.end())
-      for (const Operation &Op : It->second)
-        Added.append(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
-    // The bases they added, after the written ones.
-    if (auto It = AddedBases.find(Tag->getCanonicalDecl());
-        It != AddedBases.end() && !It->second.empty()) {
-      unsigned Depth = 0;
-      size_t Body = Out.size(), Colon = Out.size();
-      for (size_t I = 0; I != Out.size(); ++I) {
-        const Token &T = Out[I];
-        if (T.isOneOf(tok::l_paren, tok::l_square))
-          ++Depth;
-        else if (T.isOneOf(tok::r_paren, tok::r_square) && Depth)
-          --Depth;
-        else if (!Depth && T.is(tok::colon) && Colon == Out.size())
-          Colon = I;
-        else if (!Depth && T.is(tok::l_brace)) {
-          Body = I;
-          break;
-        }
-      }
-      SmallVector<Token, 8> Bases;
-      bool First = Colon >= Body;
-      SourceLocation Loc = Body < Out.size() ? Out[Body].getLocation()
-                                             : Out.back().getLocation();
-      auto Kw = [&](tok::TokenKind K) {
-        Token T;
-        T.startToken();
-        T.setKind(K);
-        T.setLocation(Loc);
-        T.setLength(0);
-        if (const char *Spelling = tok::getKeywordSpelling(K))
-          T.setIdentifierInfo(&S.Context.Idents.get(Spelling));
-        Bases.push_back(T);
-      };
-      for (const AddedBase &B : It->second) {
-        Kw(First ? tok::colon : tok::comma);
-        First = false;
-        if (B.Virtual)
-          Kw(tok::kw_virtual);
-        if (B.Access == AS_public)
-          Kw(tok::kw_public);
-        else if (B.Access == AS_protected)
-          Kw(tok::kw_protected);
-        else if (B.Access == AS_private)
-          Kw(tok::kw_private);
-        Bases.push_back(TokenSequence::makeBoundToken(
-            S.Context, S.Context.MetaInfoTy,
-            APValue(ReflectionValue::makeType(B.Base)), Loc));
-      }
-      Out.insert(Out.begin() + std::min(Body, Out.size()), Bases.begin(),
-                 Bases.end());
-    }
-    if (Open > 0) {
-      Out.append(Added.begin(), Added.end());
-      Punct(tok::r_brace);
-    } else if (!Added.empty()) {
-      auto Close = std::find_if(Out.rbegin(), Out.rend(), [](const Token &T) {
-        return T.is(tok::r_brace);
-      });
-      if (Close != Out.rend())
-        Out.insert(std::prev(Close.base()), Added.begin(), Added.end());
-    }
-    if (Out.back().isNot(tok::semi))
-      Punct(tok::semi);
+    completeClassBeingDefined(D, Tag, End, Out);
     return;
   }
   if (Out.back().isNot(tok::semi) && Out.back().isNot(tok::r_brace))
-    Punct(tok::semi);
+    Out.push_back(zeroLengthToken(tok::semi, End));
 }
 
 void SemaDecorator::lexDeclaration(const Decl *D,

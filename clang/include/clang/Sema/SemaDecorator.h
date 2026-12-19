@@ -22,6 +22,7 @@
 #include "clang/AST/DeclID.h"
 #include "clang/AST/DeclarationName.h"
 #include "clang/AST/TemplateBase.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/TypeBase.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
@@ -817,6 +818,25 @@ private:
   /// (a class being defined gets its '}' and ';'); empty if none were
   /// recorded.
   void declarationTokens(const Decl *D, SmallVectorImpl<Token> &Out) const;
+  /// The tokens of \p D as written, recorded or lexed again; the range
+  /// recorded for its declaration, if there is one.
+  std::optional<TokenRecorder::Range>
+  writtenDeclarationTokens(const Decl *D, const TokenRecorder &R,
+                           SmallVectorImpl<Token> &Out) const;
+  /// Appends the body of a function or the initializer of a variable \p D
+  /// cached after its recorded declaration \p Range; whether it was a body.
+  bool appendCachedBodyOrInitializer(const Decl *D, const TokenRecorder &R,
+                                     std::optional<TokenRecorder::Range> Range,
+                                     SmallVectorImpl<Token> &Out) const;
+  /// Inserts the bases added to \p Tag by its decorators after the bases
+  /// written in its tokens \p Out.
+  void insertAddedBases(const TagDecl *Tag, SmallVectorImpl<Token> &Out) const;
+  /// Completes the tokens \p Out of the class \p Tag being defined (of
+  /// \p D) as it is now: with the bases and members its decorators added,
+  /// closed at \p End.
+  void completeClassBeingDefined(const Decl *D, const TagDecl *Tag,
+                                 SourceLocation End,
+                                 SmallVectorImpl<Token> &Out) const;
   /// Calls the metafunction \p Callable, which takes a token sequence and
   /// was brought in by then() after \p D was parsed, on the tokens of \p D
   /// as they stand.
