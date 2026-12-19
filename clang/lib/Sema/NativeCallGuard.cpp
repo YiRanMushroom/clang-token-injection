@@ -27,9 +27,9 @@ using namespace clang;
 
 #ifdef CLANG_NATIVE_CALL_SEH
 /// An exception of error severity (0xC...), the class of access violations
-/// and other crashes, in the native code. C++ exceptions (0xE06D7363, the
-/// 'GCC' codes) and the 0xE... of sys::Process::Exit are not, nor is a crash
-/// of the compiler answering a query of the native code (hostQuery in
+/// and other crashes, in the native code. C++ exceptions (MSVC's 0xE06D7363,
+/// libgcc's 0x20474343) and the 0xE... of sys::Process::Exit are not, nor is a
+/// crash of the compiler answering a query of the native code (hostQuery in
 /// SemaNativeQuery.cpp leaves the ForeignCodeScope): crash recovery's.
 static int crashFilter(unsigned long Code) {
   return (Code >> 28) == 0xC && llvm::CrashRecoveryContext::isInForeignCode()
