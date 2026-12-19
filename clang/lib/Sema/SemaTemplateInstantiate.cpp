@@ -492,7 +492,7 @@ Response HandleGenericDeclContext(const Decl *CurDecl) {
 // was written into it rather than instantiated from a member of the class
 // template: it has no pattern in the template, and, like a member of an
 // explicit specialization, nothing outside it is substituted into it (token
-// injection: members parsed from tokens injected at instantiation, T3-INST).
+// injection: members parsed from tokens injected at instantiation).
 bool isMemberWrittenInInstantiation(const Decl *Member, const Decl *Parent) {
   const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Parent);
   if (!Spec || isa<ClassTemplatePartialSpecializationDecl>(Spec) ||
@@ -1580,7 +1580,7 @@ namespace {
     /// this declaration.
     Decl *TransformDecl(SourceLocation Loc, Decl *D);
 
-    /// Token injection (T3-INST): a placeholder in a compound statement of
+    /// Token injection: a placeholder in a compound statement of
     /// a function whose instantiation is no longer dependent is replaced by
     /// its generator and the statements parsed from what it injects.
     bool TransformInjectedTokens(InjectedTokensStmt *S,
@@ -1589,18 +1589,26 @@ namespace {
     /// context that stays dependent, a placeholder whose names are those
     /// of this instantiation.
     StmtResult TransformInjectedTokensStmt(InjectedTokensStmt *S);
-    /// A waiting expression (T3-DEPMAC): where the instantiation is no
+    /// A waiting expression: where the instantiation is no
     /// longer dependent, the expression parsed from its tokens.
     ExprResult TransformInjectedTokensExpr(InjectedTokensExpr *E);
     /// The names visible at \p S in this instantiation: template parameters
     /// of the substituted levels bound to their arguments, locals
     /// instantiated, and the declarations injected before \p S. For tokens
-    /// parsed as template code (\p AsTemplateCode, T3-DEPMAC): the context
+    /// parsed as template code (\p AsTemplateCode): the context
     /// and names of the pattern, and the declarations injected before \p S.
     InjectionSite mapInjectionSite(InjectedTokensStmt *S,
                                    bool AsTemplateCode = false);
+    /// The declaration a binding \p D of an injection site at \p Loc names
+    /// in this instantiation, or null if it has none; \p Site's template
+    /// depth grows to cover a template parameter of template code.
+    NamedDecl *mapSiteBinding(NamedDecl *D, bool AsTemplateCode,
+                              InjectionSite &Site, SourceLocation Loc);
+    /// Inserts in \p Site a frame for what was injected into each enclosing
+    /// compound statement, outside the frames of the scopes nested in it.
+    void insertInjectedLocalFrames(InjectionSite &Site);
 
-    /// \name Operator macros at the substitution (T2-OPER-TMPL-PACK)
+    /// \name Operator macros at the substitution
     ///
     /// An operator expression rebuilt here (its operands were
     /// type-dependent; a step of an expanded fold expression) that selects
@@ -1608,7 +1616,7 @@ namespace {
     /// tokens of the substituted operands
     /// (SemaTokenInjection::substituteOperator).
     ///@{
-    // Spec 3.7: the operator of the template that is substituted; what is
+    // The operator of the template that is substituted; what is
     // visible at its definition comes before what the instantiation finds
     // (SemaTokenInjection::OperatorDefinitionScope).
 #define TI_OPERATOR_OF_TEMPLATE(Node)                                          \
@@ -1769,7 +1777,7 @@ namespace {
     ExprResult TransformPredefinedExpr(PredefinedExpr *E);
     ExprResult TransformDeclRefExpr(DeclRefExpr *E);
 
-    /// recon/spec/behavior.md 4.3: a constant that depends on no template
+    /// A constant that depends on no template
     /// parameter and ran a native call where the template is defined is not
     /// evaluated again: every instantiation uses its value.
     bool isNativeTemplateValue(const Expr *E) {
@@ -2203,45 +2211,88 @@ Decl *TemplateInstantiator::TransformDecl(SourceLocation Loc, Decl *D) {
   return SemaRef.FindInstantiatedDecl(Loc, cast<NamedDecl>(D), TemplateArgs);
 }
 
+NamedDecl *TemplateInstantiator::mapSiteBinding(NamedDecl *D,
+                                                bool AsTemplateCode,
+                                                InjectionSite &Site,
+                                                SourceLocation Loc) {
+  if (AsTemplateCode) {
+    // Templates declared by the tokens (a generic lambda) are nested in
+    // the template parameters in scope.
+    if (D->isTemplateParameter())
+      Site.TemplateDepth =
+          std::max(Site.TemplateDepth, getDepthAndIndex(D).first + 1);
+    return D;
+  }
+  if (D->isTemplateParameter()) {
+    unsigned Depth = getDepthAndIndex(D).first;
+    if (Depth >= TemplateArgs.getNumRetainedOuterLevels() &&
+        Depth < TemplateArgs.getNumLevels())
+      return SemaRef.TokenInjection().bindTemplateParameter(D, TemplateArgs,
+                                                            Loc);
+    // A level that stays (the template parameters of a generic lambda).
+    return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
+  }
+  // A binding made by an earlier instantiation, or a non-local name.
+  DeclContext *DC = D->getDeclContext();
+  if (!DC->isDependentContext())
+    return D;
+  if (SemaRef.CurrentInstantiationScope)
+    if (auto *Found =
+            SemaRef.CurrentInstantiationScope->getInstantiationOfIfExists(D))
+      // A function parameter pack is not visible.
+      return cast_or_null<NamedDecl>(dyn_cast<Decl *>(*Found));
+  // A local that was not instantiated.
+  if (DC->isFunctionOrMethod())
+    return nullptr;
+  return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
+}
+
+/// Whether the frame \p F belongs to a scope nested in the compound statement
+/// whose braces are \p R: instantiated locals keep the locations of the
+/// pattern, so it does if its declarations lie within the braces.
+static bool frameIsWithin(const SourceManager &SM,
+                          const InjectionSite::Frame &F, SourceRange R) {
+  for (NamedDecl *D : F.Decls) {
+    SourceLocation L = D->getLocation();
+    if (L.isInvalid())
+      continue;
+    L = SM.getExpansionLoc(L);
+    return SM.isBeforeInTranslationUnit(R.getBegin(), L) &&
+           SM.isBeforeInTranslationUnit(L, R.getEnd());
+  }
+  return false;
+}
+
+void TemplateInstantiator::insertInjectedLocalFrames(InjectionSite &Site) {
+  // What was injected into each enclosing compound statement is a frame of
+  // its own, outside the frames of the scopes nested in that statement: a
+  // local of a nested block shadows it.
+  SourceManager &SM = SemaRef.getSourceManager();
+  unsigned Pos = 0;
+  for (unsigned B = 0, N = InjectedLocalsBlocks.size(); B != N; ++B) {
+    unsigned Begin = InjectedLocalsBlocks[B].Begin;
+    unsigned End =
+        B + 1 != N ? InjectedLocalsBlocks[B + 1].Begin : InjectedLocals.size();
+    if (Begin == End)
+      continue;
+    while (Pos != Site.Frames.size() &&
+           !frameIsWithin(SM, Site.Frames[Pos], InjectedLocalsBlocks[B].Range))
+      ++Pos;
+    InjectionSite::Frame Injected;
+    Injected.Decls.append(InjectedLocals.begin() + Begin,
+                          InjectedLocals.begin() + End);
+    Site.Frames.insert(Site.Frames.begin() + Pos, std::move(Injected));
+    ++Pos;
+  }
+}
+
 InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
                                                      bool AsTemplateCode) {
-  SemaTokenInjection &TI = SemaRef.TokenInjection();
   SourceLocation Loc = S->getBeginLoc();
   InjectionSite Site;
   Site.Context = AsTemplateCode ? S->getContext() : SemaRef.CurContext;
   Site.Loc = Loc;
   Site.LookupMark = S->getLookupMark();
-  auto Map = [&](NamedDecl *D) -> NamedDecl * {
-    if (AsTemplateCode) {
-      // Templates declared by the tokens (a generic lambda) are nested in
-      // the template parameters in scope.
-      if (D->isTemplateParameter())
-        Site.TemplateDepth =
-            std::max(Site.TemplateDepth, getDepthAndIndex(D).first + 1);
-      return D;
-    }
-    if (D->isTemplateParameter()) {
-      unsigned Depth = getDepthAndIndex(D).first;
-      if (Depth >= TemplateArgs.getNumRetainedOuterLevels() &&
-          Depth < TemplateArgs.getNumLevels())
-        return TI.bindTemplateParameter(D, TemplateArgs, Loc);
-      // A level that stays (the template parameters of a generic lambda).
-      return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
-    }
-    // A binding made by an earlier instantiation, or a non-local name.
-    DeclContext *DC = D->getDeclContext();
-    if (!DC->isDependentContext())
-      return D;
-    if (SemaRef.CurrentInstantiationScope)
-      if (auto *Found =
-              SemaRef.CurrentInstantiationScope->getInstantiationOfIfExists(D))
-        // A function parameter pack is not visible (as in GCC).
-        return cast_or_null<NamedDecl>(dyn_cast<Decl *>(*Found));
-    // A local that was not instantiated.
-    if (DC->isFunctionOrMethod())
-      return nullptr;
-    return cast_or_null<NamedDecl>(TransformDecl(Loc, D));
-  };
   ArrayRef<InjectedTokensBinding> Bindings = S->getBindings();
   unsigned I = 0;
   // The levels around the code where it is: the level of a generic lambda
@@ -2259,43 +2310,12 @@ InjectionSite TemplateInstantiator::mapInjectionSite(InjectedTokensStmt *S,
     if (F.Flags & InjectedTokensFrame::Switch)
       NF.Flags |= Scope::SwitchScope;
     for (unsigned E = I + F.NumBindings; I != E; ++I)
-      if (NamedDecl *D = Map(Bindings[I].Decl))
+      if (NamedDecl *D =
+              mapSiteBinding(Bindings[I].Decl, AsTemplateCode, Site, Loc))
         NF.Decls.push_back(D);
     Site.Frames.push_back(std::move(NF));
   }
-  // What was injected into each enclosing compound statement is a frame of
-  // its own, outside the frames of the scopes nested in that statement: a
-  // local of a nested block shadows it. Instantiated locals keep the
-  // locations of the pattern, so a frame belongs to a nested scope if its
-  // declarations lie within the braces of the statement.
-  SourceManager &SM = SemaRef.getSourceManager();
-  auto IsWithin = [&](const InjectionSite::Frame &F, SourceRange R) {
-    for (NamedDecl *D : F.Decls) {
-      SourceLocation L = D->getLocation();
-      if (L.isInvalid())
-        continue;
-      L = SM.getExpansionLoc(L);
-      return SM.isBeforeInTranslationUnit(R.getBegin(), L) &&
-             SM.isBeforeInTranslationUnit(L, R.getEnd());
-    }
-    return false;
-  };
-  unsigned Pos = 0;
-  for (unsigned B = 0, N = InjectedLocalsBlocks.size(); B != N; ++B) {
-    unsigned Begin = InjectedLocalsBlocks[B].Begin;
-    unsigned End =
-        B + 1 != N ? InjectedLocalsBlocks[B + 1].Begin : InjectedLocals.size();
-    if (Begin == End)
-      continue;
-    while (Pos != Site.Frames.size() &&
-           !IsWithin(Site.Frames[Pos], InjectedLocalsBlocks[B].Range))
-      ++Pos;
-    InjectionSite::Frame Injected;
-    Injected.Decls.append(InjectedLocals.begin() + Begin,
-                          InjectedLocals.begin() + End);
-    Site.Frames.insert(Site.Frames.begin() + Pos, std::move(Injected));
-    ++Pos;
-  }
+  insertInjectedLocalFrames(Site);
   Site.AtInstantiation = !AsTemplateCode;
   return Site;
 }
@@ -2355,7 +2375,7 @@ bool TemplateInstantiator::TransformInjectedTokens(
     }
     if (!Replaced)
       Out.push_back(G.get());
-    // What they define outside goes into this block, after it (spec 9.2).
+    // What they define outside goes into this block, after it.
     if (Class)
       SemaRef.TokenInjection().decorators().flushFinal();
   } else {
@@ -2949,7 +2969,7 @@ TemplateInstantiator::TransformDeclRefExpr(DeclRefExpr *E) {
       return TransformFunctionParmPackRefExpr(E, PD);
     }
 
-  // Token injection (spec 3a.3): a name bound at the definition that a member
+  // Token injection: a name bound at the definition that a member
   // added to the specialization now hides.
   if (SemaRef.getLangOpts().TokenInjection && !E->hasQualifier())
     SemaRef.TokenInjection().warnIfHiddenByAddedMember(D, E->getLocation());
@@ -2958,7 +2978,7 @@ TemplateInstantiator::TransformDeclRefExpr(DeclRefExpr *E) {
 }
 
 ExprResult TemplateInstantiator::TransformMemberExpr(MemberExpr *E) {
-  // Token injection (spec 3a.3): as TransformDeclRefExpr, for a member of a
+  // Token injection: as TransformDeclRefExpr, for a member of a
   // base named unqualified (an implicit 'this->').
   if (SemaRef.getLangOpts().TokenInjection && !E->hasQualifier() &&
       E->isImplicitAccess())
@@ -2967,7 +2987,7 @@ ExprResult TemplateInstantiator::TransformMemberExpr(MemberExpr *E) {
   return inherited::TransformMemberExpr(E);
 }
 
-// Token injection (spec 3a.3): as TransformDeclRefExpr, for an overload set
+// Token injection: as TransformDeclRefExpr, for an overload set
 // found unqualified at the definition and resolved here.
 ExprResult
 TemplateInstantiator::TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E) {
@@ -4064,7 +4084,7 @@ substBaseSpecifierAttrs(Sema &S, const CXXBaseSpecifier &Pattern,
   New->setAttrs(S.Context, Attrs);
 }
 
-/// Spec 3a.1: \p New is instantiated from a base-specifier that depends on a
+/// \p New is instantiated from a base-specifier that depends on a
 /// template parameter.
 static void markDependentBase(Sema &S, CXXBaseSpecifier *New) {
   if (S.getLangOpts().TokenInjection)
@@ -4292,13 +4312,12 @@ bool Sema::InstantiateClassImpl(
   Instantiator.setEvaluateConstraints(false);
   SmallVector<Decl*, 4> Fields;
   sema::OpenClass *OpenClass = nullptr;
-  // Token injection: the consteval blocks of the pattern inject members
-  // (T3-INST).
+  // Token injection: the consteval blocks of the pattern inject members.
   std::optional<SemaTokenInjection::InstantiationScope> InjectionScope;
   // Delay instantiation of late parsed attributes.
   LateInstantiatedAttrVec LateAttrs;
   bool MightHaveConstexprVirtualFunctions = false;
-  // Token injection (T4-SPEC): the members whose decorators run on each
+  // Token injection: the members whose decorators run on each
   // specialization, with their instantiations.
   SmallVector<std::pair<Decl *, Decl *>, 2> DecoratedMembers;
   bool DecoratedMembersRun = false;
@@ -4397,9 +4416,9 @@ bool Sema::InstantiateClassImpl(
       // For now, we expect to skip some members that we can't yet handle.
     }
 
-    // Token injection (T4-SPEC): the member's decorators run now, the member
+    // Token injection: the member's decorators run now, the member
     // being in the class (and a field in its field list), before the members
-    // after it are instantiated (spec 8.3).
+    // after it are instantiated.
     if (Decorated && !Instantiation->isInvalidDecl() &&
         TokenInjection().decorators().runMemberAtClassInstantiation(
             Member, NewMember, TemplateArgs))
@@ -4421,14 +4440,14 @@ bool Sema::InstantiateClassImpl(
       Stopped = !InstantiateMember(Member);
     }
   };
-  // Spec 3a.2 (-fexperimental-macro-support): a member list kept as tokens
+  // With -fexperimental-macro-support, a member list kept as tokens
   // (with a base clause that uses macros) is read for this specialization,
   // as template code with its arguments known, into a copy of the pattern;
   // the bases and members are instantiated from it. A block of the member
   // list runs as in the class's definition: before it, the specialization is
-  // opened and the members read so far are instantiated, in the read's order
-  // (GAP-P-READ-CLASS-BLOCK-OPEN). (The option first: a fast path for every
-  // class instantiation; the attribute exists only with it.)
+  // opened and the members read so far are instantiated, in the read's
+  // order. (The option first: a fast path for every class instantiation; the
+  // attribute exists only with it.)
   if (getLangOpts().ExperimentalMacroSupport &&
       Pattern->hasAttr<TIKeptMembersAttr>()) {
     Pattern = TokenInjection().readClassMembersAt(
@@ -4446,14 +4465,14 @@ bool Sema::InstantiateClassImpl(
   }
   CatchUp();
 
-  // Token injection (T4-SPEC): on the open specialization, the decorators of
+  // Token injection: on the open specialization, the decorators of
   // its members and its own that run per specialization, then its work
   // queue.
   if (getLangOpts().Decorators)
     TokenInjection().decorators().runAtClassInstantiation(
         Instantiation, Pattern, DecoratedMembers, TemplateArgs,
         DecoratedMembersRun);
-  // Fields of members that a replacement removed (spec 12.2) are no fields.
+  // Fields of members that a replacement removed are no fields.
   llvm::erase_if(Fields,
                  [&](Decl *F) { return !Instantiation->containsDecl(F); });
 
@@ -4538,7 +4557,7 @@ bool Sema::InstantiateClassImpl(
 
   Consumer.HandleTagDeclDefinition(Instantiation);
 
-  // Token injection (T4-SPEC): what the decorators of the specialization
+  // Token injection: what the decorators of the specialization
   // left for its complete class (on_finalize, define_outside).
   if (getLangOpts().Decorators)
     TokenInjection().decorators().flushFinal();
@@ -4604,7 +4623,7 @@ bool Sema::InstantiateEnum(SourceLocation PointOfInstantiation,
 bool Sema::InstantiateInClassInitializer(
     SourceLocation PointOfInstantiation, FieldDecl *Instantiation,
     FieldDecl *Pattern, const MultiLevelTemplateArgumentList &TemplateArgs) {
-  // Token injection (T4-SPEC): a default member initializer that a decorator
+  // Token injection: a default member initializer that a decorator
   // of the specialization's member gave it replaces the template's.
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().initializeFieldSpecialization(
@@ -5050,7 +5069,7 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         MemberSpecializationInfo *MSInfo = Var->getMemberSpecializationInfo();
         // A member injected while the specialization was instantiated is not
         // an instantiation of a member of the template: an explicit
-        // instantiation does not name it (GCC, KNOWN_ISSUES 464).
+        // instantiation does not name it.
         if (!MSInfo && getLangOpts().TokenInjection)
           continue;
         assert(MSInfo && "No member specialization information?");
@@ -5193,7 +5212,7 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
       // No need to instantiate in-class initializers during explicit
       // instantiation.
       // Token injection: a member parsed from tokens (a decorator's, or the
-      // class's replacement, spec 11.1) has the initializer it was parsed
+      // class's replacement) has the initializer it was parsed
       // with; an instantiated one gets it here.
       if (Field->hasInClassInitializer() && !Field->getInClassInitializer() &&
           TSK == TSK_ImplicitInstantiation) {
@@ -5202,7 +5221,7 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
             Instantiation->isLocalClass()
                 ? Instantiation->getInstantiatedFromMemberClass()
                 : Instantiation->getTemplateInstantiationPattern();
-        // Token injection (spec 3a.2): a member list read for the
+        // Token injection: a member list read for the
         // specialization.
         if (CXXRecordDecl *Read =
                 TokenInjection().classMembersRead(Instantiation))
