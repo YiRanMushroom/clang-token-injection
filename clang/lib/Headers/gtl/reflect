@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/reflect (recon/spec/behavior.md 17.2): ordinary consteval helpers
+// gtl/reflect: ordinary consteval helpers
 // written with std::meta.
 //
 //   gtl::fields_of(cls)                 the non-static data members, any

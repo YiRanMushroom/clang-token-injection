@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/map (recon/spec/behavior.md 17.6): gtl::map, a sorted map for consteval code, on the same primitives
+// gtl/map: gtl::map, a sorted map for consteval code, on the same primitives
 // as gtl::vector.
 //
 //   gtl::map<K, V, Compare = std::less<K>>    a sorted array of pairs, binary search (flat_map style);

@@ -7,8 +7,8 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/preprocessor: gtl::import_macro(definitions, "PP_NAME", "new_name")
-// (recon/spec/behavior.md 3.9) gives the tokens that declare the macro
-// new_name! (3.8), which forwards to std::meta::preprocess: the macros from
+// gives the tokens that declare the macro
+// new_name!, which forwards to std::meta::preprocess: the macros from
 // the definitions given (where the library saw the header), the translation
 // unit and the place from the call of new_name!. The result is what PP_NAME
 // would give written at that call. Object-like, function-like and variadic
@@ -29,7 +29,7 @@
 
 namespace gtl {
 
-/// Spec 17.4: the result __r of a macro that import_c_macros imported with
+/// The result __r of a macro that import_c_macros imported with
 /// exported, its identifiers that __q names written qualified. __q is the
 /// prefix (::N::), '|', then the names, each between spaces; identifiers
 /// after '::', '.' or '->' stay.
@@ -61,7 +61,7 @@ consteval std::meta::token_sequence __qualify_result(std::meta::token_sequence _
   return __res;
 }
 
-/// Spec 3.10: the arguments __a of a use of a macro import_c_macros
+/// The arguments __a of a use of a macro import_c_macros
 /// declared, each qualified name of another macro (c::CM_ONE, ::c::CM_ONE)
 /// whose last name is an object-like preprocessor macro of __defs written as
 /// that plain name (CM_ONE), so that it expands as in C (else the preprocessor
@@ -181,7 +181,7 @@ consteval std::meta::token_sequence __import_macro(std::meta::info __defs,
 
 /// The tokens declaring __new_name! (inject them at namespace scope), which
 /// forwards to the preprocessor macro __pp_name of the macro definitions
-/// __defs. Throws if __defs has no macro __pp_name. (Spec 3.9.)
+/// __defs. Throws if __defs has no macro __pp_name.
 consteval std::meta::token_sequence import_macro(std::meta::info __defs,
                                                  std::string_view __pp_name,
                                                  std::string_view __new_name,

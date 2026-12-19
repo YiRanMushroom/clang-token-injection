@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/tokens (recon/spec/behavior.md 17.1): what every library that parses
+// gtl/tokens: what every library that parses
 // tokens writes again. Brackets are (), [] and {} (never < and >: only the
 // parser of the code knows which < opens template arguments); "top level"
 // is bracket depth 0 of the sequence given. A spelling such as "=>" may be
@@ -29,7 +29,7 @@
 //   gtl::literal_value<T>(tok)        the value of a literal token
 //   gtl::token_cursor                 a cursor for a hand-written parser
 //
-// Each works on std::meta's token types and on std::meta::native's (4.4),
+// Each works on std::meta's token types and on std::meta::native's,
 // with the same meaning. The algorithms are written once, as constexpr
 // templates over the operations of the token types (__token_ops): with
 // std::meta's types they are immediate functions, with native ones ordinary
@@ -87,7 +87,7 @@ template <> struct __token_ops<std::meta::token_sequence> {
       return 0;
     return __bracket_step_of(std::meta::punctuator_of(__t));
   }
-  /// The characters by which gtl matches the punctuator token __t (17.1):
+  /// The characters by which gtl matches the punctuator token __t:
   /// its primary spelling, so a digraph as the punctuator it is (<: as [);
   /// empty for any other token and for an alternative token spelled with
   /// letters (`and`), which is matched as a whole.
@@ -660,7 +660,7 @@ struct taken_block {
 };
 
 /// The block written right after the current macro call or consteval block
-/// (spec 2.9), as Kotlin's trailing lambda: with a '{' next, the tokens
+/// as Kotlin's trailing lambda: with a '{' next, the tokens
 /// inside it, and queue_resume_at after its '}' (the block is not read again
 /// after the expansion); otherwise {{}, false}, nothing skipped.
 consteval taken_block take_block() {
