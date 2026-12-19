@@ -2682,6 +2682,141 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
   return true;
 }
 
+bool SemaDecorator::addMembers(Decl *D, CXXRecordDecl *RD, bool DeclarationOnly,
+                               const Operation &Op, RunContext &Ctx) {
+  // A class template decorated before its template-head: the members go
+  // into its pattern, where they may name its parameters, so every
+  // specialization has them.
+  auto *CT = dyn_cast<ClassTemplateDecl>(D);
+  if (CT && !RD)
+    RD = CT->getTemplatedDecl();
+  else if (RD && !CT)
+    CT = RD->getDescribedClassTemplate();
+  // A member template of a specialization being instantiated: only
+  // declared; its specializations get the members.
+  if (CT && !Op.MemberOf && Ctx.Instantiating && !RD->isBeingDefined() &&
+      !RD->isCompleteDefinition() && CT->getInstantiatedFromMemberTemplate()) {
+    if (!Op.Tokens->empty())
+      SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
+    return true;
+  }
+  bool FromMember = Op.MemberOf;
+  if (FromMember) {
+    RD = Op.MemberOf;
+    DeclarationOnly = false;
+  }
+  if (DeclarationOnly) {
+    S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << RD;
+    return false;
+  }
+  if (!RD || !(Ctx.AtClassEnd || Ctx.Instantiating ||
+               (FromMember && RD->isBeingDefined()))) {
+    if (RD && RD->isCompleteDefinition())
+      S.Diag(Op.Site, diag::err_ti_add_members_complete) << RD;
+    else
+      S.Diag(Op.Site, diag::err_ti_add_members_not_class);
+    return false;
+  }
+  if (Ctx.Instantiating) {
+    // Members of the specialization being instantiated, parsed as those a
+    // consteval block of its pattern injects (the names of the template
+    // parameters bound).
+    if (Op.Tokens->empty())
+      return true;
+    if (!generatedDepthOk(Op.Tokens, Op.Site))
+      return false;
+    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+    S.TokenInjection().injectIntoInstantiatedClass(RD, Op.Tokens,
+                                                   SourceRange(Op.Site));
+    return true;
+  }
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+  if (!H)
+    return false;
+  if (Op.Tokens->empty())
+    return true;
+  // With -fexperimental-macro-support, template code of a class template
+  // that uses macros is read for each specialization, as a kept member list
+  // is: each gets the members when it is instantiated.
+  if (CT && !FromMember && !CT->getDeclContext()->isDependentContext() &&
+      S.getLangOpts().ExperimentalMacroSupport &&
+      H->TokensUseMacros(Op.Tokens->tokens())) {
+    SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
+    // The template's own members name what each specialization gets as
+    // members of a class that gains members when it is instantiated
+    // (CXXRecordDecl::hasUnknownMembers): this->name is looked up there.
+    if (!RD->hasAttr<TIGainsMembersAttr>())
+      RD->addAttr(TIGainsMembersAttr::CreateImplicit(S.Context));
+    return true;
+  }
+  // From a member's decorator: the access in effect at the member.
+  // Otherwise each add_members starts from the access of the class-key,
+  // whatever the class body ended with.
+  AccessSpecifier Access = RD->isClass() ? AS_private : AS_public;
+  if (FromMember && D->getAccess() != AS_none)
+    Access = D->getAccess();
+  return addMembersAtClassEnd(H, RD, Access, Op);
+}
+
+bool SemaDecorator::addMembersAtClassEnd(sema::TokenInjectionHandler *H,
+                                         CXXRecordDecl *RD,
+                                         AccessSpecifier Access,
+                                         const Operation &Op) {
+  SmallVector<Token, 32> Toks(Op.Tokens->tokens());
+  S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Op.Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  if (!generatedDepthOk(Op.Tokens, Op.Site))
+    return false;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+  // At the end of the member-specification, as if written before the '}'.
+  InjectionContext IC;
+  IC.Loc = Op.Site;
+  IC.InPlace = true;
+  IC.Context = RD;
+  IC.Owner = RD;
+  IC.OpenClass = S.OpenEntity().getOpenClass(RD);
+  IC.Access = Access;
+  InjectedResult R;
+  H->ParseInjected(InjectedPosition::MemberSpecification, Toks, IC, R);
+  return true;
+}
+
+bool SemaDecorator::queueClassCompleting(Decl *D, Decl *Entity,
+                                         CXXRecordDecl *RD,
+                                         bool DeclarationOnly,
+                                         const Operation &Op, Mode M,
+                                         SmallVectorImpl<Operation> &Later) {
+  // The work queue of the class being defined: the class itself, or the
+  // class of a member.
+  CXXRecordDecl *C = RD && RD->isBeingDefined() ? RD : nullptr;
+  if (!C && M == Mode::Decorator)
+    if (auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+        Parent && Parent->isBeingDefined())
+      C = Parent;
+  if (C) {
+    Completing.push_back({C, Op.Metafn, Op.Site, /*FromMember=*/C != RD});
+    return true;
+  }
+  // A class declaration only: when the class is defined, by then a passed
+  // moment.
+  if (DeclarationOnly) {
+    attachOnDefinition(Entity, Op, Later);
+    return true;
+  }
+  // The class is complete: the moment has passed; it runs when this step
+  // has finished.
+  CXXRecordDecl *Done = RD;
+  if (!Done)
+    Done = dyn_cast<CXXRecordDecl>(D->getDeclContext());
+  if (Done && Done->isCompleteDefinition()) {
+    PassedHooks.push_back({Done, Op});
+    return true;
+  }
+  S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
+  return false;
+}
+
 bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
                               Mode M, RunContext &Ctx,
                               SmallVectorImpl<Operation> &Later) {
@@ -2693,102 +2828,12 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   switch (Op.Kind) {
   case Keep:
     return true;
-  case AddMembers: {
-    // A class template decorated before its template-head: the members go
-    // into its pattern, where they may name its parameters, so every
-    // specialization has them (GCC exit-template-whole.C).
-    auto *CT = dyn_cast<ClassTemplateDecl>(D);
-    if (CT && !RD)
-      RD = CT->getTemplatedDecl();
-    else if (RD && !CT)
-      CT = RD->getDescribedClassTemplate();
-    // A member template of a specialization being instantiated (E<X>::MT,
-    // spec 12.5): only declared; its specializations get the members.
-    if (CT && !Op.MemberOf && Ctx.Instantiating && !RD->isBeingDefined() &&
-        !RD->isCompleteDefinition() &&
-        CT->getInstantiatedFromMemberTemplate()) {
-      if (!Op.Tokens->empty())
-        SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
-      return true;
-    }
-    bool FromMember = Op.MemberOf;
-    if (FromMember) {
-      RD = Op.MemberOf;
-      DeclarationOnly = false;
-    }
-    if (DeclarationOnly) {
-      S.Diag(Op.Site, diag::err_ti_decorator_declaration_only) << RD;
-      return false;
-    }
-    if (!RD || !(Ctx.AtClassEnd || Ctx.Instantiating ||
-                 (FromMember && RD->isBeingDefined()))) {
-      if (RD && RD->isCompleteDefinition())
-        S.Diag(Op.Site, diag::err_ti_add_members_complete) << RD;
-      else
-        S.Diag(Op.Site, diag::err_ti_add_members_not_class);
-      return false;
-    }
-    if (Ctx.Instantiating) {
-      // Members of the specialization being instantiated, parsed as those a
-      // consteval block of its pattern injects (the names of the template
-      // parameters bound).
-      if (Op.Tokens->empty())
-        return true;
-      if (!generatedDepthOk(Op.Tokens, Op.Site))
-        return false;
-      llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-      S.TokenInjection().injectIntoInstantiatedClass(RD, Op.Tokens,
-                                                     SourceRange(Op.Site));
-      return true;
-    }
-    sema::TokenInjectionHandler *H =
-        S.TokenInjection().requireTokenInjectionHandler(Op.Site);
-    if (!H)
-      return false;
-    if (Op.Tokens->empty())
-      return true;
-    // -fexperimental-macro-support (spec 3a.2, 12.1): template code of a
-    // class template that uses macros is read for each specialization, as a
-    // kept member list is: each gets the members when it is instantiated.
-    if (CT && !FromMember && !CT->getDeclContext()->isDependentContext() &&
-        S.getLangOpts().ExperimentalMacroSupport &&
-        H->TokensUseMacros(Op.Tokens->tokens())) {
-      SpecializationMembers[CT->getCanonicalDecl()].push_back(Op);
-      // The template's own members name what each specialization gets as
-      // members of a class that gains members when it is instantiated
-      // (CXXRecordDecl::hasUnknownMembers): this->name is looked up there.
-      if (!RD->hasAttr<TIGainsMembersAttr>())
-        RD->addAttr(TIGainsMembersAttr::CreateImplicit(S.Context));
-      return true;
-    }
-    SmallVector<Token, 32> Toks(Op.Tokens->tokens());
-    S.getPreprocessor().relocateInjectedTokens(
-        Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
-    if (!generatedDepthOk(Op.Tokens, Op.Site))
-      return false;
-    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-    // At the end of the member-specification, as if written before the '}'.
-    InjectionContext IC;
-    IC.Loc = Op.Site;
-    IC.InPlace = true;
-    IC.Context = RD;
-    IC.Owner = RD;
-    IC.OpenClass = S.OpenEntity().getOpenClass(RD);
-    // From a member's decorator: the access in effect at the member (spec
-    // 2.2). Otherwise each add_members starts from the access of the
-    // class-key, whatever the class body ended with (spec 9.1).
-    if (FromMember && D->getAccess() != AS_none)
-      IC.Access = D->getAccess();
-    else
-      IC.Access = RD->isClass() ? AS_private : AS_public;
-    InjectedResult R;
-    H->ParseInjected(InjectedPosition::MemberSpecification, Toks, IC, R);
-    return true;
-  }
+  case AddMembers:
+    return addMembers(D, RD, DeclarationOnly, Op, Ctx);
   case DefineOutside:
-    // After on_finalize (spec 9.2); for a declaration that is not a
-    // definition, right after it, without waiting for a definition (review
-    // [3.8]): tokens that need the definition fail there.
+    // After on_finalize; for a declaration that is not a definition, right
+    // after it, without waiting for a definition: tokens that need the
+    // definition fail there.
     Later.push_back(Op);
     return true;
   case OnInstantiation:
@@ -2796,7 +2841,7 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
                                  Ctx.Specialization);
   case OnFinalize:
     // A class declaration that is not its definition: when the class is
-    // defined (spec 9.3).
+    // defined.
     if (DeclarationOnly)
       attachOnDefinition(Entity, Op, Later);
     else
@@ -2805,50 +2850,21 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
   case OnDefinition:
     attachOnDefinition(Entity, Op, Later);
     return true;
-  case OnClassCompleting: {
-    // The work queue of the class being defined: the class itself, or the
-    // class of a member.
-    CXXRecordDecl *C = RD && RD->isBeingDefined() ? RD : nullptr;
-    if (!C && M == Mode::Decorator)
-      if (auto *Parent = dyn_cast<CXXRecordDecl>(D->getDeclContext());
-          Parent && Parent->isBeingDefined())
-        C = Parent;
-    if (!C) {
-      // A class declaration only: when the class is defined, by then a
-      // passed moment (spec 8.1).
-      if (DeclarationOnly) {
-        attachOnDefinition(Entity, Op, Later);
-        return true;
-      }
-      // The class is complete: the moment has passed; it runs when this
-      // step has finished (spec 8.1).
-      CXXRecordDecl *Done = RD;
-      if (!Done)
-        Done = dyn_cast<CXXRecordDecl>(D->getDeclContext());
-      if (Done && Done->isCompleteDefinition()) {
-        PassedHooks.push_back({Done, Op});
-        return true;
-      }
-      S.Diag(Op.Site, diag::err_ti_on_class_completing_misplaced);
-      return false;
-    }
-    Completing.push_back({C, Op.Metafn, Op.Site, /*FromMember=*/C != RD});
-    return true;
-  }
+  case OnClassCompleting:
+    return queueClassCompleting(D, Entity, RD, DeclarationOnly, Op, M, Later);
   case OnDerived:
     return attachOnDerived(Entity, Op.Metafn, Op.Site);
   case OnSubstitution:
     return attachOnSubstitution(Entity, Op.Metafn, Op.Site);
   case Discard:
-    // Spec 11.5: only the entity's own decorator; the entity is processed
-    // completely first, then hidden (runFinal).
+    // Only the entity's own decorator; the entity is processed completely
+    // first, then hidden (runFinal).
     if (M != Mode::Decorator || !checkDiscard(D, Entity, Op.Site))
       return false;
     Later.push_back(Op);
     return true;
   default:
-    // replace or discard from a hook (spec 11.3: only the entity's own
-    // decorator).
+    // replace or discard from a hook: only the entity's own decorator.
     S.Diag(Op.Site, diag::err_ti_replace_not_own) << actionName(Op.Kind);
     return false;
   }

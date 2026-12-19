@@ -902,6 +902,19 @@ private:
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,
                   SourceLocation Loc, SmallVectorImpl<Operation> &Ops);
+  /// add_members (\p Op) on \p D (the class \p RD, if it is one; with
+  /// \p DeclarationOnly, a declaration that is not its definition).
+  bool addMembers(Decl *D, CXXRecordDecl *RD, bool DeclarationOnly,
+                  const Operation &Op, RunContext &Ctx);
+  /// Parses the members of \p Op at the end of the member-specification of
+  /// \p RD, from the access \p Access.
+  bool addMembersAtClassEnd(sema::TokenInjectionHandler *H, CXXRecordDecl *RD,
+                            AccessSpecifier Access, const Operation &Op);
+  /// on_class_completing (\p Op) on \p D: queued on the class being
+  /// defined, or, when that moment has passed, run after this step.
+  bool queueClassCompleting(Decl *D, Decl *Entity, CXXRecordDecl *RD,
+                            bool DeclarationOnly, const Operation &Op, Mode M,
+                            SmallVectorImpl<Operation> &Later);
   /// Applies \p Op of a decorator of \p D (or of a work queue metafunction
   /// of the class \p D, \p M), on the open entity \p Entity; what waits for
   /// the final entity is appended to \p Later.
