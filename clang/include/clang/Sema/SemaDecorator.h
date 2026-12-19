@@ -51,6 +51,7 @@ class DeclaratorDecl;
 class Expr;
 enum class InjectedPosition;
 class FieldDecl;
+class FriendDecl;
 class FunctionDecl;
 class ParmVarDecl;
 class VarDecl;
@@ -65,6 +66,7 @@ class TokenSequence;
 class QualType;
 namespace sema {
 struct PendingInjection;
+class TokenInjectionHandler;
 } // namespace sema
 
 class SemaDecorator {
@@ -694,21 +696,65 @@ public:
                                 SmallVectorImpl<Expr *> &Out);
 
 private:
+  /// replace (\p Op, of \p Ops) on \p Entity, the entity of \p D, at a
+  /// specialization or in a class being defined; \p D and \p Entity become
+  /// the replacement's.
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
                              ArrayRef<Operation> Ops, RunContext &Ctx,
                              SmallVectorImpl<Operation> &Later,
                              SmallVectorImpl<Expr *> &Decorators);
-  /// The class \p RD, being defined (a specialization being instantiated,
-  /// or an explicit specialization), gets the definition of the tokens \p T
-  /// in place: its members and bases go, the head and body of the tokens
-  /// are parsed into it. The decorators in the tokens that take tokens run
-  /// first, on them; the others are appended to \p Decorators.
+  /// The tokens of a replace operation: where their first declaration
+  /// begins and ends, and the handler that parses them.
+  struct ReplacementTokens {
+    sema::TokenInjectionHandler *Handler;
+    ArrayRef<Token> Tokens;
+    size_t Begin, End;
+  };
+  /// The tokens of \p Op, which replaces \p Old (\p InStatement: a
+  /// variable of a statement place); none, diagnosed, if they declare
+  /// nothing or are nested too deep.
+  std::optional<ReplacementTokens> replacementTokens(const Operation &Op,
+                                                     const NamedDecl *Old,
+                                                     bool InStatement = false);
+  /// The tokens after the first declaration of \p RT, if any, go on as a
+  /// define_outside operation in \p Later.
+  void deferReplacementRest(const Operation &Op, const ReplacementTokens &RT,
+                            SmallVectorImpl<Operation> &Later);
+  /// checkReplacement for \p New replacing \p Old by the decorator at
+  /// \p Site.
+  bool checkReplacedBy(Decl *Old, SourceLocation Site, Decl *New);
+  /// Applies the operations of \p Ops other than \p Op and keep to the
+  /// replacement \p Entity (of \p D).
+  bool applyOtherOperations(Decl *D, Decl *Entity, const Operation &Op,
+                            ArrayRef<Operation> Ops, RunContext &Ctx,
+                            SmallVectorImpl<Operation> &Later);
+  /// replace on a variable of a for-init, an init-statement, a condition or
+  /// a range-for of a function template specialization.
+  bool replaceStatementVariable(Decl *&D, Decl *&Entity, const Operation &Op,
+                                RunContext &Ctx);
+  /// replace on a block-scope declaration of a function template
+  /// specialization: the tokens are parsed in its place in the instantiated
+  /// body.
+  bool replaceLocalDeclaration(Decl *&D, Decl *&Entity, const Operation &Op,
+                               SmallVectorImpl<Operation> &Later);
+  /// replace on a member of the class \p Class being instantiated (with
+  /// \p AsFriend, a friend function declared there): the member goes, and
+  /// the tokens are injected into \p Class in its access.
+  bool replaceInstantiatedMember(Decl *&D, Decl *&Entity, const Operation &Op,
+                                 CXXRecordDecl *Class, FriendDecl *AsFriend,
+                                 SmallVectorImpl<Operation> &Later);
   /// replace on the enumerator \p EC of an enumeration being instantiated:
   /// \p EC is removed and the enumerators of the tokens declared in its
   /// place (InjectedPosition::Enumerators).
   bool replaceEnumerator(EnumConstantDecl *EC, Decl *&D, Decl *&Entity,
                          const Operation &Op, ArrayRef<Operation> Ops,
                          RunContext &Ctx, SmallVectorImpl<Operation> &Later);
+  /// The class \p RD, being defined (a specialization being instantiated,
+  /// or an explicit specialization), gets the definition of the tokens of
+  /// \p Op in place: its members and bases go, the head and body of the
+  /// tokens are parsed into it. The decorators in the tokens that take
+  /// tokens run first, on them (\p TokenOps); the others are appended to
+  /// \p Decorators.
   bool replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
                            RunContext &Ctx, SmallVectorImpl<Operation> &Later,
                            SmallVectorImpl<Expr *> &Decorators,
