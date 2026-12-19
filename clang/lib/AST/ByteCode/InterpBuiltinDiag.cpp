@@ -8,13 +8,13 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// __builtin_constexpr_diag (P2758, R12) on the bytecode interpreter.
+// __builtin_constexpr_diag (P2758) on the bytecode interpreter.
 //
 // Adapted from brevzin/llvm-project@386ef2ef and @b451ec14 (branch
 // compiler-explorer/barry; clang/lib/AST/ExprConstant.cpp,
 // EvaluateBuiltinConstexprDiag and readConstexprDiagString), which
 // implement it in the classic evaluator: when to report, where, and the
-// erroneous end of the evaluation. Ours: the bytecode interpreter, GCC's
+// erroneous end of the evaluation. Ours: the bytecode interpreter, the
 // three-argument form (string literals or objects with data() and size(),
 // called here) and kind | 16 (report at the caller's call).
 //
@@ -133,10 +133,11 @@ bool callMember(InterpState &S, CodePtr OpPC, const CXXMethodDecl *MD,
                            : Call(S, OpPC, Func, 0);
 }
 
-/// Reads the string of a GCC-form argument \p Arg, whose value \p P is the
-/// decayed string literal or the object with data() and size().
-bool readString(InterpState &S, CodePtr OpPC, const Expr *Arg,
-                const Pointer &P, SmallVectorImpl<char> &Out) {
+/// Reads the string of an argument \p Arg of the three-argument form, whose
+/// value \p P is the decayed string literal or the object with data() and
+/// size().
+bool readString(InterpState &S, CodePtr OpPC, const Expr *Arg, const Pointer &P,
+                SmallVectorImpl<char> &Out) {
   const CXXRecordDecl *RD = Arg->getType()->getAsCXXRecordDecl();
   if (!RD)
     return readChars(P, 0, /*UntilNul=*/true, Out);
@@ -192,14 +193,13 @@ ReportMode clang::interp::getReportMode(InterpState &S, CodePtr OpPC,
   return ReportMode::Report;
 }
 
-bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
-                                                   CodePtr OpPC,
-                                                   const CallExpr *Call) {
-  // Pop the arguments (pushed left to right).
-  SmallString<32> Tag;
-  SmallString<128> Msg;
-  uint64_t Kind;
-  bool Negative;
+/// The arguments of a call of __builtin_constexpr_diag, popped (pushed left
+/// to right): (kind, tag, tag size, message, message size) or the
+/// three-argument form (kind, tag, message).
+static bool popDiagArgs(InterpState &S, CodePtr OpPC, const CallExpr *Call,
+                        uint64_t &Kind, bool &Negative,
+                        SmallVectorImpl<char> &Tag,
+                        SmallVectorImpl<char> &Msg) {
   if (Call->getNumArgs() == 5) {
     uint64_t TagLen, MsgLen;
     bool NegTag, NegMsg;
@@ -217,29 +217,31 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
       S.FFDiag(Call);
       return false;
     }
-  } else {
-    assert(Call->getNumArgs() == 3 && "Sema checks the arity");
-    Pointer MsgObj = S.Stk.pop<Pointer>();
-    Pointer TagObj = S.Stk.pop<Pointer>();
-    if (!popInteger(S, Call->getArg(0)->getType(), Kind, Negative))
-      return false;
-    if (!readString(S, OpPC, Call->getArg(1), TagObj, Tag) ||
-        !readString(S, OpPC, Call->getArg(2), MsgObj, Msg)) {
-      if (!S.ThrownValue)
-        S.FFDiag(Call);
-      return false;
-    }
+    return true;
   }
-
-  // An error reported earlier ended the evaluation.
-  if (S.ConstexprErroneous)
+  assert(Call->getNumArgs() == 3 && "Sema checks the arity");
+  Pointer MsgObj = S.Stk.pop<Pointer>();
+  Pointer TagObj = S.Stk.pop<Pointer>();
+  if (!popInteger(S, Call->getArg(0)->getType(), Kind, Negative))
     return false;
+  if (!readString(S, OpPC, Call->getArg(1), TagObj, Tag) ||
+      !readString(S, OpPC, Call->getArg(2), MsgObj, Msg)) {
+    if (!S.ThrownValue)
+      S.FFDiag(Call);
+    return false;
+  }
+  return true;
+}
 
-  // kind: 0 print, 1 warning, 2 error that ends the evaluation
-  // (consteval_error_str), 3 error that returns (constexpr_error_str);
-  // | 16: at the caller's call; | 32: <meta>'s and gtl's own (spec 20): the
-  // text as the message, an error (2, 3) or a note to it (0), and kind 2
-  // with no text ends the evaluation at an error reported already.
+/// Whether the kind and the tag are valid; diagnoses them if not.
+///
+/// kind: 0 print, 1 warning, 2 error that ends the evaluation
+/// (consteval_error_str), 3 error that returns (constexpr_error_str);
+/// | 16: at the caller's call; | 32: <meta>'s and gtl's own: the text as the
+/// message, an error (2, 3) or a note to it (0), and kind 2 with no text
+/// ends the evaluation at an error reported already.
+static bool checkKindAndTag(InterpState &S, const CallExpr *Call, uint64_t Kind,
+                            bool Negative, StringRef Tag) {
   if (Negative || (Kind & 15) > 3 || (Kind & ~uint64_t(63)) != 0) {
     S.FFDiag(Call, diag::note_constexpr_diag_bad_kind)
         << (Negative ? -1 : static_cast<int>(std::min<uint64_t>(Kind, 1000)));
@@ -250,37 +252,37 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
       S.FFDiag(Call, diag::note_constexpr_diag_bad_tag);
       return false;
     }
-  bool AtCaller = Kind & 16;
-  bool Library = Kind & 32;
-  Kind &= 15;
+  return true;
+}
 
-  // Only an evaluation that requires a constant expression reports; an error
-  // fails an evaluation that does not report, so that the evaluation that
-  // reports takes place.
-  SourceLocation Loc;
-  switch (getReportMode(S, OpPC, AtCaller, Loc)) {
-  case ReportMode::Silent:
-    return true;
-  case ReportMode::NotReporting:
-    return Kind < 2;
-  case ReportMode::Report:
-    break;
-  }
+/// Ends the evaluation at an error reported already.
+static bool endErroneous(InterpState &S, const CallExpr *Call) {
+  S.ConstexprErroneous = true;
+  S.FFDiag(Call, diag::note_constexpr_erroneous);
+  return false;
+}
 
+/// Reports a diagnostic of <meta> or gtl of kind \p Kind at \p Loc.
+static bool reportLibrary(InterpState &S, const CallExpr *Call,
+                          SourceLocation Loc, uint64_t Kind, StringRef Msg) {
   DiagnosticsEngine &Diags = S.getASTContext().getDiagnostics();
-  if (Library) {
-    if (Kind == 0) {
-      Diags.Report(Loc, diag::note_meta_library) << Msg;
-      return true;
-    }
-    if (!Msg.empty())
-      Diags.Report(Loc, diag::err_meta_library) << Msg;
-    if (Kind == 3)
-      return true;
-    S.ConstexprErroneous = true;
-    S.FFDiag(Call, diag::note_constexpr_erroneous);
-    return false;
+  if (Kind == 0) {
+    Diags.Report(Loc, diag::note_meta_library) << Msg;
+    return true;
   }
+  if (!Msg.empty())
+    Diags.Report(Loc, diag::err_meta_library) << Msg;
+  if (Kind == 3)
+    return true;
+  return endErroneous(S, Call);
+}
+
+/// Reports the message \p Msg (with \p Tag, if any) of kind \p Kind at
+/// \p Loc.
+static bool reportMessage(InterpState &S, const CallExpr *Call,
+                          SourceLocation Loc, uint64_t Kind, StringRef Tag,
+                          StringRef Msg) {
+  DiagnosticsEngine &Diags = S.getASTContext().getDiagnostics();
   bool HasTag = !Tag.empty();
   switch (Kind) {
   case 0:
@@ -305,8 +307,39 @@ bool clang::interp::interp__builtin_constexpr_diag(InterpState &S,
     // The error makes the program ill-formed; kind 3 goes on.
     if (Kind == 3)
       return true;
-    S.ConstexprErroneous = true;
-    S.FFDiag(Call, diag::note_constexpr_erroneous);
-    return false;
+    return endErroneous(S, Call);
   }
+}
+
+bool clang::interp::interp__builtin_constexpr_diag(InterpState &S, CodePtr OpPC,
+                                                   const CallExpr *Call) {
+  SmallString<32> Tag;
+  SmallString<128> Msg;
+  uint64_t Kind;
+  bool Negative;
+  if (!popDiagArgs(S, OpPC, Call, Kind, Negative, Tag, Msg))
+    return false;
+  // An error reported earlier ended the evaluation.
+  if (S.ConstexprErroneous)
+    return false;
+  if (!checkKindAndTag(S, Call, Kind, Negative, Tag))
+    return false;
+  bool AtCaller = Kind & 16;
+  bool Library = Kind & 32;
+  Kind &= 15;
+
+  // Only an evaluation that requires a constant expression reports; an error
+  // fails an evaluation that does not report, so that the evaluation that
+  // reports takes place.
+  SourceLocation Loc;
+  switch (getReportMode(S, OpPC, AtCaller, Loc)) {
+  case ReportMode::Silent:
+    return true;
+  case ReportMode::NotReporting:
+    return Kind < 2;
+  case ReportMode::Report:
+    break;
+  }
+  return Library ? reportLibrary(S, Call, Loc, Kind, Msg)
+                 : reportMessage(S, Call, Loc, Kind, Tag, Msg);
 }
