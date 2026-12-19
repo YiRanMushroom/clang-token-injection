@@ -1807,107 +1807,67 @@ bool SemaDecorator::runMemberAtClassInstantiation(
   return true;
 }
 
-void SemaDecorator::runAtClassInstantiation(
-    CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
-    ArrayRef<std::pair<Decl *, Decl *>> Members,
-    const MultiLevelTemplateArgumentList &Args, bool MembersRun) {
-  if (Inst->isInvalidDecl() || Inst->getDeclContext()->isDependentContext())
+void SemaDecorator::injectSpecializationMembers(
+    ClassTemplateSpecializationDecl *CTS) {
+  auto It = SpecializationMembers.find(
+      CTS->getSpecializedTemplate()->getCanonicalDecl());
+  if (It == SpecializationMembers.end())
     return;
-  RunContext Ctx;
-  Ctx.Instantiating = true;
-  Ctx.Specialization = true;
-  // The members' decorators, in the order of declaration (GCC
-  // cp_run_template_member_decorators), on the members of the open
-  // specialization; for a class instantiated by the declaration of an
-  // explicit specialization outside a function body and a class
-  // definition, at the end of that declaration (ExplicitSpecializationScope).
-  if (MembersRun) {
-    // Run as each member was instantiated (runMemberAtClassInstantiation).
-  } else if (defersMemberDecorators()) {
-    DeferredMembers &M = ExplicitSpecializations.back().Deferred.emplace_back();
-    M.Inst = Inst;
-    M.Members.assign(Members.begin(), Members.end());
-  } else {
-    runMemberDecorators(Members, Args, Ctx, /*SkipExplicit=*/false);
+  for (const Operation &Op : SmallVector<Operation, 1>(It->second)) {
+    if (!generatedDepthOk(Op.Tokens, Op.Site))
+      continue;
+    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+    S.TokenInjection().injectIntoInstantiatedClass(CTS, Op.Tokens,
+                                                   SourceRange(Op.Site));
   }
-  // A specialization of a member template E<X>::MT (spec 12.5): the members
-  // the decorators before its head gave the member template; those
-  // decorators ran on it, not on its specializations. Of a class template
-  // with -fexperimental-macro-support: those that use macros (3a.2). Not for
-  // one made from a partial specialization, whose pattern is its own.
-  auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst);
-  if (CTS && !SpecializationMembers.empty() && !madeFromPartial(CTS)) {
-    auto It = SpecializationMembers.find(
-        CTS->getSpecializedTemplate()->getCanonicalDecl());
-    if (It != SpecializationMembers.end())
-      for (const Operation &Op : SmallVector<Operation, 1>(It->second)) {
-        if (!generatedDepthOk(Op.Tokens, Op.Site))
-          continue;
-        llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-        S.TokenInjection().injectIntoInstantiatedClass(Inst, Op.Tokens,
-                                                       SourceRange(Op.Site));
+}
+
+void SemaDecorator::runTemplateHooks(ClassTemplateSpecializationDecl *CTS,
+                                     RunContext &Ctx) {
+  ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
+  while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
+    CT = From;
+  const CXXRecordDecl *Key = CT->getTemplatedDecl()->getCanonicalDecl();
+  if (auto It = InstantiationHooks.find(Key); It != InstantiationHooks.end()) {
+    auto Hooks = It->second;
+    SmallVector<Expr *, 4> Items;
+    SmallVector<Operation, 2> Limited;
+    for (auto [Metafn, Loc] : Hooks) {
+      // Attached by a metafunction applied later: on the complete
+      // specialization.
+      if (LimitedInstantiationHooks.count({It->first, Metafn})) {
+        Operation Op;
+        Op.Kind = OnFinalize;
+        Op.Metafn = Metafn;
+        Op.Site = Loc;
+        Limited.push_back(Op);
+        continue;
       }
-  }
-  // Then its own, written after the template-head (GCC
-  // cp_decorated_class_open).
-  if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
-      A && A->getPerSpecialization() &&
-      (!CTS || A->getAfterTemplateHead()))
-    runOnSpecialization(A, Inst, Args, Ctx);
-  // Then the on_instantiation metafunctions of its template: the same thing
-  // as decorators written after the template-head (spec 12.2), run after
-  // those.
-  // (Not for a specialization made from a partial specialization: review
-  // [3.11].)
-  if (CTS && !madeFromPartial(CTS)) {
-    ClassTemplateDecl *CT = CTS->getSpecializedTemplate();
-    while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
-      CT = From;
-    auto It = InstantiationHooks.find(
-        CT->getTemplatedDecl()->getCanonicalDecl());
-    if (It != InstantiationHooks.end()) {
-      auto Hooks = It->second;
-      SmallVector<Expr *, 4> Items;
-      SmallVector<Operation, 2> Limited;
-      for (auto [Metafn, Loc] : Hooks) {
-        // Attached by a metafunction applied later: on the complete
-        // specialization (spec 15.3).
-        if (LimitedInstantiationHooks.count({It->first, Metafn})) {
-          Operation Op;
-          Op.Kind = OnFinalize;
-          Op.Metafn = Metafn;
-          Op.Site = Loc;
-          Limited.push_back(Op);
-          continue;
-        }
-        if (Expr *Callee = nameMetafunction(Inst, Metafn, Loc)) {
-          // A function run by a result may return void (spec 9).
-          HookCallees.try_emplace(Callee, OnInstantiation);
-          Items.push_back(Callee);
-        }
+      if (Expr *Callee = nameMetafunction(CTS, Metafn, Loc)) {
+        // A function run by a result may return void.
+        HookCallees.try_emplace(Callee, OnInstantiation);
+        Items.push_back(Callee);
       }
-      if (!Items.empty() && !Inst->isInvalidDecl() && !isReplaced(Inst)) {
-        llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
-        runDecorators(Inst, Inst, Items, Ctx);
-      }
-      if (!Limited.empty() && !Inst->isInvalidDecl() && !isReplaced(Inst))
-        queueFinal(Inst, Limited, /*AtEnd=*/false, /*Specialization=*/true);
     }
-    // Template code added by queue_meta_function (spec 15.3): on the
-    // complete specialization.
-    auto Add = TemplateAdditions.find(CT->getTemplatedDecl()->getCanonicalDecl());
-    if (Add != TemplateAdditions.end() && !Inst->isInvalidDecl() &&
-        !isReplaced(Inst)) {
-      SmallVector<Operation, 2> Ops(Add->second.begin(), Add->second.end());
-      queueFinal(Inst, Ops, /*AtEnd=*/false, /*Specialization=*/true);
+    if (!Items.empty() && !CTS->isInvalidDecl() && !isReplaced(CTS)) {
+      llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+      runDecorators(CTS, CTS, Items, Ctx);
     }
+    if (!Limited.empty() && !CTS->isInvalidDecl() && !isReplaced(CTS))
+      queueFinal(CTS, Limited, /*AtEnd=*/false, /*Specialization=*/true);
   }
-  // Then its work queue (also the on_derived metafunctions of its bases),
-  // before its completion.
-  runWorkQueue(Inst, Ctx);
-  // A default member initializer given or removed: the class properties are
-  // computed from the new state at its completion; the initializer is parsed
-  // where it is needed (initializeFieldSpecialization).
+  // Template code added by queue_meta_function: on the complete
+  // specialization.
+  auto Add = TemplateAdditions.find(Key);
+  if (Add != TemplateAdditions.end() && !CTS->isInvalidDecl() &&
+      !isReplaced(CTS)) {
+    SmallVector<Operation, 2> Ops(Add->second.begin(), Add->second.end());
+    queueFinal(CTS, Ops, /*AtEnd=*/false, /*Specialization=*/true);
+  }
+}
+
+void SemaDecorator::applyGivenInitializers(
+    CXXRecordDecl *Inst, ArrayRef<std::pair<Decl *, Decl *>> Members) {
   for (auto [Member, NewMember] : Members) {
     auto *Field = dyn_cast_or_null<FieldDecl>(NewMember);
     std::optional<GivenCode> G =
@@ -1924,6 +1884,57 @@ void SemaDecorator::runAtClassInstantiation(
       Inst->addedInClassInitializer(Field);
     }
   }
+}
+
+void SemaDecorator::runAtClassInstantiation(
+    CXXRecordDecl *Inst, const CXXRecordDecl *Pattern,
+    ArrayRef<std::pair<Decl *, Decl *>> Members,
+    const MultiLevelTemplateArgumentList &Args, bool MembersRun) {
+  if (Inst->isInvalidDecl() || Inst->getDeclContext()->isDependentContext())
+    return;
+  RunContext Ctx;
+  Ctx.Instantiating = true;
+  Ctx.Specialization = true;
+  // The members' decorators, in the order of declaration, on the members of
+  // the open specialization; for a class instantiated by the declaration of
+  // an explicit specialization outside a function body and a class
+  // definition, at the end of that declaration (ExplicitSpecializationScope).
+  // With MembersRun they ran as each member was instantiated
+  // (runMemberAtClassInstantiation).
+  if (!MembersRun) {
+    if (defersMemberDecorators()) {
+      DeferredMembers &M =
+          ExplicitSpecializations.back().Deferred.emplace_back();
+      M.Inst = Inst;
+      M.Members.assign(Members.begin(), Members.end());
+    } else {
+      runMemberDecorators(Members, Args, Ctx, /*SkipExplicit=*/false);
+    }
+  }
+  // A specialization of a member template E<X>::MT: the members the
+  // decorators before its head gave the member template; those decorators
+  // ran on it, not on its specializations. Of a class template with
+  // -fexperimental-macro-support: those that use macros. Not for one made
+  // from a partial specialization, whose pattern is its own.
+  auto *CTS = dyn_cast<ClassTemplateSpecializationDecl>(Inst);
+  if (CTS && !SpecializationMembers.empty() && !madeFromPartial(CTS))
+    injectSpecializationMembers(CTS);
+  // Then its own, written after the template-head.
+  if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>();
+      A && A->getPerSpecialization() && (!CTS || A->getAfterTemplateHead()))
+    runOnSpecialization(A, Inst, Args, Ctx);
+  // Then the on_instantiation metafunctions of its template: the same thing
+  // as decorators written after the template-head, run after those. Not for
+  // a specialization made from a partial specialization.
+  if (CTS && !madeFromPartial(CTS))
+    runTemplateHooks(CTS, Ctx);
+  // Then its work queue (also the on_derived metafunctions of its bases),
+  // before its completion.
+  runWorkQueue(Inst, Ctx);
+  // A default member initializer given or removed: the class properties are
+  // computed from the new state at its completion; the initializer is parsed
+  // where it is needed (initializeFieldSpecialization).
+  applyGivenInitializers(Inst, Members);
 }
 
 void SemaDecorator::runOnSpecialization(
