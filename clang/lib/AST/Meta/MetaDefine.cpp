@@ -9,7 +9,7 @@
 //===----------------------------------------------------------------------===//
 //
 // The data member description, define_aggregate and P3491 metafunction
-// builtins (R5): data_member_spec, define_aggregate
+// builtins: data_member_spec, define_aggregate
 // ([meta.reflection.define.aggregate]), reflect_constant_array (the core of
 // reflect_constant_array, reflect_constant_string and define_static_*,
 // [meta.define.static]) and is_string_literal ([meta.string.literal]).
@@ -54,7 +54,8 @@ using namespace clang;
 using namespace clang::meta;
 
 namespace clang {
-// The identifier character tables of the lexer (clang/lib/Lex/UnicodeCharSets.h).
+// The identifier character tables of the lexer
+// (clang/lib/Lex/UnicodeCharSets.h).
 extern const llvm::sys::UnicodeCharSet::CharRanges GeneratedXIDStartRanges;
 extern const llvm::sys::UnicodeCharSet::CharRanges GeneratedXIDContinueRanges;
 } // namespace clang
@@ -139,107 +140,133 @@ static QualType typeOfForAnnotation(ReflectionValue R) {
   }
 }
 
-/// data_member_spec(type, name, name_len, has_name, has_alignment, alignment,
-/// has_width, width, no_unique_address, annotations, n_annotations): <meta>
-/// passes data_member_options decomposed; the name is a char or char8_t
-/// string (UTF-8 either way).
-static bool evaluateDataMemberSpec(MetaContext &Ctx, ArrayRef<MetaArg> Args,
-                                   APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
-  ReflectionValue TypeR = Args[0].getReflection();
-  if (!TypeR.isType())
-    return failExpectedReflection(Ctx, "a type", TypeR);
-  QualType T = TypeR.castAsType();
-  QualType DT = desugarType(T, /*UnwrapAliases=*/true, /*DropCV=*/false,
-                            /*DropRefs=*/false);
-  auto Fail = [&](DataMemberSpecProblem P, uint64_t A = 0, uint64_t B = 0) {
-    Ctx.fail(diag::note_meta_data_member_spec_invalid) << P << DT << A << B;
+static bool failDataMemberSpec(MetaContext &Ctx, DataMemberSpecProblem P,
+                               QualType DT, uint64_t A = 0, uint64_t B = 0) {
+  Ctx.fail(diag::note_meta_data_member_spec_invalid) << P << DT << A << B;
+  return false;
+}
+
+/// Reads the name of argument 1 (\p Length bytes) into \p Info: an
+/// identifier that is not a keyword.
+static bool readMemberName(MetaContext &Ctx, uint64_t Length,
+                           DataMemberSpecInfo &Info) {
+  std::string Name;
+  if (!Ctx.readString(1, Length, Name))
     return false;
-  };
-  if (!DT->isObjectType() && !DT->isReferenceType())
-    return Fail(DMS_NotObjectOrReference);
-
-  DataMemberSpecInfo Info;
-  Info.Type = T;
-  bool HasName = Args[3].getBool();
-  if (HasName) {
-    std::string Name;
-    if (!Ctx.readString(1, Args[2].getInt().getZExtValue(), Name))
-      return false;
-    if (!isIdentifier(Name)) {
-      Ctx.fail(diag::metafn_name_invalid_identifier) << Name;
-      return false;
-    }
-    IdentifierInfo &II = C.Idents.get(Name);
-    if (II.isKeyword(Ctx.getLangOpts()) || II.isCPlusPlusOperatorKeyword() ||
-        II.getTokenID() != tok::identifier) {
-      Ctx.fail(diag::note_meta_name_is_keyword) << Name;
-      return false;
-    }
-    Info.Name = &II;
+  if (!isIdentifier(Name)) {
+    Ctx.fail(diag::metafn_name_invalid_identifier) << Name;
+    return false;
   }
-
-  bool HasAlignment = Args[4].getBool();
-  int64_t Alignment = Args[5].getInt().getExtValue();
-  bool HasWidth = Args[6].getBool();
-  int64_t Width = Args[7].getInt().getExtValue();
-  Info.NoUniqueAddress = Args[8].getBool();
-
-  uint64_t NumAnnotations = Args[10].getInt().getZExtValue();
-  if (!HasName && !HasWidth)
-    return Fail(DMS_NoNameNoWidth);
-  if (!HasName && NumAnnotations)
-    return Fail(DMS_UnnamedAnnotations);
-  if (HasWidth) {
-    if (!DT->isIntegralOrEnumerationType())
-      return Fail(DMS_BitFieldType);
-    if (HasAlignment)
-      return Fail(DMS_BitFieldAlignment);
-    if (Info.NoUniqueAddress)
-      return Fail(DMS_BitFieldNoUniqueAddress);
-    if (Width < 0)
-      return Fail(DMS_NegativeWidth);
-    if (Width == 0 && HasName)
-      return Fail(DMS_NamedZeroWidth);
-    if (!HasName && (DT.isConstQualified() || DT.isVolatileQualified()))
-      return Fail(DMS_UnnamedCV);
-    Info.BitWidth = static_cast<uint64_t>(Width);
+  IdentifierInfo &II = Ctx.getASTContext().Idents.get(Name);
+  if (II.isKeyword(Ctx.getLangOpts()) || II.isCPlusPlusOperatorKeyword() ||
+      II.getTokenID() != tok::identifier) {
+    Ctx.fail(diag::note_meta_name_is_keyword) << Name;
+    return false;
   }
-  if (HasAlignment) {
-    if (Alignment <= 0 ||
-        !llvm::isPowerOf2_64(static_cast<uint64_t>(Alignment)))
-      return Fail(DMS_AlignmentNotPowerOf2, static_cast<uint64_t>(Alignment));
-    // The alignment of a reference member is that of a pointer.
-    QualType AlignTy = DT->isReferenceType() ? C.VoidPtrTy : DT;
-    if (!AlignTy->isIncompleteType()) {
-      uint64_t Min = C.getTypeAlignInChars(AlignTy).getQuantity();
-      if (static_cast<uint64_t>(Alignment) < Min)
-        return Fail(DMS_AlignmentTooSmall, static_cast<uint64_t>(Alignment),
-                    Min);
-    }
-    Info.Alignment = static_cast<uint64_t>(Alignment);
-  }
+  Info.Name = &II;
+  return true;
+}
 
-  // P3795R2: each annotation has a non-array object type; the description
-  // holds constant_of of each.
+/// Checks the width \p Width of a bit-field of type \p DT and sets it in
+/// \p Info.
+static bool setBitWidth(MetaContext &Ctx, QualType DT, int64_t Width,
+                        bool HasAlignment, DataMemberSpecInfo &Info) {
+  if (!DT->isIntegralOrEnumerationType())
+    return failDataMemberSpec(Ctx, DMS_BitFieldType, DT);
+  if (HasAlignment)
+    return failDataMemberSpec(Ctx, DMS_BitFieldAlignment, DT);
+  if (Info.NoUniqueAddress)
+    return failDataMemberSpec(Ctx, DMS_BitFieldNoUniqueAddress, DT);
+  if (Width < 0)
+    return failDataMemberSpec(Ctx, DMS_NegativeWidth, DT);
+  if (Width == 0 && Info.Name)
+    return failDataMemberSpec(Ctx, DMS_NamedZeroWidth, DT);
+  if (!Info.Name && (DT.isConstQualified() || DT.isVolatileQualified()))
+    return failDataMemberSpec(Ctx, DMS_UnnamedCV, DT);
+  Info.BitWidth = static_cast<uint64_t>(Width);
+  return true;
+}
+
+/// Checks the alignment \p Alignment of a member of type \p DT and sets it
+/// in \p Info.
+static bool setAlignment(MetaContext &Ctx, QualType DT, int64_t Alignment,
+                         DataMemberSpecInfo &Info) {
+  if (Alignment <= 0 || !llvm::isPowerOf2_64(static_cast<uint64_t>(Alignment)))
+    return failDataMemberSpec(Ctx, DMS_AlignmentNotPowerOf2, DT,
+                              static_cast<uint64_t>(Alignment));
+  // The alignment of a reference member is that of a pointer.
+  ASTContext &C = Ctx.getASTContext();
+  QualType AlignTy = DT->isReferenceType() ? C.VoidPtrTy : DT;
+  if (!AlignTy->isIncompleteType()) {
+    uint64_t Min = C.getTypeAlignInChars(AlignTy).getQuantity();
+    if (static_cast<uint64_t>(Alignment) < Min)
+      return failDataMemberSpec(Ctx, DMS_AlignmentTooSmall, DT,
+                                static_cast<uint64_t>(Alignment), Min);
+  }
+  Info.Alignment = static_cast<uint64_t>(Alignment);
+  return true;
+}
+
+/// Reads the \p N annotations of argument 9 into \p Info (P3795R2): each has
+/// a non-array object type; the description holds constant_of of each.
+static bool readMemberAnnotations(MetaContext &Ctx, QualType DT, uint64_t N,
+                                  DataMemberSpecInfo &Info) {
   SmallVector<APValue, 4> AnnotationArgs;
-  if (NumAnnotations && !Ctx.readArray(9, NumAnnotations, AnnotationArgs))
+  if (N && !Ctx.readArray(9, N, AnnotationArgs))
     return false;
   SmallVector<ReflectionValue, 4> Annotations;
-  for (uint64_t I = 0; I != NumAnnotations; ++I) {
+  for (uint64_t I = 0; I != N; ++I) {
     ReflectionValue AR = AnnotationArgs[I].getReflection();
     QualType AT = typeOfForAnnotation(AR);
     if (AT.isNull() || !AT->isObjectType() || AT->isArrayType())
-      return Fail(DMS_AnnotationType, I);
+      return failDataMemberSpec(Ctx, DMS_AnnotationType, DT, I);
     ReflectionValue K;
     if (!constantOf(Ctx, AR, K))
       return false;
     Annotations.push_back(K);
   }
   Info.Annotations = Annotations;
+  return true;
+}
 
+/// data_member_spec(type, name, name_len, has_name, has_alignment, alignment,
+/// has_width, width, no_unique_address, annotations, n_annotations): <meta>
+/// passes data_member_options decomposed; the name is a char or char8_t
+/// string (UTF-8 either way).
+static bool evaluateDataMemberSpec(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                   APValue &Result) {
+  ReflectionValue TypeR = Args[0].getReflection();
+  if (!TypeR.isType())
+    return failExpectedReflection(Ctx, "a type", TypeR);
+  QualType T = TypeR.castAsType();
+  QualType DT = desugarType(T, /*UnwrapAliases=*/true, /*DropCV=*/false,
+                            /*DropRefs=*/false);
+  if (!DT->isObjectType() && !DT->isReferenceType())
+    return failDataMemberSpec(Ctx, DMS_NotObjectOrReference, DT);
+
+  DataMemberSpecInfo Info;
+  Info.Type = T;
+  bool HasName = Args[3].getBool();
+  if (HasName && !readMemberName(Ctx, Args[2].getInt().getZExtValue(), Info))
+    return false;
+  bool HasAlignment = Args[4].getBool();
+  bool HasWidth = Args[6].getBool();
+  Info.NoUniqueAddress = Args[8].getBool();
+  uint64_t NumAnnotations = Args[10].getInt().getZExtValue();
+  if (!HasName && !HasWidth)
+    return failDataMemberSpec(Ctx, DMS_NoNameNoWidth, DT);
+  if (!HasName && NumAnnotations)
+    return failDataMemberSpec(Ctx, DMS_UnnamedAnnotations, DT);
+  if (HasWidth &&
+      !setBitWidth(Ctx, DT, Args[7].getInt().getExtValue(), HasAlignment, Info))
+    return false;
+  if (HasAlignment &&
+      !setAlignment(Ctx, DT, Args[5].getInt().getExtValue(), Info))
+    return false;
+  if (!readMemberAnnotations(Ctx, DT, NumAnnotations, Info))
+    return false;
   Result = APValue(ReflectionValue::makeDataMemberSpec(
-      ReflectedDataMemberSpec::get(C, Info)));
+      ReflectedDataMemberSpec::get(Ctx.getASTContext(), Info)));
   return true;
 }
 
@@ -266,22 +293,13 @@ enum DefineAggregateTargetProblem {
   DAT_BeingDefined,
 };
 
-/// define_aggregate(class_type, mdescrs, n).
-static bool evaluateDefineAggregate(MetaContext &Ctx, ArrayRef<MetaArg> Args,
-                                    APValue &Result) {
-  // An effect: refused (without a note) in evaluations that may not have
-  // effects (architecture.md 4.2).
-  SemaProxy *SP = Ctx.getSemaProxy();
-  if (!SP)
-    return false;
-
-  ReflectionValue TargetR = Args[0].getReflection();
-  if (!TargetR.isType())
-    return failExpectedReflection(Ctx, "a class type", TargetR);
-  QualType T = TargetR.castAsType();
-  auto FailTarget = [&](DefineAggregateTargetProblem P) {
+/// The class \p T (the type define_aggregate is given) names, if it can be
+/// defined: not an alias, not cv-qualified, neither defined nor being
+/// defined; null after failing.
+static CXXRecordDecl *aggregateTarget(MetaContext &Ctx, QualType T) {
+  auto FailTarget = [&](DefineAggregateTargetProblem P) -> CXXRecordDecl * {
     Ctx.fail(diag::note_meta_define_aggregate_target) << T << P;
-    return false;
+    return nullptr;
   };
   if (isTypeAliasAsReflectionName(T))
     return FailTarget(DAT_Alias);
@@ -296,18 +314,16 @@ static bool evaluateDefineAggregate(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return FailTarget(DAT_BeingDefined);
   if (RD->hasDefinition()) {
     Ctx.fail(diag::metafn_already_complete_type) << T;
-    return false;
+    return nullptr;
   }
+  return RD;
+}
 
-  // The member descriptions.
-  uint64_t N = Args[2].getInt().getZExtValue();
-  SmallVector<APValue, 8> Values;
-  if (!Ctx.readArray(1, N, Values))
-    return false;
-  MetaSema *MS = Ctx.requireMetaSema();
-  if (!MS)
-    return false;
-  SmallVector<const ReflectedDataMemberSpec *, 8> Specs;
+/// Checks the member descriptions \p Values and collects them in \p Specs:
+/// complete member types, and no name but '_' twice.
+static bool
+checkMemberSpecs(MetaContext &Ctx, MetaSema &MS, ArrayRef<APValue> Values,
+                 SmallVectorImpl<const ReflectedDataMemberSpec *> &Specs) {
   llvm::StringSet<> Names;
   for (const APValue &V : Values) {
     ReflectionValue R = V.getReflection();
@@ -315,7 +331,7 @@ static bool evaluateDefineAggregate(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       return failExpectedReflection(Ctx, "a description of a data member", R);
     const ReflectedDataMemberSpec *Spec = R.castAsDataMemberSpec();
     QualType MT = Spec->getInfo().Type;
-    if (!MT->isReferenceType() && !MS->requireCompleteType(Ctx.getLoc(), MT)) {
+    if (!MT->isReferenceType() && !MS.requireCompleteType(Ctx.getLoc(), MT)) {
       Ctx.fail(diag::note_meta_define_aggregate_incomplete_member) << MT;
       return false;
     }
@@ -326,25 +342,57 @@ static bool evaluateDefineAggregate(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     }
     Specs.push_back(Spec);
   }
+  return true;
+}
 
-  // Only a consteval block may produce an injected declaration, and no class
-  // or function scope may enclose exactly one of the block and the class.
-  const ConstevalBlockDecl *Block = SP->getConstevalBlock();
+/// The consteval block that may define the class \p RD (of type \p T): only
+/// a consteval block may produce an injected declaration, and no class or
+/// function scope may enclose exactly one of the block and the class. Null
+/// after failing (hard: the program is ill-formed).
+static const ConstevalBlockDecl *injectingBlock(MetaContext &Ctx, SemaProxy &SP,
+                                                QualType T,
+                                                const CXXRecordDecl *RD) {
+  const ConstevalBlockDecl *Block = SP.getConstevalBlock();
   if (!Block) {
     Ctx.failHard(diag::metafn_injected_decl_non_plainly_consteval);
-    return false;
+    return nullptr;
   }
   const Decl *BlockCone = findInjectionCone(Block->getDeclContext());
   const Decl *ClassCone = findInjectionCone(RD->getDeclContext());
-  if (BlockCone != ClassCone) {
-    const Decl *Problem =
-        isa<TranslationUnitDecl>(BlockCone) ? ClassCone : BlockCone;
-    Ctx.failHard(diag::note_meta_injected_decl_outside_cone)
-        << T << isa<FunctionDecl>(Problem) << cast<NamedDecl>(Problem);
-    return false;
-  }
+  if (BlockCone == ClassCone)
+    return Block;
+  const Decl *Problem =
+      isa<TranslationUnitDecl>(BlockCone) ? ClassCone : BlockCone;
+  Ctx.failHard(diag::note_meta_injected_decl_outside_cone)
+      << T << isa<FunctionDecl>(Problem) << cast<NamedDecl>(Problem);
+  return nullptr;
+}
 
-  if (!MS->defineAggregate(RD, Specs, const_cast<ConstevalBlockDecl *>(Block),
+/// define_aggregate(class_type, mdescrs, n).
+static bool evaluateDefineAggregate(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                                    APValue &Result) {
+  // An effect: refused (without a note) in evaluations that may not have
+  // effects.
+  SemaProxy *SP = Ctx.getSemaProxy();
+  if (!SP)
+    return false;
+  ReflectionValue TargetR = Args[0].getReflection();
+  if (!TargetR.isType())
+    return failExpectedReflection(Ctx, "a class type", TargetR);
+  QualType T = TargetR.castAsType();
+  CXXRecordDecl *RD = aggregateTarget(Ctx, T);
+  if (!RD)
+    return false;
+  SmallVector<APValue, 8> Values;
+  if (!Ctx.readArray(1, Args[2].getInt().getZExtValue(), Values))
+    return false;
+  MetaSema *MS = Ctx.requireMetaSema();
+  SmallVector<const ReflectedDataMemberSpec *, 8> Specs;
+  if (!MS || !checkMemberSpecs(Ctx, *MS, Values, Specs))
+    return false;
+  const ConstevalBlockDecl *Block = injectingBlock(Ctx, *SP, T, RD);
+  if (!Block ||
+      !MS->defineAggregate(RD, Specs, const_cast<ConstevalBlockDecl *>(Block),
                            Ctx.getLoc()))
     return false;
   Result = APValue(ReflectionValue::makeType(T));
@@ -386,9 +434,10 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
     return failExpectedReflection(Ctx, "a type", TypeR);
   QualType T = desugarType(TypeR.castAsType(), /*UnwrapAliases=*/true,
                            /*DropCV=*/true, /*DropRefs=*/false);
-  // The elements are reflect_constant results: formed already (chapter 16).
+  // The elements are reflect_constant results: formed already.
   MetaSema *MS = T->isStructuralType() ? nullptr : Ctx.getMetaSema();
-  if (!T->isStructuralType() && (!MS || !MS->isStructuralType(Ctx.getLoc(), T))) {
+  if (!T->isStructuralType() &&
+      (!MS || !MS->isStructuralType(Ctx.getLoc(), T))) {
     Ctx.fail(diag::metafn_value_not_structural_type) << T;
     return false;
   }
@@ -404,6 +453,20 @@ static bool evaluateReflectConstantArray(MetaContext &Ctx,
     return false;
   Result = APValue(R);
   return true;
+}
+
+/// The reflection of the template parameter object of type const T[N] with
+/// the value \p Array.
+static ReflectionValue arrayObject(ASTContext &C, QualType T, uint64_t N,
+                                   const APValue &Array) {
+  QualType ArrTy =
+      C.getConstantArrayType(T, llvm::APInt(C.getTypeSize(C.getSizeType()), N),
+                             nullptr, ArraySizeModifier::Normal, 0);
+  const TemplateParamObjectDecl *TPO =
+      C.getTemplateParamObjectDecl(ArrTy, Array);
+  APValue LV(APValue::LValueBase(TPO), CharUnits::Zero(),
+             ArrayRef<APValue::LValuePathEntry>(), /*OnePastTheEnd=*/false);
+  return ReflectionValue::makeObject(C, TPO->getType(), LV);
 }
 
 bool meta::reflectConstantArray(MetaContext &Ctx, QualType T,
@@ -426,14 +489,31 @@ bool meta::reflectConstantArray(MetaContext &Ctx, QualType T,
     }
     Array.getArrayInitializedElt(I) = *V;
   }
-  QualType ArrTy = C.getConstantArrayType(
-      T, llvm::APInt(C.getTypeSize(C.getSizeType()), N), nullptr,
-      ArraySizeModifier::Normal, 0);
-  const TemplateParamObjectDecl *TPO =
-      C.getTemplateParamObjectDecl(ArrTy, Array);
-  APValue LV(APValue::LValueBase(TPO), CharUnits::Zero(),
-             ArrayRef<APValue::LValuePathEntry>(), /*OnePastTheEnd=*/false);
-  Result = ReflectionValue::makeObject(C, TPO->getType(), LV);
+  Result = arrayObject(C, T, N, Array);
+  return true;
+}
+
+/// Reads the \p N elements of type \p T of argument 1 into \p Array: bytes
+/// in one read, other elements one at a time.
+static bool readArrayElements(MetaContext &Ctx, QualType T, uint64_t N,
+                              APValue &Array) {
+  bool Bytes = Ctx.getASTContext().getTypeSizeInChars(T).isOne() &&
+               (T->isIntegerType() || T->isEnumeralType()) &&
+               !T->isBooleanType();
+  if (!Bytes || !N) {
+    for (uint64_t I = 0; I != N; ++I)
+      if (!Ctx.readElement(1, I, Array.getArrayInitializedElt(I)))
+        return false;
+    return true;
+  }
+  std::string S;
+  if (!Ctx.readString(1, N, S))
+    return false;
+  llvm::APSInt V(8, T->isUnsignedIntegerOrEnumerationType());
+  for (uint64_t I = 0; I != N; ++I) {
+    V = (unsigned char)S[I];
+    Array.getArrayInitializedElt(I) = APValue(V);
+  }
   return true;
 }
 
@@ -457,27 +537,13 @@ static bool evaluateReflectConstantArrayOf(MetaContext &Ctx,
                         ->getPointeeType()
                         .getUnqualifiedType();
   if (!C.hasSameUnqualifiedType(ElemTy, T) || N + Terminated == 0) {
-    Ctx.fail(diag::metafn_result_not_representable) << (N + Terminated ? 0 : 1);
+    Ctx.fail(diag::metafn_result_not_representable)
+        << ((N + Terminated) ? 0 : 1);
     return false;
   }
   APValue Array(APValue::UninitArray(), N + Terminated, N + Terminated);
-  // Bytes in one read; other elements one at a time.
-  bool Bytes = C.getTypeSizeInChars(T).isOne() &&
-               (T->isIntegerType() || T->isEnumeralType()) && !T->isBooleanType();
-  if (Bytes && N) {
-    std::string S;
-    if (!Ctx.readString(1, N, S))
-      return false;
-    llvm::APSInt V(8, T->isUnsignedIntegerOrEnumerationType());
-    for (uint64_t I = 0; I != N; ++I) {
-      V = (unsigned char)S[I];
-      Array.getArrayInitializedElt(I) = APValue(V);
-    }
-  } else {
-    for (uint64_t I = 0; I != N; ++I)
-      if (!Ctx.readElement(1, I, Array.getArrayInitializedElt(I)))
-        return false;
-  }
+  if (!readArrayElements(Ctx, T, N, Array))
+    return false;
   if (Terminated) {
     APValue &Z = Array.getArrayInitializedElt(N);
     if (T->isRealFloatingType())
@@ -485,14 +551,7 @@ static bool evaluateReflectConstantArrayOf(MetaContext &Ctx,
     else
       Z = APValue(C.MakeIntValue(0, T));
   }
-  QualType ArrTy = C.getConstantArrayType(
-      T, llvm::APInt(C.getTypeSize(C.getSizeType()), N + Terminated), nullptr,
-      ArraySizeModifier::Normal, 0);
-  const TemplateParamObjectDecl *TPO =
-      C.getTemplateParamObjectDecl(ArrTy, Array);
-  APValue LV(APValue::LValueBase(TPO), CharUnits::Zero(),
-             ArrayRef<APValue::LValuePathEntry>(), /*OnePastTheEnd=*/false);
-  Result = APValue(ReflectionValue::makeObject(C, TPO->getType(), LV));
+  Result = APValue(arrayObject(C, T, N + Terminated, Array));
   return true;
 }
 
