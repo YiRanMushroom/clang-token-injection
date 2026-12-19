@@ -8,7 +8,7 @@
 //
 // This file implements the Sema side of parsing injected tokens: injection
 // sites, access to the parser's handler, and injection at template
-// instantiation (T3-INST).
+// instantiation.
 //
 //===----------------------------------------------------------------------===//
 
@@ -104,7 +104,7 @@ SemaTokenInjection::requireTokenInjectionHandler(SourceLocation Loc) {
 }
 
 //===----------------------------------------------------------------------===//
-// Injection at template instantiation (T3-INST)
+// Injection at template instantiation
 //===----------------------------------------------------------------------===//
 
 SemaTokenInjection::InstantiationScope::InstantiationScope(
@@ -168,10 +168,10 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
     return *Site;
   // A class template specialization: one frame with the template
   // parameters of the pattern and of the templates enclosing it, outside the
-  // class (GCC: a block scope around the class).
+  // class.
   Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
                                          cast<Decl>(Context)->getLocation()));
-  // Spec 2.4: names are looked up as in any template, from the definition
+  // Names are looked up as in any template, from the definition
   // of the template (argument-dependent lookup is not limited): the end of
   // the definition of the outermost templated class enclosing the pattern
   // (a member class of a class template sees the whole enclosing
@@ -364,7 +364,7 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
       [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
   // An access-specifier that a consteval block of the class injects goes on
   // to the members written after it, as in a class that is not a template;
-  // one that a decorator injects applies only to its tokens (spec 9.1).
+  // one that a decorator injects applies only to its tokens.
   if (Access != AtBlock && !TI.decorators().isRunningAny())
     InjectedAccess = Access;
   if (!Stmts)
@@ -415,7 +415,7 @@ Decl *SemaTokenInjection::InstantiateConstevalBlock(
 }
 
 bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
-  // Also in template code read with the arguments known (spec 3a.2): a base
+  // Also in template code read with the arguments known: a base
   // that add_base added there depends on a template parameter as its
   // argument does.
   return (ParsesAtInstantiation || InnermostTemplateCode) &&
@@ -746,7 +746,7 @@ NamedDecl *SemaTokenInjection::bindTemplateParameter(
   }
   if (isa<TemplateTemplateParmDecl>(Param)) {
     // A template template parameter: its name is a using-declaration of the
-    // argument template (GCC binds the name to the TEMPLATE_DECL itself), so
+    // argument template, so
     // TT<int> names the specialization of the argument and TT as a template
     // argument is the argument template.
     if (Arg.getKind() != TemplateArgument::Template)
@@ -822,8 +822,8 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
   InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression);
-  // A waiting call (waitingCall) is read as the template code it is in
-  // (3a.6); a kept part sets its own (BuildKeptTemplateExpression).
+  // A waiting call (waitingCall) is read as the template code it is in; a
+  // kept part sets its own (BuildKeptTemplateExpression).
   Placeholder->setRelaxedNames(isParsingTemplateCode() &&
                                InnermostTemplateCode->RelaxedNames);
   return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
@@ -831,9 +831,8 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
 }
 
 //===----------------------------------------------------------------------===//
-// Lookup in template code that waits (T3-DEPMAC R2)
+// Lookup in template code that waits
 //===----------------------------------------------------------------------===//
-
 
 uint64_t SemaTokenInjection::getLookupMarkNow() {
   if (hasActiveLookupMark())
@@ -973,7 +972,7 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
       St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string ||
       St->DiagArgumentsKind[2] != DiagnosticsEngine::ak_nameddecl)
     return false;
-  // Spec 2.1: the error is at the place its where() names, a note at the
+  // The error is at the place its where() names, a note at the
   // entity its from() names. A place in a system header (a library function
   // that threw, such as std::meta::__token_error, or a where() it left at
   // its own throw) says nothing about the code being compiled: the entity,
@@ -1180,7 +1179,7 @@ bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
     return false;
   // The expression as written; in injected tokens, which have no source
   // text (a token spliced in by \( ) has the location of the splice), the
-  // expression printed (spec 2.6: the message names the expression).
+  // expression printed: the message names the expression.
   Sema &S = SemaRef;
   SourceManager &SM = S.getSourceManager();
   std::string Text;
@@ -1325,7 +1324,7 @@ bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
 }
 
 //===----------------------------------------------------------------------===//
-// Template code parsed at an instantiation (T3-DEPMAC)
+// Template code parsed at an instantiation
 //===----------------------------------------------------------------------===//
 
 ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
@@ -1492,7 +1491,7 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   State.RelaxedNames = Kept->hasRelaxedNames();
   InnermostTemplateCode = &State;
   llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
-  // Names at namespace scope as of the definition (3a.1).
+  // Names at namespace scope as of the definition.
   LookupMarkScope Mark(*this, Site.LookupMark);
   Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
   // The body read is the pattern's own: the function scope of the
@@ -1533,7 +1532,7 @@ void SemaTokenInjection::completeInKeptBody() {
 }
 
 /// Attaches \p D and what it contains to \p M, as declarations injected at
-/// an instantiation of a template of M are (spec 0.3).
+/// an instantiation of a template of M are.
 static void attachReadToModule(Decl *D, Module *M) {
   D->setModuleOwnershipKind(Decl::ModuleOwnershipKind::Visible);
   D->setLocalOwningModule(M);
@@ -2085,7 +2084,7 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   if (!substituteKnown(Call, Out, /*Evaluated=*/true))
     return nullptr;
   TemplateCodeParse *T = InnermostTemplateCode;
-  // Spec 3a.2: a block of a member list read for a specialization runs as
+  // A block of a member list read for a specialization runs as
   // in the class's definition, the specialization open with the members
   // before the block. (A read of an out-of-class definition into the copy
   // has no member walk.)
@@ -2103,7 +2102,7 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   // generic lambda's, whose potential captures are not the block's).
   SemaRef.PushFunctionScope();
   // What its add_base adds depends on a template parameter as its call in
-  // the pattern does (spec 3a.1).
+  // the pattern does.
   PatternBlocks.push_back(Call);
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
   PatternBlocks.pop_back();
@@ -2242,7 +2241,7 @@ void SemaTokenInjection::selectKnownOperator(Expr *E) {
   // OperatorMacroScope (the rebuilt expression itself is not used). Its
   // operands were built before it, where their own operators selected no
   // macro, unless the substitution expands a pack expansion or a fold in
-  // them: an operator macro that an operand selects then (T2-OPER-TMPL-PACK)
+  // them: an operator macro that an operand selects then
   // leaves the operator undecided; the substitution of the template code
   // expands both (substituteOperator). Otherwise any operator macro
   // selected here is its own. (The rebuilt expression does not always keep
