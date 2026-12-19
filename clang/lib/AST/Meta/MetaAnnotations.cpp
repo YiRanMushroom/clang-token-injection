@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The annotations (P3394) metafunction builtins (R7), for both constant
+// The annotations (P3394) metafunction builtins, for both constant
 // evaluators. Builtins: clang/include/clang/Basic/BuiltinsMetaAnnotations.td.
 //
 // annotations_of and annotations_of_with_type are query 8 of the native gather
