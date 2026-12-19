@@ -82,7 +82,7 @@ public:
   void ReadInjectedBody(FunctionDecl *FD, ArrayRef<Token> Toks,
                         const InjectionSite &At) override;
 
-  /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks of
+  /// Under -fexperimental-macro-support: whether the tokens \p Toks of
   /// a function body use a macro, a block or a decorator: a macro call
   /// name!(...), an identifier that names a macro declared without '!',
   /// 'consteval {', 'static {' or '@', outside token sequence literals.
@@ -95,7 +95,7 @@ public:
     /// It uses macros or blocks: \p Toks hold it, to be kept.
     Kept,
     /// It is put back to be read now, as if at the instantiation, followed by
-    /// a marker; finishAsIfBody ends it (spec 3a.6: a name that leaves out
+    /// a marker; finishAsIfBody ends it (a name that leaves out
     /// 'typename' or 'template' drops that read, and the body is kept).
     AsIf,
     /// It is put back to be read now (delayed template parsing).
@@ -112,17 +112,17 @@ public:
   /// After the body of \p FD that storeTemplateBody put back (AsIf): goes
   /// past its marker; if the read was dropped, \p FD's body is kept.
   void finishAsIfBody(Decl *FD);
-  /// Spec 3a.6 (-frelaxed-dependent-names): the body \p Toks of the
+  /// Under -frelaxed-dependent-names: the body \p Toks of the
   /// templated member function \p FD, about to be parsed in the class, is
   /// read as if at the instantiation: its marker is appended to \p Toks;
   /// finishAsIfBody after it. False if it is read as usual.
   bool beginAsIfMemberBody(FunctionDecl *FD, CachedTokens &Toks);
   /// The body of the lambda being parsed, at its '{': a generic lambda
   /// without a capture-default keeps it if it uses macros or blocks, or if
-  /// its read leaves out 'typename' or 'template' (3a.2, 3a.6); otherwise it
+  /// its read leaves out 'typename' or 'template'; otherwise it
   /// is parsed now.
   StmtResult parseLambdaBody();
-  /// Spec 3a.2, packs: in template code about to be read at an
+  /// In template code about to be read at an
   /// instantiation, each pack expansion whose pattern holds a macro call or
   /// a block is expanded first: one copy of the pattern per element, the
   /// element's pack named P...[i] in it, then read in place. \p Params: the
@@ -131,17 +131,17 @@ public:
   void expandPackPatterns(SmallVectorImpl<Token> &Toks,
                           ArrayRef<ParmVarDecl *> Params = {},
                           bool Statement = false);
-  /// Spec 3a.2: at the start of a statement of a function body read at an
+  /// At the start of a statement of a function body read at an
   /// instantiation, expands the packs of the statement's own tokens (for
   /// one with a header, of the header), so that the statements before it
   /// are known to Sema: a name before a '<' is looked up as declared.
   void expandPacksOfStatement();
   /// If the tokens from the \p I-th one after the current token on are a
   /// macro call (any name form, any bracket or none) or a '(consteval { })'
-  /// block, the index of its last token; else 0. (Spec 0: what a call after
-  /// a string literal inserts is joined with it.)
+  /// block, the index of its last token; else 0. (What a call after a
+  /// string literal inserts is joined with it.)
   unsigned callEndAt(unsigned I);
-  /// Spec 3a.2: what the capture-default of the generic lambda being parsed
+  /// What the capture-default of the generic lambda being parsed
   /// captures when its body \p Toks (from its '{') is kept.
   void captureNamedInKeptBody(ArrayRef<Token> Toks);
   /// Walks \p Toks, the tokens of a body, through the parser tentatively
@@ -170,20 +170,20 @@ public:
     /// The operand of 'noexcept', after its '('.
     Noexcept,
   };
-  /// The keep* functions and the 3a.2 hooks of the upstream parser
+  /// The keep* functions and the template-code hooks of the upstream parser
   /// (expandPacksOfStatement, skipDroppedAsIfBody, checkOmittedTypename,
   /// storeTemplateBody) are called only under -fexperimental-macro-support:
   /// the caller tests the option (one bool in the upstream parser's paths);
   /// they do not test it again. Hooks that are no-ops without the data the
   /// option makes (DropAsIfBody, the isKnown* queries) are called always.
   ///
-  /// Spec 3a.2 (-fexperimental-macro-support): the expression part \p Part
+  /// The expression part \p Part
   /// that starts at the current token, if it uses macros or blocks, is kept
   /// as one waiting expression of its tokens (InjectedTokensExpr), read at
   /// the instantiation with the arguments known. Unset (the tokens put back)
   /// if it does not, or if it is a braced list.
   ExprResult keepTemplateExpression(KeptExpression Part);
-  /// Spec 3a.2 (-fexperimental-macro-support), after the '{' of the member
+  /// After the '{' of the member
   /// specification of \p TagDecl: the member list of a class template that
   /// uses macros is kept as tokens, up to its '}' (true). In the read of a
   /// kept member list, the copy gets the bases of the pattern.
@@ -210,20 +210,20 @@ public:
   /// The class whose base clause was kept, and its tokens.
   const CXXRecordDecl *KeptBasesOf = nullptr;
   CachedTokens KeptBases;
-  /// Spec 3a.2: the cached body \p Toks of the templated member function
+  /// The cached body \p Toks of the templated member function
   /// \p FD, if it uses macros, is kept and read when the member is
   /// instantiated (true).
   bool keepMemberBody(FunctionDecl *FD, CachedTokens &Toks);
-  /// Archive spec behavior-restrictive.md 3a.1: the cached body \p Toks of
+  /// The cached body \p Toks of
   /// the member function \p FD of the specialization whose injected members
   /// finishInjectedClass parses is kept, with the site of the injection, as
   /// a template's body is (SemaTokenInjection::BuildKeptTemplateBody), and
   /// read when the function is used (true).
   bool keepInjectedBody(FunctionDecl *FD, CachedTokens &Toks);
-  /// Spec 3a.2 (CTAD): reads the declarations, without bodies, of the
-  /// constructors written at the top level of the kept member list \p Toks
-  /// of \p TagDecl into the pattern, so that implicit deduction guides come
-  /// from them. One that fails (a member's name, ...) is dropped.
+  /// For class template argument deduction: reads the declarations, without
+  /// bodies, of the constructors written at the top level of the kept member
+  /// list \p Toks of \p TagDecl into the pattern, so that implicit deduction
+  /// guides come from them. One that fails (a member's name, ...) is dropped.
   /// \p Once: the expansions of their macro calls, which ran once.
   void readKeptConstructors(
       Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
@@ -261,7 +261,7 @@ public:
   /// has not acted on it yet).
   bool atCutOffToken() const;
   /// During a trial: the class being defined whose late-parsed parts (of
-  /// the members the trial added) are being parsed, or null (spec 2.7).
+  /// the members the trial added) are being parsed, or null.
   const CXXRecordDecl *trialLateClass() const { return TrialLateClass; }
   ///@}
 
@@ -288,7 +288,7 @@ public:
 
   /// After a block-level statement, which began at \p Begin and produced
   /// \p Stmts from index \p First on: a decorated declaration of a
-  /// templated function becomes a placeholder (spec 12.4), and what
+  /// templated function becomes a placeholder, and what
   /// define_outside put into the block follows it.
   void onBlockStatementEnd(Parser::StmtVector &Stmts, unsigned First,
                            SourceLocation Begin, bool InStmtExpr);
@@ -323,16 +323,16 @@ public:
 
   /// The start of an expression statement (ParseExprStatement, after the
   /// statement was classified as one). A receiver macro call obj.name!(...)
-  /// that is the whole statement (GCC: a call outside brackets whose closing
+  /// that is the whole statement (a call outside brackets whose closing
   /// bracket is not followed by a token that continues an expression) is a
   /// statement macro: its expansion replaces the statement from its first
-  /// token, receiver included (ParseMacroCall.cpp, T2-RECV).
+  /// token, receiver included (ParseMacroCall.cpp).
   ExprStmtHookResult onExpressionStatement(Parser::ParsedStmtContext StmtCtx,
                                            StmtResult &Result,
                                            ExprResult &Expr);
 
   /// The postfix suffix '.' or '->' after the object \p LHS: if it starts a
-  /// receiver macro call obj.name!(...) (-fproc-macro, T2-RECV), the call is
+  /// receiver macro call obj.name!(...) (-fproc-macro), the call is
   /// evaluated with the tokens of the postfix-expression as its receiver,
   /// and its expansion replaces the whole postfix-expression so far, from
   /// the start registered by the innermost PostfixStartScope; that construct
@@ -347,14 +347,13 @@ public:
            spliceReceiverCall(LHS);
   }
 
-  /// \name Operator macros (T2-OPER-FORM, ParseMacroCall.cpp)
+  /// \name Operator macros (ParseMacroCall.cpp)
   /// An operator expression whose overload resolution selects an operator
   /// macro is replaced by the expansion of impl(receiver, args): the tokens
   /// from the first token of the expression to its last are replaced, and
   /// the parse goes on from the expansion as it would have from those tokens
-  /// (GCC M8 and round 2026-12-02 b: no parentheses are added; a decision
-  /// already made, such as the precedence of the operators around the
-  /// expression, stays).
+  /// (no parentheses are added; a decision already made, such as the
+  /// precedence of the operators around the expression, stays).
   ///@{
 
   /// The first token of an operand, marked for the splice.
@@ -402,7 +401,7 @@ public:
     FunctionDecl *Selected = nullptr;
   };
 
-  /// Spec 3.6, at the opening bracket of a[...] or a(...) (\p Op, at
+  /// At the opening bracket of a[...] or a(...) (\p Op, at
   /// \p OpLoc; the tokens between the brackets begin at \p ArgsBegin) after
   /// the object \p Object: if an operator macro declared with '...'
   /// accepts the object, the tokens up to the closing bracket are its
@@ -430,9 +429,9 @@ public:
                      ExprResult &Result);
   ///@}
 
-  /// \name The parse cache (T2-OPER-CACHE)
+  /// \name The parse cache
   ///
-  /// GCC round 2026-12-01 b sec. 1: the receiver of a macro call, the
+  /// The receiver of a macro call, the
   /// arguments of an expression macro and the operands of an operator macro
   /// have been parsed before the macro runs (the pieces of the parse cache).
   /// The first place where the tokens of a piece appear whole and in order in
@@ -472,7 +471,7 @@ public:
 
   /// A function definition \p FnDecl, before its body is parsed (after its
   /// late-parsed attributes): the decorators of the declaration, if they are
-  /// pending, are taken and run on the function (T4-DEC). Before they run,
+  /// pending, are taken and run on the function. Before they run,
   /// the written body is consumed into \p Body (so that function_body_of
   /// sees it); afterwards \p Body holds the body to parse: the written one,
   /// or the one std::meta::set_body gave.
@@ -488,8 +487,8 @@ public:
   BodyAction onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body);
 
   /// The function \p FnDecl is defined as deleted or defaulted: that is its
-  /// body, so the pending decorators run now, before it takes effect (spec
-  /// 8.2). Returns true if they gave the function a body (std::meta::
+  /// body, so the pending decorators run now, before it takes effect.
+  /// Returns true if they gave the function a body (std::meta::
   /// set_body) or replaced it: then '= delete' or '= default' is not
   /// applied.
   bool onDeletedOrDefaulted(Decl *FnDecl);
@@ -515,7 +514,7 @@ public:
   /// An init-declarator or the member-declarator of a static data member
   /// \p D, before its initializer is parsed (or found absent): if \p D is a
   /// variable (or the variable of a variable template), the pending
-  /// decorators of the declaration are taken and run on it (T4-DEC). Before
+  /// decorators of the declaration are taken and run on it. Before
   /// they run, the written initializer is consumed; afterwards the
   /// initializer to parse (the written one or the one std::meta::
   /// set_initializer gave, perhaps none) is entered as a token stream ending
@@ -536,7 +535,7 @@ public:
 
   /// The function declarator \p D, before its parameter-declaration-clause:
   /// whether its default arguments are cached and parsed after the
-  /// decorators of the declaration (T4-SELF): \p D is the first function
+  /// decorators of the declaration: \p D is the first function
   /// declarator of a decorated declaration outside a class, and declares a
   /// function. The default arguments of a member function declared in its
   /// class wait for the end of the class anyway.
@@ -546,7 +545,7 @@ public:
   /// parameter \p Param, deferred by defersDefaultArguments.
   void deferDefaultArgument(Decl *Param, std::unique_ptr<CachedTokens> Toks);
   /// The tokens of the default argument \p Param wrote (from '='), cached
-  /// by the parser, for std::meta::decl_of while it is not parsed (12.2).
+  /// by the parser, for std::meta::decl_of while it is not parsed.
   void recordUnparsedDefaultArgument(Decl *Param, const CachedTokens &Toks);
 
   /// Before the cached default argument \p Toks (null: none) of \p Param is
@@ -565,16 +564,16 @@ public:
   /// \p D, before the ',' or ';' after it: if \p D is a function or a
   /// variable that is not a template, the pending decorators of the
   /// declaration are taken and run on it, on what has been parsed through
-  /// the declarator, as in GCC (T7-DECLTOKENS).
+  /// the declarator.
   void onInitDeclaratorEnd(Decl *D);
 
   /// The declarator after the comma at \p CommaLoc in a simple-declaration
   /// or member-declaration: an error if the declaration is decorated (a
-  /// decorated declaration declares a single entity; T4-DEC).
+  /// decorated declaration declares a single entity).
   void onSecondDeclarator(SourceLocation CommaLoc);
 
   /// An explicit instantiation begins: an error if the declaration is
-  /// decorated, whatever it instantiates (spec 7.5); its decorators are
+  /// decorated, whatever it instantiates; its decorators are
   /// dropped.
   void onExplicitInstantiation();
 
@@ -591,7 +590,7 @@ public:
 
   ///@}
 
-  /// \name Decorators (T4-DEC, ParseDecorator.cpp)
+  /// \name Decorators (ParseDecorator.cpp)
   /// '@d1 @d2 ... declaration' under -fdecorators. A site that may begin a
   /// declaration constructs a DecoratedDeclaration when atDecorator(); the
   /// decorators are then pending for that declaration, which is parsed as
@@ -609,13 +608,13 @@ public:
     Member,            ///< ParseCXXClassMemberDeclaration
     Block,             ///< ParseStatementOrDeclarationAfterAttributes
     AfterTemplateHead, ///< ParseDeclarationAfterTemplate
-    Enumerator,        ///< ParseEnumBody (spec 7.5)
-    /// A for-init, an init-statement, a condition or a range-for (spec 7.5):
+    Enumerator,        ///< ParseEnumBody
+    /// A for-init, an init-statement, a condition or a range-for:
     /// the declaration ends at ';', ')' or ':', which is not part of it.
     Statement,
   };
 
-  /// Where a static block (spec 16d) is parsed.
+  /// Where a static block ('static { ... }') is parsed.
   enum class StaticBlockSite { Namespace, Member, Block };
   /// What tryEnterStaticBlock did: nothing (no static block), entered the
   /// declarations, or dropped the block after an error.
@@ -665,7 +664,7 @@ public:
 
   /// Whether GNU or Microsoft attribute-specifiers ('__attribute__((...))',
   /// '__declspec(...)') begin at the current token and a decorator follows
-  /// them: decorators and attributes mix in any order (spec 7.3).
+  /// them: decorators and attributes mix in any order.
   bool attributesThenDecorator();
 
   /// Whether the tokens of a replacement wait to be parsed, put before the
@@ -704,7 +703,7 @@ public:
     /// TIDecorators), in the order written.
     SmallVector<Expr *, 2> Decorators;
     /// Written after a template-head or in a templated entity: they run on
-    /// each specialization (T4-SPEC).
+    /// each specialization.
     bool PerSpecialization = false;
     /// The entity a hook took the decorators for, if any.
     Decl *Taken = nullptr;
@@ -725,7 +724,7 @@ public:
     /// begins (std::meta::declaration_tokens_of).
     std::optional<unsigned> FirstToken;
     /// `export` and `extern "string"` without braces written before the
-    /// declaration (spec 7.3): not part of it; a replacement is parsed
+    /// declaration: not part of it; a replacement is parsed
     /// inside them.
     SmallVector<Token, 3> Prefix;
     /// Put after the tokens of a replacement (endStatementDeclaration).
@@ -738,24 +737,23 @@ public:
     /// Those default arguments, cached: each parameter and its tokens.
     SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>
         DeferredDefaultArgs;
-    /// The replacement whose tokens this declaration begins (T4-REPLACE):
+    /// The replacement whose tokens this declaration begins:
     /// its entity must be of the name and kind of the replaced one, and
     /// inherits what waited for that.
     std::unique_ptr<SemaDecorator::Replacement> Replacing;
     /// What the decorators that ran on the tokens of the declaration
-    /// returned for the entity (spec 13.2), applied before its decorators.
+    /// returned for the entity, applied before its decorators.
     SmallVector<SemaDecorator::Operation, 2> PreOps;
   };
 
-
-  /// Spec 7.5: ends the decorated declaration \p D of a statement place, if
+  /// Ends the decorated declaration \p D of a statement place, if
   /// any (DecoratorSite::Statement). Returns whether its entity was replaced:
   /// the tokens of the replacement are then the next ones, to be parsed as
   /// a declaration of that place, followed by \p After if given (the ':' of
   /// a range-for whose range was parsed).
   bool endStatementDeclaration(std::optional<DecoratedDeclaration> &D,
                                std::optional<Token> After = std::nullopt);
-  /// Spec 7.5: \p T follows, in replacing tokens, the declaration of a
+  /// \p T follows, in replacing tokens, the declaration of a
   /// statement place that \p End ends: the syntax error there.
   void diagnoseAfterStatementDeclaration(const Token &T, tok::TokenKind End);
 
@@ -803,10 +801,10 @@ public:
 
   /// One member-declaration of the class \p TagDecl
   /// (ParseCXXClassMemberDeclarationWithPragmas), for the symbol names of
-  /// added members (T4-HASH, SemaAddedMembers.cpp) and the final class definitions (-fdump-lang-class-final,
-  /// T4-DUMP-CLASS): a member-declaration is added if its first token comes
-  /// from injected tokens (a token sequence, a macro expansion) other than
-  /// those the class is defined in. finish() hands what an added one
+  /// added members (SemaAddedMembers.cpp) and the final class definitions
+  /// (-fdump-lang-class-final): a member-declaration is added if its first
+  /// token comes from injected tokens (a token sequence, a macro expansion)
+  /// other than those the class is defined in. finish() hands what an added one
   /// declared and its tokens as written to Sema
   /// (SemaTokenInjection::onAddedMemberDeclaration), and, with the dump on,
   /// every member-declaration to the dump (TokenInjectionDump::noteMember).
@@ -893,7 +891,7 @@ public:
   /// at \p OpLoc (ParseTokenSequence.cpp).
   ExprResult ParseTokenSequenceLiteral(SourceLocation OpLoc);
 
-  /// The hiding marker (T2-HIDE): under -ftoken-injection, 'new' followed
+  /// The hiding marker: under -ftoken-injection, 'new' followed
   /// by an identifier where a declarator-id may follow marks that
   /// declarator-id. The callers (the declarator parsers and their tentative
   /// twin) consume it just before the declarator-id; whether a statement is a
@@ -904,7 +902,7 @@ public:
   }
 
   /// The grammar positions of the macro-call splice sites. An expansion is
-  /// spliced like a C macro everywhere (GCC); the position decides the ';'
+  /// spliced like a C macro everywhere; the position decides the ';'
   /// rule and what an erroneous call leaves behind.
   enum class MacroCallSite {
     Statement,         ///< ParseStatementOrDeclarationAfterAttributes
@@ -945,7 +943,7 @@ public:
 
   /// The start of a decl-specifier-seq in the context \p DSC
   /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration
-  /// of an expression or operator macro (-fproc-macro, T2-OPER),
+  /// of an expression or operator macro (-fproc-macro),
   /// 'friend_opt consteval name ! ( parameter-list ) = impl ;' or
   /// 'friend_opt consteval operator-function-id ( parameter-list ) = impl ;',
   /// is rewritten in the token stream to 'friend_opt consteval decltype(auto)
@@ -957,7 +955,7 @@ public:
       rewriteMacroDeclaration(DS, DSC);
   }
 
-  /// Spec 3.10: an unqualified use of a macro declared without '!', where
+  /// An unqualified use of a macro declared without '!', where
   /// the preprocessor lexes its name (ParseMacroCall.cpp).
   bool expandPlainMacro(Token &Name, bool HasArgs) override;
 
@@ -991,7 +989,7 @@ private:
                              ArrayRef<ParsedRun> Runs = {});
 
   /// Adds the tokens \p Toks parsed as \p E to \p Pieces if the expression
-  /// can stand for them (GCC cp_macro_note_parsed) (ParseMacroCall.cpp).
+  /// can stand for them (ParseMacroCall.cpp).
   static void noteParsedPiece(ParsedPieces &Pieces, ArrayRef<Token> Toks,
                               Expr *E);
 
@@ -1057,7 +1055,7 @@ private:
   /// \p Start and ends before the '.' or '->' at \p Op: the tokens as
   /// written from \p Start; a receiver that starts inside an expansion takes
   /// the rest of the expansion and goes on after the call that produced it
-  /// (GCC). False if they cannot be found (ParseMacroCall.cpp).
+  /// False if they cannot be found (ParseMacroCall.cpp).
   bool getReceiverTokens(SourceLocation Start, SourceLocation Op,
                          SmallVectorImpl<Token> &Out) const;
   /// The tokens as written from the token at \p First to the token at
@@ -1073,8 +1071,8 @@ private:
   /// \p In with each entity token in the form the parser reads it
   /// (prepareInjectedTokens): a type name alone (an implied 'typename'
   /// before it dropped), anything else as '[: r :]' after the keyword it
-  /// implies; the entity token itself is kept. GCC hashes added members in
-  /// this form.
+  /// implies; the entity token itself is kept. Added members are
+  /// hashed in this form (onAddedMemberDeclaration).
   void shapeEntityTokens(ArrayRef<Token> In, SmallVectorImpl<Token> &Out);
   /// The latest entry of InjectedLog with a token at \p Loc, if any: which
   /// injected token sequence the token comes from.
@@ -1153,7 +1151,7 @@ private:
                          const InjectionContext &Ctx,
                          bool ReachConsumerWithEnclosing);
   /// InjectedPosition::Initializer for the non-static data member \p Field
-  /// of a class template specialization (T4-SPEC): its default member
+  /// of a class template specialization: its default member
   /// initializer.
   void parseMemberInitializer(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                               const InjectionContext &Ctx, FieldDecl *Field);
@@ -1187,7 +1185,7 @@ private:
   /// relocated to the site.
   /// Parses \p Toks, queued in place by the consteval block \p Block, now
   /// rather than after the block: an injection into a namespace queued after
-  /// them follows (spec 2.2).
+  /// them follows.
   void parseInPlaceNow(ConstevalBlockDecl *Block, ArrayRef<Token> Toks);
   /// After a consteval block in a template, which runs at each
   /// instantiation: in a function, makes the block's statement a placeholder
@@ -1216,7 +1214,7 @@ private:
 
   /// The number of variables emitAtRuntime made (their names).
   unsigned AtRuntimeCount = 0;
-  /// Spec 14: the entries of template specializations emitted so far, by
+  /// The entries of template specializations emitted so far, by
   /// specialization and tokens (the occurrence in their names).
   llvm::StringMap<unsigned> AtRuntimeSpecializationEntries;
   /// The name of the variable emitAtRuntime is parsing.
@@ -1243,13 +1241,13 @@ private:
 
   /// trySpliceMacroCall() after its quick test.
   bool spliceMacroCall(MacroCallSite Site);
-  /// Spec 3.1: the current token, a keyword that may name a macro, is the
+  /// The current token, a keyword that may name a macro, is the
   /// name of a call if '!' and an opening bracket follow, whatever the
   /// tokens come from (the lexer decides it only for the characters of a
   /// file and the tokens of a macro or a token stream).
   void convertKeywordMacroName();
 
-  /// Spec 2.6: '( consteval { ... } )' at the current token. The block runs
+  /// '( consteval { ... } )' at the current token. The block runs
   /// now, and the whole construct, brackets included, is replaced by the
   /// tokens it queued (ParseMacroCall.cpp), in a template too: it runs at
   /// the definition, once.
@@ -1269,7 +1267,7 @@ private:
 
 public:
   /// The parser is at the class-name of a base-specifier: the class body is
-  /// not entered yet (spec 3.7: a call there forms part of the declaration).
+  /// not entered yet (a call there forms part of the declaration).
   bool InBaseSpecifier = false;
 
 private:
@@ -1280,10 +1278,10 @@ private:
   bool spliceTestMacroCall();
 
   /// A raw-token macro call [::] nested-name-specifier_opt name!(...),
-  /// name![...] or name!{...} (-fproc-macro, T2-CALL): evaluated through
+  /// name![...] or name!{...} (-fproc-macro): evaluated through
   /// SemaTokenInjection::ActOnMacroCall and spliced; name! without a bracket
   /// is name!() if the name is a macro's, and a token sequence variable
-  /// name! is replaced by its value (T2-BRACKETLESS). At the start of a
+  /// name! is replaced by its value. At the start of a
   /// statement, declaration or member-declaration a ';' right after the call
   /// goes with it if the expansion ends with ';'. An erroneous call becomes an
   /// invalid expression where one can stand, and nothing elsewhere.
@@ -1293,7 +1291,7 @@ private:
   /// itself, once per location of its first token. The run is an identifier
   /// or a nested-name-specifier annotation followed by an identifier, and
   /// then any '::', '.' or '->' followed by an identifier, like the receiver
-  /// of a call obj.m!(...), which is spliced from its start (T2-RECV): so the
+  /// of a call obj.m!(...), which is spliced from its start: so the
   /// stress also covers runs of several tokens, and runs that the token cache
   /// holds annotated but its unannotated backtrack copies do not.
   bool spliceStressRun();
@@ -1315,7 +1313,7 @@ private:
   Parser &P;
   /// The innermost nested parse of injected tokens, if any.
   InjectedParseScope *InnermostParse = nullptr;
-  /// Spec 3a.6: the bodies read at their definition as if at the
+  /// The bodies read at their definition as if at the
   /// instantiation (storeTemplateBody), innermost last.
   struct AsIfBody {
     CachedTokens Toks;
@@ -1364,7 +1362,7 @@ private:
   /// the session's start; whether the parse was left open at its cut-off.
   bool endTrial(TrialSession &T);
 
-  /// Spec 3.10 (ParseMacroCall.cpp): a qualified call of a macro declared
+  /// ParseMacroCall.cpp: a qualified call of a macro declared
   /// without '!' at a splice site.
   bool splicePlainMacroCall(MacroCallSite Site);
   /// The tokens the call of \p Macro named by \p Name with \p Args gives
@@ -1381,7 +1379,7 @@ private:
   bool CollectingPlainArgs = false;
 
 public:
-  /// Spec 2.9 (ParseMacroCall.cpp): the tokens after a consteval block or a
+  /// ParseMacroCall.cpp: the tokens after a consteval block or a
   /// macro call while it is evaluated. AtCurrent: the parser's current token
   /// is the first of them (after a block); AfterCurrent: the token after it
   /// (the current token ends the call); Lexer: the preprocessor's next token
@@ -1406,13 +1404,14 @@ public:
     /// the index of the token after them, which the class's parse has read
     /// (Read holds it if it is known); nothing past it can be read.
     std::optional<unsigned> Tail;
-    /// The call is in a copy of a pack expansion's pattern (spec 3a.2): its
+    /// The call is in a copy of a pack expansion's pattern: its
     /// input ends where the copy ends (PackCopyEnds).
     bool InCopy = false;
   };
   /// While a default member initializer is parsed after its class: the
   /// artificial end of its tokens (\p EofData) and the token after them
-  /// as written (tok::unknown if none), the end of its input (2.9).
+  /// as written (tok::unknown if none), the end of its input (what
+  /// queue_resume_at may skip to).
   void pushLateInputEnd(const void *EofData, const Token &After) {
     LateInputEnds.push_back({EofData, After});
   }
@@ -1435,7 +1434,7 @@ private:
   SmallVector<InputSession, 2> InputSessions;
   unsigned NextInputSession = 1;
   SmallVector<std::pair<const void *, Token>, 1> LateInputEnds;
-  /// Spec 3a.2: the tokens of the copies expandPackPatterns has made (each
+  /// The tokens of the copies expandPackPatterns has made (each
   /// has a location of its own), and the tokens that end a copy (a comma or
   /// an operator between copies, the token after the last).
   llvm::DenseSet<SourceLocation> PackCopyTokens;
@@ -1460,7 +1459,7 @@ private:
   /// The starts of the runs replaced by -fti-splice-stress so far.
   llvm::DenseSet<SourceLocation> StressedRuns;
 
-  /// \name Receiver macro calls (T2-RECV)
+  /// \name Receiver macro calls
   ///@{
   /// Whether PostfixStartScope and trySpliceReceiverCall() are active.
   const bool ReceiverSitesActive = receiverSitesActive(P.getLangOpts());
@@ -1476,7 +1475,7 @@ private:
   /// The annot_ti_parsed_operand token that the parsed expression beginning
   /// at a location stands for, by that location (beginsAt()).
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ParsedOperandStarts;
-  /// The one result of each macro call (spec 0.1: a call runs once where it
+  /// The one result of each macro call (a call runs once where it
   /// stands; a later read of it, such as the expansion of the analyzed
   /// arguments of an outer call or of a receiver, uses that result). A call
   /// is identified by where it is written: the locations of its name and its
@@ -1484,10 +1483,10 @@ private:
   /// locations, except for its copies: separateCopies()), its argument and
   /// receiver tokens, and, in a template, the instantiation and the element
   /// of a pack expansion a copy is read for (each copy of the pattern is
-  /// read on its own, spec 3a.2; its tokens may keep their locations). The
-  /// result is
-  /// the tokens it returned (none after a diagnostic), what it queued at the
-  /// call, what it skipped (2.9) and the locations its copies were given.
+  /// read on its own; its tokens may keep their locations). The
+  /// result is the tokens it returned (none after a diagnostic), what it queued
+  /// at the call, what queue_resume_at skipped and the locations its copies
+  /// were given.
   struct MacroCallResult {
     const Decl *Instantiation;
     UnsignedOrNone PackIndex;
@@ -1502,20 +1501,20 @@ private:
   llvm::DenseMap<std::pair<SourceLocation::UIntTy, SourceLocation::UIntTy>,
                  SmallVector<MacroCallResult, 1>>
       MacroCallResults;
-  /// How many reads of arguments for their types are going on (3.4), and
+  /// How many reads of arguments for their types are going on, and
   /// whether diagnostics were suppressed before the outermost: a call in
   /// such a read runs there for good, with its diagnostics.
   unsigned TypeReads = 0;
   bool SuppressedBeforeTypeReads = false;
 
-  /// Spec 0.1: replaces the macro calls in \p Toks, an argument at a position
+  /// Replaces the macro calls in \p Toks, an argument at a position
   /// with a written type, a receiver or an operand of an operator macro, that
   /// were analyzed where they are written, by their results (the analysis ran
   /// them; each runs once), and the calls in those results the same way, until
   /// no call is left. The calls are found by their form, not by parsing the
   /// tokens; each is at an expression site. \p Loc: where the tokens are.
   void expandCallsIn(SmallVectorImpl<Token> &Toks, SourceLocation Loc);
-  /// Spec 0.1: a call that the result of the call at \p Site holds twice is
+  /// A call that the result of the call at \p Site holds twice is
   /// two calls. Each token of \p Toks (relocated already) that occurs in it
   /// again gets a location of its own there, spelled where the first is, so
   /// that the calls in the copies are told apart; \p Given, from the
@@ -1529,8 +1528,8 @@ private:
   /// begin (the postfix-expression before the call's '.' or '->'), by the
   /// location of the '.' or '->': expandCallsIn() replaces the same tokens.
   llvm::DenseMap<SourceLocation::UIntTy, SourceLocation> ReceiverStarts;
-  /// The nesting of macro expansion and injection at \p Loc (spec 0.1:
-  /// deeper than -fexpansion-depth is an error): the macro-call expansions
+  /// The nesting of macro expansion and injection at \p Loc (deeper
+  /// than -fexpansion-depth is an error): the macro-call expansions
   /// and injections \p Loc is in, where the tokens of an injection from a
   /// consteval block count at the depth of the block (InjectionDepths).
   unsigned nestingDepth(SourceLocation Loc) const;
@@ -1577,8 +1576,8 @@ private:
     /// TokenInjectionDump::Origin::Kind and Decorator.
     unsigned char DumpKind = 0;
     std::string DumpDecorator;
-    /// Written tokens read again: a kept member list of a class template
-    /// (spec 3a.2), whose members are written members, not added ones.
+    /// Written tokens read again: a kept member list of a class template,
+    /// whose members are written members, not added ones.
     bool Written = false;
   };
   /// The injected token sequences, in the order they were read; the source
@@ -1605,12 +1604,12 @@ private:
   /// a token sequence literal of its arguments, see TIDecorators). Returns
   /// false after an error (the decorator is skipped).
   bool parseDecorator(SmallVectorImpl<Expr *> &Out);
-  /// Spec 13.3: the macro call after an '@' at the current token, written
+  /// The macro call after an '@' at the current token, written
   /// name!(...) or, the '!' left out, name(...), name{...}, name[...] or
   /// name alone: expanded and spliced in front of the declaration. False if
   /// the name after the '@' denotes no macro (nothing consumed).
   bool spliceDecoratorMacro();
-  /// Spec 13.2: runs the decorators of \p D that take a token sequence on
+  /// Runs the decorators of \p D that take a token sequence on
   /// the tokens of the declaration, which begin at the current token, and
   /// puts the tokens they leave in its place. False if there are none.
   bool runTokenDecorators(DecoratedDeclaration &D);
@@ -1648,13 +1647,13 @@ private:
                                const Decl *Entity);
   /// The entity, if any, that the declaration \p D added to its scope.
   Decl *findDecoratedEntity(const DecoratedDeclaration &D) const;
-  /// std::meta::replace (T4-REPLACE): at the end of the decorated
+  /// std::meta::replace: at the end of the decorated
   /// declaration whose entity was replaced, parses the tokens of \p R in
   /// its place, as if written after it; their first declaration takes \p R
   /// (PendingReplacement).
   /// \p Prefix (DecoratedDeclaration::Prefix) is put back before them, and
   /// \p Suffix after the first declaration. \p InStatement: the declaration
-  /// of a statement place, which ends at ';', ')' or ':' (spec 7.5).
+  /// of a statement place, which ends at ';', ')' or ':'.
   void parseReplacement(std::unique_ptr<SemaDecorator::Replacement> R,
                         ArrayRef<Token> Prefix = {}, ArrayRef<Token> Suffix = {},
                         bool InStatement = false);
@@ -1669,7 +1668,7 @@ private:
   /// The consteval block in a function template (a dependent function
   /// context) that has just been parsed, and the site at it, for
   /// onStatementEnd: its statement becomes the placeholder of what it
-  /// injects at instantiation (T3-INST).
+  /// injects at instantiation.
   Decl *PlaceholderBlock = nullptr;
   InjectionSite PlaceholderSite;
 };
