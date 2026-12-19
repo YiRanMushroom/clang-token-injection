@@ -1400,6 +1400,19 @@ private:
   /// ParseMacroCall.cpp: a qualified call of a macro declared
   /// without '!' at a splice site.
   bool splicePlainMacroCall(MacroCallSite Site);
+  /// Whether a qualified name of macros declared without '!' is at the
+  /// current token; its qualifier is then annotated.
+  bool qualifiedPlainMacroAhead();
+  /// The bracketed group at the current token after such a name, if any,
+  /// into \p Args, brackets included; whether it was read whole (its ')' is
+  /// the current token, at \p End).
+  bool parsePlainCallArguments(SmallVectorImpl<Token> &Args,
+                               SourceLocation &End, bool &Unterminated);
+  /// Lexes the bracketed group after \p Name, a use of a macro declared
+  /// without '!', into \p Args; at the end of the file (diagnosed) \p After
+  /// is the eof and the result false.
+  bool lexPlainMacroArguments(const Token &Name, SmallVectorImpl<Token> &Args,
+                              std::optional<Token> &After);
   /// The tokens the call of \p Macro named by \p Name with \p Args gives
   /// (what it queued, then its result; its own name not expanded again);
   /// false after an error.
