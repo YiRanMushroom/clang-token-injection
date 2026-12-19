@@ -113,8 +113,7 @@ bool MetaContext::failUnsupported() {
 
 bool MetaContext::evaluateNested(const Expr *E, ConstantExprKind Kind,
                                  APValue &Result) {
-  // The classic evaluator: a separate top-level evaluation (moved from
-  // reflectTemplateArgument; no new classic work, G6-NESTED).
+  // The classic evaluator: a separate top-level evaluation.
   Expr::EvalResult Eval;
   if (!E->EvaluateAsConstantExpr(Eval, getASTContext(), Kind))
     return failUnsupported();
@@ -122,8 +121,8 @@ bool MetaContext::evaluateNested(const Expr *E, ConstantExprKind Kind,
   return true;
 }
 
-// G3: the classic evaluator does not write through pointer arguments (new
-// work is bytecode only).
+// The classic evaluator does not write through pointer arguments (new work
+// is bytecode only).
 bool MetaContext::allocateRaw(uint64_t, uint64_t &) {
   return failUnsupported();
 }
@@ -133,7 +132,7 @@ bool MetaContext::writeElement(unsigned ArgNo, uint64_t Index,
   return failUnsupported();
 }
 
-// G4: the classic evaluator does not report its call stack (new work is
+// The classic evaluator does not report its call stack (new work is
 // bytecode only); the point of evaluation is then Sema's current context.
 const FunctionDecl *MetaContext::getCallingFunction() const { return nullptr; }
 
@@ -169,7 +168,7 @@ SourceLocation MetaContext::getEvaluationLoc() const {
   return getMetafunctionCallRange().getBegin();
 }
 
-// T1-INJECT: effects are bytecode only.
+// Effects are bytecode only.
 TokenInjectionSema *MetaContext::getEffectsHost() const { return nullptr; }
 
 bool MetaContext::readArray(unsigned ArgNo, uint64_t Count,
@@ -235,8 +234,7 @@ bool meta::evaluate(unsigned BuiltinID, MetaContext &Ctx,
   bool Handled = false;
 #define META_GROUP(Name)                                                       \
   {                                                                            \
-    bool Success =                                                             \
-        evaluateMeta##Name(BuiltinID, Ctx, Args, Result, Handled);             \
+    bool Success = evaluateMeta##Name(BuiltinID, Ctx, Args, Result, Handled);  \
     if (Handled)                                                               \
       return Success;                                                          \
   }
