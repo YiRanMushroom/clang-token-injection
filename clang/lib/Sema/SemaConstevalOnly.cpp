@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// See SemaConstevalOnly.h. Written for this port; behaviour as the GCC fork
-// (gcc/cp/reflect.cc check_out_of_consteval_use, gcc/cp/typeck2.cc
-// store_init_value, commit b25c1eb9cc6; no code taken).
+// The checks of P4101 consteval-only values in Sema: a consteval-only leaf
+// outside an immediate function context makes the function escalate, or is
+// an error. See SemaConstevalOnly.h.
 //
 //===----------------------------------------------------------------------===//
 
@@ -31,8 +31,8 @@ using namespace clang;
 /// not unevaluated, not constant-evaluated and not an immediate function
 /// context. An array bound is constant-evaluated even though it evaluates its
 /// immediate invocations itself (it may turn out to be the bound of a VLA).
-static bool isRuntimeEvaluatedContext(
-    const Sema::ExpressionEvaluationContextRecord &Rec) {
+static bool
+isRuntimeEvaluatedContext(const Sema::ExpressionEvaluationContextRecord &Rec) {
   return !Rec.isUnevaluated() && !Rec.isConstantEvaluated() &&
          !Rec.isImmediateFunctionContext();
 }
@@ -83,8 +83,7 @@ bool clang::isConstevalOnlyLeaf(const ASTContext &Ctx, const Expr *E) {
     if (const auto *VD = dyn_cast<VarDecl>(D))
       return isImmediateVariable(Ctx, VD);
     if (const auto *TPO = dyn_cast<TemplateParamObjectDecl>(D))
-      return hasConstevalOnlyConstituent(Ctx, TPO->getValue(),
-                                         TPO->getType());
+      return hasConstevalOnlyConstituent(Ctx, TPO->getValue(), TPO->getType());
   }
   return false;
 }
@@ -118,7 +117,7 @@ static const Expr *subobjectRoot(const Expr *E) {
       continue;
     }
     // A template parameter of class type names its template parameter
-    // object: X.f for template <S X> (recon/spec/behavior.md 6).
+    // object: X.f for template <S X>.
     if (const auto *SNT = dyn_cast<SubstNonTypeTemplateParmExpr>(E)) {
       E = SNT->getReplacement();
       continue;
@@ -130,7 +129,7 @@ static const Expr *subobjectRoot(const Expr *E) {
 /// Whether \p E reads a subobject of an immediate object (an immediate
 /// variable, a template parameter object) whose value is not consteval-only:
 /// `h.n` for `constexpr H h{plus1, 1}` is a constant, not a consteval-only
-/// leaf (GCC 9b278db6e55, g++.dg/reflect/consteval-only-fnptr1.C).
+/// leaf.
 static bool readsNonConstevalOnlySubobject(const ASTContext &Ctx,
                                            const ImplicitCastExpr *E) {
   if (E->getCastKind() != CK_LValueToRValue ||
@@ -147,7 +146,7 @@ FunctionDecl *clang::getConstevalOnlyCallee(const ASTContext &Ctx,
     return nullptr;
   if (const FunctionDecl *D = Call->getDirectCallee()) {
     // A template argument that holds an immediate function: F(1) in an
-    // instantiation is a call of it (recon/spec/behavior.md 6).
+    // instantiation is a call of it.
     // (IgnoreParenImpCasts would also skip the substitution itself.)
     if (!D->isImmediateFunction())
       return nullptr;
@@ -168,8 +167,7 @@ FunctionDecl *clang::getConstevalOnlyCallee(const ASTContext &Ctx,
   const Expr *Callee = Call->getCallee()->IgnoreParens();
   // A call through a pointer to member function: its value is the operand
   // on the right of .* or ->*.
-  if (const auto *BO = dyn_cast<BinaryOperator>(Callee);
-      BO && BO->isPtrMemOp())
+  if (const auto *BO = dyn_cast<BinaryOperator>(Callee); BO && BO->isPtrMemOp())
     Callee = BO->getRHS();
   if (Callee->isValueDependent() ||
       !isConstevalOnlyLeaf(Ctx, subobjectRoot(Callee)))
@@ -269,8 +267,8 @@ public:
       return expr(S);
     if (auto *DS = dyn_cast<DeclStmt>(S)) {
       for (Decl *D : DS->decls())
-        if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->hasInit() &&
-                                             !isManifestlyConstant(VD))
+        if (auto *VD = dyn_cast<VarDecl>(D);
+            VD && VD->hasInit() && !isManifestlyConstant(VD))
           expr(VD->getInit());
       return;
     }
@@ -324,8 +322,7 @@ static void noteConstituent(Sema &S, SourceLocation Loc,
 static void noteLeaf(Sema &S, const Expr *E) {
   const ASTContext &Ctx = S.getASTContext();
   if (const ValueDecl *D = namedEntity(E); D && isa<VarDecl>(D)) {
-    S.Diag(D->getLocation(), diag::note_consteval_only_immediate_variable)
-        << D;
+    S.Diag(D->getLocation(), diag::note_consteval_only_immediate_variable) << D;
     return;
   }
   const APValue *V = nullptr;
@@ -372,7 +369,7 @@ static void resolveLeaves(Sema &S,
   });
 
   // An expression of a discarded statement is never evaluated: it neither
-  // escalates nor is ill-formed, but a variable declared there is (GCC).
+  // escalates nor is ill-formed, but a variable declared there is.
   bool Discarded = Rec.isDiscardedStatementContext();
   if (!Discarded && escalatesInContext(S, Rec)) {
     // The reason is found again by noteConstevalOnlyEscalationReason.
@@ -380,7 +377,7 @@ static void resolveLeaves(Sema &S,
     return;
   }
 
-  // GCC: one error per variable, one per leaf elsewhere.
+  // One error per variable, one per leaf elsewhere.
   if (VarInit) {
     S.Diag(VarInit->getLocation(), diag::err_consteval_only_value_in_variable)
         << VarInit << Leaves.front()->getSourceRange();
@@ -431,8 +428,7 @@ void clang::resolveConstevalOnlyLeaves(
     Sema &S, Sema::ExpressionEvaluationContextRecord &Rec,
     ArrayRef<ConstantExpr *> Evaluated) {
   llvm::SmallSetVector<Expr *, 4> Leaves;
-  Leaves.insert(Rec.ConstevalOnlyLeaves.begin(),
-                Rec.ConstevalOnlyLeaves.end());
+  Leaves.insert(Rec.ConstevalOnlyLeaves.begin(), Rec.ConstevalOnlyLeaves.end());
   for (ConstantExpr *CE : Evaluated)
     if (isConstevalOnlyLeaf(S.getASTContext(), CE))
       Leaves.insert(CE);
@@ -471,9 +467,7 @@ void clang::checkConstevalOnlyVariable(Sema &S, VarDecl *VD) {
   // initializer (a constinit initializer is manifestly constant-evaluated,
   // hence an immediate function context, and the variable is still not
   // constexpr): a local of an immediate function is fine, one of an
-  // immediate-escalating function makes it escalate (GCC: a local of a
-  // consteval function or of a lambda is fine, one of a constexpr function
-  // is not).
+  // immediate-escalating function makes it escalate.
   if (const auto *FD =
           dyn_cast_or_null<FunctionDecl>(VD->getParentFunctionOrMethod())) {
     if (FD->isImmediateFunction())
@@ -490,8 +484,7 @@ void clang::checkConstevalOnlyVariable(Sema &S, VarDecl *VD) {
   noteConstituent(S, Init ? Init->getExprLoc() : VD->getLocation(), *C);
 }
 
-bool clang::noteConstevalOnlyEscalationReason(Sema &S,
-                                              const FunctionDecl *FD) {
+bool clang::noteConstevalOnlyEscalationReason(Sema &S, const FunctionDecl *FD) {
   if (!S.getLangOpts().Reflection)
     return false;
   SmallVector<Expr *, 1> Leaves;
@@ -513,7 +506,7 @@ bool clang::noteConstevalOnlyEscalationReason(Sema &S,
     return false;
   const FieldDecl *Field = InInit ? InInit->getAnyMember() : nullptr;
   S.Diag(InInit && !InInit->isWritten() ? Ctor->getLocation()
-                                         : Leaves.front()->getExprLoc(),
+                                        : Leaves.front()->getExprLoc(),
          diag::note_immediate_function_reason_consteval_only)
       << FD << (Ctor != nullptr) << (Field != nullptr)
       << (InInit && !InInit->isWritten()) << Field;
