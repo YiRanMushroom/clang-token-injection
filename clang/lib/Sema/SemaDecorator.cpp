@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Runs decorators and applies their std::meta::decorator_result (T4-DEC;
-// SemaDecorator.h). The rules are spec 7-13 (recon/spec/behavior.md).
+// Runs decorators and applies their std::meta::decorator_result (see
+// SemaDecorator.h).
 //
 //===----------------------------------------------------------------------===//
 
@@ -61,7 +61,7 @@ enum DecoratorAction : int {
 };
 } // namespace
 
-/// Spec 9.2: what a decorator queued while it ran, in call order, comes
+/// What a decorator queued while it ran, in call order, comes
 /// before what it returned: \p Queue appends the queued operations after
 /// the returned ones, from \p Start on, and they are moved in front.
 static bool queuedFirst(SmallVectorImpl<SemaDecorator::Operation> &Ops,
@@ -158,14 +158,14 @@ private:
 bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
-  // Spec 12 (review [3.11]): a partial specialization may be decorated; its
+  // A partial specialization may be decorated; its
   // decorators run once, at its declaration (an info decorator receives
   // std::meta::info{} for now), not for each specialization made from it.
   if (isa<ClassTemplatePartialSpecializationDecl,
           VarTemplatePartialSpecializationDecl>(D)) {
     PerSpecialization = false;
     AfterTemplateHead = false;
-    // Spec 12.5: its own parameters are not known where they run.
+    // Its own parameters are not known where they run.
     bool Dependent = false;
     for (Expr *E : Decorators)
       if (E->isInstantiationDependent())
@@ -173,7 +173,7 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
     if (Dependent)
       return false;
   }
-  // Spec 12.5 (12.1): a decorator before the head of a member template of a
+  // A decorator before the head of a member template of a
   // templated class works on the template, a declaration of the class: it
   // runs once for each specialization of the class, on its member template,
   // when that is instantiated; one after the head runs on each
@@ -186,10 +186,10 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
 }
 
 //===----------------------------------------------------------------------===//
-// Specializations of decorated templates (T4-SPEC-EXPL)
+// Specializations of decorated templates
 //===----------------------------------------------------------------------===//
 
-/// Spec 12 (review [3.11]): whether the specialization \p Spec is made from a
+/// Whether the specialization \p Spec is made from a
 /// partial specialization (the one chosen, or, before it is instantiated, one
 /// that matches its arguments now): the primary template's decorators and
 /// hooks for each specialization do not run for it.
@@ -227,8 +227,7 @@ SemaDecorator::ExplicitSpecializationScope::ExplicitSpecializationScope(
 bool SemaDecorator::defersMemberDecorators() const {
   if (ExplicitSpecializations.empty())
     return false;
-  // Not in a function body or a class definition of the declaration (GCC
-  // cp_defer_member_decorators_p).
+  // Not in a function body or a class definition of the declaration.
   const Scope *At = ExplicitSpecializations.back().At;
   for (const Scope *Sc = S.getCurScope(); Sc && Sc != At; Sc = Sc->getParent())
     if (Sc->getFlags() & (Scope::FnScope | Scope::ClassScope))
@@ -241,7 +240,7 @@ SemaDecorator::ExplicitSpecializationScope::~ExplicitSpecializationScope() {
       std::move(SD.ExplicitSpecializations.back().Deferred);
   SD.ExplicitSpecializations.pop_back();
   // The classes are complete by now: what waits for their completion runs
-  // at once (GCC cp_run_deferred_member_decorators).
+  // at once.
   for (DeferredMembers &M : Deferred) {
     if (M.Inst->isInvalidDecl())
       continue;
@@ -262,7 +261,7 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 1;
     return false;
   }
-  // Every kind of template (spec 12.1): it runs where and when a decorator
+  // Every kind of template: it runs where and when a decorator
   // after the head runs for that kind.
   auto *TD = dyn_cast<TemplateDecl>(Entity);
   if (!TD || !isa<ClassTemplateDecl, FunctionTemplateDecl, VarTemplateDecl,
@@ -272,7 +271,7 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
   }
   const Decl *Pattern = TD->getTemplatedDecl()->getCanonicalDecl();
   InstantiationHooks[Pattern].push_back({Metafn, Loc});
-  // Spec 15.3: attached by a metafunction applied later, it may not change
+  // Attached by a metafunction applied later, it may not change
   // the layout of a specialization: it runs on the complete one. Those
   // instantiated before run when this step has finished.
   if (auto *CT = dyn_cast<ClassTemplateDecl>(TD); CT && MetaFunctionDepth) {
@@ -377,7 +376,7 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
   SmallVector<Expr *, 4> Items;
   if (A)
     Items.append(A->decorators_begin(), A->decorators_begin() + A->decorators_size());
-  // Spec 3a.8: on a friend that names an entity not depending on the
+  // On a friend that names an entity not depending on the
   // template's parameters, in a member list read at each instantiation, the
   // decorators run once, when the list is first read.
   // (One that replaces the friend gives each specialization what replaces
@@ -397,11 +396,11 @@ void SemaDecorator::run(Decl *D, RunContext &Ctx, Replacement *R,
     return;
   }
   // The first declaration of a replacement: after what it inherits, the
-  // decorators of the original that had not run, then its own (spec 11.2:
-  // @a @b @c D, b replacing D by @x D2, is @c @x D2).
+  // decorators of the original that had not run, then its own (@a @b @c D,
+  // b replacing D by @x D2, is @c @x D2).
   Items.insert(Items.begin(), R->Rest.begin(), R->Rest.end());
   llvm::SaveAndRestore Depth(ReplaceDepth, R->Depth);
-  // Its tokens, for a token decorator brought in later (spec 13.2).
+  // Its tokens, for a token decorator brought in later.
   if (sema::TokenInjectionHandler *H =
           S.TokenInjection().requireTokenInjectionHandler(R->Site)) {
     ArrayRef<Token> T = R->Tokens->tokens();
@@ -466,7 +465,7 @@ SemaDecorator::candidatesOf(const Expr *Callable) const {
       Out.push_back(ND->getUnderlyingDecl());
     return Out;
   }
-  // Spec 7.1/7.2: an object is called through its operator().
+  // An object is called through its operator().
   QualType T = Callable->getType().getNonReferenceType();
   auto *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->hasDefinition() || T->isDependentType())
@@ -483,12 +482,12 @@ SemaDecorator::candidatesOf(const Expr *Callable) const {
 }
 
 bool SemaDecorator::takesTokens(const Expr *Callable) const {
-  // The parameter type decides the kind (spec 7.1); an overload set of
+  // The parameter type decides the kind; an overload set of
   // both kinds is an error (hasBothKinds).
   SmallVector<const Decl *, 4> C = candidatesOf(Callable);
   if (!C.empty())
     return llvm::all_of(C, [&](const Decl *D) { return takesTokens(D); });
-  // Any other expression (spec 7.3): a pointer or reference to a function
+  // Any other expression: a pointer or reference to a function
   // has the parameter type in its type.
   QualType T = Callable->getType().getNonReferenceType();
   if (const auto *PT = T->getAs<PointerType>())
@@ -520,8 +519,8 @@ bool SemaDecorator::hasBothKinds(const Expr *Callable) const {
 bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
                                  SourceLocation Loc,
                                  SmallVectorImpl<Operation> &Ops) {
-  // queue_injection in it means define_outside (spec 9.2), applied once the
-  // declaration has been parsed, like the other results (spec 13.2).
+  // queue_injection in it means define_outside, applied once the
+  // declaration has been parsed, like the other results.
   InjectionSource Source;
   Source.TokenDecoratorPlace = S.CurContext;
   DumpedRun Dumped(S.TokenInjection().getInjectionDump(), "decorator", Callable,
@@ -577,8 +576,8 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
   });
 }
 
-/// Whether \p Entity is an explicit specialization of a variable template
-/// (spec 12.5): replaced in place, as one made from the template.
+/// Whether \p Entity is an explicit specialization of a variable template:
+/// replaced in place, as one made from the template.
 static bool isExplicitVarSpecialization(const Decl *Entity) {
   const auto *VS = dyn_cast<VarTemplateSpecializationDecl>(Entity);
   return VS && !isa<VarTemplatePartialSpecializationDecl>(VS) &&
@@ -814,7 +813,7 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
   return true;
 }
 
-/// Whether \p Tok is an entity token (spec 12.2, std::meta::decl_of) for
+/// Whether \p Tok is an entity token (std::meta::decl_of) for
 /// \p D: the class, the variable, or a specialization of the alias template.
 static bool entityTokenNames(const Token &Tok, const Decl *D) {
   const ConstantExpr *CE = TokenSequence::getBoundValue(Tok);
@@ -1036,7 +1035,7 @@ static bool isForCondition(const Stmt *S, const VarDecl *Var) {
 }
 
 /// The token that ends the declaration of the variable \p Var of a
-/// statement place (spec 7.5): ':' of a range-for, ')' of the condition of
+/// statement place: ':' of a range-for, ')' of the condition of
 /// an if, a switch or a while, ';' otherwise.
 static tok::TokenKind statementPlaceEnd(const VarDecl *Var) {
   if (Var->isCXXForRangeDecl())
@@ -1641,10 +1640,10 @@ bool SemaDecorator::isReplaced(const Decl *D) const {
   });
 }
 
-/// The kind of entity replace must keep (spec 11.1): a class or class
+/// The kind of entity replace must keep: a class or class
 /// template, a function or function template, a variable, data member or
 /// variable template (a member may change from static to non-static or
-/// back, spec 11.4), an alias or alias template, a namespace, a namespace
+/// back), an alias or alias template, a namespace, a namespace
 /// alias; -1 for anything else.
 static int replaceKind(const Decl *D) {
   if (isa<ConceptDecl>(D))
@@ -1681,7 +1680,7 @@ bool SemaDecorator::checkReplacement(const Replacement &R, Decl *New) {
     return false;
   }
   // The annotations of the old entity go to the new one, without those it
-  // has already (milestones-r1: annotations are kept after replacement).
+  // has already.
   Decl *Holder = New;
   if (auto *TD = dyn_cast<TemplateDecl>(New))
     Holder = TD->getTemplatedDecl();
@@ -1700,10 +1699,10 @@ bool SemaDecorator::checkReplacement(const Replacement &R, Decl *New) {
 }
 
 //===----------------------------------------------------------------------===//
-// Per-specialization decorators (T4-SPEC)
+// Per-specialization decorators
 //===----------------------------------------------------------------------===//
 
-/// What the friend declaration \p D declares (spec 7.5): the function, the
+/// What the friend declaration \p D declares: the function, the
 /// function template or the class written with a class-key; \p D itself if
 /// it is no friend declaration.
 static const Decl *friendEntity(const Decl *D) {
@@ -1765,14 +1764,14 @@ void SemaDecorator::runMemberDecorators(
   for (auto [Member, NewMember] : Members) {
     if (!NewMember || NewMember->isInvalidDecl())
       continue;
-    // Spec 7.5: a decorated friend of a class template is decorated like a
+    // A decorated friend of a class template is decorated like a
     // member: its decorators run with each specialization, also when the
     // friend is the same entity for all of them (a class).
     Decl *Key = isa<FriendDecl>(NewMember) ? NewMember : nullptr;
     Decl *Spec = const_cast<Decl *>(friendEntity(NewMember));
     if (!Spec || Spec->isInvalidDecl())
       continue;
-    // Spec 12.4: a member class defined in its class is decorated on its
+    // A member class defined in its class is decorated on its
     // definition, when that is instantiated (runAtClassInstantiation on the
     // member class), not on the declaration the class instantiation makes;
     // one only declared there, on that declaration.
@@ -1790,7 +1789,7 @@ void SemaDecorator::runMemberDecorators(
       Spec = TD->getTemplatedDecl();
     }
     // A member explicitly specialized by the declaration that instantiated
-    // the class is an entity of its own (spec 12.5).
+    // the class is an entity of its own.
     if (SkipExplicit) {
       TemplateSpecializationKind TSK = TSK_Undeclared;
       if (auto *FD = dyn_cast<FunctionDecl>(Spec))
@@ -2118,7 +2117,7 @@ bool SemaDecorator::initializeFieldSpecialization(
 /// Whether the member template \p T (or one it was instantiated from) was
 /// explicitly specialized for its class (template <> template <...> X<A>::M):
 /// its specializations come from that declaration, which runs only its own
-/// decorators (spec 12.5).
+/// decorators.
 static bool isExplicitMemberTemplate(RedeclarableTemplateDecl *T) {
   for (; T; T = T->getInstantiatedFromMemberTemplate())
     if (T->isMemberSpecialization())
@@ -2161,7 +2160,7 @@ void SemaDecorator::specializationUsed(Decl *D) {
         break;
       }
     }
-  // The on_instantiation hooks of the template (spec 12.1), after them.
+  // The on_instantiation hooks of the template, after them.
   const Decl *HookKey = nullptr;
   if (auto *FD = dyn_cast<FunctionDecl>(D)) {
     FunctionTemplateDecl *FT = FD->getPrimaryTemplate();
@@ -2209,7 +2208,7 @@ void SemaDecorator::instantiationHookCallees(const Decl *Pattern, Decl *D,
   auto Hooks = It->second;
   for (auto [Metafn, Loc] : Hooks)
     if (Expr *Callee = nameMetafunction(D, Metafn, Loc)) {
-      // A function run by a result may return void (spec 9).
+      // A function run by a result may return void.
       HookCallees.try_emplace(Callee, OnInstantiation);
       Out.push_back(Callee);
     }
@@ -2224,8 +2223,8 @@ bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
   if (!Pattern)
     return true;
   // The body of the specialization, with the names of the template
-  // parameters bound to its arguments (GCC: non-dependent, parsed with a
-  // block scope of bindings).
+  // parameters bound to its arguments (non-dependent, parsed with a block
+  // scope of bindings).
   MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(
       FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
       /*RelativeToPrimary=*/false, Pattern);
@@ -2235,7 +2234,7 @@ bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
 }
 
 void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
-  // For on_derived attached later (spec 15.3, 8.1).
+  // For on_derived attached later.
   if (RD->getNumBases() && !RD->isDependentContext())
     ClassesWithBases.push_back(RD);
   if (Completing.empty() && DerivedHooks.empty())
@@ -2243,8 +2242,8 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
   RunContext Ctx = InCtx;
   Ctx.AtClassEnd = true;
   const CXXRecordDecl *Key = RD->getCanonicalDecl();
-  // The metafunctions get the class itself (GCC passes the type, also for
-  // the pattern of a class template).
+  // The metafunctions get the class itself, also for the pattern of a class
+  // template.
   Decl *Entity = RD;
   llvm::SmallPtrSet<const Decl *, 4> SeenDerived;
   SmallVector<Operation, 4> Later;
@@ -2261,7 +2260,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
     });
     // A metafunction may add a base: collected in every round, each
     // metafunction once. Not for a template: its bases may depend on its
-    // parameters (its specializations run them, T4-SPEC).
+    // parameters (its specializations run them).
     if (!DerivedHooks.empty() && !RD->isDependentContext())
       collectOnDerived(RD, SeenDerived, Items);
     if (Items.empty())
@@ -2278,7 +2277,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       Hook H = Items[K];
       Expr *Callee = nameMetafunction(RD, H.Metafn, H.Loc);
       // A function a base's on_derived runs is a decorator of the class: it
-      // may change or replace it within 11.3 (spec 9.4, review [3.12]).
+      // may change or replace it.
       if (H.Derived) {
         if (!Callee)
           continue;
@@ -2298,7 +2297,7 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       SmallVector<Operation, 4> Ops;
       if (!Callee || !call(RD, Entity, Callee, Mode::Queue, Ops))
         continue;
-      // then(^^d): d runs next, on the class (spec 8.1).
+      // then(^^d): d runs next, on the class.
       unsigned At = K + 1;
       for (auto It = Ops.begin(); It != Ops.end();) {
         if (It->Kind != Then) {
@@ -2330,8 +2329,8 @@ void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
   const CXXRecordDecl *Derived = RD;
   llvm::SmallPtrSet<const CXXRecordDecl *, 8> Visited;
   // What a hook inserts is where the derived class names the base through
-  // which the hook is reached, its base specifier (spec 0.3a, as for
-  // on_substitution: at the event that runs the hook), not at the decorator
+  // which the hook is reached, its base specifier (as for on_substitution:
+  // at the event that runs the hook), not at the decorator
   // of the base, which may be in another file or in an AST file (a preamble:
   // its tokens could not be ordered with the derived class's file).
   auto Walk = [&](auto &Self, const CXXRecordDecl *C,
@@ -2382,7 +2381,7 @@ bool SemaDecorator::attachOnDerived(Decl *Entity, const Decl *Metafn,
   DerivedHooks[RD->getCanonicalDecl()].push_back({Metafn, Loc});
   // Attached by a metafunction applied later: the classes derived before
   // have passed that moment; it runs on each of them when this step has
-  // finished (spec 8.1, 15.3).
+  // finished.
   if (MetaFunctionDepth) {
     Operation Op;
     Op.Kind = OnFinalize;
@@ -2620,7 +2619,7 @@ bool SemaDecorator::queuedOperations(Decl *D,
           !D ? nullptr
           : M == Mode::Final ? classOf(D)
                              : dyn_cast<CXXRecordDecl>(D);
-      // Spec 2.2: a decorator of a member may inject into the member's
+      // A decorator of a member may inject into the member's
       // class while it is open.
       if (M == Mode::Decorator && (!D || !isa<CXXRecordDecl>(D)))
         if (CXXRecordDecl *Parent =
@@ -2630,7 +2629,7 @@ bool SemaDecorator::queuedOperations(Decl *D,
           Op.MemberOf = Parent;
         }
       if (!Own || Own->getCanonicalDecl() != RD->getCanonicalDecl()) {
-        // Spec 15.1: another class, from anywhere, at once.
+        // Another class, from anywhere, at once.
         SmallVector<Token, 32> Toks(P.Seq->tokens());
         S.getPreprocessor().relocateInjectedTokens(
             Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
@@ -2672,7 +2671,7 @@ static const APValue *constantOf(const ReflectionValue &R) {
 bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
                                SourceLocation Loc,
                                SmallVectorImpl<Operation> &Ops) {
-  // The fields, by name (as GCC reads them).
+  // The fields, by name.
   int KindF = -1, TokensF = -1, MetafnF = -1, NextF = -1, NsF = -1;
   unsigned I = 0;
   for (const FieldDecl *F : RD->fields()) {
@@ -2723,7 +2722,7 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
         Op.Metafn = M->castAsDeclaration();
       else if (M->isTemplate())
         Op.Metafn = M->castAsTemplate().getAsTemplateDecl();
-      // A constant object (spec 9, then(d), decided by main 2026-12-16):
+      // A constant object (in then(d)):
       // reflect_constant(obj) or of a lambda, the template parameter object
       // it designates, called through its operator().
       else if (M->isObject()) {
@@ -3218,7 +3217,7 @@ void SemaDecorator::lexDeclaration(const Decl *D,
   Out.push_back(T);
 }
 
-/// Spec 12.2: the declaration of an instantiated specialization, for a token
+/// The declaration of an instantiated specialization, for a token
 /// decorator brought in by then(): \p Toks, the template's, beginning as
 /// std::meta::decl_of writes it (the name an entity token, no template-head),
 /// then the rest as the template has it.
@@ -3574,7 +3573,7 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_substitution_misplaced);
     return false;
   }
-  // 12.3: the function returns nothing; known at once for a function whose
+  // The function returns nothing; known at once for a function whose
   // return type is not deduced later (a template's is known at a
   // specialization: call).
   if (const auto *FD = dyn_cast<FunctionDecl>(Metafn)) {
@@ -3585,8 +3584,7 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
     }
   }
   SubstitutionHooks[TD->getCanonicalDecl()].push_back({Metafn, Loc});
-  // The specializations formed before (spec 15.3: a metafunction applied
-  // later).
+  // The specializations formed before (by a metafunction applied later).
   if (auto *CT = dyn_cast<ClassTemplateDecl>(TD)) {
     SmallVector<ClassTemplateSpecializationDecl *, 4> Specs(
         CT->specializations().begin(), CT->specializations().end());
@@ -3619,9 +3617,9 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
   auto It = SubstitutionHooks.find(TD->getCanonicalDecl());
   if (It == SubstitutionHooks.end())
     return;
-  // Only for specializations made from the primary template (review
-  // [3.11]): not for one made from a partial specialization, nor for an
-  // explicit specialization (spec 12.5), named or being declared. (Whether
+  // Only for specializations made from the primary template: not for one
+  // made from a partial specialization, nor for an explicit
+  // specialization, named or being declared. (Whether
   // a partial specialization matches is asked last: it deduces against each
   // partial specialization, and this runs at every naming.)
   if (MatchingExplicitSpecialization)
@@ -3658,7 +3656,7 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
                          Spec ? nullptr : &T, HookLoc))
       continue;
     // What it injects takes effect at once, in the namespace of the
-    // template unless it names one (spec 12.3). It returns void, so it has
+    // template unless it names one. It returns void, so it has
     // no other operations.
     for (const Operation &Op : Ops) {
       if (Op.Kind == Keep)
@@ -3668,8 +3666,7 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
       DeclContext *NS = Op.Namespace;
       if (!NS)
         NS = TD->getDeclContext()->getEnclosingNamespaceContext();
-      // Its tokens are where the specialization was first formed (spec
-      // 0.3a).
+      // Its tokens are where the specialization was first formed.
       parseOutside(Op.Tokens, NS, Loc);
     }
   }
@@ -3705,7 +3702,7 @@ QualType SemaDecorator::aliasSpecializationFormed(
   SmallVector<Expr *, 4> Decorators;
   if (A && !substitute(A, Pattern, Args, Decorators))
     return Aliased;
-  // The on_instantiation hooks of the template (spec 12.1), after them.
+  // The on_instantiation hooks of the template, after them.
   instantiationHookCallees(HookKey, Pattern, Decorators);
   QualType Result = Aliased;
   for (Expr *E : Decorators) {
@@ -3750,8 +3747,8 @@ QualType SemaDecorator::replaceAliasSpecialization(
       S.TokenInjection().requireTokenInjectionHandler(Op.Site);
   if (!H || !generatedDepthOk(Op.Tokens, Op.Site))
     return QualType();
-  // The tokens begin with `using name = type-id ;` (11.4: an alias of the
-  // same name); what follows lands where define_outside would put it.
+  // The tokens begin with `using name = type-id ;` (an alias of the same
+  // name); what follows lands where define_outside would put it.
   ArrayRef<Token> T = Op.Tokens->tokens();
   auto IsKeyword = [](const Token &Tok, tok::TokenKind K) {
     return Tok.is(K) || (Tok.is(tok::identifier) && Tok.getIdentifierInfo() &&
@@ -3761,7 +3758,7 @@ QualType SemaDecorator::replaceAliasSpecialization(
     S.Diag(Op.Site, diag::err_ti_replace_kind) << TD;
     return QualType();
   };
-  // Spec 12.2: `using \(a) = ...;` (std::meta::decl_of), not 'template <>'
+  // `using \(a) = ...;` (std::meta::decl_of), not 'template <>'
   // or the template's name.
   if (!T.empty() && T[0].is(tok::kw_template)) {
     S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << TD << 0;
@@ -3828,7 +3825,7 @@ void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
 }
 
 bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
-  // What taking away would change the class or leave a hole (spec 11.5).
+  // What taking away would change the class or leave a hole.
   int Why = -1;
   const Decl *Pattern = Entity;
   if (const auto *TD = dyn_cast<TemplateDecl>(Entity))
@@ -3854,7 +3851,7 @@ bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
     S.Diag(Site, diag::err_ti_discard_not_allowed) << Why;
     return false;
   }
-  // Only at the first declaration, like replace (spec 11.3).
+  // Only at the first declaration, like replace.
   for (Decl *X : {D, Entity})
     for (Decl *Prev = X->getPreviousDecl(); Prev;
          Prev = Prev->getPreviousDecl()) {
@@ -3876,7 +3873,7 @@ void SemaDecorator::applyMetaFunction(Decl *D, const FunctionDecl *Fn,
   Op.Metafn = Fn;
   Op.Site = Site;
   Final F{D, {Op}, GenDepth, false};
-  // Spec 0.1: one applied by a metafunction that queue_meta_function applied
+  // One applied by a metafunction that queue_meta_function applied
   // is nested in it.
   if (unsigned Max = S.getLangOpts().ExpansionDepth;
       Max && MetaFunctionDepth >= Max) {
@@ -3900,10 +3897,11 @@ void SemaDecorator::drainPassed() {
 
 void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
                                        const Operation &Op) {
-  // Spec 15.3 (fc6ab33): a metafunction applied with queue_meta_function.
+  // A metafunction applied with queue_meta_function.
   if (RD && MetaFunctionDepth) {
-    // On a class template: template code within the "Allowed" column of
-    // 15.1, also for the specializations instantiated before; each gets
+    // On a class template: template code a class template may be given
+    // after its definition, also for the specializations instantiated
+    // before; each gets
     // the members when it is complete (atClassInstantiation).
     if (ClassTemplateDecl *CT = RD->getDescribedClassTemplate()) {
       if (Op.Tokens->empty())
@@ -3918,8 +3916,8 @@ void SemaDecorator::addToCompleteClass(CXXRecordDecl *RD,
           addToSpecialization(Spec, Op);
       return;
     }
-    // On a class that is still open: applied to it, under the limits of
-    // 15.1.
+    // On a class that is still open: applied to it, under the limits on
+    // what a metafunction applied later may add.
     if (RD->isBeingDefined() && !RD->isCompleteDefinition()) {
       sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
       if (OC) {
