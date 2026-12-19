@@ -658,6 +658,27 @@ private:
   /// those substituted for a specialization.
   void runDecorators(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
                      RunContext &Ctx, ArrayRef<Operation> Inherited = {});
+  /// Applies the operations \p Ops of a decorator's result to \p Entity
+  /// (of \p D); what waits for the final entity goes into \p Later.
+  bool applyDecoratorResult(Decl *D, Decl *Entity, ArrayRef<Operation> Ops,
+                            RunContext &Ctx, SmallVectorImpl<Operation> &Later);
+  /// Takes the then() operations out of \p Ops: their metafunctions, named
+  /// for \p D, go into \p Next; false if one could not be named.
+  bool takeThenOperations(Decl *D, SmallVectorImpl<Operation> &Ops,
+                          SmallVectorImpl<Expr *> &Next);
+  /// Whether replace on \p Entity replaces it in place (a specialization, a
+  /// class being defined) rather than by a new declaration.
+  bool replacesInPlace(const RunContext &Ctx, const Decl *Entity) const;
+  /// Whether \p Op, a replace, is the only operation of \p Ops that acts on
+  /// the entity; an error otherwise.
+  bool checkReplaceAlone(const Operation &Op, ArrayRef<Operation> Ops);
+  /// Whether \p D, replaced by \p Op, is the first declaration of
+  /// \p Entity; an error otherwise.
+  bool checkFirstDeclaration(Decl *D, Decl *Entity, const Operation &Op,
+                             const RunContext &Ctx);
+  /// The hooks attached to the replaced class \p RD go to its replacement
+  /// \p R; what came from its members is dropped.
+  void passClassHooks(CXXRecordDecl *RD, Replacement &R);
   /// The decorator of \p D at \p Site returned the replacement \p Tokens
   /// with the other operations \p Ops: discards the entity \p Entity and
   /// records the replacement, with what waits for it, \p Later, and the
