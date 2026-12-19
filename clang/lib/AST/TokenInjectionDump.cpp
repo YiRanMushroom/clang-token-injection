@@ -120,7 +120,7 @@ TokenInjectionDump::OriginScope::OriginScope(TokenInjectionDump *Dump,
                                              SourceLocation Loc)
     : Dump(Dump) {
   if (Dump) {
-    Origin O{calleeName(Callable), Loc, Origin::Decorated, ""};
+    Origin O{calleeName(Callable), Loc, Origin::Decorated, "", {}};
     O.Decorator = O.Who;
     Dump->Scopes.push_back({std::move(O), Decorated});
   }
@@ -131,29 +131,32 @@ TokenInjectionDump::OriginScope::~OriginScope() {
     Dump->Scopes.pop_back();
 }
 
-TokenInjectionDump::Origin
-TokenInjectionDump::originOf(SourceLocation Site, FileID FID,
-                             bool MacroCall) const {
+TokenInjectionDump::Origin TokenInjectionDump::originOf(SourceLocation Site,
+                                                        FileID FID,
+                                                        bool MacroCall) const {
   SourceLocation Located = Site;
   if (auto C = ExpansionCalls.find(FID); C != ExpansionCalls.end())
     Site = C->second;
   auto It = InjectionsBy.find(Site);
   bool Known = It != InjectionsBy.end();
   if (MacroCall)
-    return {Known ? It->second.Who : "<injection>", Site, Origin::Macro,
-            Known ? It->second.Macro : ""};
+    return {Known ? It->second.Who : "<injection>",
+            Site,
+            Origin::Macro,
+            Known ? It->second.Macro : "",
+            {}};
   // The operations of a running decorator or hook, what it queued with
   // queue_injection included (by the caller of queue_injection), are parsed
-  // at the decorator (GCC). A consteval block evaluated meanwhile has its own
-  // sites.
+  // at the decorator. A consteval block evaluated meanwhile has its own sites.
   if (!Scopes.empty() &&
       (!Known || It->second.Decorated == Scopes.back().Decorated))
     return {Known ? It->second.Who : Scopes.back().O.Who,
-            Scopes.back().O.Where, Origin::Decorated,
-            Scopes.back().O.Decorator};
-  Origin O{Known ? It->second.Who : "<injection>", Site};
-  O.Block = Located;
-  return O;
+            Scopes.back().O.Where,
+            Origin::Decorated,
+            Scopes.back().O.Decorator,
+            {}};
+  return {Known ? It->second.Who : "<injection>", Site, Origin::Injected, "",
+          Located};
 }
 
 void TokenInjectionDump::noteMember(const CXXRecordDecl *Class,
@@ -209,8 +212,8 @@ void TokenInjectionDump::noteBaseAdded(const CXXRecordDecl *Class,
   Policy.SuppressTagKeyword = true;
   if (!E.BaseNotes.empty())
     E.BaseNotes += "; ";
-  E.BaseNotes += "base " + Base.getAsString(Policy) + " added by " +
-                 Who.str() + " at " + where(Where);
+  E.BaseNotes += "base " + Base.getAsString(Policy) + " added by " + Who.str() +
+                 " at " + where(Where);
 }
 
 void TokenInjectionDump::noteAnnotationsChanged(const Decl *D) {
@@ -291,6 +294,61 @@ static unsigned replacedStart(ArrayRef<Token> Toks, bool Body) {
   return Toks.size();
 }
 
+static constexpr unsigned MemberPrintFlags =
+    TokenSequence::PrintLines | TokenSequence::PrintMarks;
+
+/// A member from its written tokens \p Toks: without annotations if
+/// \p Annotated, and with the body (\p Replaced 1) or initializer (2) set to
+/// \p New if \p Replaced is not zero.
+static void printMemberTokens(raw_ostream &Out, ASTContext &Ctx,
+                              SmallVector<Token, 32> Toks, bool Annotated,
+                              unsigned Replaced, const TokenSequence *New) {
+  if (Annotated)
+    stripAnnotations(Toks);
+  if (Replaced) {
+    Toks.resize(replacedStart(Toks, Replaced == 1));
+    Toks.append(New->tokens().begin(), New->tokens().end());
+    if (Replaced == 2) {
+      Token Semi;
+      Semi.startToken();
+      Semi.setKind(tok::semi);
+      Toks.push_back(Semi);
+    }
+  }
+  TokenSequence::create(Ctx, Toks)->print(Out, Ctx, MemberPrintFlags);
+}
+
+/// A member without tokens: the declaration printer's declaration, then the
+/// new body (\p Replaced 1) or initializer (2) \p New.
+static void printMemberDeclaration(raw_ostream &Out, ASTContext &Ctx,
+                                   const Decl *D, unsigned Replaced,
+                                   const TokenSequence *New) {
+  PrintingPolicy Policy = Ctx.getPrintingPolicy();
+  Policy.TerseOutput = true;
+  D->print(Out, Policy);
+  if (!Replaced) {
+    Out << ';';
+    return;
+  }
+  Out << ' ';
+  New->print(Out, Ctx, MemberPrintFlags);
+  if (Replaced == 2)
+    Out << ';';
+}
+
+/// The lines of \p Text indented, with the comment \p Notes after the last.
+static void printIndentedWithNotes(raw_ostream &Out, StringRef Text,
+                                   StringRef Notes) {
+  SmallVector<StringRef, 8> Lines;
+  Text.rtrim('\n').split(Lines, '\n');
+  for (unsigned I = 0, N = Lines.size(); I != N; ++I) {
+    Out << "  " << Lines[I];
+    if (I + 1 == N && !Notes.empty())
+      Out << "  // " << Notes;
+    Out << '\n';
+  }
+}
+
 void TokenInjectionDump::printMember(raw_ostream &Out, const MemberRecord *R,
                                      const Decl *D) {
   const DeclEdits *E = nullptr;
@@ -302,39 +360,16 @@ void TokenInjectionDump::printMember(raw_ostream &Out, const MemberRecord *R,
     E = editsOf(D);
   }
   bool Annotated = E && E->Annotated;
-  const unsigned Flags =
-      TokenSequence::PrintLines | TokenSequence::PrintMarks;
+  unsigned Replaced = E ? E->Replaced : 0;
+  const TokenSequence *New = E ? E->Toks : nullptr;
   std::string Text;
   llvm::raw_string_ostream TOS(Text);
   if (R && !R->Toks.empty()) {
-    SmallVector<Token, 32> Toks(R->Toks.begin(), R->Toks.end());
-    if (Annotated)
-      stripAnnotations(Toks);
-    if (E && E->Replaced) {
-      Toks.resize(replacedStart(Toks, E->Replaced == 1));
-      Toks.append(E->Toks->tokens().begin(), E->Toks->tokens().end());
-      if (E->Replaced == 2) {
-        Token Semi;
-        Semi.startToken();
-        Semi.setKind(tok::semi);
-        Toks.push_back(Semi);
-      }
-    }
-    TokenSequence::create(Ctx, Toks)->print(TOS, Ctx, Flags);
+    printMemberTokens(TOS, Ctx,
+                      SmallVector<Token, 32>(R->Toks.begin(), R->Toks.end()),
+                      Annotated, Replaced, New);
   } else {
-    // No tokens: the declaration printer's declaration, then the new body
-    // or initializer.
-    PrintingPolicy Policy = Ctx.getPrintingPolicy();
-    Policy.TerseOutput = true;
-    D->print(TOS, Policy);
-    if (E && E->Replaced) {
-      TOS << ' ';
-      E->Toks->print(TOS, Ctx, Flags);
-      if (E->Replaced == 2)
-        TOS << ';';
-    } else {
-      TOS << ';';
-    }
+    printMemberDeclaration(TOS, Ctx, D, Replaced, New);
     Annotated = true;
   }
   if (Annotated) {
@@ -350,14 +385,7 @@ void TokenInjectionDump::printMember(raw_ostream &Out, const MemberRecord *R,
             (Notes.empty() ? "" : "; " + Notes);
   if (R && !R->Tag.empty())
     Notes += (Notes.empty() ? "" : "; ") + ("tag " + R->Tag);
-  SmallVector<StringRef, 8> Lines;
-  StringRef(Text).rtrim('\n').split(Lines, '\n');
-  for (unsigned I = 0, N = Lines.size(); I != N; ++I) {
-    Out << "  " << Lines[I];
-    if (I + 1 == N && !Notes.empty())
-      Out << "  // " << Notes;
-    Out << '\n';
-  }
+  printIndentedWithNotes(Out, Text, Notes);
 }
 
 static StringRef accessSpelling(AccessSpecifier AS) {
@@ -374,31 +402,12 @@ static StringRef accessSpelling(AccessSpecifier AS) {
   return "";
 }
 
-void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
-  std::unique_ptr<ClassRecord> CR;
-  if (auto It = Classes.find(Class); It != Classes.end()) {
-    CR = std::move(It->second);
-    Classes.erase(It);
-  }
-  // Touched: members added, the class or a member edited.
-  const DeclEdits *CE = editsOf(Class);
-  bool Touched = CE != nullptr;
-  if (CR)
-    for (const auto &R : CR->Members)
-      Touched |= R->Added;
-  for (const Decl *D : Class->decls())
-    Touched |= editsOf(D) != nullptr;
-  if (!Touched)
-    return;
-  if (ChangedSet.insert(Class).second)
-    Changed.push_back(Class);
-  if (!Writes)
-    return;
-
-  raw_ostream &Out = *OS;
+/// The head of the definition of \p Class, up to its '{', and the comment
+/// \p BaseNotes after it.
+static void printClassHead(raw_ostream &Out, ASTContext &Ctx,
+                           const CXXRecordDecl *Class, StringRef BaseNotes) {
   PrintingPolicy Policy = Ctx.getPrintingPolicy();
   Policy.SuppressTagKeyword = true;
-  // The head.
   const TemplateParameterList *Params = nullptr;
   if (const auto *P = dyn_cast<ClassTemplatePartialSpecializationDecl>(Class))
     Params = P->getTemplateParameters();
@@ -434,9 +443,34 @@ void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
     First = false;
   }
   Out << " {";
-  if (CE && !CE->BaseNotes.empty())
-    Out << "  // " << CE->BaseNotes;
+  if (!BaseNotes.empty())
+    Out << "  // " << BaseNotes;
   Out << '\n';
+}
+
+void TokenInjectionDump::printClass(const CXXRecordDecl *Class) {
+  std::unique_ptr<ClassRecord> CR;
+  if (auto It = Classes.find(Class); It != Classes.end()) {
+    CR = std::move(It->second);
+    Classes.erase(It);
+  }
+  // Touched: members added, the class or a member edited.
+  const DeclEdits *CE = editsOf(Class);
+  bool Touched = CE != nullptr;
+  if (CR)
+    for (const auto &R : CR->Members)
+      Touched |= R->Added;
+  for (const Decl *D : Class->decls())
+    Touched |= editsOf(D) != nullptr;
+  if (!Touched)
+    return;
+  if (ChangedSet.insert(Class).second)
+    Changed.push_back(Class);
+  if (!Writes)
+    return;
+
+  raw_ostream &Out = *OS;
+  printClassHead(Out, Ctx, Class, CE ? StringRef(CE->BaseNotes) : "");
 
   // The members in their final order. Friends, static_assert and consteval
   // blocks are not members; compiler-generated members are not shown.
@@ -551,10 +585,9 @@ void TokenInjectionDump::writeLines(unsigned Level, StringRef Text) {
   OS->flush();
 }
 
-void TokenInjectionDump::record(unsigned Level, StringRef Kind,
-                                StringRef Name, StringRef Target,
-                                SourceLocation Loc, StringRef Extra,
-                                const TokenSequence *Toks) {
+void TokenInjectionDump::record(unsigned Level, StringRef Kind, StringRef Name,
+                                StringRef Target, SourceLocation Loc,
+                                StringRef Extra, const TokenSequence *Toks) {
   writeHeader(Level, Kind, Name, Target, Loc, Extra);
   if (!Toks || Toks->empty())
     return;
