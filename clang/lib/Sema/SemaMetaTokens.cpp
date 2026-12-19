@@ -8,18 +8,18 @@
 //
 // Checks of calls of __builtin_ti_token_seq, __builtin_ti_token_query,
 // __builtin_ti_token_text and __builtin_ti_inject (BuiltinsTokenInjection.td;
-// evaluated in clang/lib/AST/Meta/MetaTokens.cpp). They have custom type checking: the
-// first argument is the operation, an integer constant; the shape of the
-// others depends on it. SemaTokenInjection::CheckBuiltinFunctionCall routes
-// the calls here.
+// evaluated in clang/lib/AST/Meta/MetaTokens.cpp). They have custom type
+// checking: the first argument is the operation, an integer constant; the shape
+// of the others depends on it. SemaTokenInjection::CheckBuiltinFunctionCall
+// routes the calls here.
 //
 //===----------------------------------------------------------------------===//
 
 #include "SemaMetaImpl.h"
 #include "clang/AST/Expr.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/Basic/Builtins.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
-#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
@@ -38,226 +38,284 @@ enum class ArgShape {
 };
 } // namespace
 
+using ShapeList = SmallVectorImpl<ArgShape>;
+
+/// The operations of __builtin_ti_token_seq.
+static bool tokenSeqShape(int64_t Op, ShapeList &Out, bool &Variadic) {
+  using S = ArgShape;
+  switch (Op) {
+  case 0: // raw, pieces...
+    Out.assign({S::Sequence, S::Sequence});
+    Variadic = true;
+    return true;
+  case 1:
+  case 15: // current_input ()
+    return true;
+  case 2:
+    Out.assign({S::Sequence, S::Sequence});
+    return true;
+  case 3:
+    Out.assign({S::Sequence, S::Integer, S::Integer});
+    return true;
+  case 4:
+    Out.assign({S::Any});
+    return true;
+  case 5:
+  case 16:
+  case 17:
+  case 18:
+  case 20: // decl_of (r)
+    Out.assign({S::Info});
+    return true;
+  case 6:
+  case 7:
+    Out.assign({S::Integer});
+    return true;
+  case 8:
+  case 9:
+  case 10:
+    Out.assign({S::Any});
+    Variadic = true;
+    return true;
+  case 11:
+  case 12:
+  case 13:
+    Out.assign({S::Sequence});
+    return true;
+  case 14: // s, kind, message pieces...
+    Out.assign({S::Sequence, S::Integer, S::Any});
+    Variadic = true;
+    return true;
+  case 19:
+    Out.assign({S::Info, S::Info});
+    return true;
+  case 21: // file, n, line, column, pieces...
+    Out.assign({S::Any, S::Integer, S::Integer, S::Integer, S::Any});
+    Variadic = true;
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The operations of __builtin_ti_inject.
+static bool injectShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  switch (Op) {
+  case 0:
+  case 2:
+    Out.assign({S::Sequence});
+    return true;
+  case 1:
+    Out.assign({S::Info, S::Sequence});
+    return true;
+  case 3: // at_runtime (s, d)
+    Out.assign({S::Sequence, S::Integer});
+    return true;
+  case 4: // queue_meta_function (r, f)
+    Out.assign({S::Info, S::Info});
+    return true;
+  case 5: // queue_resume_at (p)
+    Out.assign({S::Info});
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The edits of entities (MetaTokens.cpp).
+static bool editShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  switch (Op) {
+  case 0: // annotate (e, v, d)
+    Out.assign({S::Info, S::Info, S::Integer});
+    return true;
+  case 1: // define_base (t, a, v)
+    Out.assign({S::Info, S::Integer, S::Integer});
+    return true;
+  case 2: // add_base (c, b, s)
+    Out.assign({S::Info, S::Info, S::Sequence});
+    return true;
+  case 3: // remove (r)
+    Out.assign({S::Info});
+    return true;
+  case 4: // set_body (f, s)
+  case 5: // set_initializer (v, s)
+    Out.assign({S::Info, S::Sequence});
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The operations of __builtin_ti_native (MetaNative.cpp).
+static bool nativeShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  switch (Op) {
+  case 0:
+  case 1:
+  case 4:  // (f, p, n)
+  case 6:  // (c, p, n)
+  case 10: // (r, p, n)
+    Out.assign({S::Info, S::Any, S::Integer});
+    return true;
+  case 2: // (a, n, r)
+    Out.assign({S::Integer, S::Integer, S::Integer});
+    return true;
+  case 3: // (f)
+  case 8:
+  case 9: // (r)
+    Out.assign({S::Info});
+    return true;
+  case 5: // (f, p, n, i)
+    Out.assign({S::Info, S::Any, S::Integer, S::Integer});
+    return true;
+  case 7: // (a, n)
+    Out.assign({S::Integer, S::Integer});
+    return true;
+  case 11: // (p, n)
+    Out.assign({S::Any, S::Integer});
+    return true;
+  case 12: // (p, n, line, column, mp, mn)
+    Out.assign(
+        {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
+    return true;
+  case 13: // (r, k, p, n)
+    Out.assign({S::Info, S::Integer, S::Any, S::Integer});
+    return true;
+  case 14: // (r, t)
+    Out.assign({S::Info, S::Info});
+    return true;
+  case 15: // (p)
+    Out.assign({S::Integer});
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The operations of __builtin_ti_native_type.
+static bool nativeTypeShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  switch (Op) {
+  case 0: // (p, n)
+    Out.assign({S::Any, S::Integer});
+    return true;
+  case 1: // (h)
+    Out.assign({S::Integer});
+    return true;
+  case 2: // ()
+    Out.clear();
+    return true;
+  case 3: // (r, p, n)
+    Out.assign({S::Info, S::Any, S::Integer});
+    return true;
+  case 4: // (r, t)
+    Out.assign({S::Info, S::Info});
+    return true;
+  default:
+    return false;
+  }
+}
+
+/// The operations of __builtin_ti_preprocessor (MetaPreprocessor.cpp).
+static bool preprocessorShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  if (Op == 0)
+    Out.clear(); // current_preprocessor_context ()
+  else if (Op >= 1 && Op <= 3)
+    Out.assign({S::Info}); // (c)
+  else if (Op == 4)
+    Out.assign({S::Info, S::Info, S::Info, S::Info}); // (d, tu, pl, s)
+  else
+    return false;
+  return true;
+}
+
 /// The arguments operation \p Op of \p BuiltinID takes after the operation:
-/// fixed shapes in \p Shapes, or, if \p Variadic, any number of arguments of
+/// fixed shapes in \p Out, or, if \p Variadic, any number of arguments of
 /// the last shape after the fixed ones. False if there is no such operation.
-static bool getOperationShape(unsigned BuiltinID, int64_t Op,
-                              SmallVectorImpl<ArgShape> &Shapes,
+static bool getOperationShape(unsigned BuiltinID, int64_t Op, ShapeList &Out,
                               bool &Variadic) {
   using S = ArgShape;
   Variadic = false;
   switch (BuiltinID) {
   case Builtin::BI__builtin_ti_token_seq:
-    switch (Op) {
-    case 0: // raw, pieces...
-      Shapes.assign({S::Sequence, S::Sequence});
-      Variadic = true;
-      return true;
-    case 1:
-      return true;
-    case 2:
-      Shapes.assign({S::Sequence, S::Sequence});
-      return true;
-    case 3:
-      Shapes.assign({S::Sequence, S::Integer, S::Integer});
-      return true;
-    case 4:
-      Shapes.assign({S::Any});
-      return true;
-    case 5:
-      Shapes.assign({S::Info});
-      return true;
-    case 6:
-    case 7:
-      Shapes.assign({S::Integer});
-      return true;
-    case 8:
-    case 9:
-    case 10:
-      Shapes.assign({S::Any});
-      Variadic = true;
-      return true;
-    case 11:
-    case 12:
-    case 13:
-      Shapes.assign({S::Sequence});
-      return true;
-    case 14: // s, kind, message pieces...
-      Shapes.assign({S::Sequence, S::Integer, S::Any});
-      Variadic = true;
-      return true;
-    case 15: // current_input ()
-      return true;
-    case 16:
-    case 17:
-    case 18:
-    case 20: // decl_of (r)
-      Shapes.assign({S::Info});
-      return true;
-    case 19:
-      Shapes.assign({S::Info, S::Info});
-      return true;
-    case 21: // file, n, line, column, pieces...
-      Shapes.assign({S::Any, S::Integer, S::Integer, S::Integer, S::Any});
-      Variadic = true;
-      return true;
-    default:
-      return false;
-    }
+    return tokenSeqShape(Op, Out, Variadic);
   case Builtin::BI__builtin_ti_token_query:
     if (Op < 0 || Op > 12)
       return false;
-    Shapes.assign({Op == 6 ? S::Integer : S::Sequence});
+    Out.assign({Op == 6 ? S::Integer : S::Sequence});
     return true;
   case Builtin::BI__builtin_ti_token_text:
     if (Op < 0 || Op > 6)
       return false;
-    Shapes.assign({Op == 3 ? S::Integer : S::Sequence});
+    Out.assign({Op == 3 ? S::Integer : S::Sequence});
     return true;
   case Builtin::BI__builtin_ti_edit_query:
     if (Op != 0)
       return false;
-    Shapes.assign({S::Info}); // is_open (r)
+    Out.assign({S::Info}); // is_open (r)
     return true;
   case Builtin::BI__builtin_ti_inject:
-    if (Op < 0 || Op > 5)
-      return false;
-    if (Op == 4)
-      Shapes.assign({S::Info, S::Info}); // queue_meta_function (r, f)
-    else if (Op == 5)
-      Shapes.assign({S::Info}); // queue_resume_at (p)
-    else if (Op == 1)
-      Shapes.assign({S::Info, S::Sequence});
-    else if (Op == 3)
-      Shapes.assign({S::Sequence, S::Integer}); // at_runtime (s, d)
-    else
-      Shapes.assign({S::Sequence});
-    return true;
-  // Edits of entities (MetaTokens.cpp).
+    return injectShape(Op, Out);
   case Builtin::BI__builtin_ti_edit:
-    if (Op == 0)
-      Shapes.assign({S::Info, S::Info, S::Integer}); // annotate (e, v, d)
-    else if (Op == 1)
-      Shapes.assign({S::Info, S::Integer, S::Integer}); // define_base (t, a, v)
-    else if (Op == 2)
-      Shapes.assign({S::Info, S::Info, S::Sequence}); // add_base (c, b, s)
-    else if (Op == 3)
-      Shapes.assign({S::Info}); // remove (r)
-    else if (Op == 4)
-      Shapes.assign({S::Info, S::Sequence}); // set_body (f, s)
-    else if (Op == 5)
-      Shapes.assign({S::Info, S::Sequence}); // set_initializer (v, s)
-    else
-      return false;
-    return true;
+    return editShape(Op, Out);
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
     if (Op < 0 || Op > 11)
       return false;
     if (Op == 4 || Op == 5 || Op == 11) // (b, i), (r, f)
-      Shapes.assign({S::Info, S::Integer});
+      Out.assign({S::Info, S::Integer});
     else
-      Shapes.assign({S::Info});
+      Out.assign({S::Info});
     return true;
   case Builtin::BI__builtin_ti_token_reflection_query:
     if (Op < 0 || Op > 3)
       return false;
-    Shapes.assign({S::Info});
+    Out.assign({S::Info});
     return true;
-  // Native compile-time code (MetaNative.cpp).
   case Builtin::BI__builtin_ti_native:
-    if (Op == 0 || Op == 1 || Op == 4)
-      Shapes.assign({S::Info, S::Any, S::Integer}); // (f, p, n)
-    else if (Op == 2)
-      Shapes.assign({S::Integer, S::Integer, S::Integer}); // (a, n, r)
-    else if (Op == 3)
-      Shapes.assign({S::Info}); // (f)
-    else if (Op == 5)
-      Shapes.assign({S::Info, S::Any, S::Integer, S::Integer}); // (f, p, n, i)
-    else if (Op == 6)
-      Shapes.assign({S::Info, S::Any, S::Integer}); // (c, p, n)
-    else if (Op == 7)
-      Shapes.assign({S::Integer, S::Integer}); // (a, n)
-    else if (Op == 11)
-      Shapes.assign({S::Any, S::Integer}); // (p, n)
-    else if (Op == 8 || Op == 9)
-      Shapes.assign({S::Info}); // (r)
-    else if (Op == 10)
-      Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
-    else if (Op == 13)
-      Shapes.assign({S::Info, S::Integer, S::Any, S::Integer}); // (r, k, p, n)
-    else if (Op == 12) // (p, n, line, column, mp, mn)
-      Shapes.assign(
-          {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});
-    else if (Op == 14)
-      Shapes.assign({S::Info, S::Info}); // (r, t)
-    else if (Op == 15)
-      Shapes.assign({S::Integer}); // (p)
-    else
-      return false;
-    return true;
+    return nativeShape(Op, Out);
   case Builtin::BI__builtin_ti_native_type:
-    if (Op == 0)
-      Shapes.assign({S::Any, S::Integer}); // (p, n)
-    else if (Op == 1)
-      Shapes.assign({S::Integer}); // (h)
-    else if (Op == 2)
-      Shapes.clear(); // ()
-    else if (Op == 3)
-      Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
-    else if (Op == 4)
-      Shapes.assign({S::Info, S::Info}); // (r, t)
-    else
-      return false;
-    return true;
+    return nativeTypeShape(Op, Out);
   // Modules (MetaModules.cpp).
   case Builtin::BI__builtin_ti_module:
     if (Op == 0)
-      Shapes.clear(); // current_module ()
-    else if (Op == 1)
-      Shapes.assign({S::Info}); // reflect_module (s)
-    else if (Op == 2)
-      Shapes.assign({S::Info}); // add_module_export (r)
+      Out.clear(); // current_module ()
+    else if (Op == 1 || Op == 2)
+      Out.assign({S::Info}); // reflect_module (s), add_module_export (r)
     else
       return false;
     return true;
   case Builtin::BI__builtin_ti_module_query:
     if (Op == 0)
-      Shapes.assign({S::Info}); // is_exported (r)
+      Out.assign({S::Info}); // is_exported (r)
     else if (Op == 1)
-      Shapes.clear(); // is_native_module ()
+      Out.clear(); // is_native_module ()
     else
       return false;
     return true;
-  // Preprocessor macros from code (MetaPreprocessor.cpp).
   case Builtin::BI__builtin_ti_preprocessor:
-    if (Op == 0)
-      Shapes.clear(); // current_preprocessor_context ()
-    else if (Op >= 1 && Op <= 3)
-      Shapes.assign({S::Info}); // (c)
-    else if (Op == 4)
-      Shapes.assign({S::Info, S::Info, S::Info, S::Info}); // (d, tu, pl, s)
-    else
-      return false;
-    return true;
+    return preprocessorShape(Op, Out);
   case Builtin::BI__builtin_ti_preprocessor_query:
     if (Op == 0)
-      Shapes.assign({S::Info}); // (d)
+      Out.assign({S::Info}); // (d)
     else if (Op == 1)
-      Shapes.assign({S::Info, S::Any, S::Integer}); // (d, s, n)
+      Out.assign({S::Info, S::Any, S::Integer}); // (d, s, n)
     else
       return false;
     return true;
   case Builtin::BI__builtin_ti_preprocessor_text:
     if (Op != 0 && Op != 1)
       return false;
-    Shapes.assign({S::Info, S::Integer}); // (d, i)
+    Out.assign({S::Info, S::Integer}); // (d, i)
     return true;
   // Macro calls (MetaTokens.cpp).
   case Builtin::BI__builtin_ti_macro_query:
     if (Op != 0)
       return false;
-    Shapes.clear();
+    Out.clear();
     return true;
   default:
     llvm_unreachable("token injection builtin without argument shapes: add "
@@ -277,6 +335,36 @@ static bool hasShape(QualType T, ArgShape Shape) {
     return T->isIntegerType();
   }
   llvm_unreachable("unknown argument shape");
+}
+
+/// The name of what an argument of \p Shape must be, for a diagnostic.
+static StringRef shapeName(ArgShape Shape) {
+  return Shape == ArgShape::Integer ? "an integer"
+         : Shape == ArgShape::Info  ? "a std::meta::info"
+                                    : "a token sequence";
+}
+
+/// Converts argument \p I of \p TheCall as an argument of \p Shape is
+/// passed; false if that fails. A token_sequence or token object is passed
+/// by value: the evaluation reads its first member, and cannot read through
+/// a glvalue.
+static bool convertShapedArg(Sema &S, CallExpr *TheCall, unsigned I,
+                             ArgShape Shape) {
+  ExprResult Arg = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
+  if (Arg.isInvalid())
+    return false;
+  TheCall->setArg(I, Arg.get());
+  QualType T = Arg.get()->getType();
+  if (Shape != ArgShape::Sequence || !T->isRecordType() ||
+      !Arg.get()->isGLValue())
+    return true;
+  Arg = S.PerformCopyInitialization(
+      InitializedEntity::InitializeTemporary(T.getUnqualifiedType()),
+      Arg.get()->getExprLoc(), Arg.get());
+  if (Arg.isInvalid())
+    return false;
+  TheCall->setArg(I, Arg.get());
+  return true;
 }
 
 bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
@@ -308,44 +396,28 @@ bool clang::checkMetaTokenInjectionCall(Sema &S, unsigned BuiltinID,
   unsigned NumArgs = TheCall->getNumArgs() - 1;
   unsigned NumFixed = Variadic ? Shapes.size() - 1 : Shapes.size();
   if (NumArgs < NumFixed || (!Variadic && NumArgs != NumFixed))
-    return Error(TheCall->getExprLoc(),
-                 "operation " + Twine(Op) + " takes " +
-                     (Variadic ? "at least " : "") + Twine(NumFixed) +
-                     " argument" + (NumFixed == 1 ? "" : "s") +
-                     " after the operation");
+    return Error(TheCall->getExprLoc(), "operation " + Twine(Op) + " takes " +
+                                            (Variadic ? "at least " : "") +
+                                            Twine(NumFixed) + " argument" +
+                                            (NumFixed == 1 ? "" : "s") +
+                                            " after the operation");
 
   for (unsigned I = 1, E = TheCall->getNumArgs(); I != E; ++I) {
-    ExprResult Arg = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
-    if (Arg.isInvalid())
-      return true;
-    TheCall->setArg(I, Arg.get());
     ArgShape Shape = Shapes[std::min<size_t>(I - 1, Shapes.size() - 1)];
-    QualType T = Arg.get()->getType();
-    // A token_sequence or token object is passed by value: the evaluation
-    // reads its first member, and cannot read through a glvalue.
-    if (Shape == ArgShape::Sequence && T->isRecordType() &&
-        Arg.get()->isGLValue()) {
-      Arg = S.PerformCopyInitialization(
-          InitializedEntity::InitializeTemporary(T.getUnqualifiedType()),
-          Arg.get()->getExprLoc(), Arg.get());
-      if (Arg.isInvalid())
-        return true;
-      TheCall->setArg(I, Arg.get());
-    }
+    if (!convertShapedArg(S, TheCall, I, Shape))
+      return true;
+    const Expr *Arg = TheCall->getArg(I);
+    QualType T = Arg->getType();
     if (!hasShape(T, Shape))
-      return Error(Arg.get()->getExprLoc(),
-                   "argument " + Twine(I + 1) + " of type '" + T.getAsString() +
-                       "' is not " +
-                       (Shape == ArgShape::Integer ? "an integer"
-                        : Shape == ArgShape::Info
-                            ? "a std::meta::info"
-                            : "a token sequence"));
+      return Error(Arg->getExprLoc(), "argument " + Twine(I + 1) +
+                                          " of type '" + T.getAsString() +
+                                          "' is not " + shapeName(Shape));
   }
   return false;
 }
 
 //===----------------------------------------------------------------------===//
-// T7: token reflections, the Sema services (MetaSema)
+// Token reflections: the Sema services (MetaSema)
 //===----------------------------------------------------------------------===//
 
 const TokenRecorder *MetaSemaImpl::getTokenRecorder() {
@@ -376,10 +448,9 @@ const TokenRecorder *MetaSemaImpl::getTranslationUnitTokens() {
   return S.TokenInjection().getTokenRecorder();
 }
 
-bool MetaSemaImpl::substituteIntoSpecialization(QualType T,
-                                                const CXXRecordDecl *Spec,
-                                                bool Expand, SourceLocation Loc,
-                                                SmallVectorImpl<QualType> &Out) {
+bool MetaSemaImpl::substituteIntoSpecialization(
+    QualType T, const CXXRecordDecl *Spec, bool Expand, SourceLocation Loc,
+    SmallVectorImpl<QualType> &Out) {
   MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);
   // Members of the pattern named in T (a member typedef) are found in Spec
   // from inside it, as when its members are instantiated.
