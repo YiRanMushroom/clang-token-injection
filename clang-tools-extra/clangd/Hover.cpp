@@ -871,8 +871,8 @@ HoverInfo getHoverContents(const DefinedMacro &Macro, const syntax::Token &Tok,
   return HI;
 }
 
-/// The heading of a run of tokens a block or a decorator injected (spec
-/// 18.2): where they went, found from the declarations of the main file
+/// The heading of a run of tokens a block or a decorator injected: where
+/// they went, found from the declarations of the main file
 /// that are at one of them.
 std::string injectionHeading(ParsedAST &AST,
                              const TokenInjectionOutput::Run &Run) {
@@ -1018,8 +1018,8 @@ std::optional<unsigned> outputViewLine(ParsedAST &AST,
   return std::nullopt;
 }
 
-/// Adds to \p HI what the macro call, block or decorator at \p Tok produced
-/// (spec 18.2), laid out by \p Style, and where it is in the generated view.
+/// Adds to \p HI what the macro call, block or decorator at \p Tok
+/// produced, laid out by \p Style, and where it is in the generated view.
 void addTokenInjectionOutput(HoverInfo &HI, ParsedAST &AST,
                              const TokenInjectionOutput &Out,
                              const format::FormatStyle &Style) {
@@ -1597,7 +1597,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
         break;
       }
     } else if (Tok.kind() == tok::kw_consteval) {
-      // A block (spec 18.2): what it injected.
+      // A block: what it injected.
       if (auto Out = tokenInjectionOutput(AST, Tok)) {
         HoverCountMetric.record(1, "ti-block");
         HI.emplace();
@@ -1682,7 +1682,7 @@ std::optional<HoverInfo> getHover(ParsedAST &AST, Position Pos,
   if (!HI)
     return std::nullopt;
 
-  // A decorator (spec 18.2): what it added or replaced, after its function.
+  // A decorator: what it added or replaced, after its function.
   for (const syntax::Token &Tok : TokensTouchingCursor) {
     if (Tok.kind() != tok::identifier)
       continue;
