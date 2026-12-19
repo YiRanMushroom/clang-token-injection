@@ -9,7 +9,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The function parameter metafunction builtins (R8: P3096 as merged into
+// The function parameter metafunction builtins (P3096 as merged into
 // C++26 [meta.reflection.queries]), for both constant evaluators.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaParams.td.
 //
@@ -32,7 +32,7 @@
 //     function, so that a parameter has one reflection whatever declaration
 //     it came from; the types of a function type are reported without
 //     aliases, as type_of reports them.
-// has_ellipsis_parameter is is_vararg_function in C++26 (G2).
+// has_ellipsis_parameter is is_vararg_function in C++26 (MetaPredicates.cpp).
 //
 //===----------------------------------------------------------------------===//
 
@@ -103,7 +103,7 @@ bool evaluateReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
-/// declared_return_type_of (spec 16e): the written return type of a function
+/// declared_return_type_of: the written return type of a function
 /// when it is a type alias; otherwise return_type_of.
 bool evaluateDeclaredReturnTypeOf(MetaContext &Ctx, ReflectionValue R,
                                   APValue &Result) {
@@ -136,8 +136,8 @@ bool evaluateVariableOf(MetaContext &Ctx, ReflectionValue R, APValue &Result) {
     return failExpectedReflection(
         Ctx, "a parameter of the function whose body contains the point of "
              "evaluation");
-  Result = APValue(
-      makeDeclReflection(Ctx.getASTContext(), Here->getParamDecl(I)));
+  Result =
+      APValue(makeDeclReflection(Ctx.getASTContext(), Here->getParamDecl(I)));
   return true;
 }
 
