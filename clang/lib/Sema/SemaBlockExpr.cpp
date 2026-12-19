@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 16a: the value of a block expression ({ ... }).
+// The value of a block expression ({ ... }).
 //
 // The parser reads an expression written last in a block without ';' (and
 // return, break, continue written so) as a tail and builds the statements
@@ -19,7 +19,7 @@
 //    branches statement expressions (its init-statement and condition
 //    variable around it): the type is that of ?: by construction;
 //  - an if without an else whose then-branch has a value of a type T with
-//    operator return void (16c) is c ? then : T::operator return void();
+//    operator return void is c ? then : T::operator return void();
 //  - if constexpr is the branch not discarded; if consteval is
 //    f ? then : else, f a flag that an if consteval statement sets, so the
 //    branch is chosen as that statement chooses it;
@@ -32,7 +32,7 @@
 //    runs, as they are in the scope of the whole switch; entering past one
 //    that is initialized is the switch's error. Without a default, the
 //    value when no label matches is T::operator return void() if the arms'
-//    type T has it (16c); else every enumerator must have a label, and that
+//    type T has it; else every enumerator must have a label, and that
 //    value is undefined.
 //
 // A return, break or continue tail is a void statement expression that ends
@@ -75,7 +75,7 @@ public:
   /// Whether \p St, written last in a block, gives it a value.
   bool has(Stmt *St);
   /// A branch of an if that gives the value, or ends with a jump written as
-  /// a statement (spec 16a: it takes the type of the other branches).
+  /// a statement (it takes the type of the other branches).
   bool hasOrJumps(Stmt *Branch) { return has(Branch) || isJumpStmt(Branch, true); }
   /// The value of a branch: hasOrJumps(Branch). Null after an error.
   Expr *branch(Stmt *Branch, bool &IsTail);
@@ -145,7 +145,7 @@ private:
   /// tests joined by ||. Null after an error.
   Expr *runTest(MutableArrayRef<Group> G, unsigned B, unsigned E,
                 llvm::function_ref<Expr *()> Ref, SourceLocation Loc);
-  /// T::operator return void() for a missing else or default (16c), the
+  /// T::operator return void() for a missing else or default, the
   /// value type \p T; else the error that the part is missing (\p Sw a
   /// switch, else an if at \p Loc). Null after an error.
   Expr *missingPart(QualType T, SourceLocation Loc, SwitchStmt *Sw,
@@ -180,7 +180,7 @@ bool BlockValue::has(Stmt *St) {
     // Without an else, the missing value is operator return void's (or an
     // error, given when the then-branch's type is known).
     // A branch ending with return, break, continue or throw written as a
-    // statement takes the type of the other (spec 16a); one has the value.
+    // statement takes the type of the other; one has the value.
     Stmt *Then = If->getThen(), *Else = If->getElse();
     if (!Else)
       return has(Then);
