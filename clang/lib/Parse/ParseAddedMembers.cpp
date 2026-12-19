@@ -8,7 +8,7 @@
 //
 // TokenInjectionParser::MemberDeclarationScope: which member-declarations of
 // a class metaprogramming added, and their tokens as written, for the symbol
-// names of added members (T4-HASH, SemaAddedMembers.cpp) and the final class
+// names of added members (SemaAddedMembers.cpp) and the final class
 // definitions (-fdump-lang-class-final, TokenInjectionDump).
 //
 //===----------------------------------------------------------------------===//
@@ -29,8 +29,7 @@ TokenInjectionParser::MemberDeclarationScope::MemberDeclarationScope(
     return;
   // Added: the first token comes from an injected token sequence (one entry
   // of the log: a queued or added sequence, a macro expansion) other than
-  // the one the class is defined in, if any (GCC: the injected buffer, by
-  // location discriminator). The members of a class written wholly in
+  // the one the class is defined in, if any. The members of a class written wholly in
   // injected tokens are written members.
   First = DumpFirst = TIP.P.Tok.getLocation();
   std::optional<unsigned> E = TIP.getInjectedEntry(First);
