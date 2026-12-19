@@ -184,33 +184,30 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
 // Decorated declarations
 //===----------------------------------------------------------------------===//
 
-TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
-    TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs,
-    const ParsedAttributes *Before)
-    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
-  Parser &P = TIP.P;
-  AtLoc = P.Tok.getLocation();
+void TokenInjectionParser::DecoratedDeclaration::takePendingReplacement(
+    const ParsedAttributes &Attrs, const ParsedAttributes *Before) {
   // The first declaration of the tokens of a replacement begins where they
   // were put (parseReplacement); a declaration elsewhere means they began
   // with none. Attributes it begins with may have been parsed already
   // (they belong to the declaration).
-  if (TIP.PendingReplacement) {
-    SourceLocation At = TIP.PendingReplacementAt;
-    if (P.Tok.getLocation() == At || Attrs.Range.getBegin() == At ||
-        (Before && Before->Range.getBegin() == At))
-      Replacing = std::move(TIP.PendingReplacement);
-    else
-      P.Actions.TokenInjection().decorators().checkReplacement(
-          *std::exchange(TIP.PendingReplacement, nullptr), nullptr);
-  }
-  // Decorators after a template-head or in a templated entity run on each
-  // specialization.
-  PerSpecialization = Site == DecoratorSite::AfterTemplateHead ||
-                      P.Actions.CurContext->isDependentContext();
+  if (!TIP.PendingReplacement)
+    return;
+  Parser &P = TIP.P;
+  SourceLocation At = TIP.PendingReplacementAt;
+  if (P.Tok.getLocation() == At || Attrs.Range.getBegin() == At ||
+      (Before && Before->Range.getBegin() == At))
+    Replacing = std::move(TIP.PendingReplacement);
+  else
+    P.Actions.TokenInjection().decorators().checkReplacement(
+        *std::exchange(TIP.PendingReplacement, nullptr), nullptr);
+}
+
+bool TokenInjectionParser::DecoratedDeclaration::parseDecoratorsAndAttributes(
+    ParsedAttributes &Attrs, SourceLocation &AfterDecorators) {
+  Parser &P = TIP.P;
   // Decorators and attribute-specifiers in any order; a macro after '@' may
   // bring either.
   bool Valid = true;
-  SourceLocation AfterDecorators;
   for (;;) {
     // GNU and Microsoft attribute-specifiers before a decorator belong to
     // the decl-specifier-seq: their tokens are held while the decorators are
@@ -246,10 +243,12 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
     if (!Valid || !TIP.runTokenDecorators(*this))
       break;
   }
-  // A declaration with a decorator that had errors is parsed as if it had
-  // none.
-  if (!Valid)
-    Decorators.clear();
+  return Valid;
+}
+
+void TokenInjectionParser::DecoratedDeclaration::placeLinkagePrefix(
+    SourceLocation &AfterDecorators) {
+  Parser &P = TIP.P;
   // `export` and `extern "C"` without braces stay where they were
   // written; the declaration begins after them. Those that take the tokens
   // took them aside (runTokenDecorators); they are put back.
@@ -259,13 +258,32 @@ TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
       Prefix.push_back(I ? P.GetLookAheadToken(I) : P.Tok);
     if (N)
       AfterDecorators = P.GetLookAheadToken(N).getLocation();
-  } else {
-    AfterDecorators = P.Tok.getLocation();
-    Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
-    SmallVector<Token, 4> Back(Prefix.begin(), Prefix.end());
-    Back.push_back(P.Tok);
-    TIP.spliceTokens(Mark, Back);
+    return;
   }
+  AfterDecorators = P.Tok.getLocation();
+  Preprocessor::CurrentTokenMark Mark = P.PP.markCurrentToken(P.Tok);
+  SmallVector<Token, 4> Back(Prefix.begin(), Prefix.end());
+  Back.push_back(P.Tok);
+  TIP.spliceTokens(Mark, Back);
+}
+
+TokenInjectionParser::DecoratedDeclaration::DecoratedDeclaration(
+    TokenInjectionParser &TIP, DecoratorSite Site, ParsedAttributes &Attrs,
+    const ParsedAttributes *Before)
+    : TIP(TIP), Prev(TIP.PendingDecorated), Site(Site) {
+  Parser &P = TIP.P;
+  AtLoc = P.Tok.getLocation();
+  takePendingReplacement(Attrs, Before);
+  // Decorators after a template-head or in a templated entity run on each
+  // specialization.
+  PerSpecialization = Site == DecoratorSite::AfterTemplateHead ||
+                      P.Actions.CurContext->isDependentContext();
+  SourceLocation AfterDecorators;
+  // A declaration with a decorator that had errors is parsed as if it had
+  // none.
+  if (!parseDecoratorsAndAttributes(Attrs, AfterDecorators))
+    Decorators.clear();
+  placeLinkagePrefix(AfterDecorators);
   // The declaration as written begins here, attributes after the decorators
   // included (std::meta::declaration_tokens_of).
   if (const TokenRecorder *R = P.Actions.TokenInjection().getTokenRecorder())
@@ -861,6 +879,58 @@ static FunctionDecl *declarationBefore(ASTContext &C, FunctionDecl *FD) {
   return nullptr;
 }
 
+bool TokenInjectionParser::runsPerSpecialization(const DecoratedDeclaration &D,
+                                                 Decl *&Entity,
+                                                 FunctionDecl *&OnceFriend,
+                                                 Decl *&DeclaredBefore) {
+  // A concept has no specializations: decorators after its template-head
+  // run once, on the concept.
+  if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
+    return false;
+  // A partial specialization: its decorators run once, at its declaration.
+  if (!D.PerSpecialization || isa<VarTemplatePartialSpecializationDecl>(Entity))
+    return false;
+  // One entity, not one per specialization: its decorators run once, here,
+  // unless they depend on the template's parameters themselves.
+  if (D.Site == DecoratorSite::AfterTemplateHead ||
+      !isOneFriend(D.Context, Entity) ||
+      llvm::any_of(D.Decorators,
+                   [](Expr *E) { return E->isInstantiationDependent(); }))
+    return true;
+  // A function declared before: the decorators act on that declaration.
+  // Otherwise on this one; what they annotate it with goes to the function
+  // once, with the first specialization that declares it
+  // (SemaDecorator::takeFriendAnnotation).
+  if (auto *FD = dyn_cast<FunctionDecl>(Entity)) {
+    if (FunctionDecl *Prev = declarationBefore(P.Actions.Context, FD))
+      Entity = DeclaredBefore = Prev;
+    else
+      OnceFriend = FD;
+  }
+  return false;
+}
+
+bool TokenInjectionParser::substituteKnownDecorators(DecoratedDeclaration &D,
+                                                     Decl *Owner) {
+  // A decorated local declaration in a body read for a specialization runs
+  // where it is read, with the arguments known, so what it declares or
+  // replaces is what the code after it means. (The decorator is named as the
+  // callee of a constant call: nameMetafunctionIn.)
+  if (D.Site == DecoratorSite::AfterTemplateHead ||
+      !Owner->getLexicalDeclContext()->isFunctionOrMethod())
+    return false;
+  SmallVector<Expr *, 2> KnownDecorators;
+  {
+    EnterExpressionEvaluationContext Eval(
+        P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
+    if (!P.Actions.TokenInjection().substituteKnown(
+            D.Decorators, KnownDecorators, /*Evaluated=*/true))
+      return false;
+  }
+  D.Decorators.assign(KnownDecorators.begin(), KnownDecorators.end());
+  return true;
+}
+
 void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
                                                 Decl *Entity,
                                                 bool RecordTokens,
@@ -875,34 +945,10 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
     D.Replacing.reset();
   if (!D.hasWork() || Entity->isInvalidDecl())
     return;
-  // A concept has no specializations: decorators after its template-head
-  // run once, on the concept.
-  bool PerSpecialization = D.PerSpecialization;
-  if (isa<ConceptDecl>(Entity) && !D.Context->isDependentContext())
-    PerSpecialization = false;
-  // A partial specialization: its decorators run once, at its declaration.
-  if (isa<VarTemplatePartialSpecializationDecl>(Entity))
-    PerSpecialization = false;
-  // One entity, not one per specialization: its decorators run once, here,
-  // unless they depend on the template's parameters themselves.
   FunctionDecl *OnceFriend = nullptr;
   Decl *DeclaredBefore = nullptr;
-  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      isOneFriend(D.Context, Entity) &&
-      llvm::none_of(D.Decorators,
-                    [](Expr *E) { return E->isInstantiationDependent(); })) {
-    PerSpecialization = false;
-    // A function declared before: the decorators act on that declaration.
-    // Otherwise on this one; what they annotate it with goes to the function
-    // once, with the first specialization that declares it
-    // (SemaDecorator::takeFriendAnnotation).
-    if (auto *FD = dyn_cast<FunctionDecl>(Entity)) {
-      if (FunctionDecl *Prev = declarationBefore(P.Actions.Context, FD))
-        Entity = DeclaredBefore = Prev;
-      else
-        OnceFriend = FD;
-    }
-  }
+  bool PerSpecialization =
+      runsPerSpecialization(D, Entity, OnceFriend, DeclaredBefore);
   llvm::scope_exit OnceAnnotations([&] {
     if (OnceFriend)
       SD.noteFriendAnnotations(OnceFriend);
@@ -913,22 +959,8 @@ void TokenInjectionParser::takeAndRunDecorators(DecoratedDeclaration &D,
   if (auto *TD = dyn_cast<TemplateDecl>(Owner))
     if (Decl *Pattern = TD->getTemplatedDecl())
       Owner = Pattern;
-  // A decorated local declaration in a body read
-  // for a specialization runs where it is read, with the arguments known,
-  // so what it declares or replaces is what the code after it means.
-  // (The decorator is named as the callee of a constant call:
-  // nameMetafunctionIn.)
-  SmallVector<Expr *, 2> KnownDecorators;
-  if (PerSpecialization && D.Site != DecoratorSite::AfterTemplateHead &&
-      Owner->getLexicalDeclContext()->isFunctionOrMethod() && [&] {
-        EnterExpressionEvaluationContext Eval(
-            P.Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-        return P.Actions.TokenInjection().substituteKnown(
-            D.Decorators, KnownDecorators, /*Evaluated=*/true);
-      }()) {
-    D.Decorators.assign(KnownDecorators.begin(), KnownDecorators.end());
+  if (PerSpecialization && substituteKnownDecorators(D, Owner))
     PerSpecialization = false;
-  }
   if (!D.Decorators.empty() &&
       !SD.attach(Owner, D.Decorators, D.AtLoc, PerSpecialization,
                  PerSpecialization &&
