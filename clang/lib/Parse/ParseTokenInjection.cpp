@@ -768,74 +768,97 @@ ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
 
 bool TokenInjectionParser::onDeferrableClassEnd(Decl *TagDecl) { return false; }
 
+/// The kind of the token \p K after \p I in \p Toks (eof past the end).
+static tok::TokenKind kindAfter(ArrayRef<Token> Toks, size_t I, size_t K) {
+  return I + K < Toks.size() ? Toks[I + K].getKind() : tok::eof;
+}
+
+/// The kind of the token \p K before \p I in \p Toks (unknown before the
+/// start).
+static tok::TokenKind kindBefore(ArrayRef<Token> Toks, size_t I, size_t K) {
+  return I >= K ? Toks[I - K].getKind() : tok::unknown;
+}
+
+/// Whether '!' and the bracket of a call follow \p I (the three bracket
+/// forms are the same).
+static bool callBracketFollows(ArrayRef<Token> Toks, size_t I) {
+  return kindAfter(Toks, I, 1) == tok::exclaim &&
+         (kindAfter(Toks, I, 2) == tok::l_paren ||
+          kindAfter(Toks, I, 2) == tok::l_square ||
+          kindAfter(Toks, I, 2) == tok::l_brace);
+}
+
+/// The index of the '}' that ends the token sequence literal whose '{' is
+/// after \p I, or Toks.size().
+static size_t tokenSequenceLiteralEnd(ArrayRef<Token> Toks, size_t I) {
+  unsigned Depth = 0;
+  for (++I; I != Toks.size(); ++I) {
+    if (Toks[I].is(tok::l_brace))
+      ++Depth;
+    else if (Toks[I].is(tok::r_brace) && --Depth == 0)
+      break;
+  }
+  return I;
+}
+
+/// Whether the identifier at \p I makes code that uses it wait for the
+/// instantiation: a name spelled like a macro declared without '!' (not
+/// after '::', '.' or '->': T::X alone does not), a call, or a native
+/// function, qualified or not (each instantiation runs its own call).
+static bool identifierUsesMacros(ArrayRef<Token> Toks, size_t I) {
+  const IdentifierInfo *II = Toks[I].getIdentifierInfo();
+  if (II->isTIPlainMacro() &&
+      !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow)))
+    return true;
+  return callBracketFollows(Toks, I) || II->isTINativeFunction();
+}
+
+/// Whether the 'consteval' or 'static' at \p I opens a block: followed by
+/// '{', not in 'if consteval {' or 'if !consteval {' (a statement), and not a
+/// specifier of a lambda ('[](int x) static {': after its parameters,
+/// another specifier, or its introducer).
+static bool opensBlock(ArrayRef<Token> Toks, size_t I) {
+  tok::TokenKind Prev = kindBefore(Toks, I, 1);
+  if (Toks[I].is(tok::kw_consteval) &&
+      (Prev == tok::kw_if ||
+       (Prev == tok::exclaim && kindBefore(Toks, I, 2) == tok::kw_if)))
+    return false;
+  if (Prev == tok::r_paren || Prev == tok::kw_constexpr ||
+      Prev == tok::kw_consteval || Prev == tok::kw_static ||
+      Prev == tok::kw_mutable ||
+      (Prev == tok::r_square && kindBefore(Toks, I, 2) != tok::r_square))
+    return false;
+  return kindAfter(Toks, I, 1) == tok::l_brace;
+}
+
 bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
   for (size_t I = 0, N = Toks.size(); I != N; ++I) {
-    const Token &T = Toks[I];
-    auto Next = [&](size_t K) {
-      return I + K < N ? Toks[I + K].getKind() : tok::eof;
-    };
-    // '!' and the bracket of a call: the three bracket forms are the same.
-    auto CallBracket = [&] {
-      return Next(1) == tok::exclaim &&
-             (Next(2) == tok::l_paren || Next(2) == tok::l_square ||
-              Next(2) == tok::l_brace);
-    };
-    switch (T.getKind()) {
+    switch (Toks[I].getKind()) {
     case tok::caretcaret:
       // A token sequence literal: its tokens are not calls.
-      if (Next(1) == tok::l_brace) {
-        unsigned Depth = 0;
-        for (++I; I != N; ++I) {
-          if (Toks[I].is(tok::l_brace))
-            ++Depth;
-          else if (Toks[I].is(tok::r_brace) && --Depth == 0)
-            break;
-        }
+      if (kindAfter(Toks, I, 1) == tok::l_brace) {
+        I = tokenSequenceLiteralEnd(Toks, I);
         if (I == N)
           return false;
       }
       break;
     case tok::identifier:
-      // A name spelled like a macro declared without '!', not one
-      // after '::', '.' or '->': T::X alone does not make the part late.
-      if ((T.getIdentifierInfo()->isTIPlainMacro() &&
-           !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period,
-                                      tok::arrow))) ||
-          CallBracket())
-        return true;
-      // A name of a native function, qualified or not: each
-      // instantiation runs its own call.
-      if (T.getIdentifierInfo()->isTINativeFunction())
+      if (identifierUsesMacros(Toks, I))
         return true;
       break;
     case tok::greater:
     case tok::greatergreater:
-      // The end of the template arguments of a macro template (name<T>!(...));
-      // also a comparison with a negation, which is read the same when kept.
-      if (CallBracket())
+      // The end of the template arguments of a macro template
+      // (name<T>!(...)); also a comparison with a negation, which is read
+      // the same when kept.
+      if (callBracketFollows(Toks, I))
         return true;
       break;
     case tok::kw_consteval:
-    case tok::kw_static: {
-      // Not 'if consteval {' or 'if !consteval {', a statement.
-      auto Prev = [&](size_t K) {
-        return I >= K ? Toks[I - K].getKind() : tok::unknown;
-      };
-      if (T.is(tok::kw_consteval) &&
-          (Prev(1) == tok::kw_if ||
-           (Prev(1) == tok::exclaim && Prev(2) == tok::kw_if)))
-        break;
-      // Not a specifier of a lambda, '[](int x) static {': after its
-      // parameters, another specifier, or its introducer.
-      if (Prev(1) == tok::r_paren || Prev(1) == tok::kw_constexpr ||
-          Prev(1) == tok::kw_consteval || Prev(1) == tok::kw_static ||
-          Prev(1) == tok::kw_mutable ||
-          (Prev(1) == tok::r_square && Prev(2) != tok::r_square))
-        break;
-      if (Next(1) == tok::l_brace)
+    case tok::kw_static:
+      if (opensBlock(Toks, I))
         return true;
       break;
-    }
     case tok::at:
       return true;
     default:
@@ -906,12 +929,7 @@ ExprResult TokenInjectionParser::keepTemplateExpression(KeptExpression Part) {
         Toks);
   }
   // Put back, owned by the preprocessor.
-  Toks.push_back(P.Tok);
-  auto Back = std::make_unique<Token[]>(Toks.size());
-  llvm::copy(Toks, Back.get());
-  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
-                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  enterTokensBeforeCurrent(Toks);
   return ExprResult();
 }
 
@@ -952,12 +970,7 @@ bool TokenInjectionParser::keepClassBases(Decl *TagDecl) {
     return true;
   }
   // Put back, owned by the preprocessor.
-  Toks.push_back(P.Tok);
-  auto Back = std::make_unique<Token[]>(Toks.size());
-  llvm::copy(Toks, Back.get());
-  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
-                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  enterTokensBeforeCurrent(Toks);
   return false;
 }
 
@@ -1061,6 +1074,47 @@ bool TokenInjectionParser::keepOutOfClassClass(
   return true;
 }
 
+void TokenInjectionParser::takePatternBases(CXXRecordDecl *RD,
+                                            const CXXRecordDecl *Pattern) {
+  // Bases read with the member list have been parsed.
+  if (Pattern->getAttr<TIKeptMembersAttr>()->getBases())
+    return;
+  // The read of a kept member list: the bases are those of the pattern,
+  // read at the definition.
+  Sema &S = P.Actions;
+  SmallVector<CXXBaseSpecifier *, 4> Bases;
+  for (const CXXBaseSpecifier &B : Pattern->bases())
+    Bases.push_back(new (S.Context) CXXBaseSpecifier(B));
+  S.AttachBaseSpecifiers(RD, Bases);
+}
+
+void TokenInjectionParser::keepMemberList(Decl *TagDecl, CXXRecordDecl *RD,
+                                          ArrayRef<Token> Toks,
+                                          bool BasesKept) {
+  Sema &S = P.Actions;
+  SemaTokenInjection &TI = S.TokenInjection();
+  InjectionSite Site = TI.captureWaitingSite(
+      P.getCurScope(), RD, P.TemplateParameterDepth, P.Tok.getLocation());
+  // An empty list is kept as no tokens.
+  ExprResult Kept = TI.BuildKeptTemplateExpression(Site, Toks);
+  Expr *Bases = nullptr;
+  if (BasesKept) {
+    Bases = TI.BuildKeptTemplateExpression(Site, KeptBases).get();
+    KeptBasesOf = nullptr;
+    KeptBases.clear();
+  }
+  // Deduction guides come from the primary template only.
+  SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
+  if (RD->getDescribedClassTemplate())
+    readKeptConstructors(TagDecl, RD, Toks, Once);
+  SmallVector<Expr *, 2> OnceExprs;
+  for (const SemaTokenInjection::OnceExpansion &O : Once)
+    OnceExprs.push_back(TI.BuildOnceExpansion(Site, O));
+  RD->addAttr(TIKeptMembersAttr::CreateImplicit(
+      S.Context, Kept.get(), Bases, OnceExprs.data(), OnceExprs.size(),
+      RD->getLocation()));
+}
+
 bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   // The class of a class template is given as the template.
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
@@ -1071,15 +1125,7 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   Sema &S = P.Actions;
   SemaTokenInjection &TI = S.TokenInjection();
   if (CXXRecordDecl *Pattern = TI.classMembersReadPattern(RD)) {
-    // Bases read with the member list have been parsed.
-    if (Pattern->getAttr<TIKeptMembersAttr>()->getBases())
-      return false;
-    // The read of a kept member list: the bases are those of the pattern,
-    // read at the definition.
-    SmallVector<CXXBaseSpecifier *, 4> Bases;
-    for (const CXXBaseSpecifier &B : Pattern->bases())
-      Bases.push_back(new (S.Context) CXXBaseSpecifier(B));
-    S.AttachBaseSpecifiers(RD, Bases);
+    takePatternBases(RD, Pattern);
     return false;
   }
   if (!keptClassCandidate(TagDecl, TI))
@@ -1091,36 +1137,11 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
                          /*ConsumeFinalToken=*/false);
   P.PP.suspendTIPlainMacros(Suspended);
   if (BasesKept || (!Toks.empty() && templateBodyUsesMacros(Toks))) {
-    InjectionSite Site =
-        TI.captureWaitingSite(P.getCurScope(), RD, P.TemplateParameterDepth,
-                              P.Tok.getLocation());
-    // An empty list is kept as no tokens.
-    ExprResult Kept = TI.BuildKeptTemplateExpression(Site, Toks);
-    Expr *Bases = nullptr;
-    if (BasesKept) {
-      Bases = TI.BuildKeptTemplateExpression(Site, KeptBases).get();
-      KeptBasesOf = nullptr;
-      KeptBases.clear();
-    }
-    // Deduction guides come from the primary template only.
-    SmallVector<SemaTokenInjection::OnceExpansion, 2> Once;
-    if (RD->getDescribedClassTemplate())
-      readKeptConstructors(TagDecl, RD, Toks, Once);
-    SmallVector<Expr *, 2> OnceExprs;
-    for (const SemaTokenInjection::OnceExpansion &O : Once)
-      OnceExprs.push_back(TI.BuildOnceExpansion(Site, O));
-    RD->addAttr(TIKeptMembersAttr::CreateImplicit(
-        S.Context, Kept.get(), Bases, OnceExprs.data(), OnceExprs.size(),
-        RD->getLocation()));
+    keepMemberList(TagDecl, RD, Toks, BasesKept);
     return true;
   }
   // Put back, owned by the preprocessor.
-  Toks.push_back(P.Tok);
-  auto Back = std::make_unique<Token[]>(Toks.size());
-  llvm::copy(Toks, Back.get());
-  P.PP.EnterTokenStream(std::move(Back), Toks.size(),
-                        /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-  P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
+  enterTokensBeforeCurrent(Toks);
   return false;
 }
 
@@ -4473,6 +4494,41 @@ void TokenInjectionParser::ReadTemplateBodyAtInstantiation(
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
 }
 
+SmallVector<Token, 64> TokenInjectionParser::classBodyWithPacksExpanded(
+    ArrayRef<Token> Bases, ArrayRef<Token> Toks, SourceRange Braces,
+    PackStatementBody &Packs) {
+  SmallVector<Token, 64> Body(Bases.begin(), Bases.end());
+  Body.push_back(punctuatorAt(tok::l_brace, Braces.getBegin()));
+  // The packs of the member functions' bodies are expanded a statement at
+  // a time, as each is read (expandPacksOfStatement); the rest first.
+  SmallVector<std::pair<size_t, size_t>, 8> Bodies = memberFunctionBodies(Toks);
+  size_t From = 0;
+  for (auto [Open, Close] : Bodies) {
+    Body.append(Toks.begin() + From, Toks.begin() + Open + 1);
+    for (size_t I = Open + 1; I != Close; ++I)
+      Packs.Body.insert(Toks[I].getLocation());
+    From = Close;
+  }
+  Body.append(Toks.begin() + From, Toks.end());
+  Body.push_back(punctuatorAt(tok::r_brace, Braces.getEnd()));
+  expandPackPatterns(Body);
+  if (Bodies.empty())
+    return Body;
+  // Each body back after its '{' (no pattern holds a function body).
+  SmallVector<Token, 64> Whole;
+  size_t Next = 0;
+  for (const Token &T : Body) {
+    Whole.push_back(T);
+    if (Next != Bodies.size() && T.is(tok::l_brace) &&
+        T.getLocation() == Toks[Bodies[Next].first].getLocation()) {
+      Whole.append(Toks.begin() + Bodies[Next].first + 1,
+                   Toks.begin() + Bodies[Next].second);
+      ++Next;
+    }
+  }
+  return Whole;
+}
+
 void TokenInjectionParser::ReadClassMembersAtInstantiation(
     CXXRecordDecl *Copy, ArrayRef<Token> Bases, ArrayRef<Token> Toks,
     const InjectionSite &At, SourceRange Braces) {
@@ -4489,45 +4545,9 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
   IPS.enterSite(Parent, At, /*LocalFrames=*/false);
-  SmallVector<Token, 64> Body(Bases.begin(), Bases.end());
-  auto Brace = [&](tok::TokenKind K, SourceLocation Loc) {
-    Token T;
-    T.startToken();
-    T.setKind(K);
-    T.setLocation(Loc);
-    T.setLength(1);
-    Body.push_back(T);
-  };
-  Brace(tok::l_brace, Braces.getBegin());
-  // The packs of the member functions' bodies are expanded a statement at
-  // a time, as each is read (expandPacksOfStatement); the rest first.
-  SmallVector<std::pair<size_t, size_t>, 8> Bodies = memberFunctionBodies(Toks);
   PackStatementBody Packs;
-  size_t From = 0;
-  for (auto [Open, Close] : Bodies) {
-    Body.append(Toks.begin() + From, Toks.begin() + Open + 1);
-    for (size_t I = Open + 1; I != Close; ++I)
-      Packs.Body.insert(Toks[I].getLocation());
-    From = Close;
-  }
-  Body.append(Toks.begin() + From, Toks.end());
-  Brace(tok::r_brace, Braces.getEnd());
-  expandPackPatterns(Body);
-  // Each body back after its '{' (no pattern holds a function body).
-  if (!Bodies.empty()) {
-    SmallVector<Token, 64> Whole;
-    size_t Next = 0;
-    for (const Token &T : Body) {
-      Whole.push_back(T);
-      if (Next != Bodies.size() && T.is(tok::l_brace) &&
-          T.getLocation() == Toks[Bodies[Next].first].getLocation()) {
-        Whole.append(Toks.begin() + Bodies[Next].first + 1,
-                     Toks.begin() + Bodies[Next].second);
-        ++Next;
-      }
-    }
-    Body = std::move(Whole);
-  }
+  SmallVector<Token, 64> Body =
+      classBodyWithPacksExpanded(Bases, Toks, Braces, Packs);
   llvm::SaveAndRestore InBodies(PackStatements,
                                 Packs.Body.empty() ? nullptr : &Packs);
   IPS.enterTokens(Body);
