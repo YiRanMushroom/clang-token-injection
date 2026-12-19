@@ -392,6 +392,14 @@ public:
   /// The entries of member_initializers_of for the body of \p FD.
   bool memberInitializers(const FunctionDecl *FD,
                           SmallVectorImpl<MemInitEntry> &Out);
+
+  /// The entry, or for a pack expansion the entries, of the written
+  /// mem-initializer \p I of \p Def, the definition the tokens come from of
+  /// a constructor of \p Cls.
+  void addMemberInitializer(const CXXCtorInitializer *I,
+                            const CXXConstructorDecl *Def,
+                            const CXXRecordDecl *Cls,
+                            SmallVectorImpl<MemInitEntry> &Out);
   ///@}
 
   /// \name The operations
@@ -401,6 +409,18 @@ public:
   ///@}
 
 private:
+  /// \name Operations of evaluate
+  ///@{
+  bool bodyTokensOf(ReflectionValue R, APValue &Result);
+  /// Entry \p I of member_initializers_of: what it initializes (operation
+  /// 4) or its tokens (5).
+  bool memberInitializerOf(int64_t Op, ReflectionValue R, uint64_t I,
+                           APValue &Result);
+  bool classDefinitionOf(ReflectionValue R, APValue &Result);
+  /// member_specification_tokens_of (operation 7), base_clause_tokens_of (8).
+  bool classTokensOf(int64_t Op, ReflectionValue R, APValue &Result);
+  ///@}
+
   bool makeSequence(ArrayRef<Token> Toks, APValue &Result) const {
     Result = APValue(
         ReflectionValue::makeTokenSequence(TokenSequence::create(C, Toks)));
@@ -508,91 +528,162 @@ static bool isDelegation(const ASTContext &C, const CXXCtorInitializer *I,
   return false;
 }
 
-bool TokenReflections::memberInitializers(const FunctionDecl *FD,
-                                          SmallVectorImpl<MemInitEntry> &Out) {
-  const auto *Ctor = dyn_cast<CXXConstructorDecl>(FD);
-  if (!Ctor)
-    return true;
-  // The mem-initializers as written, in source order, of the definition the
-  // tokens come from.
-  const FunctionDecl *Def = nullptr;
-  if (!functionPattern(Ctor)->isDefined(Def))
-    return true;
+/// The mem-initializers of the constructor definition \p Def as written, in
+/// source order.
+static SmallVector<const CXXCtorInitializer *, 8>
+writtenInitializers(const CXXConstructorDecl *Def) {
   SmallVector<const CXXCtorInitializer *, 8> Inits;
-  for (const CXXCtorInitializer *I : cast<CXXConstructorDecl>(Def)->inits())
+  for (const CXXCtorInitializer *I : Def->inits())
     if (I->isWritten())
       Inits.push_back(I);
   llvm::stable_sort(
       Inits, [](const CXXCtorInitializer *A, const CXXCtorInitializer *B) {
         return A->getSourceOrder() < B->getSourceOrder();
       });
+  return Inits;
+}
 
+bool TokenReflections::memberInitializers(const FunctionDecl *FD,
+                                          SmallVectorImpl<MemInitEntry> &Out) {
+  const auto *Ctor = dyn_cast<CXXConstructorDecl>(FD);
+  if (!Ctor)
+    return true;
+  // The definition the tokens come from.
+  const FunctionDecl *Def = nullptr;
+  if (!functionPattern(Ctor)->isDefined(Def))
+    return true;
   // What is initialized belongs to the class of the constructor asked (a
   // specialization, while the tokens are its pattern's).
-  const CXXRecordDecl *Cls = Ctor->getParent();
-  for (const CXXCtorInitializer *I : Inits) {
-    MemInitEntry E;
-    ArrayRef<Token> Toks = tokensBetween(I->getLParenLoc(), I->getRParenLoc());
-    E.Tokens.append(Toks.begin(), Toks.end());
-
-    if (isDelegation(C, I, cast<CXXConstructorDecl>(Def)->getParent())) {
-      // A delegating initializer initializes the class itself.
-      E.What = ReflectionValue::makeType(C.getCanonicalTagType(Cls));
-      Out.push_back(std::move(E));
-      continue;
-    }
-
-    const NamedDecl *Member = nullptr;
-    if (I->isMemberInitializer())
-      Member = I->getMember();
-    else if (I->isIndirectMemberInitializer())
-      Member = I->getIndirectMember();
-    if (Member) {
-      // A member of the pattern: the member of the constructor's class.
-      if (Member->getDeclContext() != Cls && Member->getDeclName())
-        for (const NamedDecl *ND : Cls->lookup(Member->getDeclName()))
-          if (isa<FieldDecl, IndirectFieldDecl>(ND)) {
-            Member = ND;
-            break;
-          }
-      E.What = makeDeclReflection(C, Member);
-      Out.push_back(std::move(E));
-      continue;
-    }
-
-    // A base class: a dependent type (a pack expansion) is resolved with the
-    // template arguments of the constructor's class.
-    QualType Base = I->getTypeSourceInfo()->getType();
-    if (!Base->isDependentType() && !I->isPackExpansion()) {
-      E.What = ReflectionValue::makeType(Base.getCanonicalType());
-      Out.push_back(std::move(E));
-      continue;
-    }
-    if (Cls->isDependentContext()) {
-      // The pattern itself: nothing to substitute; the whole mem-initializer.
-      E.Tokens.clear();
-      ArrayRef<Token> Whole = tokensBetween(
-          I->getSourceRange().getBegin(),
-          I->isPackExpansion() ? I->getEllipsisLoc() : I->getRParenLoc());
-      E.Tokens.append(Whole.begin(), Whole.end());
-      Out.push_back(std::move(E));
-      continue;
-    }
-    SmallVector<QualType, 4> Types;
-    MetaSema *MS = Ctx.getMetaSema();
-    if (!MS || !MS->substituteIntoSpecialization(
-                   Base, Cls, I->isPackExpansion(), Ctx.getLoc(), Types)) {
-      Out.push_back(std::move(E));
-      continue;
-    }
-    for (QualType T : Types) {
-      MemInitEntry Each;
-      Each.What = ReflectionValue::makeType(T.getCanonicalType());
-      Each.Tokens = E.Tokens;
-      Out.push_back(std::move(Each));
-    }
-  }
+  for (const CXXCtorInitializer *I :
+       writtenInitializers(cast<CXXConstructorDecl>(Def)))
+    addMemberInitializer(I, cast<CXXConstructorDecl>(Def), Ctor->getParent(),
+                         Out);
   return true;
+}
+
+void TokenReflections::addMemberInitializer(
+    const CXXCtorInitializer *I, const CXXConstructorDecl *Def,
+    const CXXRecordDecl *Cls, SmallVectorImpl<MemInitEntry> &Out) {
+  MemInitEntry E;
+  ArrayRef<Token> Toks = tokensBetween(I->getLParenLoc(), I->getRParenLoc());
+  E.Tokens.append(Toks.begin(), Toks.end());
+
+  if (isDelegation(C, I, Def->getParent())) {
+    // A delegating initializer initializes the class itself.
+    E.What = ReflectionValue::makeType(C.getCanonicalTagType(Cls));
+    Out.push_back(std::move(E));
+    return;
+  }
+
+  const NamedDecl *Member = nullptr;
+  if (I->isMemberInitializer())
+    Member = I->getMember();
+  else if (I->isIndirectMemberInitializer())
+    Member = I->getIndirectMember();
+  if (Member) {
+    // A member of the pattern: the member of the constructor's class.
+    if (Member->getDeclContext() != Cls && Member->getDeclName())
+      for (const NamedDecl *ND : Cls->lookup(Member->getDeclName()))
+        if (isa<FieldDecl, IndirectFieldDecl>(ND)) {
+          Member = ND;
+          break;
+        }
+    E.What = makeDeclReflection(C, Member);
+    Out.push_back(std::move(E));
+    return;
+  }
+
+  // A base class: a dependent type (a pack expansion) is resolved with the
+  // template arguments of the constructor's class.
+  QualType Base = I->getTypeSourceInfo()->getType();
+  if (!Base->isDependentType() && !I->isPackExpansion()) {
+    E.What = ReflectionValue::makeType(Base.getCanonicalType());
+    Out.push_back(std::move(E));
+    return;
+  }
+  if (Cls->isDependentContext()) {
+    // The pattern itself: nothing to substitute; the whole mem-initializer.
+    E.Tokens.clear();
+    ArrayRef<Token> Whole = tokensBetween(
+        I->getSourceRange().getBegin(),
+        I->isPackExpansion() ? I->getEllipsisLoc() : I->getRParenLoc());
+    E.Tokens.append(Whole.begin(), Whole.end());
+    Out.push_back(std::move(E));
+    return;
+  }
+  SmallVector<QualType, 4> Types;
+  MetaSema *MS = Ctx.getMetaSema();
+  if (!MS || !MS->substituteIntoSpecialization(Base, Cls, I->isPackExpansion(),
+                                               Ctx.getLoc(), Types)) {
+    Out.push_back(std::move(E));
+    return;
+  }
+  for (QualType T : Types) {
+    MemInitEntry Each;
+    Each.What = ReflectionValue::makeType(T.getCanonicalType());
+    Each.Tokens = E.Tokens;
+    Out.push_back(std::move(Each));
+  }
+}
+
+bool TokenReflections::bodyTokensOf(ReflectionValue R, APValue &Result) {
+  if (!R.isFunctionBody())
+    return failKind(Expected::FunctionBody);
+  ArrayRef<Token> FB = setBodyOf(getBodyFunction(R));
+  if (FB.empty())
+    FB = functionBody(getBodyFunction(R));
+  if (FB.empty())
+    return failMissing(Missing::Body);
+  SmallVector<Token, 64> Toks;
+  bodyTokens(FB, Toks);
+  return makeSequence(Toks, Result);
+}
+
+bool TokenReflections::memberInitializerOf(int64_t Op, ReflectionValue R,
+                                           uint64_t I, APValue &Result) {
+  if (!R.isFunctionBody())
+    return failKind(Expected::FunctionBody);
+  SmallVector<MemInitEntry, 8> Entries;
+  if (!memberInitializers(getBodyFunction(R), Entries))
+    return false;
+  if (I >= Entries.size()) {
+    Ctx.failHard(diag::note_ti_bad_token_operation)
+        << Ctx.getBuiltinName() << std::to_string(Op);
+    return false;
+  }
+  if (Op == 4) {
+    Result = APValue(Entries[I].What);
+    return true;
+  }
+  return makeSequence(Entries[I].Tokens, Result);
+}
+
+bool TokenReflections::classDefinitionOf(ReflectionValue R, APValue &Result) {
+  const CXXRecordDecl *RD = getClass(R);
+  if (!RD)
+    return failKind(Expected::Class);
+  // The definition of a specialization is that of the partial
+  // specialization its instantiation selects: instantiate it first.
+  if (!RD->isDependentContext() && !RD->isLambda())
+    if (MetaSema *MS = Ctx.getMetaSema())
+      (void)MS->requireCompleteType(Ctx.getLoc(), C.getCanonicalTagType(RD));
+  const CXXRecordDecl *Def = classDefinition(RD);
+  if (!Def || classBody(Def).empty())
+    return failMissing(Missing::Definition);
+  Result = APValue(ReflectionValue::makeClassDefinition(RD));
+  return true;
+}
+
+bool TokenReflections::classTokensOf(int64_t Op, ReflectionValue R,
+                                     APValue &Result) {
+  if (!R.isClassDefinition())
+    return failKind(Expected::ClassDefinition);
+  const CXXRecordDecl *Def = classDefinition(R.castAsClassDefinition());
+  ArrayRef<Token> Body = Def ? classBody(Def) : ArrayRef<Token>();
+  if (Body.empty())
+    return failMissing(Missing::Definition);
+  return makeSequence(Op == 7 ? Body.drop_front().drop_back() : baseClause(Def),
+                      Result);
 }
 
 bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
@@ -629,63 +720,16 @@ bool TokenReflections::evaluate(int64_t Op, ArrayRef<MetaArg> Args,
     Result = APValue(ReflectionValue::makeFunctionBody(FD));
     return true;
   }
-  case 3: { // body_tokens_of
-    if (!R.isFunctionBody())
-      return failKind(Expected::FunctionBody);
-    ArrayRef<Token> FB = setBodyOf(getBodyFunction(R));
-    if (FB.empty())
-      FB = functionBody(getBodyFunction(R));
-    if (FB.empty())
-      return failMissing(Missing::Body);
-    SmallVector<Token, 64> Toks;
-    bodyTokens(FB, Toks);
-    return makeSequence(Toks, Result);
-  }
+  case 3: // body_tokens_of
+    return bodyTokensOf(R, Result);
   case 4:
-  case 5: { // member_initializers_of: entry I
-    if (!R.isFunctionBody())
-      return failKind(Expected::FunctionBody);
-    SmallVector<MemInitEntry, 8> Entries;
-    if (!memberInitializers(getBodyFunction(R), Entries))
-      return false;
-    uint64_t I = Args[2].getInt().getZExtValue();
-    if (I >= Entries.size()) {
-      Ctx.failHard(diag::note_ti_bad_token_operation)
-          << Ctx.getBuiltinName() << std::to_string(Op);
-      return false;
-    }
-    if (Op == 4) {
-      Result = APValue(Entries[I].What);
-      return true;
-    }
-    return makeSequence(Entries[I].Tokens, Result);
-  }
-  case 6: { // class_definition_of
-    const CXXRecordDecl *RD = getClass(R);
-    if (!RD)
-      return failKind(Expected::Class);
-    // The definition of a specialization is that of the partial
-    // specialization its instantiation selects: instantiate it first.
-    if (!RD->isDependentContext() && !RD->isLambda())
-      if (MetaSema *MS = Ctx.getMetaSema())
-        (void)MS->requireCompleteType(Ctx.getLoc(), C.getCanonicalTagType(RD));
-    const CXXRecordDecl *Def = classDefinition(RD);
-    if (!Def || classBody(Def).empty())
-      return failMissing(Missing::Definition);
-    Result = APValue(ReflectionValue::makeClassDefinition(RD));
-    return true;
-  }
-  case 7:   // member_specification_tokens_of
-  case 8: { // base_clause_tokens_of
-    if (!R.isClassDefinition())
-      return failKind(Expected::ClassDefinition);
-    const CXXRecordDecl *Def = classDefinition(R.castAsClassDefinition());
-    ArrayRef<Token> Body = Def ? classBody(Def) : ArrayRef<Token>();
-    if (Body.empty())
-      return failMissing(Missing::Definition);
-    return makeSequence(
-        Op == 7 ? Body.drop_front().drop_back() : baseClause(Def), Result);
-  }
+  case 5: // member_initializers_of: entry I
+    return memberInitializerOf(Op, R, Args[2].getInt().getZExtValue(), Result);
+  case 6: // class_definition_of
+    return classDefinitionOf(R, Result);
+  case 7: // member_specification_tokens_of
+  case 8: // base_clause_tokens_of
+    return classTokensOf(Op, R, Result);
   case 9: { // declaration_tokens_of
     ArrayRef<Token> T = declaration(R);
     if (T.empty())
@@ -750,59 +794,75 @@ static bool isTokenSequence(QualType T) {
          Meta->getParent()->isStdNamespace();
 }
 
-/// 11 (r, f): the macro declarations of std::meta::macro (spec 3.2), made as
-/// text and lexed at the call.
-static bool macroDeclaration(MetaContext &Ctx, ArrayRef<MetaArg> Args,
-                             APValue &Result) {
-  ASTContext &C = Ctx.getASTContext();
-  ReflectionValue R = Args[1].getReflection();
-  int64_t Form = Args[2].getInt().getSExtValue();
+/// The implementation a macro declaration of std::meta::macro names: a
+/// consteval function, or function template, named by an identifier, not a
+/// non-static member function, that takes two token sequences and returns
+/// one. Sets \p FTD for a function template; null if \p R is not one.
+static const FunctionDecl *
+macroImplementation(ReflectionValue R, const FunctionTemplateDecl *&FTD) {
   const FunctionDecl *FD = nullptr;
-  const FunctionTemplateDecl *FTD = nullptr;
+  FTD = nullptr;
   if (R.isDeclaration())
     FD = dyn_cast<FunctionDecl>(R.castAsDeclaration());
   else if (R.isTemplate())
     if ((FTD = dyn_cast_or_null<FunctionTemplateDecl>(
              R.castAsTemplate().getAsTemplateDecl())))
       FD = FTD->getTemplatedDecl();
-  auto Fail = [&] {
-    Ctx.fail(diag::note_ti_tokrefl_not_kind)
-        << MacroImplementationKind;
-    return false;
-  };
   const auto *MD = dyn_cast_or_null<CXXMethodDecl>(FD);
   if (!FD || !FD->getIdentifier() || !FD->isConsteval() ||
       FD->getNumParams() != 2 || (MD && !MD->isStatic()) ||
       !isTokenSequence(FD->getReturnType()) ||
       !isTokenSequence(FD->getParamDecl(0)->getType()) ||
       !isTokenSequence(FD->getParamDecl(1)->getType()))
-    return Fail();
-  const Decl *Entity = FTD ? static_cast<const Decl *>(FTD) : FD;
-  std::string Head, Impl = FD->getName().str();
-  if (FTD) {
-    const TemplateParameterList *TPL = FTD->getTemplateParameters();
-    const SourceManager &SM = C.getSourceManager();
-    StringRef Written = Lexer::getSourceText(
-        CharSourceRange::getTokenRange(TPL->getSourceRange()), SM,
-        C.getLangOpts());
-    if (Written.empty())
-      return Fail();
-    Head = Written.str() + " ";
-    Impl += "<";
-    for (unsigned I = 0, N = TPL->size(); I != N; ++I) {
-      const NamedDecl *P = TPL->getParam(I);
-      if (!P->getIdentifier())
-        return Fail();
-      Impl += (I ? ", " : "") + P->getName().str();
-      if (P->isParameterPack())
-        Impl += "...";
-    }
-    Impl += ">";
+    return nullptr;
+  return FD;
+}
+
+/// For a macro template implemented by \p FTD: its template head as written
+/// (\p Head, with a space after it) and the template arguments that name the
+/// implementation (appended to \p Impl, <T, U...>). False if a template
+/// parameter is unnamed or the head has no source text.
+static bool macroTemplateParts(const ASTContext &C,
+                               const FunctionTemplateDecl *FTD,
+                               std::string &Head, std::string &Impl) {
+  const TemplateParameterList *TPL = FTD->getTemplateParameters();
+  StringRef Written = Lexer::getSourceText(
+      CharSourceRange::getTokenRange(TPL->getSourceRange()),
+      C.getSourceManager(), C.getLangOpts());
+  if (Written.empty())
+    return false;
+  Head = Written.str() + " ";
+  Impl += "<";
+  for (unsigned I = 0, N = TPL->size(); I != N; ++I) {
+    const NamedDecl *P = TPL->getParam(I);
+    if (!P->getIdentifier())
+      return false;
+    Impl += (I ? ", " : "") + P->getName().str();
+    if (P->isParameterPack())
+      Impl += "...";
+  }
+  Impl += ">";
+  return true;
+}
+
+/// 11 (r, f): the macro declarations of std::meta::macro, made as text and
+/// lexed at the call.
+static bool macroDeclaration(MetaContext &Ctx, ArrayRef<MetaArg> Args,
+                             APValue &Result) {
+  ASTContext &C = Ctx.getASTContext();
+  int64_t Form = Args[2].getInt().getSExtValue();
+  const FunctionTemplateDecl *FTD = nullptr;
+  const FunctionDecl *FD = macroImplementation(Args[1].getReflection(), FTD);
+  std::string Head, Impl = FD ? FD->getName().str() : "";
+  if (!FD || (FTD && !macroTemplateParts(C, FTD, Head, Impl))) {
+    Ctx.fail(diag::note_ti_tokrefl_not_kind) << MacroImplementationKind;
+    return false;
   }
   // The declarations are injected where the decorated one ends. Inside an
   // export region (export { } or an exported namespace) they are exported
   // by it and must not say export again; after a single exported
   // declaration they need their own.
+  const Decl *Entity = FTD ? static_cast<const Decl *>(FTD) : FD;
   const auto *ED = dyn_cast<ExportDecl>(Entity->getLexicalDeclContext());
   std::string Prefix = ED && !ED->hasBraces() ? "export " : "";
   std::string Text;
