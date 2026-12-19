@@ -62,10 +62,19 @@ size_t matchingBrace(StringRef S, size_t Open) {
   return StringRef::npos;
 }
 
-/// Spec 18.3: each token sequence printed as a value ("^^{ ... }", on one
-/// line) laid out like the code it holds: "^^{" ends its line, the tokens
-/// follow in the layout of \p Style, "}" is on a line of its own. The whole
-/// file is formatted afterwards, which indents them.
+/// \p Code with \p R applied; \p Code itself if they do not apply.
+std::string applied(const std::string &Code, const tooling::Replacements &R) {
+  llvm::Expected<std::string> T = tooling::applyAllReplacements(Code, R);
+  if (T)
+    return std::move(*T);
+  llvm::consumeError(T.takeError());
+  return Code;
+}
+
+/// Each token sequence printed as a value ("^^{ ... }", on one line) laid
+/// out like the code it holds: "^^{" ends its line, the tokens follow in the
+/// layout of \p Style, "}" is on a line of its own. The whole file is
+/// formatted afterwards, which indents them.
 tooling::Replacements layOutTokenSequences(StringRef Code,
                                            const format::FormatStyle &Style,
                                            StringRef File) {
@@ -86,17 +95,10 @@ tooling::Replacements layOutTokenSequences(StringRef Code,
     if (!Inner.empty()) {
       // The sequences inside first.
       std::string Text = Inner.str();
-      if (llvm::Expected<std::string> T = tooling::applyAllReplacements(
-              Text, layOutTokenSequences(Text, Style, File)))
-        Text = std::move(*T);
-      else
-        llvm::consumeError(T.takeError());
-      if (llvm::Expected<std::string> T = tooling::applyAllReplacements(
-              Text, format::reformat(Style, Text,
-                                     {tooling::Range(0, Text.size())}, File)))
-        Text = std::move(*T);
-      else
-        llvm::consumeError(T.takeError());
+      Text = applied(Text, layOutTokenSequences(Text, Style, File));
+      Text = applied(Text,
+                     format::reformat(Style, Text,
+                                      {tooling::Range(0, Text.size())}, File));
       llvm::cantFail(R.add(tooling::Replacement(
           File, I, Close + 1 - I,
           "^^{\n" + StringRef(Text).trim().str() + "\n}")));
@@ -104,6 +106,89 @@ tooling::Replacements layOutTokenSequences(StringRef Code,
     I = Close + 1;
   }
   return R;
+}
+
+/// The layout of the .clang-format of \p SourcePath (LLVM if none), for
+/// C++.
+format::FormatStyle viewStyle(StringRef SourcePath, StringRef Code,
+                              llvm::vfs::FileSystem &FS) {
+  llvm::Expected<format::FormatStyle> Style =
+      format::getStyle(format::DefaultFormatStyle, SourcePath,
+                       format::DefaultFallbackStyle, Code, &FS);
+  if (!Style) {
+    llvm::consumeError(Style.takeError());
+    Style = format::getLLVMStyle();
+  }
+  Style->Language = format::FormatStyle::LK_Cpp;
+  return *Style;
+}
+
+/// The token sequences of \p Code laid out (see layOutTokenSequences), the
+/// offsets of \p Entries moved with them.
+void layOutView(std::string &Code, const format::FormatStyle &Style,
+                StringRef SourcePath,
+                MutableArrayRef<TokenInjectionDump::ViewEntry> Entries) {
+  tooling::Replacements Layout = layOutTokenSequences(Code, Style, SourcePath);
+  llvm::Expected<std::string> Laid =
+      tooling::applyAllReplacements(Code, Layout);
+  if (!Laid) {
+    llvm::consumeError(Laid.takeError());
+    return;
+  }
+  for (TokenInjectionDump::ViewEntry &E : Entries)
+    E.Offset = Layout.getShiftedCodePosition(E.Offset);
+  Code = std::move(*Laid);
+}
+
+/// The line (and, for a reference, the column) in \p Text, formatted by
+/// \p R, of each of \p Entries.
+void viewLines(StringRef Text, const tooling::Replacements &R,
+               ArrayRef<TokenInjectionDump::ViewEntry> Entries,
+               std::vector<GeneratedViewLine> &Lines) {
+  for (const TokenInjectionDump::ViewEntry &E : Entries) {
+    unsigned Offset = R.getShiftedCodePosition(E.Offset);
+    // A declaration's entry is the start of a line in the unformatted text:
+    // the first character that is not a space.
+    if (!E.Reference)
+      while (Offset < Text.size() &&
+             (Text[Offset] == ' ' || Text[Offset] == '\n'))
+        ++Offset;
+    StringRef Before = Text.take_front(Offset);
+    unsigned Line = 1 + unsigned(Before.count('\n'));
+    unsigned Column = E.Reference ? unsigned(Offset - Before.rfind('\n')) : 0;
+    Lines.push_back({Line, Column, E.Key});
+  }
+}
+
+/// The line map file: "line\tkey" for a declaration, "line\tcolumn\t=key"
+/// for a reference.
+std::string lineMapText(ArrayRef<GeneratedViewLine> Lines) {
+  std::string Map;
+  for (const GeneratedViewLine &L : Lines) {
+    Map += Twine(L.Line).str() + "\t";
+    if (L.Column)
+      Map += Twine(L.Column).str() + "\t=";
+    Map += L.Key + "\n";
+  }
+  return Map;
+}
+
+/// Writes \p Text to \p Path through a file of its own, renamed into place:
+/// the build and clangd may write the same view.
+std::error_code writeAtomically(StringRef Path, StringRef Text) {
+  SmallString<256> Tmp;
+  int FD;
+  if (std::error_code EC = llvm::sys::fs::createUniqueFile(
+          Path + ".%%%%%%", FD, Tmp, llvm::sys::fs::OF_Text))
+    return EC;
+  {
+    llvm::raw_fd_ostream File(FD, /*shouldClose=*/true);
+    File << Text;
+  }
+  std::error_code EC = llvm::sys::fs::rename(Tmp, Path);
+  if (EC)
+    llvm::sys::fs::remove(Tmp);
+  return EC;
 }
 } // namespace
 
@@ -123,29 +208,11 @@ std::string clang::generatedView(Sema &S, StringRef SourcePath,
   llvm::raw_string_ostream OS(Code);
   SmallVector<TokenInjectionDump::ViewEntry, 0> Entries;
   Dump->printGeneratedView(OS, SourcePath, Lines ? &Entries : nullptr);
-  // The layout of the source's .clang-format (LLVM if none).
-  llvm::Expected<format::FormatStyle> Style =
-      format::getStyle(format::DefaultFormatStyle, SourcePath,
-                       format::DefaultFallbackStyle, Code, &FS);
-  if (!Style) {
-    llvm::consumeError(Style.takeError());
-    Style = format::getLLVMStyle();
-  }
-  Style->Language = format::FormatStyle::LK_Cpp;
-  if (!Style->DisableFormat) {
-    tooling::Replacements Layout =
-        layOutTokenSequences(Code, *Style, SourcePath);
-    if (llvm::Expected<std::string> Laid =
-            tooling::applyAllReplacements(Code, Layout)) {
-      for (TokenInjectionDump::ViewEntry &E : Entries)
-        E.Offset = Layout.getShiftedCodePosition(E.Offset);
-      Code = std::move(*Laid);
-    } else {
-      llvm::consumeError(Laid.takeError());
-    }
-  }
+  format::FormatStyle Style = viewStyle(SourcePath, Code, FS);
+  if (!Style.DisableFormat)
+    layOutView(Code, Style, SourcePath, Entries);
   tooling::Replacements R = format::reformat(
-      *Style, Code, {tooling::Range(0, Code.size())}, SourcePath);
+      Style, Code, {tooling::Range(0, Code.size())}, SourcePath);
   llvm::Expected<std::string> Formatted =
       tooling::applyAllReplacements(Code, R);
   if (!Formatted) {
@@ -153,23 +220,8 @@ std::string clang::generatedView(Sema &S, StringRef SourcePath,
     R = tooling::Replacements();
     Formatted = Code;
   }
-  if (Lines) {
-    // The offsets in the formatted text, then their lines.
-    StringRef Text = *Formatted;
-    for (const TokenInjectionDump::ViewEntry &E : Entries) {
-      unsigned Offset = R.getShiftedCodePosition(E.Offset);
-      // A declaration's entry is the start of a line in the unformatted
-      // text: the first character that is not a space.
-      if (!E.Reference)
-        while (Offset < Text.size() &&
-               (Text[Offset] == ' ' || Text[Offset] == '\n'))
-          ++Offset;
-      StringRef Before = Text.take_front(Offset);
-      unsigned Line = 1 + unsigned(Before.count('\n'));
-      unsigned Column = E.Reference ? unsigned(Offset - Before.rfind('\n')) : 0;
-      Lines->push_back({Line, Column, E.Key});
-    }
-  }
+  if (Lines)
+    viewLines(*Formatted, R, Entries, *Lines);
   return std::move(*Formatted);
 }
 
@@ -182,43 +234,17 @@ void clang::writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
     llvm::outs().flush();
     return;
   }
-  std::string Map;
-  for (const GeneratedViewLine &L : Lines) {
-    Map += Twine(L.Line).str() + "\t";
-    if (L.Column)
-      Map += Twine(L.Column).str() + "\t=";
-    Map += L.Key + "\n";
-  }
   StringRef Dir = llvm::sys::path::parent_path(Path);
   std::error_code EC;
   if (!Dir.empty())
     EC = llvm::sys::fs::create_directories(Dir);
   std::string Failed = Path.str();
   if (!EC) {
-    std::string LinesPath = generatedViewLinesPath(Path);
-    // Each through a file of its own, renamed into place: the build and
-    // clangd may write the same view (spec 18.3).
     auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-    for (auto [P, Text] : {std::pair<StringRef, StringRef>(Path, View),
-                           std::pair<StringRef, StringRef>(LinesPath, Map)}) {
-      SmallString<256> Tmp;
-      int FD;
-      EC = llvm::sys::fs::createUniqueFile(P + ".%%%%%%", FD, Tmp,
-                                           llvm::sys::fs::OF_Text);
-      if (!EC) {
-        {
-          llvm::raw_fd_ostream File(FD, /*shouldClose=*/true);
-          File << Text;
-        }
-        EC = llvm::sys::fs::rename(Tmp, P);
-        if (EC)
-          llvm::sys::fs::remove(Tmp);
-      }
-      if (EC) {
-        Failed = P.str();
-        break;
-      }
-    }
+    std::string LinesPath = generatedViewLinesPath(Path);
+    EC = writeAtomically(Path, View);
+    if (!EC && (EC = writeAtomically(LinesPath, lineMapText(Lines))))
+      Failed = LinesPath;
     if (!EC)
       return;
   }
