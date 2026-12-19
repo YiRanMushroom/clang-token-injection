@@ -2233,6 +2233,66 @@ bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
   return true;
 }
 
+void SemaDecorator::takeRound(CXXRecordDecl *RD,
+                              llvm::SmallPtrSetImpl<const Decl *> &SeenDerived,
+                              SmallVectorImpl<Hook> &Items) {
+  // A round takes everything attached to the class so far.
+  const CXXRecordDecl *Key = RD->getCanonicalDecl();
+  llvm::erase_if(Completing, [&](const Hook &H) {
+    if (H.Class->getCanonicalDecl() != Key)
+      return false;
+    Items.push_back(H);
+    return true;
+  });
+  // A metafunction may add a base: collected in every round, each
+  // metafunction once. Not for a template: its bases may depend on its
+  // parameters (its specializations run them).
+  if (!DerivedHooks.empty() && !RD->isDependentContext())
+    collectOnDerived(RD, SeenDerived, Items);
+}
+
+bool SemaDecorator::runDerivedHook(CXXRecordDecl *RD, Expr *Callee,
+                                   const RunContext &Ctx) {
+  // A function a base's on_derived runs is a decorator of the class: it may
+  // change or replace it.
+  HookCallees.try_emplace(Callee, OnDerived);
+  Expr *One[] = {Callee};
+  RunContext DerivedCtx = Ctx;
+  DerivedCtx.InPlaceClass = true;
+  runDecorators(RD, RD, One, DerivedCtx);
+  return !isReplaced(RD);
+}
+
+bool SemaDecorator::runCompletingHook(CXXRecordDecl *RD, Expr *Callee,
+                                      SmallVectorImpl<Hook> &Items, unsigned K,
+                                      RunContext &Ctx,
+                                      SmallVectorImpl<Operation> &Later) {
+  const Hook H = Items[K];
+  SmallVector<Operation, 4> Ops;
+  if (!call(RD, RD, Callee, Mode::Queue, Ops))
+    return false;
+  // then(^^d): d runs next, on the class.
+  unsigned At = K + 1;
+  for (auto It = Ops.begin(); It != Ops.end();) {
+    if (It->Kind != Then) {
+      ++It;
+      continue;
+    }
+    Items.insert(Items.begin() + At++,
+                 Hook{H.Class, It->Metafn, It->Site, H.FromMember});
+    It = Ops.erase(It);
+  }
+  // -fdump-lang-class-final: what the operations add.
+  TokenInjectionDump::OriginScope Origin(S.TokenInjection().getClassFinalDump(),
+                                         RD, Callee, H.Loc);
+  for (Operation &Op : Ops) {
+    Op.Site = Op.Site.isValid() ? Op.Site : H.Loc;
+    if (!applyOpen(RD, RD, Op, Mode::Queue, Ctx, Later))
+      break;
+  }
+  return true;
+}
+
 void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
   // For on_derived attached later.
   if (RD->getNumBases() && !RD->isDependentContext())
@@ -2241,28 +2301,19 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
     return;
   RunContext Ctx = InCtx;
   Ctx.AtClassEnd = true;
-  const CXXRecordDecl *Key = RD->getCanonicalDecl();
   // The metafunctions get the class itself, also for the pattern of a class
   // template.
-  Decl *Entity = RD;
   llvm::SmallPtrSet<const Decl *, 4> SeenDerived;
   SmallVector<Operation, 4> Later;
+  auto Finish = [&] {
+    InCtx.Access = Ctx.Access;
+    queueFinal(RD, Later, /*AtEnd=*/true);
+  };
   constexpr unsigned MaxRounds = 256;
   for (unsigned Round = 0;; ++Round) {
     llvm::SaveAndRestore InRound(WorkQueueRound, Round + 1);
-    // A round takes everything attached to the class so far.
     SmallVector<Hook, 4> Items;
-    llvm::erase_if(Completing, [&](const Hook &H) {
-      if (H.Class->getCanonicalDecl() != Key)
-        return false;
-      Items.push_back(H);
-      return true;
-    });
-    // A metafunction may add a base: collected in every round, each
-    // metafunction once. Not for a template: its bases may depend on its
-    // parameters (its specializations run them).
-    if (!DerivedHooks.empty() && !RD->isDependentContext())
-      collectOnDerived(RD, SeenDerived, Items);
+    takeRound(RD, SeenDerived, Items);
     if (Items.empty())
       break;
     if (Round == MaxRounds) {
@@ -2274,53 +2325,21 @@ void SemaDecorator::runWorkQueue(CXXRecordDecl *RD, RunContext &InCtx) {
       break;
     }
     for (unsigned K = 0; K != Items.size(); ++K) {
-      Hook H = Items[K];
-      Expr *Callee = nameMetafunction(RD, H.Metafn, H.Loc);
-      // A function a base's on_derived runs is a decorator of the class: it
-      // may change or replace it.
-      if (H.Derived) {
-        if (!Callee)
-          continue;
-        HookCallees.try_emplace(Callee, OnDerived);
-        Expr *One[] = {Callee};
-        RunContext DerivedCtx = Ctx;
-        DerivedCtx.InPlaceClass = true;
-        runDecorators(RD, Entity, One, DerivedCtx);
-        if (isReplaced(RD)) {
-          InCtx.Access = Ctx.Access;
-          queueFinal(RD, Later, /*AtEnd=*/true);
+      Expr *Callee = nameMetafunction(RD, Items[K].Metafn, Items[K].Loc);
+      if (!Callee)
+        continue;
+      if (Items[K].Derived) {
+        if (!runDerivedHook(RD, Callee, Ctx)) {
+          Finish();
           return;
         }
-        drainPassed();
+      } else if (!runCompletingHook(RD, Callee, Items, K, Ctx, Later)) {
         continue;
-      }
-      SmallVector<Operation, 4> Ops;
-      if (!Callee || !call(RD, Entity, Callee, Mode::Queue, Ops))
-        continue;
-      // then(^^d): d runs next, on the class.
-      unsigned At = K + 1;
-      for (auto It = Ops.begin(); It != Ops.end();) {
-        if (It->Kind != Then) {
-          ++It;
-          continue;
-        }
-        Items.insert(Items.begin() + At++, Hook{H.Class, It->Metafn,
-                                                It->Site, H.FromMember});
-        It = Ops.erase(It);
-      }
-      // -fdump-lang-class-final: what the operations add.
-      TokenInjectionDump::OriginScope Origin(
-          S.TokenInjection().getClassFinalDump(), RD, Callee, H.Loc);
-      for (Operation &Op : Ops) {
-        Op.Site = Op.Site.isValid() ? Op.Site : H.Loc;
-        if (!applyOpen(RD, Entity, Op, Mode::Queue, Ctx, Later))
-          break;
       }
       drainPassed();
     }
   }
-  InCtx.Access = Ctx.Access;
-  queueFinal(RD, Later, /*AtEnd=*/true);
+  Finish();
 }
 
 void SemaDecorator::collectOnDerived(const CXXRecordDecl *RD,
@@ -2668,71 +2687,101 @@ static const APValue *constantOf(const ReflectionValue &R) {
   return nullptr;
 }
 
-bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
-                               SourceLocation Loc,
-                               SmallVectorImpl<Operation> &Ops) {
-  // The fields, by name.
-  int KindF = -1, TokensF = -1, MetafnF = -1, NextF = -1, NsF = -1;
-  unsigned I = 0;
+namespace {
+/// The indexes of the fields of std::meta::decorator_result; -1 for one it
+/// does not have.
+struct ResultFields {
+  int Kind = -1, Tokens = -1, Metafn = -1, Next = -1, Ns = -1;
+};
+} // namespace
+
+/// The fields of the decorator result class \p RD, by name.
+static ResultFields resultFields(const CXXRecordDecl *RD) {
+  ResultFields Fields;
+  int I = 0;
   for (const FieldDecl *F : RD->fields()) {
     StringRef N = F->getName();
     if (N == "kind")
-      KindF = I;
+      Fields.Kind = I;
     else if (N == "tokens")
-      TokensF = I;
+      Fields.Tokens = I;
     else if (N == "metafn")
-      MetafnF = I;
+      Fields.Metafn = I;
     else if (N == "next")
-      NextF = I;
+      Fields.Next = I;
     else if (N == "ns")
-      NsF = I;
+      Fields.Ns = I;
     ++I;
   }
+  return Fields;
+}
+
+/// The field \p F of the struct value \p V; null if it has none.
+static const APValue *resultField(const APValue &V, int F) {
+  if (F < 0 || !V.isStruct() || unsigned(F) >= V.getStructNumFields())
+    return nullptr;
+  return &V.getStructField(F);
+}
+
+/// The reflection in the field \p F of \p V; none if it is null or no
+/// reflection.
+static std::optional<ReflectionValue> resultReflection(const APValue &V,
+                                                       int F) {
+  const APValue *X = resultField(V, F);
+  if (!X || !X->isReflection() || X->getReflection().isNull())
+    return std::nullopt;
+  return X->getReflection();
+}
+
+/// The metafunction \p M reflects: a function, a template, or a constant
+/// object (reflect_constant(obj) or of a lambda, in then(d)): the template
+/// parameter object it designates, called through its operator().
+static const Decl *metafunctionOf(const ReflectionValue &M) {
+  if (M.isDeclaration())
+    return M.castAsDeclaration();
+  if (M.isTemplate())
+    return M.castAsTemplate().getAsTemplateDecl();
+  if (M.isObject()) {
+    const APValue &O = M.castAsConstant()->getValue();
+    if (O.isLValue() && O.hasLValuePath() && O.getLValuePath().empty())
+      return O.getLValueBase().dyn_cast<const ValueDecl *>();
+  }
+  return nullptr;
+}
+
+/// Whether \p Op has a kind and what that kind needs: tokens or a
+/// metafunction.
+static bool isWellFormedOperation(const SemaDecorator::Operation &Op) {
+  int Kd = Op.Kind;
+  return !(Kd < 0 || Kd > 12 || Kd == 1 || (Kd == Then && !Op.Metafn) ||
+           ((Kd == AddMembers || Kd == DefineOutside || Kd == Replace) &&
+            !Op.Tokens) ||
+           (Kd >= OnFinalize && Kd <= OnSubstitution && !Op.Metafn));
+}
+
+bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
+                               SourceLocation Loc,
+                               SmallVectorImpl<Operation> &Ops) {
+  ResultFields Fields = resultFields(RD);
   auto Malformed = [&] {
     S.Diag(Loc, diag::err_ti_decorator_result_malformed);
     return false;
   };
-  if (KindF < 0)
+  if (Fields.Kind < 0)
     return Malformed();
-  auto Field = [](const APValue &S, int F) -> const APValue * {
-    if (F < 0 || !S.isStruct() || unsigned(F) >= S.getStructNumFields())
-      return nullptr;
-    return &S.getStructField(F);
-  };
-  auto Refl = [&](const APValue &S, int F) -> std::optional<ReflectionValue> {
-    const APValue *X = Field(S, F);
-    if (!X || !X->isReflection() || X->getReflection().isNull())
-      return std::nullopt;
-    return X->getReflection();
-  };
-
-  const APValue *Cur = &V;
-  while (Cur) {
-    const APValue *K = Field(*Cur, KindF);
+  for (const APValue *Cur = &V; Cur;) {
+    const APValue *K = resultField(*Cur, Fields.Kind);
     if (!K || !K->isInt())
       return Malformed();
     Operation Op;
     Op.Kind = K->getInt().getSExtValue();
     Op.Site = Loc;
-    if (auto T = Refl(*Cur, TokensF))
+    if (auto T = resultReflection(*Cur, Fields.Tokens))
       if (T->isTokenSequence())
         Op.Tokens = T->castAsTokenSequence();
-    if (auto M = Refl(*Cur, MetafnF)) {
-      if (M->isDeclaration())
-        Op.Metafn = M->castAsDeclaration();
-      else if (M->isTemplate())
-        Op.Metafn = M->castAsTemplate().getAsTemplateDecl();
-      // A constant object (in then(d)):
-      // reflect_constant(obj) or of a lambda, the template parameter object
-      // it designates, called through its operator().
-      else if (M->isObject()) {
-        const APValue &O = M->castAsConstant()->getValue();
-        if (O.isLValue() && O.hasLValuePath() &&
-            O.getLValuePath().empty())
-          Op.Metafn = O.getLValueBase().dyn_cast<const ValueDecl *>();
-      }
-    }
-    if (auto N = Refl(*Cur, NsF)) {
+    if (auto M = resultReflection(*Cur, Fields.Metafn))
+      Op.Metafn = metafunctionOf(*M);
+    if (auto N = resultReflection(*Cur, Fields.Ns)) {
       if (!N->isNamespace()) {
         S.Diag(Loc, diag::err_ti_define_outside_not_namespace);
         return false;
@@ -2742,19 +2791,14 @@ bool SemaDecorator::readResult(const APValue &V, const CXXRecordDecl *RD,
         NS = Alias->getNamespace();
       Op.Namespace = Decl::castToDeclContext(const_cast<Decl *>(NS));
     }
-    int Kd = Op.Kind;
-    if (Kd < 0 || Kd > 12 || Kd == 1 ||
-        (Kd == Then && !Op.Metafn) ||
-        ((Kd == AddMembers || Kd == DefineOutside || Kd == Replace) &&
-         !Op.Tokens) ||
-        (Kd >= OnFinalize && Kd <= OnSubstitution && !Op.Metafn))
+    if (!isWellFormedOperation(Op))
       return Malformed();
     Ops.push_back(Op);
     if (Ops.size() > 100000) {
       S.Diag(Loc, diag::err_ti_decorator_result_too_long);
       return false;
     }
-    auto Next = Refl(*Cur, NextF);
+    auto Next = resultReflection(*Cur, Fields.Next);
     if (!Next)
       break;
     Cur = constantOf(*Next);

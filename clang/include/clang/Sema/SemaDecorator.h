@@ -1011,6 +1011,20 @@ private:
   void collectOnDerived(const CXXRecordDecl *RD,
                         llvm::SmallPtrSetImpl<const Decl *> &Seen,
                         SmallVectorImpl<Hook> &Items);
+  /// The hooks of one round of the work queue of \p RD into \p Items: those
+  /// attached to it so far and the on_derived of its bases not yet run.
+  void takeRound(CXXRecordDecl *RD,
+                 llvm::SmallPtrSetImpl<const Decl *> &SeenDerived,
+                 SmallVectorImpl<Hook> &Items);
+  /// Runs \p Callee, a base's on_derived metafunction, on \p RD as a
+  /// decorator; false if it replaced \p RD.
+  bool runDerivedHook(CXXRecordDecl *RD, Expr *Callee, const RunContext &Ctx);
+  /// Runs \p Callee, the on_class_completing metafunction of \p Items[K],
+  /// on \p RD; the metafunctions then() names follow it in \p Items. False
+  /// if the call failed.
+  bool runCompletingHook(CXXRecordDecl *RD, Expr *Callee,
+                         SmallVectorImpl<Hook> &Items, unsigned K,
+                         RunContext &Ctx, SmallVectorImpl<Operation> &Later);
   /// Queues \p Ops, which wait for the final entity of \p D: before what the
   /// members of the innermost decorated declaration queued, or at the end if
   /// \p AtEnd.
