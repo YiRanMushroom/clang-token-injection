@@ -19,10 +19,10 @@
 // normalizeSplicedMemberDecl) and clang/lib/Sema/SemaExprMember.cpp
 // (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
 // depend on a template parameter is a transparent node around the expression
-// it designates (its semantic form; splice-node-decision.md); the operand is
-// evaluated with the bytecode interpreter through sema::evaluateMandated; the
-// fork's overload-set and entity proxy kinds are not handled here. Base class subobject splices (P3293) are
-// our own (buildBaseSubobject).
+// it designates (its semantic form); the operand is evaluated with the
+// bytecode interpreter through sema::evaluateMandated; the fork's overload-set
+// and entity proxy kinds are not handled here. Base class subobject splices
+// (P3293) are our own (buildBaseSubobject).
 //
 //===----------------------------------------------------------------------===//
 
@@ -118,7 +118,7 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
                                  TemplateArgs);
 }
 
-// The operand is a constant expression the language requires (EVAL-HELPER):
+// The operand is a constant expression the language requires:
 // its effects are kept only when it is one and designates a reflection.
 bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
                                            ReflectionValue &Result) {
@@ -139,7 +139,7 @@ bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
     return false;
   }
   Result = Eval.Val.getReflection();
-  // Token reflections (as GCC): a function body or class definition is a
+  // Token reflections: a function body or class definition is a
   // reflection of no entity, and no splice of any form designates it.
   if (Result.isFunctionBody() || Result.isClassDefinition()) {
     Diag(Operand->getExprLoc(), diag::err_ti_splice_token_reflection)
@@ -168,7 +168,7 @@ bool SemaReflection::isExpressionTemplateSplice(const SpliceSpecifier *Splice) {
 }
 
 /// A splice of the template \p TD in an expression without 'template' before
-/// it: as GCC, a warning that the keyword is missing (in
+/// it: a warning that the keyword is missing (in
 /// -Wmissing-template-keyword) if it has template arguments or designates a
 /// function template, after which it is the splice with 'template' it would
 /// be valid as; otherwise an error. Returns false after an error.
@@ -253,7 +253,7 @@ static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
   if (!VD->isLocalVarDeclOrParm() || VD->isStaticLocal())
     return false;
   // A variable usable in constant expressions is named across the lambda
-  // without a capture, as by an id-expression (and as GCC).
+  // without a capture, as by an id-expression.
   if (VD->isUsableInConstantExpressions(S.Context))
     return false;
   if (!S.currentEvaluationContext().isPotentiallyEvaluated())
@@ -291,7 +291,7 @@ ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
 }
 
 // A non-dependent splice is kept as a transparent node around the expression
-// it designates (splice-node-decision.md, "Refined design").
+// it designates.
 ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
                                               bool AllowMemberReference,
@@ -567,11 +567,11 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
 
 /// P3293: 'obj.[: b :]' where b designates the direct base class relationship
 /// (D, B) is the B subobject of obj through exactly that base-specifier. obj
-/// is of class D or of a class unambiguously derived from D (GCC accepts only
-/// D, and crashes on a derived class; member splices accept derived classes,
-/// so base splices do too). As for member splices, nothing is looked up, so
-/// nothing is access-checked. \p Base is the object expression, or for '->' a
-/// pointer prvalue to it; \p ObjectType is the (cv-qualified) class type.
+/// is of class D or of a class unambiguously derived from D (member splices
+/// accept derived classes, so base splices do too). As for member splices,
+/// nothing is looked up, so nothing is access-checked. \p Base is the object
+/// expression, or for '->' a pointer prvalue to it; \p ObjectType is the
+/// (cv-qualified) class type.
 static ExprResult buildBaseSubobject(Sema &S, Expr *Base, bool IsArrow,
                                      QualType ObjectType,
                                      CXXRecordDecl *ObjectRD,
@@ -975,7 +975,7 @@ bool SemaReflection::BuildSpliceScopeSpecifier(CXXScopeSpec &SS,
 // 'namespace A = [: r :];' and 'using namespace [: r :];': the splice
 // designates a namespace or namespace alias other than the global namespace
 // ([namespace.alias], [namespace.udir]). A dependent splice in a
-// using-directive is ill-formed, as in GCC (the names it would make visible
+// using-directive is ill-formed (the names it would make visible
 // are unknown while the template is parsed); in an alias it makes a
 // dependent alias (Sema::ActOnNamespaceAliasDef), not handled here.
 NamespaceBaseDecl *SemaReflection::BuildSpliceNamespace(SpliceSpecifier *Splice,
@@ -1015,8 +1015,8 @@ bool SemaReflection::spliceDesignatesTemplate(SpliceSpecifier *Splice) {
          R.isTemplate() && R.castAsTemplate().getAsTemplateDecl();
 }
 
-// 'TT<[: r :]>': GCC accepts a non-dependent splice designating a template
-// and rejects every other unparenthesized splice as a template argument.
+// 'TT<[: r :]>': a non-dependent splice designating a template is accepted;
+// every other unparenthesized splice as a template argument is rejected.
 TemplateName
 SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
   SourceLocation Loc = Splice->getBeginLoc();
@@ -1035,7 +1035,7 @@ SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
 }
 
 //===----------------------------------------------------------------------===//
-// X5 constructor splices (-fsplice-ctor-dtor)
+// Constructor splices (-fsplice-ctor-dtor)
 //===----------------------------------------------------------------------===//
 
 UnresolvedLookupExpr *SemaReflection::getSplicedConstructor(const Expr *E) {
@@ -1100,7 +1100,7 @@ ExprResult SemaReflection::BuildSplicedConstructorCall(
       Callee->getBeginLoc(), SourceRange(LParenLoc, RParenLoc), Args, Braces);
 }
 
-// As GCC (build_spliced_ctor_call): direct-initialization of a prvalue by
+// Direct-initialization of a prvalue by
 // that constructor alone. Overload resolution has the one candidate
 // (deduction for a template), access is not checked, explicit constructors
 // may be used, and '()' value-initializes, so that an implicit or defaulted
@@ -1154,7 +1154,7 @@ ExprResult SemaReflection::RebuildSplicedConstruction(CXXConstructExpr *E,
                                   Args, E->isListInitialization());
 }
 
-// As GCC (build_new_spliced_ctor): 'new [: c :](args)' is 'new C(prvalue)',
+// 'new [: c :](args)' is 'new C(prvalue)',
 // the prvalue being '[: c :](args)', so the object is initialized in place
 // by that constructor; the allocation function is chosen as for 'new C'.
 // 'new [: c :][n]' initializes every element as '[: c :]()' does, and needs
@@ -1186,7 +1186,7 @@ ExprResult SemaReflection::BuildSplicedConstructorNew(
                         : Initializer || IsArray ? SpliceCallForm::Parens
                                                  : SpliceCallForm::None;
   // In a new-expression a template argument list after the splice needs no
-  // 'template' (as GCC): the splice is built as if it were written.
+  // 'template': the splice is built as if it were written.
   ExprResult Callee = BuildCXXSpliceExpr(
       Splice->isSpecialization() ? Splice->getBeginLoc() : SourceLocation(),
       Splice, /*AllowMemberReference=*/false, Form);
