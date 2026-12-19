@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The types, traits and layout metafunction builtins (G5).
+// The types, traits and layout metafunction builtins.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaTypes.td.
 //
 // The layout queries (offset_of, size_of, bit_size_of, alignment_of) and the
@@ -37,10 +37,10 @@
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
-#include "clang/AST/MetaDirect.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/Mangle.h"
+#include "clang/AST/MetaDirect.h"
 #include "clang/AST/MetaSema.h"
 #include "clang/Basic/BuiltinTraits.h"
 #include "clang/Basic/Builtins.h"
@@ -242,7 +242,7 @@ bool evaluateOwnTrait(MetaContext &Ctx, OwnTrait Own, QualType T, bool &Value) {
 /// __builtin_meta_type_trait(kind, types, count).
 /// Whether the trait \p Entry asks about the type itself (its properties,
 /// what it can be constructed or converted from), so that a placeholder type
-/// has no answer (recon/spec/behavior.md 3.3a); the categories, cv and
+/// has no answer; the categories, cv and
 /// is_same_type are answered for a placeholder as for any type.
 bool needsConcreteType(const TraitEntry &Entry) {
   if (Entry.Own != OwnTrait::None)
@@ -281,6 +281,22 @@ bool needsConcreteType(const TraitEntry &Entry) {
   }
 }
 
+/// Reads the \p Count reflections of types of argument 1 into \p Types;
+/// false after failing.
+bool readTraitTypes(MetaContext &Ctx, uint64_t Count,
+                    SmallVectorImpl<QualType> &Types) {
+  SmallVector<APValue, 4> Elements;
+  if (!Ctx.readArray(1, Count, Elements))
+    return false;
+  for (const APValue &E : Elements) {
+    QualType T;
+    if (!getType(Ctx, E.getReflection(), T))
+      return false;
+    Types.push_back(T);
+  }
+  return true;
+}
+
 bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                        APValue &Result) {
   uint64_t Kind = Args[0].getInt().getZExtValue();
@@ -303,16 +319,9 @@ bool evaluateTypeTrait(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     return false;
   }
 
-  SmallVector<APValue, 4> Elements;
-  if (!Ctx.readArray(1, Count, Elements))
-    return false;
   SmallVector<QualType, 4> Types;
-  for (const APValue &E : Elements) {
-    QualType T;
-    if (!getType(Ctx, E.getReflection(), T))
-      return false;
-    Types.push_back(T);
-  }
+  if (!readTraitTypes(Ctx, Count, Types))
+    return false;
   if (needsConcreteType(Entry))
     for (QualType T : Types)
       if (getPlaceholderType(T.getNonReferenceType()))
@@ -470,12 +479,12 @@ bool evaluateIsCompleteType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 
 /// __builtin_meta_is_placeholder(r), __builtin_meta_is_decltype_auto(r):
 /// whether r is a placeholder type, cv ignored; whether it is
-/// decltype(auto) (recon/spec/behavior.md 3.3a). False if r is not a type.
+/// decltype(auto). False if r is not a type.
 bool evaluateIsPlaceholder(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                            APValue &Result, bool DecltypeAuto) {
   ReflectionValue R = Args[0].getReflection();
-  const DeducedType *DT = R.isType() ? getPlaceholderType(R.castAsType())
-                                     : nullptr;
+  const DeducedType *DT =
+      R.isType() ? getPlaceholderType(R.castAsType()) : nullptr;
   bool Value = DT != nullptr;
   if (DecltypeAuto) {
     const auto *AT = dyn_cast_or_null<AutoType>(DT);
@@ -563,6 +572,12 @@ bool failProperty(MetaContext &Ctx, PropertyIndex Prop, ReflectionValue R) {
   return false;
 }
 
+bool failBitField(MetaContext &Ctx, PropertyIndex Prop) {
+  Ctx.fail(diag::metafn_cannot_query_property)
+      << static_cast<int>(Prop) << "a bit-field";
+  return false;
+}
+
 /// The variable or non-static data member of a reflection whose size or
 /// alignment is asked for (not a reference variable, not a bit-field unless
 /// \p AllowBitField), or fails.
@@ -576,11 +591,8 @@ bool getSizedDecl(MetaContext &Ctx, ReflectionValue R, PropertyIndex Prop,
       return false;
     }
   } else if (const auto *FD = dyn_cast<FieldDecl>(D)) {
-    if (FD->isBitField() && !AllowBitField) {
-      Ctx.fail(diag::metafn_cannot_query_property)
-          << static_cast<int>(Prop) << "a bit-field";
-      return false;
-    }
+    if (FD->isBitField() && !AllowBitField)
+      return failBitField(Ctx, Prop);
   } else {
     return failProperty(Ctx, Prop, R);
   }
@@ -622,11 +634,8 @@ bool getSizeOf(MetaContext &Ctx, ReflectionValue R, bool AllowBitField,
   case ReflectionKind::DataMemberSpec: {
     const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
     if (Info.BitWidth) {
-      if (!AllowBitField) {
-        Ctx.fail(diag::metafn_cannot_query_property)
-            << static_cast<int>(PropSize) << "a bit-field";
-        return false;
-      }
+      if (!AllowBitField)
+        return failBitField(Ctx, PropSize);
       BitWidth = *Info.BitWidth;
       return true;
     }
@@ -678,6 +687,17 @@ bool evaluateBitSizeOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   return true;
 }
 
+/// The alignment of the object \p RC: of its variable if it is a complete
+/// variable, else of its type.
+uint64_t objectAlignment(const ASTContext &C, const ReflectedConstant *RC) {
+  const APValue &LV = RC->getValue();
+  if (const auto *VD = LV.getLValueBase().dyn_cast<const ValueDecl *>();
+      VD && LV.hasLValuePath() && LV.getLValuePath().empty() &&
+      !LV.isLValueOnePastTheEnd())
+    return C.getDeclAlign(VD).getQuantity();
+  return C.getTypeAlignInChars(RC->getType()).getQuantity();
+}
+
 /// __builtin_meta_alignment_of(r).
 bool evaluateAlignmentOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          APValue &Result) {
@@ -697,28 +717,16 @@ bool evaluateAlignmentOf(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = Ctx.makeInt(C.getDeclAlign(D).getQuantity());
     return true;
   }
-  case ReflectionKind::Object: {
-    // The alignment of a complete variable, else of the object's type.
-    const APValue &LV = R.castAsConstant()->getValue();
-    if (const auto *VD = LV.getLValueBase().dyn_cast<const ValueDecl *>();
-        VD && LV.hasLValuePath() && LV.getLValuePath().empty() &&
-        !LV.isLValueOnePastTheEnd()) {
-      Result = Ctx.makeInt(C.getDeclAlign(VD).getQuantity());
-      return true;
-    }
-    T = R.castAsConstant()->getType();
-    break;
-  }
+  case ReflectionKind::Object:
+    Result = Ctx.makeInt(objectAlignment(C, R.castAsConstant()));
+    return true;
   case ReflectionKind::BaseSpecifier:
     T = R.castAsBaseSpecifier()->getBaseSpecifier()->getType();
     break;
   case ReflectionKind::DataMemberSpec: {
     const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
-    if (Info.BitWidth) {
-      Ctx.fail(diag::metafn_cannot_query_property)
-          << static_cast<int>(PropAlignment) << "a bit-field";
-      return false;
-    }
+    if (Info.BitWidth)
+      return failBitField(Ctx, PropAlignment);
     if (Info.Alignment) {
       Result = Ctx.makeInt(*Info.Alignment);
       return true;
