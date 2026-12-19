@@ -8,15 +8,15 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The predicate metafunction builtins (G2: is_*, has_* on reflections), for
-// both constant evaluators.
+// The predicate metafunction builtins (is_*, has_* on reflections), for both
+// constant evaluators.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaPredicates.td.
 //
 // Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942,
 // clang/lib/AST/ExprConstantMeta.cpp:4072-5676 (is_virtual ...
 // is_user_declared, has_template_arguments): one function per predicate there,
-// one case here,
-// on ReflectionValue instead of the fork's APValue reflections. Where the fork
+// one case here, on ReflectionValue instead of the fork's APValue
+// reflections. Where the fork
 // and the working draft ([meta.reflection.queries]) disagree, this follows
 // the draft:
 //   - is_bit_field is false for a structured binding that refers to a
@@ -33,8 +33,8 @@
 //     the draft's definitions (enumerators of unscoped enumerations are
 //     members of the enclosing scope, aliases and templates are members).
 // New: has_c_language_linkage, is_vararg_function (later papers; the fork has
-// has_ellipsis_parameter); has_definition and is_inline (token injection
-// extensions, spec 10.6).
+// has_ellipsis_parameter); has_definition, is_inline, is_macro,
+// is_constexpr, is_immediate_function and is_using_declaration (extensions).
 //
 //===----------------------------------------------------------------------===//
 
@@ -69,8 +69,7 @@ const CXXConstructorDecl *getConstructor(ReflectionValue R) {
 /// reflected as a parameter (P3096) is not a variable; reflected as a
 /// declaration (^^p), it is.
 const VarDecl *getVariable(ReflectionValue R) {
-  return R.isDeclaration() ? dyn_cast<VarDecl>(R.castAsDeclaration())
-                           : nullptr;
+  return R.isDeclaration() ? dyn_cast<VarDecl>(R.castAsDeclaration()) : nullptr;
 }
 
 /// The non-static data member or unnamed bit-field a reflection represents,
@@ -87,8 +86,8 @@ const TemplateDecl *getTemplate(ReflectionValue R) {
 
 /// The function a function template declares, or null.
 const FunctionDecl *getTemplatedFunction(ReflectionValue R) {
-  if (const auto *FTD = dyn_cast_if_present<FunctionTemplateDecl>(
-          getTemplate(R)))
+  if (const auto *FTD =
+          dyn_cast_if_present<FunctionTemplateDecl>(getTemplate(R)))
     return FTD->getTemplatedDecl();
   return nullptr;
 }
@@ -226,7 +225,7 @@ QualType getTypeForQualifierQuery(ReflectionValue R) {
   case ReflectionKind::Null:
   case ReflectionKind::Template:
   case ReflectionKind::Namespace:
-  case ReflectionKind::Annotation: // FIXME: R7, the type of the annotation.
+  case ReflectionKind::Annotation: // FIXME: the type of the annotation.
   case ReflectionKind::TokenSequence:
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
@@ -372,8 +371,7 @@ bool isTagDefined(MetaContext &Ctx, const TagDecl *TD, bool &Failed) {
 /// anything else that has no definitions (types that are not classes or
 /// enumerations, values, objects, parameters, bases, annotations, ...) are
 /// errors.
-bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R,
-                           bool &Result) {
+bool evaluateHasDefinition(MetaContext &Ctx, ReflectionValue R, bool &Result) {
   ASTContext &C = Ctx.getASTContext();
   bool Failed = false;
   switch (R.getKind()) {
@@ -475,115 +473,128 @@ bool isInline(ReflectionValue R) {
     if (isTemplateInstantiation(VD->getTemplateSpecializationKind()))
       if (const VarDecl *Pattern = VD->getTemplateInstantiationPattern())
         VD = Pattern;
-    return llvm::any_of(VD->redecls(),
-                        [](const VarDecl *Redecl) { return Redecl->isInline(); });
+    return llvm::any_of(VD->redecls(), [](const VarDecl *Redecl) {
+      return Redecl->isInline();
+    });
   }
   if (const auto *ND = dyn_cast_if_present<NamespaceDecl>(D))
     return ND->isInline();
   return false;
 }
 
-/// Evaluates the predicate \p BuiltinID on \p R into \p Result. Clears
-/// \p Handled if \p BuiltinID is not a predicate. Returns false if the
-/// evaluation fails (is_noexcept and has_definition can).
-bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
-                       ReflectionValue R, bool &Result, bool &Handled) {
-  const ASTContext &C = Ctx.getASTContext();
-  Handled = true;
+/// What a reflection represents: the value of the predicate \p BuiltinID on \p
+/// R; nullopt if it is not one of these.
+std::optional<bool> isKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
   switch (BuiltinID) {
-  // What a reflection represents.
   case Builtin::BI__builtin_meta_is_type:
     Result = R.isType();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_type_alias:
     Result = R.isType() && isAlias(R.castAsType());
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_namespace:
     Result = R.isNamespace();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_namespace_alias:
     Result = R.isNamespace() && isa<NamespaceAliasDecl>(R.castAsNamespace());
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_variable:
     Result = getVariable(R) != nullptr;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_function:
     Result = getFunction(R) != nullptr;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_enumerator:
     Result = R.isDeclaration() && isa<EnumConstantDecl>(R.castAsDeclaration());
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_structured_binding:
     Result = R.isDeclaration() && isa<BindingDecl>(R.castAsDeclaration());
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_value:
     Result = R.isValue();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_object:
     Result = R.isObject();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_base:
     Result = R.isBaseSpecifier();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_data_member_spec:
     Result = R.isDataMemberSpec();
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
 
-  // Templates and specializations.
+/// Templates and specializations: the value of the predicate \p BuiltinID on \p
+/// R; nullopt if it is not one of these.
+std::optional<bool> isTemplateKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_template:
     Result = getTemplate(R) != nullptr;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_function_template:
     Result = isa_and_present<FunctionTemplateDecl>(getTemplate(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_variable_template:
     Result = isa_and_present<VarTemplateDecl>(getTemplate(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_class_template:
     Result = isa_and_present<ClassTemplateDecl>(getTemplate(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_alias_template:
     Result = isa_and_present<TypeAliasTemplateDecl>(getTemplate(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_conversion_function_template:
     Result = isa_and_present<CXXConversionDecl>(getTemplatedFunction(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_operator_function_template: {
     const FunctionDecl *FD = getTemplatedFunction(R);
     Result = FD && FD->getOverloadedOperator() != OO_None;
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_literal_operator_template: {
     const FunctionDecl *FD = getTemplatedFunction(R);
     Result = FD && FD->getDeclName().getNameKind() ==
                        DeclarationName::CXXLiteralOperatorName;
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_constructor_template:
     Result = isa_and_present<CXXConstructorDecl>(getTemplatedFunction(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_concept:
     Result = isa_and_present<ConceptDecl>(getTemplate(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_template_arguments:
     Result = hasTemplateArguments(R);
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
 
-  // Members and data members.
+/// Members and data members: the value of the predicate \p BuiltinID on \p R;
+/// nullopt if it is not one of these.
+std::optional<bool> isMemberKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_class_member: {
     const DeclContext *DC = getMemberScope(R);
     Result = DC && DC->isRecord();
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_namespace_member: {
     const DeclContext *DC = getMemberScope(R);
     Result = DC && DC->isFileContext();
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_nonstatic_data_member: {
     const FieldDecl *FD = getField(R);
     Result = FD && !FD->isUnnamedBitField();
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_static_member: {
     const Decl *D = R.isDeclaration() ? R.castAsDeclaration() : nullptr;
@@ -595,12 +606,12 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
       Result = VD->isStaticDataMember();
     else
       Result = false;
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_has_default_member_initializer: {
     const FieldDecl *FD = getField(R);
     Result = FD && !FD->isUnnamedBitField() && FD->hasInClassInitializer();
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_is_bit_field:
     if (const FieldDecl *FD = getField(R))
@@ -608,26 +619,34 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
     else
       Result = R.isDataMemberSpec() &&
                R.castAsDataMemberSpec()->getInfo().BitWidth.has_value();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_mutable_member: {
     const FieldDecl *FD = getField(R);
     Result = FD && !FD->isUnnamedBitField() && FD->isMutable();
-    return true;
+    return Result;
   }
+  default:
+    return std::nullopt;
+  }
+}
 
-  // Functions and special member functions.
+/// Functions: the value of the predicate \p BuiltinID on \p R;
+/// nullopt if it is not one of these.
+std::optional<bool> isFunctionKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_virtual:
     if (R.isBaseSpecifier())
       Result = R.castAsBaseSpecifier()->getBaseSpecifier()->isVirtual();
     else
       Result = getMethod(R) && getMethod(R)->isVirtual();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_pure_virtual:
     Result = getFunction(R) && getFunction(R)->isPureVirtual();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_override:
     Result = getMethod(R) && getMethod(R)->size_overridden_methods() > 0;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_final:
     if (const CXXMethodDecl *MD = getMethod(R))
       Result = MD->hasAttr<FinalAttr>();
@@ -636,13 +655,13 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
                R.castAsType()->getAsCXXRecordDecl()->hasAttr<FinalAttr>();
     else
       Result = false;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_deleted:
     Result = getFunction(R) && getFunction(R)->isDeleted();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_defaulted:
     Result = getFunction(R) && isDefaulted(getFunction(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_user_provided:
     // User-declared and not explicitly defaulted or deleted on its first
     // declaration ([dcl.fct.def.default]).
@@ -652,10 +671,10 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
     } else {
       Result = false;
     }
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_user_declared:
     Result = getFunction(R) && !getFunction(R)->getFirstDecl()->isImplicit();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_explicit:
     if (const CXXConstructorDecl *CD = getConstructor(R))
       Result = CD->getExplicitSpecifier().isExplicit();
@@ -664,93 +683,118 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
       Result = CD->getExplicitSpecifier().isExplicit();
     else
       Result = false;
-    return true;
-  case Builtin::BI__builtin_meta_is_noexcept:
-    return evaluateIsNoexcept(Ctx, R, Result);
+    return Result;
   case Builtin::BI__builtin_meta_is_vararg_function:
     if (const FunctionDecl *FD = getFunction(R))
       Result = FD->isVariadic();
     else
       Result = getFunctionType(R) && getFunctionType(R)->isVariadic();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_conversion_function:
     Result = isa_and_present<CXXConversionDecl>(getFunction(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_operator_function:
-    Result = getFunction(R) &&
-             getFunction(R)->getOverloadedOperator() != OO_None;
-    return true;
+    Result =
+        getFunction(R) && getFunction(R)->getOverloadedOperator() != OO_None;
+    return Result;
   case Builtin::BI__builtin_meta_is_literal_operator:
     Result = getFunction(R) && getFunction(R)->getDeclName().getNameKind() ==
                                    DeclarationName::CXXLiteralOperatorName;
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
+
+/// Special member functions: the value of the predicate \p BuiltinID on \p R;
+/// nullopt if it is not one of these.
+std::optional<bool> isSpecialMemberKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_special_member_function:
     Result = getFunction(R) && isSpecialMember(getFunction(R));
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_constructor:
     Result = getConstructor(R) != nullptr;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_default_constructor:
     Result = getConstructor(R) && getConstructor(R)->isDefaultConstructor();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_copy_constructor:
     Result = getConstructor(R) && getConstructor(R)->isCopyConstructor();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_move_constructor:
     Result = getConstructor(R) && getConstructor(R)->isMoveConstructor();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_assignment:
-    Result = getFunction(R) &&
-             getFunction(R)->getOverloadedOperator() == OO_Equal;
-    return true;
+    Result =
+        getFunction(R) && getFunction(R)->getOverloadedOperator() == OO_Equal;
+    return Result;
   case Builtin::BI__builtin_meta_is_copy_assignment:
     Result = getMethod(R) && getMethod(R)->isCopyAssignmentOperator();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_move_assignment:
     Result = getMethod(R) && getMethod(R)->isMoveAssignmentOperator();
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_destructor:
     Result = isa_and_present<CXXDestructorDecl>(getFunction(R));
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
 
-  // cv- and ref-qualifiers.
+/// cv- and ref-qualifiers: the value of the predicate \p BuiltinID on \p R;
+/// nullopt if it is not one of these.
+std::optional<bool> hasQualifiers(const ASTContext &C, unsigned BuiltinID,
+                                  ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_const:
     Result = isConstOrVolatile(C, R, /*Volatile=*/false);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_volatile:
     Result = isConstOrVolatile(C, R, /*Volatile=*/true);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_lvalue_reference_qualified:
     Result = hasRefQualifier(R, RQ_LValue);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_rvalue_reference_qualified:
     Result = hasRefQualifier(R, RQ_RValue);
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
 
-  // Storage duration and linkage.
+/// Storage duration and linkage: the value of the predicate \p BuiltinID on \p
+/// R; nullopt if it is not one of these.
+std::optional<bool> hasStorageOrLinkage(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_has_static_storage_duration:
     Result = hasStorageDuration(R, SD_Static);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_thread_storage_duration:
     Result = hasStorageDuration(R, SD_Thread);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_automatic_storage_duration:
     Result = hasStorageDuration(R, SD_Automatic);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_internal_linkage:
     Result = getLinkage(R) == Linkage::Internal;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_module_linkage:
     Result = getLinkage(R) == Linkage::Module;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_external_linkage:
     Result = getLinkage(R) == Linkage::External ||
              getLinkage(R) == Linkage::UniqueExternal;
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_has_linkage: {
     std::optional<Linkage> L = getLinkage(R);
     Result = L && *L != Linkage::None && *L != Linkage::Invalid;
-    return true;
+    return Result;
   }
   case Builtin::BI__builtin_meta_has_c_language_linkage:
     // A variable or function with C language linkage (a function type's
@@ -761,18 +805,23 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
       Result = VD->isExternC();
     else
       Result = false;
-    return true;
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
 
-  // Token injection extensions.
-  case Builtin::BI__builtin_meta_has_definition:
-    return evaluateHasDefinition(Ctx, R, Result);
+/// Extensions: the value of the predicate \p BuiltinID on \p R;
+/// nullopt if it is not one of these.
+std::optional<bool> isExtensionKind(unsigned BuiltinID, ReflectionValue R) {
+  bool Result = false;
+  switch (BuiltinID) {
   case Builtin::BI__builtin_meta_is_inline:
     Result = isInline(R);
-    return true;
+    return Result;
   case Builtin::BI__builtin_meta_is_macro:
     Result = R.isMacro();
-    return true;
-  // Spec 16e.
+    return Result;
   case Builtin::BI__builtin_meta_is_constexpr:
     if (const FunctionDecl *FD = getFunction(R))
       Result = FD->isConstexpr();
@@ -780,32 +829,83 @@ bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx,
       Result = VD->isConstexpr();
     else
       Result = false;
-    return true;
-  case Builtin::BI__builtin_meta_is_immediate_function: {
-    const FunctionDecl *FD = getFunction(R);
-    if (!FD) {
-      Result = false;
-      return true;
-    }
-    // Whether a specialization escalated is known once its body is
-    // instantiated.
-    if (FD->isImmediateEscalating() && FD->isTemplateInstantiation() &&
-        !FD->isDefined())
-      if (const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern();
-          Pattern && Pattern->isDefined())
-        if (MetaSema *S = Ctx.getMetaSema())
-          S->ensureInstantiated(const_cast<FunctionDecl *>(FD),
-                                Ctx.getCallRange());
-    Result = FD->isImmediateFunction();
-    return true;
-  }
+    return Result;
   case Builtin::BI__builtin_meta_is_using_declaration:
     Result = R.isUsingDeclaration();
+    return Result;
+  default:
+    return std::nullopt;
+  }
+}
+
+/// is_immediate_function(r). Whether a specialization escalated is known
+/// once its body is instantiated.
+bool isImmediateFunction(MetaContext &Ctx, ReflectionValue R) {
+  const FunctionDecl *FD = getFunction(R);
+  if (!FD)
+    return false;
+  if (FD->isImmediateEscalating() && FD->isTemplateInstantiation() &&
+      !FD->isDefined())
+    if (const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern();
+        Pattern && Pattern->isDefined())
+      if (MetaSema *S = Ctx.getMetaSema())
+        S->ensureInstantiated(const_cast<FunctionDecl *>(FD),
+                              Ctx.getCallRange());
+  return FD->isImmediateFunction();
+}
+
+/// Evaluates the predicate \p BuiltinID on \p R into \p Result. Clears
+/// \p Handled if \p BuiltinID is not a predicate. Returns false if the
+/// evaluation fails (is_noexcept and has_definition can).
+bool evaluatePredicate(unsigned BuiltinID, MetaContext &Ctx, ReflectionValue R,
+                       bool &Result, bool &Handled) {
+  const ASTContext &C = Ctx.getASTContext();
+  Handled = true;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_meta_is_noexcept:
+    return evaluateIsNoexcept(Ctx, R, Result);
+  case Builtin::BI__builtin_meta_has_definition:
+    return evaluateHasDefinition(Ctx, R, Result);
+  case Builtin::BI__builtin_meta_is_immediate_function:
+    Result = isImmediateFunction(Ctx, R);
     return true;
   default:
-    Handled = false;
-    return false;
+    break;
   }
+  if (std::optional<bool> V = isKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = isTemplateKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = isMemberKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = isFunctionKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = isSpecialMemberKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = hasQualifiers(C, BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = hasStorageOrLinkage(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  if (std::optional<bool> V = isExtensionKind(BuiltinID, R)) {
+    Result = *V;
+    return true;
+  }
+  Handled = false;
+  return false;
 }
 
 } // namespace
