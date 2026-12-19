@@ -86,7 +86,7 @@ ExprResult Parser::ParseAssignmentExpression(
 
   if (Tok.is(tok::kw_throw))
     return ParseThrowExpression();
-  // Spec 16a: return, break and continue are void expressions, like throw.
+  // Return, break and continue are void expressions, like throw.
   if (getLangOpts().TokenInjection &&
       Tok.isOneOf(tok::kw_return, tok::kw_break, tok::kw_continue))
     return ParseJumpExpression();
@@ -331,7 +331,7 @@ Parser::ParseRHSOfBinaryExpression(ExprResult LHS, prec::Level MinPrec) {
     return getBinOpPrecedence(Tok.getKind(), GreaterThanIsOperator,
                               getLangOpts().CPlusPlus11);
   };
-  // Where the left operand starts, for an operator macro (T2-OPER-FORM).
+  // Where the left operand starts, for an operator macro.
   std::optional<TokenInjectionParser::OperandStart> LHSStart =
       TokenInjection->leftOperandStart(LHS);
   prec::Level NextTokPrec = OperatorPrecedence();
@@ -782,7 +782,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       TokenInjectionParser::MacroCallSite::CastExpression))
     ;
   // A receiver macro call obj.name!(...) replaces the postfix-expression
-  // from here and parses it again (T2-RECV).
+  // from here and parses it again.
   auto RestartPostfix = [&] {
     return ParseCastExpression(ParseKind, isAddressOfOperand, NotCastExpr,
                                CorrectionBehavior, isVectorLiteral,
@@ -812,7 +812,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
   // by postfix exprs should set AllowSuffix to false.
   switch (SavedKind) {
   case tok::l_paren: {
-    // Spec 16a: a block expression outside a function is put in a function
+    // A block expression outside a function is put in a function
     // called at once (its variables need one).
     if (getLangOpts().TokenInjection && NextToken().is(tok::l_brace) &&
         !getCurScope()->getFnParent() && !getCurScope()->getBlockParent() &&
@@ -899,7 +899,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     break;
 
   case tok::annot_ti_parsed_operand:
-    // An operand of a macro call parsed before the macro ran (T2-OPER-CACHE).
+    // An operand of a macro call parsed before the macro ran.
     Res = TokenInjection->parseParsedOperand();
     break;
 
@@ -1204,7 +1204,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     }
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      // An operator macro replaces the expression (T2-OPER-FORM).
+      // An operator macro replaces the expression.
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix,
                SavedTok.getLocation(), OperandBegin, SourceLocation(),
@@ -1233,7 +1233,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
                               /*isAddressOfOperand=*/true);
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      // An operator macro replaces the expression (T2-OPER-FORM).
+      // An operator macro replaces the expression.
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
                OperandBegin, SourceLocation(), std::nullopt, Arg},
@@ -1265,7 +1265,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     Res = ParseCastExpression(CastParseKind::AnyCastExpr);
     if (!Res.isInvalid()) {
       Expr *Arg = Res.get();
-      // An operator macro replaces the expression (T2-OPER-FORM).
+      // An operator macro replaces the expression.
       if (TokenInjection->buildOperator(
               {TokenInjectionParser::OperatorForm::Prefix, SavedLoc,
                OperandBegin, SourceLocation(), std::nullopt, Arg},
@@ -1347,7 +1347,7 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
       return ExprError();
     [[fallthrough]];
   case tok::annot_splice:
-    // As GCC, a '<' after a splice of a function, variable or concept
+    // A '<' after a splice of a function, variable or concept
     // template starts its template argument list also without 'template'
     // (Sema warns that the keyword is missing).
     if (NextToken().is(tok::less) &&
@@ -1874,7 +1874,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
       T.consumeOpen();
       Loc = T.getOpenLocation();
       SourceLocation IndexBegin = Tok.getLocation();
-      // Spec 3.6: an operator macro operator[] with '...' takes the tokens.
+      // An operator macro operator[] with '...' takes the tokens.
       if (TokenInjection && LHS.isUsable())
         if (std::optional<ExprResult> Raw =
                 TokenInjection->parseRawBracketOperator(OO_Subscript, Loc,
@@ -1968,8 +1968,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
                 RLoc);
           }
         } else {
-          // An operator macro replaces the expression through the ']'
-          // (T2-OPER-FORM).
+          // An operator macro replaces the expression through the ']'.
           Expr *Base = LHS.get();
           if (TokenInjection->buildOperator(
                   {TokenInjectionParser::OperatorForm::Bracket, Loc,
@@ -2041,7 +2040,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         Loc = PT.getOpenLocation();
       }
       SourceLocation ArgsBegin = Tok.getLocation();
-      // Spec 3.6: an operator macro operator() with '...' takes the tokens.
+      // An operator macro operator() with '...' takes the tokens.
       if (TokenInjection && OpKind == tok::l_paren && LHS.isUsable())
         if (std::optional<ExprResult> Raw =
                 TokenInjection->parseRawBracketOperator(OO_Call, Loc, ArgsBegin,
@@ -2101,7 +2100,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
         Expr *Fn = LHS.get();
         SourceLocation RParLoc = Tok.getLocation();
         // An operator macro operator() replaces the expression through the
-        // ')' (T2-OPER-FORM).
+        // ')'.
         if (OpKind == tok::l_paren &&
             TokenInjection->buildOperator(
                 {TokenInjectionParser::OperatorForm::Bracket, Loc,
@@ -2129,7 +2128,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
     case tok::period: {
       // postfix-expression: p-e '->' template[opt] id-expression
       // postfix-expression: p-e '.' template[opt] id-expression
-      // A receiver macro call obj.name!(...) (T2-RECV).
+      // A receiver macro call obj.name!(...).
       if (TokenInjection->trySpliceReceiverCall(LHS))
         return LHS;
       tok::TokenKind OpKind = Tok.getKind();
@@ -2269,8 +2268,7 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
     case tok::minusminus:  // postfix-expression: postfix-expression '--'
       if (!LHS.isInvalid()) {
         Expr *Arg = LHS.get();
-        // An operator macro replaces the expression through the operator
-        // (T2-OPER-FORM).
+        // An operator macro replaces the expression through the operator.
         if (TokenInjection->buildOperator(
                 {TokenInjectionParser::OperatorForm::Postfix,
                  Tok.getLocation(), Arg->getBeginLoc(), SourceLocation(),
@@ -2377,7 +2375,7 @@ Parser::ParseExprAfterUnaryExprOrTypeTrait(const Token &OpTok,
     SourceLocation LParenLoc = Tok.getLocation(), RParenLoc;
 
     // The parenthesized expression starts a postfix-expression that has no
-    // cast-expression of its own (T2-RECV).
+    // cast-expression of its own.
     auto RestartOperand = [&] {
       return ParseCastExpression(CastParseKind::UnaryExprOnly);
     };
@@ -2930,14 +2928,14 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
       Actions.ActOnStartStmtExpr();
 
       bool HasResult = true;
-      // Spec 16a: the tails read in the block, and its value.
+      // The tails read in the block, and its value.
       bool BlockValues = getLangOpts().TokenInjection;
       size_t TailsBegin = BlockExprTails.size();
       // The function of a namespace-scope wrapper, while its block is read
       // (scopes are reused afterwards).
       Scope *WrapperFn = nullptr;
       unsigned ReturnErrors = BlockExprReturnErrors;
-      // Spec 16a: the statement expression was built with its value.
+      // The statement expression was built with its value.
       bool Built = false;
       if (BlockValues) {
         if (PendingBlockExprWrapper) {
@@ -2997,7 +2995,7 @@ Parser::ParseParenExpression(ParenParseOption &ExprType, bool StopIfCastExpr,
         if (!Built)
           Actions.ActOnStmtExprError();
         // A namespace-scope wrapper returns it: an expression with errors,
-        // so that its type is not deduced as void (spec 16a).
+        // so that its type is not deduced as void.
         if (WrapperFn)
           Result = Actions.CreateRecoveryExpr(OpenLoc, Tok.getLocation(), {});
       }
@@ -3301,7 +3299,7 @@ ExprResult Parser::ParseStringLiteralExpression(bool AllowUserDefinedLiteral,
   do {
     StringToks.push_back(Tok);
     ConsumeAnyToken();
-    // Spec 0 (phases 5 and 6): adjacent string literals are joined whether
+    // Phases 5 and 6: adjacent string literals are joined whether
     // written or inserted: "a" bstr!() is "ab". A macro call or block after
     // a string is spliced first, as after an operand.
     while (TokenInjection->trySpliceMacroCall(
