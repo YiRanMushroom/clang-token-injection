@@ -188,6 +188,14 @@ public:
   /// uses macros is kept as tokens, up to its '}' (true). In the read of a
   /// kept member list, the copy gets the bases of the pattern.
   bool keepClassMembers(Decl *TagDecl);
+  /// In the read of a kept member list for \p RD: \p RD gets the bases of
+  /// \p Pattern, unless they were kept with the member list.
+  void takePatternBases(CXXRecordDecl *RD, const CXXRecordDecl *Pattern);
+  /// Keeps the member list \p Toks of \p TagDecl (\p RD), and its kept
+  /// bases if \p BasesKept, as a TIKeptMembersAttr; reads its constructor
+  /// declarations for deduction guides.
+  void keepMemberList(Decl *TagDecl, CXXRecordDecl *RD, ArrayRef<Token> Toks,
+                      bool BasesKept);
   /// At the ':' of the base clause of \p TagDecl: a base clause of a class
   /// template that uses macros is kept, up to the '{' (true); the member list
   /// is then kept too.
@@ -1446,6 +1454,15 @@ private:
     llvm::DenseSet<SourceLocation> Body, Expanded;
   };
   PackStatementBody *PackStatements = nullptr;
+  /// The class body of a kept member list read at an instantiation: the
+  /// kept bases \p Bases, then \p Toks in \p Braces, with the pack
+  /// expansions outside member function bodies expanded; the tokens of
+  /// those bodies go into \p Packs, whose packs are expanded as each
+  /// statement is read.
+  SmallVector<Token, 64> classBodyWithPacksExpanded(ArrayRef<Token> Bases,
+                                                    ArrayRef<Token> Toks,
+                                                    SourceRange Braces,
+                                                    PackStatementBody &Packs);
   /// Reads the session's tokens up to \p Offset; false if they cannot be
   /// read (the parser has moved).
   bool fillInput(InputSession &S, unsigned Offset);
