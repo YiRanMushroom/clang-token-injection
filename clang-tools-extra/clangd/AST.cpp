@@ -809,6 +809,123 @@ static const syntax::Token *closingToken(llvm::ArrayRef<syntax::Token> File,
   return nullptr;
 }
 
+/// The last token of the macro call, block or decorator that \p First starts
+/// in \p File, and its kind into \p Kind; null if \p First starts none.
+static const syntax::Token *
+injectionLastToken(llvm::ArrayRef<syntax::Token> File,
+                   const syntax::Token *First,
+                   TokenInjectionOutput::Kinds &Kind) {
+  auto Next = [&](const syntax::Token *T) {
+    return T + 1 == File.end() ? nullptr : T + 1;
+  };
+  if (First->kind() == tok::identifier) {
+    // name!(...)
+    const syntax::Token *Bang = Next(First);
+    const syntax::Token *Open = Bang ? Next(Bang) : nullptr;
+    if (!Open || Bang->kind() != tok::exclaim || Open->kind() != tok::l_paren)
+      return nullptr;
+    Kind = TokenInjectionOutput::MacroCall;
+    return closingToken(File, Open);
+  }
+  if (First->kind() == tok::kw_consteval) {
+    // consteval { ... }
+    const syntax::Token *Open = Next(First);
+    if (!Open || Open->kind() != tok::l_brace)
+      return nullptr;
+    Kind = TokenInjectionOutput::Block;
+    return closingToken(File, Open);
+  }
+  if (First->kind() != tok::at)
+    return nullptr;
+  // @ns::name or @name(...)
+  Kind = TokenInjectionOutput::Decorator;
+  const syntax::Token *Last = nullptr;
+  for (const syntax::Token *T = Next(First); T; T = Next(T)) {
+    if (T->kind() != tok::identifier && T->kind() != tok::coloncolon)
+      break;
+    Last = T;
+  }
+  if (const syntax::Token *Open = Last ? Next(Last) : nullptr;
+      Open && Open->kind() == tok::l_paren)
+    return closingToken(File, Open);
+  return Last;
+}
+
+/// The file offset of the end of the declaration a decorator ending at
+/// \p Last decorates: its ';' or the end of its body. A decorator's set_body
+/// and set_initializer are there (relocateInjectedTokens).
+static unsigned decoratedDeclarationEnd(const SourceManager &SM,
+                                        llvm::ArrayRef<syntax::Token> File,
+                                        const syntax::Token *Last,
+                                        unsigned End) {
+  for (const syntax::Token *T = Last + 1; T != File.end(); ++T) {
+    if (T->kind() == tok::l_brace)
+      if (const syntax::Token *C = closingToken(File, T))
+        T = C;
+    End = SM.getFileOffset(T->location());
+    if (T->kind() == tok::semi || T->kind() == tok::r_brace)
+      break;
+  }
+  return End;
+}
+
+namespace {
+/// Spells injected sequences, the macro calls in them replaced by what they
+/// expanded to.
+class SequenceSpeller {
+public:
+  SequenceSpeller(ParsedAST &AST,
+                  llvm::ArrayRef<Preprocessor::InjectedSequence> Seqs)
+      : AST(AST) {
+    // The macro calls read, by the location of their name.
+    for (const Preprocessor::InjectedSequence &S : Seqs)
+      if (S.Kind == SrcMgr::ExpansionKind::MacroCall)
+        Calls.try_emplace(S.Site.getBegin().getRawEncoding(), &S);
+  }
+
+  /// Appends the text and locations of \p S to \p R.
+  void spell(const Preprocessor::InjectedSequence &S,
+             TokenInjectionOutput::Run &R, unsigned Depth = 0) const {
+    for (size_t I = 0; I < S.Tokens.size(); ++I) {
+      const Token &T = S.Tokens[I];
+      if (const Preprocessor::InjectedSequence *Inner =
+              Calls.lookup(T.getLocation().getRawEncoding());
+          Inner && Inner != &S && Depth < 64) {
+        size_t K = I;
+        while (K < S.Tokens.size() &&
+               S.Tokens[K].getLocation() != Inner->Site.getEnd())
+          ++K;
+        if (K < S.Tokens.size()) {
+          spell(*Inner, R, Depth + 1);
+          I = K;
+          continue;
+        }
+      }
+      R.Locations.push_back(T.getLocation());
+      if (!R.Text.empty())
+        R.Text += ' ';
+      appendSpelling(T, R.Text);
+    }
+  }
+
+private:
+  /// Injected tokens are located at their site, not where their text is:
+  /// they are spelled from the tokens themselves.
+  void appendSpelling(const Token &T, std::string &Text) const {
+    if (T.isAnnotation())
+      Text += TokenSequence::printToken(T, AST.getASTContext());
+    else if (StringRef S = TokenSequence::spelling(T); !S.empty())
+      Text += S;
+    else
+      Text += AST.getPreprocessor().getSpelling(T);
+  }
+
+  ParsedAST &AST;
+  llvm::DenseMap<SourceLocation::UIntTy, const Preprocessor::InjectedSequence *>
+      Calls;
+};
+} // namespace
+
 std::optional<TokenInjectionOutput>
 tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
   if (!AST.getLangOpts().TokenInjection)
@@ -817,100 +934,20 @@ tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
   const SourceManager &SM = AST.getSourceManager();
   llvm::ArrayRef<syntax::Token> File =
       TB.spelledTokens(SM.getFileID(Tok.location()));
-  const syntax::Token *First = &Tok, *Last = nullptr;
-  auto Next = [&](const syntax::Token *T) {
-    return T + 1 == File.end() ? nullptr : T + 1;
-  };
+  const syntax::Token *First = &Tok;
   TokenInjectionOutput::Kinds Kind;
-  if (Tok.kind() == tok::identifier) {
-    // name!(...)
-    const syntax::Token *Bang = Next(First);
-    const syntax::Token *Open = Bang ? Next(Bang) : nullptr;
-    if (!Open || Bang->kind() != tok::exclaim || Open->kind() != tok::l_paren)
-      return std::nullopt;
-    Kind = TokenInjectionOutput::MacroCall;
-    Last = closingToken(File, Open);
-  } else if (Tok.kind() == tok::kw_consteval) {
-    // consteval { ... }
-    const syntax::Token *Open = Next(First);
-    if (!Open || Open->kind() != tok::l_brace)
-      return std::nullopt;
-    Kind = TokenInjectionOutput::Block;
-    Last = closingToken(File, Open);
-  } else if (Tok.kind() == tok::at) {
-    // @ns::name or @name(...)
-    Kind = TokenInjectionOutput::Decorator;
-    for (const syntax::Token *T = Next(First); T; T = Next(T)) {
-      if (T->kind() != tok::identifier && T->kind() != tok::coloncolon)
-        break;
-      Last = T;
-    }
-    if (const syntax::Token *Open = Last ? Next(Last) : nullptr;
-        Open && Open->kind() == tok::l_paren)
-      Last = closingToken(File, Open);
-  } else {
-    return std::nullopt;
-  }
+  const syntax::Token *Last = injectionLastToken(File, First, Kind);
   if (!Last)
     return std::nullopt;
   FileID FID = SM.getFileID(First->location());
   unsigned Begin = SM.getFileOffset(First->location()),
            End = SM.getFileOffset(Last->location());
-  const Preprocessor &PP = AST.getPreprocessor();
   llvm::ArrayRef<Preprocessor::InjectedSequence> Seqs =
-      PP.getInjectedSequences();
-  // The macro calls read, by the location of their name.
-  llvm::DenseMap<SourceLocation::UIntTy, const Preprocessor::InjectedSequence *>
-      Calls;
-  for (const Preprocessor::InjectedSequence &S : Seqs)
-    if (S.Kind == SrcMgr::ExpansionKind::MacroCall)
-      Calls.try_emplace(S.Site.getBegin().getRawEncoding(), &S);
-  // The text of a sequence, the calls in it replaced by what they expanded to.
-  std::function<void(const Preprocessor::InjectedSequence &,
-                     TokenInjectionOutput::Run &, unsigned)>
-      Spell = [&](const Preprocessor::InjectedSequence &S,
-                  TokenInjectionOutput::Run &R, unsigned Depth) {
-        for (size_t I = 0; I < S.Tokens.size(); ++I) {
-          const Token &T = S.Tokens[I];
-          if (const Preprocessor::InjectedSequence *Inner =
-                  Calls.lookup(T.getLocation().getRawEncoding());
-              Inner && Inner != &S && Depth < 64) {
-            size_t K = I;
-            while (K < S.Tokens.size() &&
-                   S.Tokens[K].getLocation() != Inner->Site.getEnd())
-              ++K;
-            if (K < S.Tokens.size()) {
-              Spell(*Inner, R, Depth + 1);
-              I = K;
-              continue;
-            }
-          }
-          R.Locations.push_back(T.getLocation());
-          if (!R.Text.empty())
-            R.Text += ' ';
-          // Injected tokens are located at their site, not where their text
-          // is: spell them from the tokens themselves.
-          if (T.isAnnotation())
-            R.Text += TokenSequence::printToken(T, AST.getASTContext());
-          else if (StringRef S = TokenSequence::spelling(T); !S.empty())
-            R.Text += S;
-          else
-            R.Text += PP.getSpelling(T);
-        }
-      };
-  // A decorator's set_body and set_initializer are at the declaration it
-  // decorates (relocateInjectedTokens): the tokens from after the decorator
-  // to the declaration's ';' or body.
-  unsigned DeclEnd = End;
-  if (Kind == TokenInjectionOutput::Decorator)
-    for (const syntax::Token *T = Next(Last); T; T = Next(T)) {
-      if (T->kind() == tok::l_brace)
-        if (const syntax::Token *C = closingToken(File, T))
-          T = C;
-      DeclEnd = SM.getFileOffset(T->location());
-      if (T->kind() == tok::semi || T->kind() == tok::r_brace)
-        break;
-    }
+      AST.getPreprocessor().getInjectedSequences();
+  SequenceSpeller Speller(AST, Seqs);
+  unsigned DeclEnd = Kind == TokenInjectionOutput::Decorator
+                         ? decoratedDeclarationEnd(SM, File, Last, End)
+                         : End;
   auto InRange = [&](SourceLocation L, unsigned To) {
     SourceLocation E = SM.getExpansionLoc(L);
     return SM.getFileID(E) == FID && SM.getFileOffset(E) >= Begin &&
@@ -938,7 +975,7 @@ tokenInjectionOutput(ParsedAST &AST, const syntax::Token &Tok) {
     if (!Into)
       continue;
     TokenInjectionOutput::Run R{S.Kind, "", {}};
-    Spell(S, R, 0);
+    Speller.spell(S, R);
     if (!R.Text.empty())
       Into->push_back(std::move(R));
   }
