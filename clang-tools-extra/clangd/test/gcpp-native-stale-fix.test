@@ -44,9 +44,12 @@ static_assert(cnt::add(1) == 2);
 {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{"window":{"workDoneProgress":true,"implicitWorkDoneProgressCreate":true},"textDocument":{"codeAction":{"codeActionLiteralSupport":{}}}},"trace":"off"}}
 ---
 {"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp","languageId":"cpp","version":1,"text":"import cnt;\nstatic_assert(cnt::add(1) == 2);\n"}}}
+---
+{"jsonrpc":"2.0","id":5,"method":"sync","params":null}
 #      CHECK:  "method": "textDocument/publishDiagnostics",
 #      CHECK:        "code": "native_library_out_of_date",
 #      CHECK:        "message": "Native library for module 'cnt' is out of date",
+#      CHECK:  "id": 5,
 ---
 {"jsonrpc":"2.0","id":1,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file://@ROOT@/src/main.cpp"},"range":{"start":{"line":1,"character":14},"end":{"line":1,"character":14}},"context":{"diagnostics":[{"range":{"start":{"line":1,"character":14},"end":{"line":1,"character":17}},"severity":1,"code":"native_library_out_of_date","source":"clang","message":"Native library for module 'cnt' is out of date"}]}}}
 #      CHECK:  "id": 1,
