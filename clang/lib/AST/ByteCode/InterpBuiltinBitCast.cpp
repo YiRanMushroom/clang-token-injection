@@ -294,8 +294,7 @@ static bool checkBitcastType(InterpState &S, CodePtr OpPC, QualType T,
   if (T.isVolatileQualified())
     return diag(E_Volatile);
   // P4101: the representation of a reflection is not observable in a
-  // constant expression (GCC: "not a constant expression because its type
-  // is std::meta::info").
+  // constant expression.
   if (T->isMetaInfoType())
     return diag(E_Reflection);
 
@@ -683,10 +682,24 @@ static bool writePrimitiveToRaw(InterpState &S, PtrView P, PrimType T,
   return true;
 }
 
+/// Sets bits [\p Width, \p Full) of \p V (bits numbered from the least
+/// significant of each byte, bytes in order) to bit Width - 1 if \p Signed,
+/// else to zero: the value of the low Width bits, extended.
+static void extendBits(std::byte *V, unsigned Width, unsigned Full,
+                       bool Signed) {
+  bool Negative = Signed && Width != 0 &&
+                  ((V[(Width - 1) / 8] >> ((Width - 1) % 8)) & std::byte{1}) !=
+                      std::byte{0};
+  for (uint64_t I = Width; I < Full; ++I) {
+    std::byte Bit = std::byte{1} << (I % 8);
+    V[I / 8] = Negative ? V[I / 8] | Bit : V[I / 8] & ~Bit;
+  }
+}
+
 /// The reverse: the primitive at \p P (\p Width bits) from \p At,
 /// initialized.
-static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
-                                 PtrView P, PrimType T, Bits Width) {
+static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At, PtrView P,
+                                 PrimType T, Bits Width) {
   // A bit-precise integer narrower than its storage: the bits above its
   // width are padding, and its value is its width's bits, extended as its
   // signedness says.
@@ -696,14 +709,7 @@ static bool readPrimitiveFromRaw(InterpState &S, const std::byte *At,
       BT && BT->getNumBits() < Width.getQuantity()) {
     IntWidth = BT->getNumBits();
     Extended.assign(At, At + Width.roundToBytes());
-    bool Negative = BT->isSigned() &&
-                    ((Extended[(IntWidth - 1) / 8] >> ((IntWidth - 1) % 8)) &
-                     std::byte{1}) != std::byte{0};
-    for (uint64_t I = IntWidth; I != uint64_t(Width.getQuantity()); ++I) {
-      std::byte Bit = std::byte{1} << (I % 8);
-      Extended[I / 8] =
-          Negative ? Extended[I / 8] | Bit : Extended[I / 8] & ~Bit;
-    }
+    extendBits(Extended.data(), IntWidth, Width.getQuantity(), BT->isSigned());
     At = Extended.data();
   }
   switch (T) {
@@ -793,12 +799,26 @@ bool clang::interp::writeObjectToRaw(InterpState &S, const Pointer &Src,
           copyBits(V.data(), 0, Dst, BitOffset.getQuantity(), W);
           return Result::Success;
         }
-        return writePrimitiveToRaw(S, P, T,
-                                   Dst + BitOffset.getQuantity() / 8)
+        return writePrimitiveToRaw(S, P, T, Dst + BitOffset.getQuantity() / 8)
                    ? Result::Success
                    : Result::Failure;
       },
       /*Initialize=*/false);
+}
+
+/// Reads the bit-field \p FD at \p P (of type \p T, \p FullBitWidth bits
+/// of storage) from bit \p BitOffset of \p Src: its bits, extended to its
+/// type as the type's signedness says.
+static bool readBitFieldFromRaw(InterpState &S, const std::byte *Src, PtrView P,
+                                const FieldDecl *FD, PrimType T, Bits BitOffset,
+                                Bits FullBitWidth) {
+  unsigned W = bitFieldWidth(P, FullBitWidth);
+  SmallVector<std::byte, 16> V(FullBitWidth.roundToBytes());
+  copyBits(Src, BitOffset.getQuantity(), V.data(), 0, W);
+  if (W != 0)
+    extendBits(V.data(), W, FullBitWidth.getQuantity(),
+               FD->getType()->isSignedIntegerOrEnumerationType());
+  return readPrimitiveFromRaw(S, V.data(), P, T, FullBitWidth);
 }
 
 bool clang::interp::readObjectFromRaw(InterpState &S, const std::byte *Src,
@@ -813,22 +833,12 @@ bool clang::interp::readObjectFromRaw(InterpState &S, const std::byte *Src,
         if (const FieldDecl *FD = P.getField(); FD && FD->isBitField()) {
           if (!Little || llvm::sys::IsBigEndianHost)
             return Result::Failure;
-          // Its bits, extended to its type as the type's signedness says.
-          unsigned W = bitFieldWidth(P, FullBitWidth);
-          SmallVector<std::byte, 16> V(FullBitWidth.roundToBytes());
-          copyBits(Src, BitOffset.getQuantity(), V.data(), 0, W);
-          if (W != 0 && W < FullBitWidth.getQuantity() &&
-              FD->getType()->isSignedIntegerOrEnumerationType() &&
-              ((V[(W - 1) / 8] >> ((W - 1) % 8)) & std::byte{1}) !=
-                  std::byte{0})
-            for (uint64_t I = W; I != uint64_t(FullBitWidth.getQuantity()); ++I)
-              V[I / 8] |= std::byte{1} << (I % 8);
-          return readPrimitiveFromRaw(S, V.data(), P, T, FullBitWidth)
+          return readBitFieldFromRaw(S, Src, P, FD, T, BitOffset, FullBitWidth)
                      ? Result::Success
                      : Result::Failure;
         }
-        return readPrimitiveFromRaw(S, Src + BitOffset.getQuantity() / 8, P,
-                                    T, FullBitWidth)
+        return readPrimitiveFromRaw(S, Src + BitOffset.getQuantity() / 8, P, T,
+                                    FullBitWidth)
                    ? Result::Success
                    : Result::Failure;
       },
@@ -871,7 +881,57 @@ static bool plainIntegerElements(const Descriptor *D) {
   }
 }
 
-/// The storage of element \p I of the primitive array \p A.
+/// Writes the initialized elements [Idx, Idx + N) of the array of plain
+/// integers \p D at \p First, each \p Size bytes, to \p Dst.
+static bool writePlainIntegers(const Pointer &First, const Descriptor *D,
+                               uint64_t Idx, uint64_t N, uint64_t Size,
+                               std::byte *Dst) {
+  PtrView A = First.view().getArray();
+  InitMapPtr &IM = A.getInitMap();
+  bool All = IM.allInitialized();
+  bool OK = true;
+  BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
+    for (uint64_t I = 0; I != N && OK; ++I) {
+      if (!All && (!IM.hasInitMap() || !IM->isElementInitialized(Idx + I)))
+        continue;
+      const T &V = *reinterpret_cast<const T *>(A.elemAddr(Idx + I));
+      if (!V.isNumber())
+        OK = false;
+      else
+        V.bitcastToMemory(Dst + I * Size);
+    }
+  });
+  return OK;
+}
+
+/// Reads the elements [Idx, Idx + N) of the array of plain integers \p D at
+/// \p First from \p Src, each \p Size bytes, and marks them initialized, as
+/// initialize() on each one does.
+static void readPlainIntegers(const Pointer &First, const Descriptor *D,
+                              uint64_t Idx, uint64_t N, uint64_t Size,
+                              const std::byte *Src) {
+  PtrView A = First.view().getArray();
+  BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
+    for (uint64_t I = 0; I != N; ++I)
+      *reinterpret_cast<T *>(A.elemAddr(Idx + I)) =
+          T::bitcastFromMemory(Src + I * Size, T::bitWidth());
+  });
+  InitMapPtr &IM = A.getInitMap();
+  if (IM.allInitialized())
+    return;
+  if (Idx == 0 && N == D->getNumElems()) {
+    IM.noteAllInitialized();
+    return;
+  }
+  if (!IM.hasInitMap())
+    IM.setInitMap(new InitMap(D->getNumElems()));
+  for (uint64_t I = 0; I != N; ++I)
+    if (IM->initializeElement(Idx + I)) {
+      IM.noteAllInitialized();
+      break;
+    }
+}
+
 bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
                                     uint64_t N, std::byte *Dst) {
   // An element of a composite array comes narrowed to the element.
@@ -885,24 +945,8 @@ bool clang::interp::writeRangeToRaw(InterpState &S, const Pointer &P,
   if (!D->isArray() || !First.isArrayElement())
     return writeObjectToRaw(S, First, Dst);
   uint64_t Idx = First.getIndex();
-  if (D->isPrimitiveArray() && plainIntegerElements(D)) {
-    PtrView A = First.view().getArray();
-    InitMapPtr &IM = A.getInitMap();
-    bool All = IM.allInitialized();
-    bool OK = true;
-    BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
-      for (uint64_t I = 0; I != N && OK; ++I) {
-        if (!All && (!IM.hasInitMap() || !IM->isElementInitialized(Idx + I)))
-          continue;
-        const T &V = *reinterpret_cast<const T *>(A.elemAddr(Idx + I));
-        if (!V.isNumber())
-          OK = false;
-        else
-          V.bitcastToMemory(Dst + I * Size);
-      }
-    });
-    return OK;
-  }
+  if (D->isPrimitiveArray() && plainIntegerElements(D))
+    return writePlainIntegers(First, D, Idx, N, Size, Dst);
   if (D->isPrimitiveArray()) {
     PrimType T = D->getPrimType();
     PtrView V = First.view();
@@ -932,27 +976,7 @@ bool clang::interp::readRangeFromRaw(InterpState &S, const std::byte *Src,
     return readObjectFromRaw(S, Src, First);
   uint64_t Idx = First.getIndex();
   if (D->isPrimitiveArray() && plainIntegerElements(D)) {
-    PtrView A = First.view().getArray();
-    BITCAST_TYPE_SWITCH_FIXED_SIZE(D->getPrimType(), {
-      for (uint64_t I = 0; I != N; ++I)
-        *reinterpret_cast<T *>(A.elemAddr(Idx + I)) =
-            T::bitcastFromMemory(Src + I * Size, T::bitWidth());
-    });
-    // Initialized, as initialize() on each one does.
-    InitMapPtr &IM = A.getInitMap();
-    if (IM.allInitialized())
-      return true;
-    if (Idx == 0 && N == D->getNumElems()) {
-      IM.noteAllInitialized();
-      return true;
-    }
-    if (!IM.hasInitMap())
-      IM.setInitMap(new InitMap(D->getNumElems()));
-    for (uint64_t I = 0; I != N; ++I)
-      if (IM->initializeElement(Idx + I)) {
-        IM.noteAllInitialized();
-        break;
-      }
+    readPlainIntegers(First, D, Idx, N, Size, Src);
     return true;
   }
   if (D->isPrimitiveArray()) {
