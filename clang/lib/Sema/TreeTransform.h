@@ -160,10 +160,10 @@ protected:
   /// rather than in the subclass (e.g., lambda closure types).
   llvm::DenseMap<Decl *, Decl *> TransformedLocalDecls;
 
-  /// Token injection (T3-INST): the declarations made by the statements that
+  /// Token injection: the declarations made by the statements that
   /// TransformInjectedTokens injected into the compound statements being
   /// transformed, outermost first; injected tokens parsed later in them can
-  /// name them, as in GCC.
+  /// name them.
   SmallVector<NamedDecl *, 0> InjectedLocals;
 
   /// A compound statement being transformed: the source range of the pattern
@@ -176,7 +176,7 @@ protected:
   };
   SmallVector<InjectedLocalsBlock, 0> InjectedLocalsBlocks;
 
-  /// Spec 16a: the tails of the block expressions being transformed whose
+  /// The tails of the block expressions being transformed whose
   /// values are built here (collectBlockTails), innermost last: Old, those
   /// not transformed yet; New, what they became.
   struct BlockExprTails {
@@ -214,7 +214,7 @@ public:
   /// statement node appears at most once in its containing declaration.
   bool AlwaysRebuild() { return static_cast<bool>(SemaRef.ArgPackSubstIndex); }
 
-  /// Token injection (T3-INST): the placeholder \p S is a statement of a
+  /// Token injection: the placeholder \p S is a statement of a
   /// compound statement. If what replaces it is a sequence of statements
   /// (the generator and the statements parsed from the tokens), appends them
   /// to \p Out, records the declarations they make in InjectedLocals and
@@ -4501,7 +4501,7 @@ StmtResult TreeTransform<Derived>::TransformStmt(Stmt *S, StmtDiscardKind SDK) {
   if (!S)
     return S;
 
-  // Spec 16a: a tail of a block expression is transformed as a value.
+  // A tail of a block expression is transformed as a value.
   if (!BlockTails.empty() && BlockTails.back()->Old.erase(S)) {
     StmtResult R = getDerived().TransformStmt(
         S, isa<Expr>(S) ? StmtDiscardKind::StmtExprResult : SDK);
@@ -15368,7 +15368,7 @@ TreeTransform<Derived>::TransformAddrLabelExpr(AddrLabelExpr *E) {
 template<typename Derived>
 ExprResult
 TreeTransform<Derived>::TransformStmtExpr(StmtExpr *E) {
-  // Spec 16a: a block expression whose value is built from the transformed
+  // A block expression whose value is built from the transformed
   // statements.
   BlockExprTails Tails;
   if (SemaRef.getLangOpts().TokenInjection)
@@ -17011,7 +17011,7 @@ TreeTransform<Derived>::TransformLambdaExpr(LambdaExpr *E) {
 
   bool Invalid = false;
 
-  // Token injection (spec 3a.2, -fexperimental-macro-support): a generic
+  // Token injection (-fexperimental-macro-support): a generic
   // lambda whose body is kept is not transformed here, so the implicit
   // captures that the names of its tokens made are transformed as the
   // explicit ones are.
