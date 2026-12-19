@@ -53,6 +53,7 @@ class Expr;
 enum class InjectedPosition;
 class FieldDecl;
 class FriendDecl;
+struct InjectionContext;
 class FunctionDecl;
 class ParmVarDecl;
 class VarDecl;
@@ -668,6 +669,20 @@ private:
   bool replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
                                 const Operation &Op,
                                 SmallVectorImpl<Operation> &Later);
+  /// Where the name of \p VS stands in the replacing declaration \p Decl:
+  /// an entity token for it; none, diagnosed, if it is not there or is
+  /// spelled as the template's name.
+  std::optional<size_t> specializationNameAt(ArrayRef<Token> Decl,
+                                             VarTemplateSpecializationDecl *VS,
+                                             SourceLocation Site);
+  /// Sets \p IC to where the type of a replacement of \p VS is read; false,
+  /// diagnosed, if \p VS has no pattern.
+  bool specializationTypeContext(VarTemplateSpecializationDecl *VS,
+                                 SourceLocation Site, InjectionContext &IC);
+  /// Gives \p VS the type \p TSI and the specifiers of its replacement.
+  void redeclareVarSpecialization(VarTemplateSpecializationDecl *VS,
+                                  TypeSourceInfo *TSI, bool Constexpr,
+                                  bool Inline, SourceLocation Site);
 
 public:
   /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
