@@ -796,14 +796,14 @@ bool TokenInjectionParser::templateBodyUsesMacros(ArrayRef<Token> Toks) {
       }
       break;
     case tok::identifier:
-      // A name spelled like a macro declared without '!' (3.10), not one
+      // A name spelled like a macro declared without '!', not one
       // after '::', '.' or '->': T::X alone does not make the part late.
       if ((T.getIdentifierInfo()->isTIPlainMacro() &&
            !(I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period,
                                       tok::arrow))) ||
           CallBracket())
         return true;
-      // A name of a native function (3a.2, 4.3), qualified or not: each
+      // A name of a native function, qualified or not: each
       // instantiation runs its own call.
       if (T.getIdentifierInfo()->isTINativeFunction())
         return true;
@@ -1431,8 +1431,8 @@ static void findKeptConstructors(ArrayRef<Token> Toks,
 
 namespace {
 /// The diagnostics of the read of a kept constructor declaration, which are
-/// withheld: an error makes the declaration give no guide. A 3a.5 error (a
-/// macro call that needs a template parameter) is an error of the program:
+/// withheld: an error makes the declaration give no guide. An error for a
+/// macro call that needs a template parameter is an error of the program:
 /// it is kept, with its notes, and reported after the read.
 class KeptConstructorDiagnostics final : public DiagnosticConsumer {
 public:
@@ -3233,7 +3233,7 @@ bool TokenInjectionParser::keepInjectedBody(FunctionDecl *FD,
   // member of a nested class is read with its class.
   // One used already (by a member read before the bodies, the initializer of
   // a static block's variable) is read now.
-  // With -fexperimental-macro-support (3a.1, 3a.7): a member injected into a
+  // With -fexperimental-macro-support: a member injected into a
   // member list read for a specialization (the copy, template code; its
   // tokens are deeper in injections than the class) keeps its body as
   // template code, read when the member is instantiated.
