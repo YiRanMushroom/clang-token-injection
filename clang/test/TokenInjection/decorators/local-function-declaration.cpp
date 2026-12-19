@@ -50,7 +50,7 @@ constexpr bool same = [] {
 
 #ifdef P
 // In a function template body read for each specialization: the function
-// with the arguments known (GAP-P-DECORATED-LOCAL-KNOWN-ARGS).
+// with the arguments known.
 template <class T> constexpr bool v() {
   @tf void k(T);
   return k_takes_int;
