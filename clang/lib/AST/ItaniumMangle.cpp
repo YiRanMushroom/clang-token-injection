@@ -154,17 +154,17 @@ public:
 
   /// The primary module name that the entities of \p M mangle.
   ///
-  /// recon/spec/behavior.md 4.5: the native and the target version of a
-  /// module are distinct modules with distinct entities, and one program can
-  /// contain both, compiled for the same target. The target version mangles
-  /// as any module. The native version (Module::isNativeVersion, recorded in
-  /// its module file, so importers agree) mangles as if its primary name had
-  /// one more component, the reserved identifier __native: g of
-  /// 'export native target module m;' is _ZW1m1g in the target version and
-  /// _ZW1mW8__native1g in the native one, its initializer _ZGIW1m and
-  /// _ZGIW1mW8__native (a partition follows: _ZGIW1mW8__nativeWP1p). It is
-  /// an ordinary <module-name> (demangled g@m.__native) with ordinary
-  /// substitutions, and no module name can spell it.
+  /// The native and the target version of a module are distinct modules with
+  /// distinct entities, and one program can contain both, compiled for the same
+  /// target. The target version mangles as any module. The native version
+  /// (Module::isNativeVersion, recorded in its module file, so importers agree)
+  /// mangles as if its primary name had one more component, the reserved
+  /// identifier __native: g of 'export native target module m;' is _ZW1m1g in
+  /// the target version and _ZW1mW8__native1g in the native one, its
+  /// initializer _ZGIW1m and _ZGIW1mW8__native (a partition follows:
+  /// _ZGIW1mW8__nativeWP1p). It is an ordinary <module-name> (demangled
+  /// g@m.__native) with ordinary substitutions, and no module name can spell
+  /// it.
   StringRef linkageModuleName(const Module *M) {
     StringRef Name = M->getPrimaryModuleInterfaceName();
     if (!M->isNativeVersion())
@@ -175,8 +175,7 @@ public:
     return Native;
   }
 
-  void mangleReflectionTemplateArg(ReflectionValue R,
-                                   raw_ostream &) override;
+  void mangleReflectionTemplateArg(ReflectionValue R, raw_ostream &) override;
   void mangleTemplateArgValue(QualType T, const APValue &V,
                               raw_ostream &) override;
 
@@ -631,6 +630,11 @@ private:
   void mangleReflectionTemplate(TemplateName Name);
   void mangleReflectionScope(const DeclContext *DC);
   void mangleReflectionScopedName(GlobalDecl GD, const DeclContext *DC);
+  bool mangleReflectionUnnamedField(const FieldDecl *FD);
+  void mangleReflectionTypeAlias(QualType QT);
+  void mangleReflectionDataMemberSpec(const DataMemberSpecInfo &Info);
+  void mangleReflectionOfProject(ReflectionValue R);
+  void mangleMacroCall(const InjectedTokensExpr *E);
 
   void mangleMemberExprBase(const Expr *base, bool isArrow);
   void mangleMemberExpr(const Expr *base, bool isArrow,
@@ -1392,6 +1396,37 @@ void CXXNameMangler::mangleReflectionScopedName(GlobalDecl GD,
   mangleUnqualifiedName(GD, DC);
 }
 
+/// Whether \p F is an unnamed member of anonymous union or struct type.
+static bool isAnonymousAggregateMember(const FieldDecl *F) {
+  if (F->getDeclName())
+    return false;
+  const auto *FieldRD = F->getType()->getAsRecordDecl();
+  return FieldRD && FieldRD->isAnonymousStructOrUnion();
+}
+
+/// Mangles the unnamed field \p FD, and returns whether it is one:
+///   un <class name> [ <nonnegative number> ] _   (a bit-field)
+///   da <class name> [ <nonnegative number> ] _   (of anonymous union or
+///                                                 struct type)
+/// Each is numbered among the members of its own kind.
+bool CXXNameMangler::mangleReflectionUnnamedField(const FieldDecl *FD) {
+  bool IsUnnamedBitField = FD->isUnnamedBitField();
+  if (!IsUnnamedBitField && !isAnonymousAggregateMember(FD))
+    return false;
+  unsigned Index = 0;
+  for (const FieldDecl *F : FD->getParent()->fields()) {
+    if (F == FD)
+      break;
+    if (IsUnnamedBitField ? F->isUnnamedBitField()
+                          : isAnonymousAggregateMember(F))
+      ++Index;
+  }
+  Out << (IsUnnamedBitField ? "un" : "da");
+  mangleReflectionScope(FD->getDeclContext());
+  mangleReflectionIndex(Out, Index);
+  return true;
+}
+
 void CXXNameMangler::mangleReflectionDeclaration(const ValueDecl *D) {
   // Functions: fn <function encoding>. A constructor or destructor is named
   // by its unified variant (C4 / D4): a nested
@@ -1446,39 +1481,15 @@ void CXXNameMangler::mangleReflectionDeclaration(const ValueDecl *D) {
     return;
   }
 
-  const DeclContext *Class = D->getDeclContext();
-  if (const auto *FD = dyn_cast<FieldDecl>(D)) {
-    // Unnamed bit-fields: un <class name> [ <nonnegative number> ] _.
-    // Unnamed members of anonymous union or struct type:
-    // da <class name> [ <nonnegative number> ] _.
-    // Each is numbered among the members of its own kind.
-    auto IsAnonymousAggregateMember = [](const FieldDecl *F) {
-      if (F->getDeclName())
-        return false;
-      const auto *FieldRD = F->getType()->getAsRecordDecl();
-      return FieldRD && FieldRD->isAnonymousStructOrUnion();
-    };
-    bool IsUnnamedBitField = FD->isUnnamedBitField();
-    if (IsUnnamedBitField || IsAnonymousAggregateMember(FD)) {
-      unsigned Index = 0;
-      for (const FieldDecl *F : FD->getParent()->fields()) {
-        if (F == FD)
-          break;
-        if (IsUnnamedBitField ? F->isUnnamedBitField()
-                              : IsAnonymousAggregateMember(F))
-          ++Index;
-      }
-      Out << (IsUnnamedBitField ? "un" : "da");
-      mangleReflectionScope(Class);
-      mangleReflectionIndex(Out, Index);
-      return;
-    }
-  }
+  if (const auto *FD = dyn_cast<FieldDecl>(D);
+      FD && mangleReflectionUnnamedField(FD))
+    return;
 
   // Non-static data members: dm <class name> <unqualified-name>; a member of
   // an anonymous union or struct is named in the enclosing class.
   assert((isa<FieldDecl, IndirectFieldDecl>(D)) &&
          "unexpected declaration reflection");
+  const DeclContext *Class = D->getDeclContext();
   while (cast<RecordDecl>(Class)->isAnonymousStructOrUnion())
     Class = Class->getParent();
   Out << "dm";
@@ -1496,10 +1507,9 @@ void CXXNameMangler::mangleReflectionTemplate(TemplateName Name) {
     Out << "de";
     IdentifierOrOverloadedOperator N = Dependent->getName();
     DeclarationName DN =
-        N.getIdentifier()
-            ? DeclarationName(N.getIdentifier())
-            : getASTContext().DeclarationNames.getCXXOperatorName(
-                  N.getOperator());
+        N.getIdentifier() ? DeclarationName(N.getIdentifier())
+                          : getASTContext().DeclarationNames.getCXXOperatorName(
+                                N.getOperator());
     mangleUnresolvedName(Dependent->getQualifier(), DN, nullptr, 0);
     return;
   }
@@ -1546,6 +1556,222 @@ void CXXNameMangler::mangleSplice(const SpliceSpecifier *Splice) {
   Out << 'E';
 }
 
+/// A reflection of the type alias \p QT: 'ta' <name> with
+/// -freflection-alias-mangling=abi-proposal; by default as GCC mangles it
+/// (link-compatible), ta [<prefix>] <source-name> [<template-args>] _ <type>,
+/// the aliased type last. Neither the alias nor its specialization is a
+/// substitution candidate. GCC means to write the template arguments of an
+/// alias template specialization but drops them (so A<int> and A<float>
+/// collide there); they are written here.
+void CXXNameMangler::mangleReflectionTypeAlias(QualType QT) {
+  Out << "ta";
+  if (getASTContext().getLangOpts().getReflectionAliasMangling() ==
+      LangOptions::ReflectionAliasManglingKind::ABIProposal) {
+    if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr()))
+      mangleName(TDT->getDecl()->getCanonicalDecl());
+    else
+      mangleType(cast<TemplateSpecializationType>(QT.getTypePtr()));
+    return;
+  }
+  if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
+    const TypedefNameDecl *TND = TDT->getDecl()->getCanonicalDecl();
+    mangleReflectionScopedName(GlobalDecl(TND),
+                               Context.getEffectiveDeclContext(TND));
+    Out << '_';
+    mangleType(TND->getUnderlyingType());
+    return;
+  }
+  const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
+  TemplateName TN = TST->getTemplateName();
+  const TemplateDecl *TD = TN.getAsTemplateDecl();
+  mangleReflectionScopedName(GlobalDecl(TD),
+                             Context.getEffectiveDeclContext(TD));
+  mangleTemplateArgs(TN, TST->template_arguments());
+  Out << '_';
+  mangleType(TST->getAliasedType());
+}
+
+/// A data member description: ds <type> _ [ <unqualified-name> ] _
+/// [ <alignment number> ] _ [ <bit-width number> ] _ [ n ], then the
+/// underlying constants of the annotations as template arguments (P3795R2).
+void CXXNameMangler::mangleReflectionDataMemberSpec(
+    const DataMemberSpecInfo &Info) {
+  Out << "ds";
+  mangleType(Info.Type);
+  Out << '_';
+  if (Info.Name)
+    mangleSourceName(Info.Name);
+  Out << '_';
+  if (Info.Alignment)
+    Out << *Info.Alignment;
+  Out << '_';
+  if (Info.BitWidth)
+    Out << *Info.BitWidth;
+  Out << '_';
+  if (Info.NoUniqueAddress)
+    Out << 'n';
+  for (ReflectionValue A : Info.Annotations) {
+    const ReflectedConstant *K = A.castAsConstant();
+    QualType T = K->getType();
+    const APValue *V = &K->getValue();
+    if (A.isObject())
+      if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
+              V->getLValueBase().dyn_cast<const ValueDecl *>())) {
+        T = TPO->getType().getUnqualifiedType();
+        V = &TPO->getValue();
+      }
+    mangleTemplateArg(TemplateArgument(getASTContext(), T, *V),
+                      /*NeedExactType=*/true);
+  }
+}
+
+/// The reflections of what only this compiler has (token injection, modules,
+/// using-declarations, macros, the preprocessor), in forms of its own. A
+/// token sequence and a base description have no identity across
+/// translation units and are diagnosed.
+void CXXNameMangler::mangleReflectionOfProject(ReflectionValue R) {
+  auto CannotMangle = [&](StringRef What) {
+    DiagnosticsEngine &Diags = Context.getDiags();
+    Diags.Report(Diags.getCustomDiagID(DiagnosticsEngine::Error,
+                                       "cannot mangle a reflection of a %0"))
+        << What;
+  };
+  switch (R.getKind()) {
+  case ReflectionKind::TokenSequence:
+    // std::meta::token_sequence is not a structural type, so this is
+    // reached only through a raw reflection.
+    CannotMangle("token sequence");
+    Out << "ts";
+    return;
+  case ReflectionKind::FunctionBody: {
+    // 'fb' + the encoding of the function.
+    const Decl *D = R.castAsFunctionBody();
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      D = FTD->getTemplatedDecl();
+    Out << "fb";
+    mangleFunctionEncoding(
+        getReflectedFunctionGlobalDecl(cast<FunctionDecl>(D)));
+    return;
+  }
+  case ReflectionKind::ClassDefinition:
+    // 'cd' + the class type.
+    Out << "cd";
+    mangleType(getASTContext().getCanonicalTagType(R.castAsClassDefinition()));
+    return;
+  case ReflectionKind::BaseDescription:
+    CannotMangle("base description");
+    Out << "bd";
+    return;
+  case ReflectionKind::Module: {
+    // 'mo' + the length and the full name (a.b, a.b:p).
+    std::string Name = R.castAsModule()->getFullModuleName();
+    Out << "mo" << Name.size() << Name;
+    return;
+  }
+  case ReflectionKind::UsingDeclaration: {
+    // 'ud' (a using enum: 'ue') + the length and the qualified name it
+    // declares.
+    std::string Name;
+    llvm::raw_string_ostream OS(Name);
+    R.castAsUsingDeclaration()->printQualifiedName(OS);
+    Out << (isa<UsingEnumDecl>(R.castAsUsingDeclaration()) ? "ue" : "ud")
+        << Name.size() << Name;
+    return;
+  }
+  case ReflectionKind::Macro:
+    // 'mc' + the encoding of the macro's function.
+    Out << "mc";
+    mangleFunctionEncoding(getReflectedFunctionGlobalDecl(R.castAsMacro()));
+    return;
+  case ReflectionKind::Preprocessor:
+    // 'pp' + its number (it has internal linkage).
+    Out << "pp" << R.castAsPreprocessor()->getSerial() << '_';
+    return;
+  default:
+    llvm_unreachable("a reflection of the standard");
+  }
+}
+
+/// The FNV-1a 64 hash of the tokens \p Raw, each spelled as
+/// display_string_of spells it, separated by one space; an entity or value
+/// token is byte 1 there, and its value is added to \p Bound.
+static uint64_t
+hashMacroArguments(const TokenSequence &Raw, const ASTContext &Ctx,
+                   SmallVectorImpl<const ConstantExpr *> &Bound) {
+  uint64_t Hash = 14695981039346656037ull;
+  auto Add = [&](StringRef Text) {
+    for (unsigned char Ch : Text) {
+      Hash ^= Ch;
+      Hash *= 1099511628211ull;
+    }
+  };
+  bool First = true;
+  for (const Token &T : Raw.tokens()) {
+    if (!First)
+      Add(" ");
+    First = false;
+    if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
+      Add("\x01");
+      Bound.push_back(CE);
+    } else {
+      Add(TokenSequence::printToken(T, Ctx));
+    }
+  }
+  return Hash;
+}
+
+/// A macro call that waits for the instantiation (token injection), mangled
+/// by the call as written, so that it is the same in every translation unit:
+///   u 12__macro_call X <callee> E [<hash>] <arg>* E
+///   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
+///            ::= sr ... <name>                (qualified, as written)
+///   <name> is followed by I <template-arg>* E for m<args>!(...), the
+///   template arguments as written.
+///   <hash>   ::= Lj <token count> E Ly <FNV-1a 64> E <template-arg>*
+///   <arg>    ::= X <expression> E
+/// The hash is over the unparsed arguments (hashMacroArguments); the values
+/// of entity and value tokens follow it as template arguments.
+/// A call without a name, or with a receiver but no operands, cannot be
+/// mangled; the caller diagnoses it.
+void CXXNameMangler::mangleMacroCall(const InjectedTokensExpr *E) {
+  const InjectedTokensCall &Call = E->getCall();
+  ArrayRef<Expr *> Operands = E->getOperands();
+  Out << "u12__macro_callX";
+  const TemplateArgumentLoc *TArgs =
+      Call.TemplateArgs ? Call.TemplateArgs->getTemplateArgs() : nullptr;
+  unsigned NumTArgs =
+      Call.TemplateArgs ? Call.TemplateArgs->getNumTemplateArgs() : 0;
+  if (Call.HasReceiver) {
+    Out << (Call.IsArrow ? "pt" : "dt");
+    mangleExpression(Operands.front());
+    mangleSourceName(Call.Name);
+    if (Call.TemplateArgs)
+      mangleTemplateArgs(TemplateName(), TArgs, NumTArgs);
+    Operands = Operands.drop_front();
+  } else {
+    mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name), TArgs,
+                         NumTArgs);
+  }
+  Out << 'E';
+  if (const TokenSequence *Raw = Call.RawArgs) {
+    const ASTContext &Ctx = Context.getASTContext();
+    SmallVector<const ConstantExpr *, 2> Bound;
+    uint64_t Hash = hashMacroArguments(*Raw, Ctx, Bound);
+    Out << "Lj" << Raw->size() << "ELy" << Hash << 'E';
+    for (const ConstantExpr *CE : Bound)
+      mangleTemplateArg(TemplateArgument(Ctx, CE->getType(),
+                                         CE->getAPValueResult(),
+                                         /*IsDefaulted=*/false),
+                        /*NeedExactType=*/true);
+  }
+  for (const Expr *Arg : Operands) {
+    Out << 'X';
+    mangleExpression(Arg);
+    Out << 'E';
+  }
+  Out << 'E';
+}
+
 void CXXNameMangler::mangleReflection(ReflectionValue R) {
   // https://github.com/itanium-cxx-abi/cxx-abi/issues/208, as GCC implements
   // it:
@@ -1586,9 +1812,7 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
   //                                                       description
   //
   // Unlike GCC, a scope inside a function is mangled as a <local-name>. The
-  // type alias production above is the proposal's, used with
-  // -freflection-alias-mangling=abi-proposal; by default it is GCC's,
-  //   ta [ <prefix> ] <source-name> [ <template-args> ] _ <type>.
+  // type alias production: mangleReflectionTypeAlias.
 
   Out << "LDm";
   switch (R.getKind()) {
@@ -1599,39 +1823,7 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     QualType QT = R.castAsType();
 
     if (isTypeAliasAsReflectionName(QT)) {
-      Out << "ta";
-      if (getASTContext().getLangOpts().getReflectionAliasMangling() ==
-          LangOptions::ReflectionAliasManglingKind::ABIProposal) {
-        // ta <name>.
-        if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
-          mangleName(TDT->getDecl()->getCanonicalDecl());
-        } else {
-          mangleType(cast<TemplateSpecializationType>(QT.getTypePtr()));
-        }
-        break;
-      }
-      // As GCC (link-compatible): ta [<prefix>] <source-name>
-      // [<template-args>] _ <type>, the aliased type last; neither the alias
-      // nor its specialization is a substitution candidate. GCC means to
-      // write the template arguments of an alias template specialization
-      // but drops them (so A<int> and A<float> collide there); they are
-      // written here.
-      if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr())) {
-        const TypedefNameDecl *TND = TDT->getDecl()->getCanonicalDecl();
-        mangleReflectionScopedName(GlobalDecl(TND),
-                                   Context.getEffectiveDeclContext(TND));
-        Out << '_';
-        mangleType(TND->getUnderlyingType());
-      } else {
-        const auto *TST = cast<TemplateSpecializationType>(QT.getTypePtr());
-        TemplateName TN = TST->getTemplateName();
-        const TemplateDecl *TD = TN.getAsTemplateDecl();
-        mangleReflectionScopedName(GlobalDecl(TD),
-                                   Context.getEffectiveDeclContext(TD));
-        mangleTemplateArgs(TN, TST->template_arguments());
-        Out << '_';
-        mangleType(TST->getAliasedType());
-      }
+      mangleReflectionTypeAlias(QT);
       break;
     }
 
@@ -1687,39 +1879,9 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     mangleType(getASTContext().getCanonicalTagType(B->getDerived()));
     break;
   }
-  case ReflectionKind::DataMemberSpec: {
-    const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
-    Out << "ds";
-    mangleType(Info.Type);
-    Out << '_';
-    if (Info.Name)
-      mangleSourceName(Info.Name);
-    Out << '_';
-    if (Info.Alignment)
-      Out << *Info.Alignment;
-    Out << '_';
-    if (Info.BitWidth)
-      Out << *Info.BitWidth;
-    Out << '_';
-    if (Info.NoUniqueAddress)
-      Out << 'n';
-    // The underlying constants of the annotations as template arguments
-    // (P3795R2; GCC: ds <type> _ ... _ [ n ] [ <template-arg>* ]).
-    for (ReflectionValue A : Info.Annotations) {
-      const ReflectedConstant *K = A.castAsConstant();
-      QualType T = K->getType();
-      const APValue *V = &K->getValue();
-      if (A.isObject())
-        if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
-                V->getLValueBase().dyn_cast<const ValueDecl *>())) {
-          T = TPO->getType().getUnqualifiedType();
-          V = &TPO->getValue();
-        }
-      mangleTemplateArg(TemplateArgument(getASTContext(), T, *V),
-                        /*NeedExactType=*/true);
-    }
+  case ReflectionKind::DataMemberSpec:
+    mangleReflectionDataMemberSpec(R.castAsDataMemberSpec()->getInfo());
     break;
-  }
   case ReflectionKind::Annotation:
     // Annotations are numbered in the order they are first mangled. The
     // number only means something within the translation unit, so
@@ -1728,73 +1890,16 @@ void CXXNameMangler::mangleReflection(ReflectionValue R) {
     mangleReflectionIndex(Out,
                           Context.getAnnotationNumber(R.castAsAnnotation()));
     break;
-  case ReflectionKind::TokenSequence: {
-    // A token sequence has no identity across translation units (token
-    // injection, H1); std::meta::token_sequence is not a structural type, so
-    // this is reached only through a raw reflection.
-    DiagnosticsEngine &Diags = Context.getDiags();
-    Diags.Report(Diags.getCustomDiagID(
-        DiagnosticsEngine::Error,
-        "cannot mangle a reflection of a token sequence"));
-    Out << "ts";
-    break;
-  }
-  // Token reflections: 'fb' + the encoding of the function, 'cd' + the class
-  // type (a project invention).
-  case ReflectionKind::FunctionBody: {
-    const Decl *D = R.castAsFunctionBody();
-    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
-      D = FTD->getTemplatedDecl();
-    Out << "fb";
-    mangleFunctionEncoding(
-        getReflectedFunctionGlobalDecl(cast<FunctionDecl>(D)));
-    break;
-  }
+  case ReflectionKind::TokenSequence:
+  case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
-    Out << "cd";
-    mangleType(getASTContext().getCanonicalTagType(R.castAsClassDefinition()));
-    break;
-  case ReflectionKind::BaseDescription: {
-    // A base description has no mangling (GCC: sorry, "mangling a base
-    // description"); it is local to the translation unit.
-    DiagnosticsEngine &Diags = Context.getDiags();
-    Diags.Report(Diags.getCustomDiagID(
-        DiagnosticsEngine::Error,
-        "cannot mangle a reflection of a base description"));
-    Out << "bd";
-    break;
-  }
-  case ReflectionKind::Module: {
-    // A module (behavior.md 5.2): 'mo' + the length and the full name
-    // (a.b, a.b:p), a project invention.
-    std::string Name = R.castAsModule()->getFullModuleName();
-    Out << "mo" << Name.size() << Name;
-    break;
-  }
-  case ReflectionKind::UsingDeclaration: {
-    // A using-declaration of a namespace (behavior.md 5.4a): 'ud' (a using
-    // enum: 'ue') + the length and the qualified name it declares, a project
-    // invention.
-    std::string Name;
-    llvm::raw_string_ostream OS(Name);
-    R.castAsUsingDeclaration()->printQualifiedName(OS);
-    Out << (isa<UsingEnumDecl>(R.castAsUsingDeclaration()) ? "ue" : "ud")
-        << Name.size() << Name;
-    break;
-  }
+  case ReflectionKind::BaseDescription:
+  case ReflectionKind::Module:
+  case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
-    // A macro declaration (behavior.md 5.4a): 'mc' + the encoding of its
-    // function, a project invention.
-    Out << "mc";
-    mangleFunctionEncoding(
-        getReflectedFunctionGlobalDecl(R.castAsMacro()));
+  case ReflectionKind::Preprocessor:
+    mangleReflectionOfProject(R);
     break;
-  case ReflectionKind::Preprocessor: {
-    // A preprocessor context or part (behavior.md 3.9): 'pp' + its number,
-    // a project invention (it has internal linkage).
-    Out << "pp" << R.castAsPreprocessor()->getSerial() << '_';
-    break;
-  }
   }
   Out << 'E';
 }
@@ -3311,9 +3416,11 @@ CXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO, unsigned Arity) {
   // Proposal on cxx-abi-dev, 2015-10-21.
   //              ::= aw        # co_await
   case OO_Coawait: Out << "aw"; break;
-  // A vendor extended operator without operands (spec 16c).
+  // A vendor extended operator without operands.
   //              ::= v0 11return_void
-  case OO_ReturnVoid: Out << "v011return_void"; break;
+  case OO_ReturnVoid:
+    Out << "v011return_void";
+    break;
   // Proposed in cxx-abi github issue 43.
   //              ::= ss        # <=>
   case OO_Spaceship: Out << "ss"; break;
@@ -5132,12 +5239,9 @@ void CXXNameMangler::mangleType(const DecltypeType *T) {
   // class member accesses.  Note that we do not ignore parentheses;
   // parentheses change the semantics of decltype for these
   // expressions (and cause the mangler to use the other form).
-  if (isa<DeclRefExpr>(E) ||
-      isa<MemberExpr>(E) ||
-      isa<UnresolvedLookupExpr>(E) ||
-      isa<DependentScopeDeclRefExpr>(E) ||
-      isa<CXXDependentScopeMemberExpr>(E) ||
-      isa<UnresolvedMemberExpr>(E) ||
+  if (isa<DeclRefExpr>(E) || isa<MemberExpr>(E) ||
+      isa<UnresolvedLookupExpr>(E) || isa<DependentScopeDeclRefExpr>(E) ||
+      isa<CXXDependentScopeMemberExpr>(E) || isa<UnresolvedMemberExpr>(E) ||
       // An unparenthesized splice-expression, as GCC.
       isa<CXXSpliceExpr>(E) || isa<CXXMemberSpliceExpr>(E))
     Out << "Dt";
@@ -5381,7 +5485,8 @@ static bool isParenthesizedADLCallee(const CallExpr *call) {
   // too, but for those to appear in the callee, it would have to be
   // parenthesized.  A C++26 splice is not a parenthesis (and its lookup
   // never uses ADL): '[: ^^g :](t)' mangles as 'cl', as GCC.
-  if (IgnoreSplices(callee) == fn) return false;
+  if (IgnoreSplices(callee) == fn)
+    return false;
 
   // Must be an unresolved lookup.
   const UnresolvedLookupExpr *lookup = dyn_cast<UnresolvedLookupExpr>(fn);
@@ -5699,24 +5804,9 @@ recurse:
   }
 
   case Expr::InjectedTokensExprClass: {
-    // A macro call that waits for the instantiation (token injection),
-    // mangled by the call as written, so that it is the same in every
-    // translation unit:
-    //   u 12__macro_call X <callee> E [<hash>] <arg>* E
-    //   <callee> ::= dt <object> <name> | pt <object> <name> | <name>
-    //            ::= sr ... <name>                (qualified, as written)
-    //   <name> is followed by I <template-arg>* E for m<args>!(...), the
-    //   template arguments as written.
-    //   <hash>   ::= Lj <token count> E Ly <FNV-1a 64> E <template-arg>*
-    //   <arg>    ::= X <expression> E
-    // The hash is over the unparsed arguments, each token spelled as
-    // display_string_of spells it, separated by one space; an entity or
-    // value token is byte 1 there and follows the hash as a template
-    // argument.
     const auto *ITE = cast<InjectedTokensExpr>(E);
     const InjectedTokensCall &Call = ITE->getCall();
-    ArrayRef<Expr *> Operands = ITE->getOperands();
-    if (!Call.Name || (Call.HasReceiver && Operands.empty())) {
+    if (!Call.Name || (Call.HasReceiver && ITE->getOperands().empty())) {
       if (!NullOut) {
         DiagnosticsEngine &Diags = Context.getDiags();
         Diags.Report(E->getExprLoc(),
@@ -5726,58 +5816,7 @@ recurse:
       return;
     }
     NotPrimaryExpr();
-    Out << "u12__macro_callX";
-    const TemplateArgumentLoc *TArgs =
-        Call.TemplateArgs ? Call.TemplateArgs->getTemplateArgs() : nullptr;
-    unsigned NumTArgs =
-        Call.TemplateArgs ? Call.TemplateArgs->getNumTemplateArgs() : 0;
-    if (Call.HasReceiver) {
-      Out << (Call.IsArrow ? "pt" : "dt");
-      mangleExpression(Operands.front());
-      mangleSourceName(Call.Name);
-      if (Call.TemplateArgs)
-        mangleTemplateArgs(TemplateName(), TArgs, NumTArgs);
-      Operands = Operands.drop_front();
-    } else {
-      mangleUnresolvedName(Call.Qualifier, DeclarationName(Call.Name), TArgs,
-                           NumTArgs);
-    }
-    Out << 'E';
-    if (const TokenSequence *Raw = Call.RawArgs) {
-      const ASTContext &Ctx = Context.getASTContext();
-      uint64_t Hash = 14695981039346656037ull;
-      auto Add = [&](StringRef Text) {
-        for (unsigned char Ch : Text) {
-          Hash ^= Ch;
-          Hash *= 1099511628211ull;
-        }
-      };
-      SmallVector<const ConstantExpr *, 2> Bound;
-      bool First = true;
-      for (const Token &T : Raw->tokens()) {
-        if (!First)
-          Add(" ");
-        First = false;
-        if (const ConstantExpr *CE = TokenSequence::getBoundValue(T)) {
-          Add("\x01");
-          Bound.push_back(CE);
-        } else {
-          Add(TokenSequence::printToken(T, Ctx));
-        }
-      }
-      Out << "Lj" << Raw->size() << "ELy" << Hash << 'E';
-      for (const ConstantExpr *CE : Bound)
-        mangleTemplateArg(TemplateArgument(Ctx, CE->getType(),
-                                           CE->getAPValueResult(),
-                                           /*IsDefaulted=*/false),
-                          /*NeedExactType=*/true);
-    }
-    for (const Expr *Arg : Operands) {
-      Out << 'X';
-      mangleExpression(Arg);
-      Out << 'E';
-    }
-    Out << 'E';
+    mangleMacroCall(ITE);
     break;
   }
 
