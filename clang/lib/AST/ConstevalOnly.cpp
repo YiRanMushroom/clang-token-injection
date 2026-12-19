@@ -7,13 +7,9 @@
 //===----------------------------------------------------------------------===//
 //
 // The walk over evaluated values for consteval-only constituents (P4101R1
-// [expr.const.const]); see ConstevalOnly.h. Written for this port; the rules
-// follow P4101R1 and the GCC fork's consteval_only_value_p / consteval_only_p
-// (gcc/cp/reflect.cc, commit 127bd0f4082), whose behaviour this matches (no
-// code taken). Barry Revzin's brevzin/llvm-project@25fef1b0
-// (Sema::APValueContainsConstevalOnlyValue) was read for comparison; unlike it,
-// this walk classifies the targets of pointers and references by value
-// (immediate objects), not by a consteval variable mark.
+// [expr.const.const]); see ConstevalOnly.h. The walk classifies the targets
+// of pointers and references by value (immediate objects), not by a mark on
+// consteval variables.
 //
 //===----------------------------------------------------------------------===//
 
@@ -78,72 +74,70 @@ public:
       return true;
     }
 
-    case APValue::Array: {
-      QualType ElemT;
-      if (!T.isNull())
-        if (const ArrayType *AT = Ctx.getAsArrayType(T))
-          ElemT = AT->getElementType();
-      for (unsigned I = 0, N = V.getArrayInitializedElts(); I != N; ++I) {
-        Path.push_back({nullptr, I});
-        bool Continue = walk(V.getArrayInitializedElt(I), ElemT);
-        Path.pop_back();
-        if (!Continue)
-          return false;
-      }
-      if (V.hasArrayFiller()) {
-        Path.push_back({nullptr, V.getArrayInitializedElts()});
-        bool Continue = walk(V.getArrayFiller(), ElemT);
-        Path.pop_back();
-        if (!Continue)
-          return false;
-      }
-      return true;
-    }
+    case APValue::Array:
+      return walkArray(V, T);
 
-    case APValue::Struct: {
-      const CXXRecordDecl *RD = T.isNull() ? nullptr : T->getAsCXXRecordDecl();
-      if (RD)
-        RD = RD->getDefinition();
-      const CXXBaseSpecifier *Base = RD ? RD->bases_begin() : nullptr;
-      for (unsigned I = 0, N = V.getStructNumBases(); I != N; ++I) {
-        QualType BaseT = Base ? Base[I].getType() : QualType();
-        Path.push_back({BaseT.isNull() ? nullptr : BaseT->getAsCXXRecordDecl(),
-                        I});
-        bool Continue = walk(V.getStructBase(I), BaseT);
-        Path.pop_back();
-        if (!Continue)
-          return false;
-      }
-      auto Field = RD ? RD->field_begin() : RecordDecl::field_iterator();
-      for (unsigned I = 0, N = V.getStructNumFields(); I != N; ++I) {
-        const FieldDecl *FD = RD ? *Field++ : nullptr;
-        Path.push_back({FD, I});
-        bool Continue =
-            walk(V.getStructField(I), FD ? FD->getType() : QualType());
-        Path.pop_back();
-        if (!Continue)
-          return false;
-      }
-      return true;
-    }
+    case APValue::Struct:
+      return walkStruct(V, T);
 
     case APValue::Union: {
       const FieldDecl *FD = V.getUnionField();
       if (!FD)
         return true;
-      Path.push_back({FD, FD->getFieldIndex()});
-      bool Continue = walk(V.getUnionValue(), FD->getType());
-      Path.pop_back();
-      return Continue;
+      return walkAt({FD, FD->getFieldIndex()}, V.getUnionValue(),
+                    FD->getType());
     }
     }
     llvm_unreachable("unknown APValue kind");
   }
 
+  /// Walks the subobject \p V of type \p T, at \p Step from the object.
+  bool walkAt(ConstevalOnlyPathEntry Step, const APValue &V, QualType T) {
+    Path.push_back(Step);
+    bool Continue = walk(V, T);
+    Path.pop_back();
+    return Continue;
+  }
+
+  /// The elements of the array \p V, then its filler.
+  bool walkArray(const APValue &V, QualType T) {
+    QualType ElemT;
+    if (!T.isNull())
+      if (const ArrayType *AT = Ctx.getAsArrayType(T))
+        ElemT = AT->getElementType();
+    for (unsigned I = 0, N = V.getArrayInitializedElts(); I != N; ++I)
+      if (!walkAt({nullptr, I}, V.getArrayInitializedElt(I), ElemT))
+        return false;
+    return !V.hasArrayFiller() || walkAt({nullptr, V.getArrayInitializedElts()},
+                                         V.getArrayFiller(), ElemT);
+  }
+
+  /// The bases of the class object \p V, then its fields.
+  bool walkStruct(const APValue &V, QualType T) {
+    const CXXRecordDecl *RD = T.isNull() ? nullptr : T->getAsCXXRecordDecl();
+    if (RD)
+      RD = RD->getDefinition();
+    const CXXBaseSpecifier *Base = RD ? RD->bases_begin() : nullptr;
+    for (unsigned I = 0, N = V.getStructNumBases(); I != N; ++I) {
+      QualType BaseT = Base ? Base[I].getType() : QualType();
+      if (!walkAt({BaseT.isNull() ? nullptr : BaseT->getAsCXXRecordDecl(), I},
+                  V.getStructBase(I), BaseT))
+        return false;
+    }
+    auto Field = RD ? RD->field_begin() : RecordDecl::field_iterator();
+    for (unsigned I = 0, N = V.getStructNumFields(); I != N; ++I) {
+      const FieldDecl *FD = RD ? *Field++ : nullptr;
+      if (!walkAt({FD, I}, V.getStructField(I),
+                  FD ? FD->getType() : QualType()))
+        return false;
+    }
+    return true;
+  }
+
   /// Whether the complete object designated by \p B is an immediate object.
   bool isImmediateObject(APValue::LValueBase B) {
-    if (const auto *VD = dyn_cast_if_present<VarDecl>(
-            B.dyn_cast<const ValueDecl *>()))
+    if (const auto *VD =
+            dyn_cast_if_present<VarDecl>(B.dyn_cast<const ValueDecl *>()))
       return isImmediateVariable(VD);
     if (const auto *TPO = dyn_cast_if_present<TemplateParamObjectDecl>(
             B.dyn_cast<const ValueDecl *>()))
@@ -246,8 +240,8 @@ bool clang::visitConstevalOnlyConstituents(const ASTContext &Ctx,
   return Walker(Ctx, Visit, Path, InProgress).walk(V, T);
 }
 
-bool clang::hasConstevalOnlyConstituent(const ASTContext &Ctx,
-                                        const APValue &V, QualType T) {
+bool clang::hasConstevalOnlyConstituent(const ASTContext &Ctx, const APValue &V,
+                                        QualType T) {
   return !visitConstevalOnlyConstituents(
       Ctx, V, T, [](const ConstevalOnlyConstituent &) { return false; });
 }
