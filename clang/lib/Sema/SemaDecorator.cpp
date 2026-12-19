@@ -1032,16 +1032,15 @@ SemaDecorator::replacementTokens(const Operation &Op, const NamedDecl *Old,
   return RT;
 }
 
-void SemaDecorator::deferReplacementRest(const Operation &Op,
-                                         const ReplacementTokens &RT,
-                                         SmallVectorImpl<Operation> &Later) {
-  if (RT.End == RT.Tokens.size())
+void SemaDecorator::deferRest(const Operation &Op, ArrayRef<Token> Rest,
+                              SmallVectorImpl<Operation> &Later) {
+  if (Rest.empty())
     return;
-  Operation Rest;
-  Rest.Kind = DefineOutside;
-  Rest.Tokens = TokenSequence::create(S.Context, RT.Tokens.drop_front(RT.End));
-  Rest.Site = Op.Site;
-  Later.push_back(Rest);
+  Operation Outside;
+  Outside.Kind = DefineOutside;
+  Outside.Tokens = TokenSequence::create(S.Context, Rest);
+  Outside.Site = Op.Site;
+  Later.push_back(Outside);
 }
 
 bool SemaDecorator::checkReplacedBy(Decl *Old, SourceLocation Site, Decl *New) {
@@ -1136,7 +1135,7 @@ bool SemaDecorator::replaceLocalDeclaration(Decl *&D, Decl *&Entity,
   if (!checkReplacedBy(Entity, Op.Site, New))
     return false;
   LocalReplacements[Entity] = New;
-  deferReplacementRest(Op, *RT, Later);
+  deferRest(Op, RT->Tokens.drop_front(RT->End), Later);
   Entity = New;
   D = New;
   return true;
@@ -1190,7 +1189,7 @@ bool SemaDecorator::replaceInstantiatedMember(
   }
   if (!checkReplacedBy(Entity, Op.Site, New))
     return false;
-  deferReplacementRest(Op, *RT, Later);
+  deferRest(Op, RT->Tokens.drop_front(RT->End), Later);
   Entity = New;
   D = New;
   if (auto *TD = dyn_cast<TemplateDecl>(New))
@@ -1312,165 +1311,250 @@ bool SemaDecorator::replaceEnumerator(EnumConstantDecl *EC, Decl *&D,
   return true;
 }
 
-bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
-                                       RunContext &Ctx,
-                                       SmallVectorImpl<Operation> &Later,
-                                       SmallVectorImpl<Expr *> &Decorators,
-                                       SmallVectorImpl<Operation> &TokenOps) {
+/// The index after the bracket group that starts at \p J in \p T.
+static size_t afterGroup(ArrayRef<Token> T, size_t J) {
+  unsigned Depth = 0;
+  for (; J != T.size(); ++J) {
+    if (T[J].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (T[J].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
+             --Depth == 0)
+      return J + 1;
+  }
+  return J;
+}
+
+/// The index after the template argument list whose '<' is at \p I in \p T.
+static size_t afterTemplateArguments(ArrayRef<Token> T, size_t I) {
+  unsigned Angle = 0;
+  for (; I != T.size(); ++I) {
+    if (T[I].isOneOf(tok::l_paren, tok::l_square)) {
+      I = afterGroup(T, I) - 1;
+      continue;
+    }
+    if (T[I].is(tok::less))
+      ++Angle;
+    else if (T[I].is(tok::greater) && --Angle == 0)
+      return I + 1;
+  }
+  return I;
+}
+
+std::optional<SemaDecorator::ClassDefinitionTokens>
+SemaDecorator::readClassDefinition(ArrayRef<Token> T, CXXRecordDecl *RD,
+                                   SourceLocation Site) {
+  // [access-specifiers] [template < >] [decorators, attributes] class-key
+  // [attributes] name [<arguments>] [final] [base-clause] { members } ;
+  // then the declarations that go where define_outside puts them.
   auto BadKind = [&] {
-    S.Diag(Op.Site, diag::err_ti_replace_kind) << RD;
-    return false;
+    S.Diag(Site, diag::err_ti_replace_kind) << RD;
+    return std::nullopt;
   };
+  auto At = [&](size_t J) -> const Token * {
+    return J < T.size() ? &T[J] : nullptr;
+  };
+  ClassDefinitionTokens CD;
+  size_t I = 0;
+  while (At(I + 1) &&
+         T[I].isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) &&
+         T[I + 1].is(tok::colon))
+    I += 2;
+  // An instantiated specialization is declared with std::meta::decl_of of it
+  // (its name an entity token), not with 'template <>' or the name of its
+  // template.
+  bool Instantiated = isa<ClassTemplateSpecializationDecl>(RD) &&
+                      !isExplicitClassSpecialization(RD);
+  if (At(I + 2) && T[I].is(tok::kw_template) && T[I + 1].is(tok::less) &&
+      T[I + 2].is(tok::greater)) {
+    if (Instantiated) {
+      S.Diag(Site, diag::err_ti_replace_spec_decl_of) << RD << 0;
+      return std::nullopt;
+    }
+    I += 3;
+  }
+  CD.PrefixBegin = I;
+  while (At(I) && !At(I)->isOneOf(tok::kw_struct, tok::kw_class, tok::kw_union))
+    I = At(I)->isOneOf(tok::l_paren, tok::l_square) ? afterGroup(T, I) : I + 1;
+  if (!At(I))
+    return BadKind();
+  CD.KeyIdx = I++;
+  CD.AttrBegin = I;
+  while (At(I) && (At(I)->is(tok::l_square) || At(I)->is(tok::kw_alignas)))
+    I = afterGroup(T, At(I)->is(tok::kw_alignas) ? I + 1 : I);
+  CD.AttrEnd = I;
+  bool Named = At(I) && At(I)->is(tok::identifier) &&
+               At(I)->getIdentifierInfo() == RD->getIdentifier();
+  if (Named && Instantiated) {
+    S.Diag(Site, diag::err_ti_replace_spec_decl_of) << RD << 1;
+    return std::nullopt;
+  }
+  if (!Named && !(At(I) && entityTokenNames(*At(I), RD)))
+    return BadKind();
+  ++I;
+  // The template arguments of an explicit specialization.
+  if (At(I) && At(I)->is(tok::less))
+    I = afterTemplateArguments(T, I);
+  if (At(I) && At(I)->is(tok::identifier) &&
+      At(I)->getIdentifierInfo()->isStr("final"))
+    CD.Final = &T[I++];
+  CD.BaseBegin = I;
+  while (At(I) && !At(I)->is(tok::l_brace))
+    I = At(I)->isOneOf(tok::l_paren, tok::l_square) ? afterGroup(T, I) : I + 1;
+  CD.BaseEnd = I;
+  if (CD.BaseBegin != CD.BaseEnd && !T[CD.BaseBegin].is(tok::colon))
+    return BadKind();
+  if (!At(I))
+    return BadKind();
+  CD.Open = I;
+  CD.Close = afterGroup(T, I) - 1;
+  if (CD.Close >= T.size() || !T[CD.Close].is(tok::r_brace) ||
+      !At(CD.Close + 1) || !At(CD.Close + 1)->is(tok::semi))
+    return BadKind();
+  return CD;
+}
+
+bool SemaDecorator::parseClassHead(CXXRecordDecl *RD, ArrayRef<Token> Head,
+                                   SourceLocation Site,
+                                   SmallVectorImpl<Expr *> &Found) {
+  if (Head.empty())
+    return true;
   sema::TokenInjectionHandler *H =
-      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+      S.TokenInjection().requireTokenInjectionHandler(Site);
   if (!H)
     return false;
-  // Where the head is parsed: the scope of the class, with the frames of
-  // the instantiation.
+  // Where the head is parsed: the scope of the class, with the frames of the
+  // instantiation.
   InjectionContext HeadCtx;
   if (const InjectionSite *IS = S.TokenInjection().getInstantiationSite(RD))
     HeadCtx = InjectionContext(*IS);
-  HeadCtx.Loc = Op.Site;
+  HeadCtx.Loc = Site;
   HeadCtx.Context = RD->getDeclContext();
   HeadCtx.Owner = RD;
-  auto ParseHead = [&](ArrayRef<Token> Head,
-                       SmallVectorImpl<Expr *> &Found) {
-    if (Head.empty())
-      return true;
-    SmallVector<Token, 16> Toks(Head);
-    S.getPreprocessor().relocateInjectedTokens(
-        Toks, SourceRange(Op.Site), SrcMgr::ExpansionKind::Injection);
-    InjectedResult R;
-    bool Ok = H->ParseInjected(InjectedPosition::ClassHead, Toks, HeadCtx, R);
-    Found.append(R.Exprs.begin(), R.Exprs.end());
-    return Ok;
-  };
+  SmallVector<Token, 16> Toks(Head);
+  S.getPreprocessor().relocateInjectedTokens(Toks, SourceRange(Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectedResult R;
+  bool Ok = H->ParseInjected(InjectedPosition::ClassHead, Toks, HeadCtx, R);
+  Found.append(R.Exprs.begin(), R.Exprs.end());
+  return Ok;
+}
+
+bool SemaDecorator::runClassTokenDecorators(
+    CXXRecordDecl *RD, ArrayRef<Expr *> Written, ArrayRef<Token> Decl,
+    SmallVectorImpl<Expr *> &Info, SmallVectorImpl<Expr *> &Carried,
+    SmallVectorImpl<Operation> &TokenOps, const TokenSequence *&Next) {
+  for (Expr *E : Written) {
+    if (Next) {
+      Carried.push_back(E);
+      continue;
+    }
+    if (!takesTokens(E)) {
+      Info.push_back(E);
+      continue;
+    }
+    SmallVector<Operation, 4> Ops;
+    if (!callOnTokens(E, Decl, E->getBeginLoc(), Ops))
+      return false;
+    for (const Operation &TOp : Ops) {
+      if (TOp.Kind == Replace)
+        Next = TOp.Tokens;
+      else if (TOp.Kind == Then) {
+        if (Expr *ThenE = nameMetafunction(RD, TOp.Metafn, TOp.Site))
+          Info.push_back(ThenE);
+      } else if (TOp.Kind != Keep)
+        TokenOps.push_back(TOp);
+    }
+  }
+  return true;
+}
+
+void SemaDecorator::resetClassDefinition(CXXRecordDecl *RD,
+                                         const Token *Final) {
+  // The members of the old class go, with what came from them; the class
+  // starts over: no bases, nothing declared.
+  dropMemberFinals(RD);
+  const CXXRecordDecl *Key = RD->getCanonicalDecl();
+  llvm::erase_if(Completing, [&](const Hook &H) {
+    return H.FromMember && H.Class->getCanonicalDecl() == Key;
+  });
+  S.TokenInjection().getEffectJournal().dropAtRuntimeOfMembers(RD);
+  SmallVector<Decl *, 16> OldMembers;
+  for (Decl *M : RD->decls())
+    if (auto *Nested = dyn_cast<CXXRecordDecl>(M);
+        !Nested || !Nested->isInjectedClassName())
+      OldMembers.push_back(M);
+  if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD))
+    S.OpenEntity().removeMembers(*OC, OldMembers);
+  else
+    for (Decl *M : OldMembers)
+      RD->removeDecl(M);
+  RD->startDefinition();
+  RD->dropAttr<FinalAttr>();
+  if (Final)
+    RD->addAttr(FinalAttr::Create(S.Context, Final->getLocation(),
+                                  FinalAttr::Keyword_final));
+}
+
+bool SemaDecorator::defineClassFromTokens(CXXRecordDecl *RD,
+                                          const Operation &Op,
+                                          ArrayRef<Token> T,
+                                          const ClassDefinitionTokens &CD,
+                                          RunContext &Ctx,
+                                          SmallVectorImpl<Operation> &Later) {
+  // The head after the class-key: attributes and the base clause.
+  SmallVector<Token, 16> Head(T.begin() + CD.AttrBegin, T.begin() + CD.AttrEnd);
+  Head.append(T.begin() + CD.BaseBegin, T.begin() + CD.BaseEnd);
+  SmallVector<Expr *, 1> None;
+  if (!parseClassHead(RD, Head, Op.Site, None))
+    return false;
+  // The members, with the access the class-key of the tokens gives.
+  const Token &Key = T[CD.KeyIdx];
+  auto [Acc, Colon] = accessSpecifierTokens(
+      S.getPreprocessor(), Key.is(tok::kw_class) ? AS_private : AS_public,
+      Key.getLocation());
+  SmallVector<Token, 32> Body{Acc, Colon};
+  Body.append(T.begin() + CD.Open + 1, T.begin() + CD.Close);
+  Operation Members;
+  Members.Kind = AddMembers;
+  Members.Tokens = TokenSequence::create(S.Context, Body);
+  Members.Site = Op.Site;
+  if (!applyOpen(RD, RD, Members, Mode::Decorator, Ctx, Later))
+    return false;
+  deferRest(Op, T.drop_front(CD.Close + 2), Later);
+  return true;
+}
+
+bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
+                                        RunContext &Ctx,
+                                        SmallVectorImpl<Operation> &Later,
+                                        SmallVectorImpl<Expr *> &Decorators,
+                                        SmallVectorImpl<Operation> &TokenOps) {
+  if (!S.TokenInjection().requireTokenInjectionHandler(Op.Site))
+    return false;
   const TokenSequence *Seq = Op.Tokens;
   // `@a @b D` where b replaces D by D2 is `@a` (if it waits) `@c D2`: the
   // info decorators wait across rounds, those after the replacing one carry
-  // over to the next round, before the decorators of D2 (spec 11.1).
+  // over to the next round, before the decorators of D2.
   SmallVector<Expr *, 2> Info, Carried;
   for (unsigned Round = 0;; ++Round) {
-    // [access-specifiers] [template < >] [decorators, attributes] class-key
-    // [attributes] name [<arguments>] [final] [base-clause] { members } ;
-    // then the declarations that go where define_outside puts them.
     ArrayRef<Token> T = Seq->tokens();
-    auto At = [&](size_t J) -> const Token * {
-      return J < T.size() ? &T[J] : nullptr;
-    };
-    // A bracketed group from \p J: the index after it.
-    auto Skip = [&](size_t J) {
-      unsigned Depth = 0;
-      for (; J != T.size(); ++J) {
-        if (T[J].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-          ++Depth;
-        else if (T[J].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
-                 --Depth == 0)
-          return J + 1;
-      }
-      return J;
-    };
-    size_t I = 0;
-    while (At(I + 1) &&
-           T[I].isOneOf(tok::kw_public, tok::kw_protected, tok::kw_private) &&
-           T[I + 1].is(tok::colon))
-      I += 2;
-    // Spec 12.2: an instantiated specialization is declared with
-    // std::meta::decl_of of it (its name an entity token), not with
-    // 'template <>' or the name of its template.
-    bool Instantiated = isa<ClassTemplateSpecializationDecl>(RD) &&
-                        !isExplicitClassSpecialization(RD);
-    if (At(I + 2) && T[I].is(tok::kw_template) && T[I + 1].is(tok::less) &&
-        T[I + 2].is(tok::greater)) {
-      if (Instantiated) {
-        S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << RD << 0;
-        return false;
-      }
-      I += 3;
-    }
-    size_t PrefixBegin = I;
-    while (At(I) &&
-           !At(I)->isOneOf(tok::kw_struct, tok::kw_class, tok::kw_union))
-      I = At(I)->isOneOf(tok::l_paren, tok::l_square) ? Skip(I) : I + 1;
-    if (!At(I))
-      return BadKind();
-    size_t KeyIdx = I++;
-    size_t AttrBegin = I;
-    while (At(I) && (At(I)->is(tok::l_square) || At(I)->is(tok::kw_alignas)))
-      I = Skip(At(I)->is(tok::kw_alignas) ? I + 1 : I);
-    size_t AttrEnd = I;
-    bool Named = At(I) && At(I)->is(tok::identifier) &&
-                 At(I)->getIdentifierInfo() == RD->getIdentifier();
-    if (Named && Instantiated) {
-      S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << RD << 1;
+    std::optional<ClassDefinitionTokens> CD =
+        readClassDefinition(T, RD, Op.Site);
+    if (!CD)
       return false;
-    }
-    if (!Named && !(At(I) && entityTokenNames(*At(I), RD)))
-      return BadKind();
-    size_t NameIdx = I++;
-    if (At(I) && At(I)->is(tok::less)) {
-      // The template arguments of an explicit specialization.
-      unsigned Angle = 0;
-      for (; I != T.size(); ++I) {
-        if (T[I].isOneOf(tok::l_paren, tok::l_square)) {
-          I = Skip(I) - 1;
-          continue;
-        }
-        if (T[I].is(tok::less))
-          ++Angle;
-        else if (T[I].is(tok::greater) && --Angle == 0) {
-          ++I;
-          break;
-        }
-      }
-    }
-    const Token *Final = nullptr;
-    if (At(I) && At(I)->is(tok::identifier) &&
-        At(I)->getIdentifierInfo()->isStr("final"))
-      Final = &T[I++];
-    size_t BaseBegin = I;
-    while (At(I) && !At(I)->is(tok::l_brace))
-      I = At(I)->isOneOf(tok::l_paren, tok::l_square) ? Skip(I) : I + 1;
-    size_t BaseEnd = I;
-    if (BaseBegin != BaseEnd && !T[BaseBegin].is(tok::colon))
-      return BadKind();
-    if (!At(I))
-      return BadKind();
-    size_t Open = I;
-    size_t Close = Skip(I) - 1;
-    if (Close >= T.size() || !T[Close].is(tok::r_brace) || !At(Close + 1) ||
-        !At(Close + 1)->is(tok::semi))
-      return BadKind();
     // The decorators before the class-key; those that take tokens run now,
-    // on the declaration without them (spec 11.4, 13.2).
+    // on the declaration without them.
     SmallVector<Expr *, 2> Written(Carried);
     Carried.clear();
-    if (!ParseHead(T.slice(PrefixBegin, KeyIdx - PrefixBegin), Written))
+    if (!parseClassHead(RD,
+                        T.slice(CD->PrefixBegin, CD->KeyIdx - CD->PrefixBegin),
+                        Op.Site, Written))
       return false;
     const TokenSequence *Next = nullptr;
-    for (Expr *E : Written) {
-      if (Next) {
-        Carried.push_back(E);
-        continue;
-      }
-      if (!takesTokens(E)) {
-        Info.push_back(E);
-        continue;
-      }
-      SmallVector<Token, 32> Decl(T.begin() + KeyIdx, T.begin() + Close + 2);
-      SmallVector<Operation, 4> Ops;
-      if (!callOnTokens(E, Decl, E->getBeginLoc(), Ops))
-        return false;
-      for (const Operation &TOp : Ops) {
-        if (TOp.Kind == Replace)
-          Next = TOp.Tokens;
-        else if (TOp.Kind == Then) {
-          if (Expr *ThenE = nameMetafunction(RD, TOp.Metafn, TOp.Site))
-            Info.push_back(ThenE);
-        } else if (TOp.Kind != Keep)
-          TokenOps.push_back(TOp);
-      }
-    }
+    if (!runClassTokenDecorators(
+            RD, Written, T.slice(CD->KeyIdx, CD->Close + 2 - CD->KeyIdx), Info,
+            Carried, TokenOps, Next))
+      return false;
     if (Next) {
       if (Round + 1 >= 256) {
         S.Diag(Op.Site, diag::err_ti_replace_recursion) << RD << 256;
@@ -1481,65 +1565,11 @@ bool SemaDecorator::replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
     }
     if (!generatedDepthOk(Seq, Op.Site))
       return false;
-    // The members of the old class go, with what came from them (spec
-    // 11.2); the class starts over: no bases, nothing declared.
-    dropMemberFinals(RD);
-    const CXXRecordDecl *Key = RD->getCanonicalDecl();
-    llvm::erase_if(Completing, [&](const Hook &H) {
-      return H.FromMember && H.Class->getCanonicalDecl() == Key;
-    });
-    S.TokenInjection().getEffectJournal().dropAtRuntimeOfMembers(RD);
-    SmallVector<Decl *, 16> OldMembers;
-    for (Decl *M : RD->decls())
-      if (auto *Nested = dyn_cast<CXXRecordDecl>(M);
-          !Nested || !Nested->isInjectedClassName())
-        OldMembers.push_back(M);
-    if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD))
-      S.OpenEntity().removeMembers(*OC, OldMembers);
-    else
-      for (Decl *M : OldMembers)
-        RD->removeDecl(M);
-    RD->startDefinition();
-    RD->dropAttr<FinalAttr>();
-    if (Final)
-      RD->addAttr(FinalAttr::Create(S.Context, Final->getLocation(),
-                                    FinalAttr::Keyword_final));
-    // The head after the class-key: attributes and the base clause.
-    SmallVector<Token, 16> Head(T.begin() + AttrBegin, T.begin() + AttrEnd);
-    Head.append(T.begin() + BaseBegin, T.begin() + BaseEnd);
-    SmallVector<Expr *, 1> None;
-    if (!ParseHead(Head, None))
+    resetClassDefinition(RD, CD->Final);
+    if (!defineClassFromTokens(RD, Op, T, *CD, Ctx, Later))
       return false;
-    (void)NameIdx;
-    // The members, with the access the class-key of the tokens gives.
-    Token Acc;
-    Acc.startToken();
-    bool IsClass = T[KeyIdx].is(tok::kw_class);
-    Acc.setKind(IsClass ? tok::kw_private : tok::kw_public);
-    Acc.setIdentifierInfo(
-        S.getPreprocessor().getIdentifierInfo(IsClass ? "private" : "public"));
-    Acc.setLocation(T[KeyIdx].getLocation());
-    Token Colon;
-    Colon.startToken();
-    Colon.setKind(tok::colon);
-    Colon.setLocation(T[KeyIdx].getLocation());
-    SmallVector<Token, 32> Body{Acc, Colon};
-    Body.append(T.begin() + Open + 1, T.begin() + Close);
-    Operation Members;
-    Members.Kind = AddMembers;
-    Members.Tokens = TokenSequence::create(S.Context, Body);
-    Members.Site = Op.Site;
-    if (!applyOpen(RD, RD, Members, Mode::Decorator, Ctx, Later))
-      return false;
-    if (Close + 2 < T.size()) {
-      Operation Rest;
-      Rest.Kind = DefineOutside;
-      Rest.Tokens = TokenSequence::create(S.Context, T.drop_front(Close + 2));
-      Rest.Site = Op.Site;
-      Later.push_back(Rest);
-    }
     // The other decorators in the tokens run after those written after the
-    // replacing one (spec 11.1).
+    // replacing one.
     Decorators.append(Info.begin(), Info.end());
     return true;
   }

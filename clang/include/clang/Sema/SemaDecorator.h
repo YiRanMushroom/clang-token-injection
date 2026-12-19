@@ -716,10 +716,10 @@ private:
   std::optional<ReplacementTokens> replacementTokens(const Operation &Op,
                                                      const NamedDecl *Old,
                                                      bool InStatement = false);
-  /// The tokens after the first declaration of \p RT, if any, go on as a
-  /// define_outside operation in \p Later.
-  void deferReplacementRest(const Operation &Op, const ReplacementTokens &RT,
-                            SmallVectorImpl<Operation> &Later);
+  /// The tokens \p Rest after the first declaration of the tokens of \p Op,
+  /// if any, go on as a define_outside operation in \p Later.
+  void deferRest(const Operation &Op, ArrayRef<Token> Rest,
+                 SmallVectorImpl<Operation> &Later);
   /// checkReplacement for \p New replacing \p Old by the decorator at
   /// \p Site.
   bool checkReplacedBy(Decl *Old, SourceLocation Site, Decl *New);
@@ -759,6 +759,42 @@ private:
                            RunContext &Ctx, SmallVectorImpl<Operation> &Later,
                            SmallVectorImpl<Expr *> &Decorators,
                            SmallVectorImpl<Operation> &TokenOps);
+  /// Where the parts of a class definition in replacing tokens are: the
+  /// decorators and attributes before the class-key (from PrefixBegin), the
+  /// class-key, the attributes after it, 'final', the base clause and the
+  /// braces of the member list.
+  struct ClassDefinitionTokens {
+    size_t PrefixBegin = 0, KeyIdx = 0, AttrBegin = 0, AttrEnd = 0;
+    size_t BaseBegin = 0, BaseEnd = 0, Open = 0, Close = 0;
+    const Token *Final = nullptr;
+  };
+  /// Reads the definition of \p RD in the tokens \p T of a replace at
+  /// \p Site; none, diagnosed, if they are no definition of it.
+  std::optional<ClassDefinitionTokens> readClassDefinition(ArrayRef<Token> T,
+                                                           CXXRecordDecl *RD,
+                                                           SourceLocation Site);
+  /// Parses the part \p Head of a class head in replacing tokens in the scope
+  /// of \p RD; the decorators found go into \p Found.
+  bool parseClassHead(CXXRecordDecl *RD, ArrayRef<Token> Head,
+                      SourceLocation Site, SmallVectorImpl<Expr *> &Found);
+  /// Runs the decorators \p Written of replacing tokens that take tokens on
+  /// the declaration \p Decl; those that do not go into \p Info. When one
+  /// replaces the tokens again (\p Next), those after it go into \p Carried.
+  bool runClassTokenDecorators(CXXRecordDecl *RD, ArrayRef<Expr *> Written,
+                               ArrayRef<Token> Decl,
+                               SmallVectorImpl<Expr *> &Info,
+                               SmallVectorImpl<Expr *> &Carried,
+                               SmallVectorImpl<Operation> &TokenOps,
+                               const TokenSequence *&Next);
+  /// Empties the definition of \p RD for its replacement: its members go,
+  /// with what came from them; \p Final: the replacement is final.
+  void resetClassDefinition(CXXRecordDecl *RD, const Token *Final);
+  /// Defines \p RD from the tokens \p T read as \p CD: its head, then its
+  /// members; what follows the definition goes where define_outside puts it.
+  bool defineClassFromTokens(CXXRecordDecl *RD, const Operation &Op,
+                             ArrayRef<Token> T, const ClassDefinitionTokens &CD,
+                             RunContext &Ctx,
+                             SmallVectorImpl<Operation> &Later);
   /// Whether \p Entity is an explicit specialization of a class template
   /// whose definition is being parsed.
   static bool isExplicitClassSpecialization(const Decl *Entity);
