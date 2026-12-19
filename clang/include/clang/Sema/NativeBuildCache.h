@@ -216,8 +216,7 @@ private:
   /// The precompiled header of \p Prelude compiled with \p Opts, found or
   /// built (Source::Prelude); nothing is reported. Not thread-safe: called
   /// by one thread at a time (the preparing thread is joined first).
-  bool buildPrelude(StringRef Prelude, ArrayRef<std::string> Opts,
-                    Object &Out);
+  bool buildPrelude(StringRef Prelude, ArrayRef<std::string> Opts, Object &Out);
   /// Joins the thread of prepare(), if any.
   void finishPrepare();
   /// A compile that failed: the line of its first error in its source (0:
@@ -236,20 +235,25 @@ private:
   std::string recordObject(StringRef SourceKey, ArrayRef<std::string> Deps,
                            Object &Out);
   std::vector<std::string> baseOptions(bool Link) const;
+
 public:
   /// Libraries of generated units are linked minimally (buildLibrary).
   bool minimalLinks() const;
+
 private:
-  /// Compiles the sources \p Which. \p Pch: per source, the precompiled
-  /// header it is compiled with (none if empty); a source that does not
-  /// compile with one is reported in \p Retry instead (not recorded).
-  bool runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
-               ArrayRef<Source> Sources, ArrayRef<std::string> Paths,
-               ArrayRef<std::string> SourceKeys,
-               ArrayRef<std::string> CompileOptions,
-               std::vector<Object> &Objects,
-               ArrayRef<std::string> Pch = {},
-               SmallVectorImpl<size_t> *Retry = nullptr);
+  /// The sources of one buildObjects() call (NativeBuildCache.cpp).
+  struct Batch;
+  /// Whether this program can build native code; false after an error at
+  /// \p Loc for the compile of \p Compiled, or for a link (null).
+  bool checkBuilder(SourceLocation Loc, const Source *Compiled);
+  /// Compiles the precompiled header of \p Prelude under \p Key (its lock
+  /// held).
+  bool compilePrelude(StringRef Prelude, ArrayRef<std::string> Opts,
+                      const std::string &Key, Object &Out);
+  /// Links \p Objects with \p Opts into \p Lib, of the key \p Key.
+  bool linkLibrary(SourceLocation Loc, ArrayRef<Object> Objects,
+                   ArrayRef<std::string> Opts, const std::string &Key,
+                   const std::string &Lib);
 
   DiagnosticsEngine &Diags;
   Settings S;

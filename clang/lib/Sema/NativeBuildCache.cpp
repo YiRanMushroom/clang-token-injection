@@ -247,8 +247,7 @@ CacheLock lockOrWait(StringRef Path, llvm::function_ref<bool()> Done,
       W = Waited::Mine;
       return L;
     }
-    if (L->waitForUnlockFor(StaleAfter) ==
-        llvm::WaitForUnlockResult::Timeout) {
+    if (L->waitForUnlockFor(StaleAfter) == llvm::WaitForUnlockResult::Timeout) {
       W = Waited::TimedOut;
       return nullptr;
     }
@@ -277,73 +276,78 @@ constexpr const char *NoBuilder =
 
 } // namespace
 
+/// The default cache directory: gcpp-native in %LOCALAPPDATA% on Windows,
+/// else in $XDG_CACHE_HOME or ~/.cache; in the current directory without
+/// them.
+static std::string defaultCacheDir() {
+  std::optional<std::string> Base;
+  if (isWindowsHost()) {
+    Base = llvm::sys::Process::GetEnv("LOCALAPPDATA");
+  } else {
+    Base = llvm::sys::Process::GetEnv("XDG_CACHE_HOME");
+    if (!Base || Base->empty())
+      if (std::optional<std::string> Home = llvm::sys::Process::GetEnv("HOME"))
+        Base = *Home + "/.cache";
+  }
+  SmallString<256> R(Base && !Base->empty() ? *Base : std::string("."));
+  llvm::sys::path::append(R, "gcpp-native");
+  return std::string(R);
+}
+
+/// clang in the directory \p Dir.
+static std::string clangIn(StringRef Dir) {
+  SmallString<256> P(Dir);
+  llvm::sys::path::append(P, "clang");
+#ifdef _WIN32
+  P += ".exe";
+#endif
+  return std::string(P);
+}
+
+/// The driver: this compiler's own executable (the -cc1 tool is the driver
+/// binary), never a compiler found on PATH. A tool that is not a clang
+/// driver (clangd) uses the clang next to it; a program that embeds the
+/// compiler as a library (libclang) and has none, the clang next to that
+/// library or in the bin directory beside it.
+static std::string findDriver() {
+  static int Anchor;
+  std::string Driver = llvm::sys::fs::getMainExecutable("clang", &Anchor);
+  StringRef Stem = llvm::sys::path::stem(Driver);
+  if (Driver.empty() || Stem.starts_with_insensitive("clang-cl") ||
+      (Stem.starts_with_insensitive("clang") &&
+       (Stem.size() == 5 || Stem[5] == '+' || Stem[5] == '-')))
+    return Driver;
+  Driver = clangIn(llvm::sys::path::parent_path(Driver));
+  std::string Lib = native_host::compilerModulePath();
+  if (llvm::sys::fs::is_regular_file(Driver) || Lib.empty())
+    return Driver;
+  StringRef LibDir = llvm::sys::path::parent_path(Lib);
+  for (std::string C :
+       {clangIn(LibDir),
+        clangIn((llvm::sys::path::parent_path(LibDir) + "/bin").str())})
+    if (llvm::sys::fs::is_regular_file(C))
+      return C;
+  return Driver;
+}
+
 NativeBuildCache::NativeBuildCache(DiagnosticsEngine &Diags, Settings Set)
     : Diags(Diags), S(std::move(Set)) {
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   // The cache root, absolute (the library is loaded by its path).
-  SmallString<256> R;
-  if (!S.CacheDir.empty()) {
-    R = S.CacheDir;
-  } else {
-    std::optional<std::string> Base;
-    if (isWindowsHost()) {
-      Base = llvm::sys::Process::GetEnv("LOCALAPPDATA");
-    } else {
-      Base = llvm::sys::Process::GetEnv("XDG_CACHE_HOME");
-      if (!Base || Base->empty())
-        if (std::optional<std::string> Home =
-                llvm::sys::Process::GetEnv("HOME"))
-          Base = *Home + "/.cache";
-    }
-    R = Base && !Base->empty() ? *Base : std::string(".");
-    llvm::sys::path::append(R, "gcpp-native");
-  }
+  SmallString<256> R(S.CacheDir.empty() ? defaultCacheDir() : S.CacheDir);
   makeAbsolute(R);
   llvm::sys::path::native(R);
   Root = std::string(R);
-
-  // The driver is this compiler's own executable (the -cc1 tool is the
-  // driver binary), never a compiler found on PATH. A tool that is not a
-  // clang driver (clangd) uses the clang next to it; a program that embeds
-  // the compiler as a library (libclang) and has none, the clang next to
-  // that library or in the bin directory beside it.
-  static int Anchor;
-  Driver = llvm::sys::fs::getMainExecutable("clang", &Anchor);
-  StringRef Stem = llvm::sys::path::stem(Driver);
-  if (!Driver.empty() && !Stem.starts_with_insensitive("clang-cl") &&
-      !(Stem.starts_with_insensitive("clang") &&
-        (Stem.size() == 5 || Stem[5] == '+' || Stem[5] == '-'))) {
-    auto ClangIn = [](StringRef Dir) {
-      SmallString<256> P(Dir);
-      llvm::sys::path::append(P, "clang");
-#ifdef _WIN32
-      P += ".exe";
-#endif
-      return std::string(P);
-    };
-    Driver = ClangIn(llvm::sys::path::parent_path(Driver));
-    std::string Lib = native_host::compilerModulePath();
-    if (!llvm::sys::fs::is_regular_file(Driver) && !Lib.empty()) {
-      StringRef LibDir = llvm::sys::path::parent_path(Lib);
-      for (std::string C :
-           {ClangIn(LibDir),
-            ClangIn((llvm::sys::path::parent_path(LibDir) + "/bin").str())})
-        if (llvm::sys::fs::is_regular_file(C)) {
-          Driver = C;
-          break;
-        }
-    }
-  }
-
+  Driver = findDriver();
   // The compiler identity: its version and its binary (path, size, time), so
   // that a rebuilt compiler does not reuse old objects. The driver and the
   // compiler are one binary here.
   Identity = getClangFullVersion();
   llvm::sys::fs::file_status St;
   if (!Driver.empty() && !llvm::sys::fs::status(Driver, St))
-    Identity += "|" + Driver + ":" + std::to_string(St.getSize()) + ":" +
-                std::to_string(llvm::sys::toTimeT(St.getLastModificationTime()));
-
+    Identity +=
+        "|" + Driver + ":" + std::to_string(St.getSize()) + ":" +
+        std::to_string(llvm::sys::toTimeT(St.getLastModificationTime()));
   auto Builders = NativeUnitBuilderRegistry::entries();
   if (Builders.begin() != Builders.end())
     Builder = Builders.begin()->instantiate();
@@ -550,282 +554,354 @@ void NativeBuildCache::reportCompileError(SourceLocation Loc, const Source &Src,
   Diags.Report(Loc, diag::note_native_source_output) << 0 << F.Output;
 }
 
-bool NativeBuildCache::runJobs(SourceLocation Loc, ArrayRef<size_t> Which,
-                               ArrayRef<Source> Sources,
-                               ArrayRef<std::string> Paths,
-                               ArrayRef<std::string> SourceKeys,
-                               ArrayRef<std::string> CompileOptions,
-                               std::vector<Object> &Objects,
-                               ArrayRef<std::string> Pch,
-                               SmallVectorImpl<size_t> *Retry) {
-  if (Which.empty())
-    return true;
-  llvm::TimeTraceScope Trace("NativeCompile");
-  sweepTmp(join(Root, "tmp"));
-  std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
-  std::vector<std::string> Tmp, Input;
-  std::vector<std::vector<std::string>> Commands;
+/// The sources of one buildObjects() call: for each, its path (a file), its
+/// key (its content, how it is compiled, the compiler), the key its object
+/// is under (with the precompiled header it is compiled with, if any) and
+/// that header.
+struct NativeBuildCache::Batch {
+  NativeBuildCache &C;
+  SourceLocation Loc;
+  ArrayRef<Source> Sources;
+  std::vector<Object> &Objects;
+  /// The options of every compile.
+  std::vector<std::string> Options;
+  std::vector<std::string> Paths, SourceKeys, Keys, Pch;
   bool Ok = true;
-  for (size_t I : Which) {
-    Tmp.push_back(join(Root, "tmp", SourceKeys[I] + Tag));
-    Input.push_back(Paths[I]);
-    // Generated text: written to a temporary file and compiled from there.
-    if (Sources[I].Text) {
-      Input.back() = Tmp.back() + ".cpp";
-      std::error_code EC;
-      llvm::raw_fd_ostream OS(Input.back(), EC, llvm::sys::fs::OF_None);
-      if (!EC)
-        OS << *Sources[I].Text;
+
+  Batch(NativeBuildCache &C, SourceLocation Loc, ArrayRef<Source> Sources,
+        std::vector<Object> &Objects, StringRef Options)
+      : C(C), Loc(Loc), Sources(Sources), Objects(Objects),
+        Options(C.compileOptions(Options)), Paths(Sources.size()),
+        SourceKeys(Sources.size()), Pch(Sources.size()) {
+    Objects.assign(Sources.size(), Object());
+  }
+
+  /// The keys of the sources; false after an error if a file cannot be read.
+  bool readSources() {
+    std::string OptKey = keyText(Options);
+    for (size_t I = 0; I != Sources.size(); ++I) {
+      std::string Content;
+      if (!read(I, Content))
+        return false;
+      Hasher H;
+      H.add(C.Identity);
+      H.add(OptKey);
+      // How it is compiled, when not as its name says (a module interface).
+      if (!Sources[I].Language.empty() || Sources[I].ModuleInterface)
+        H.add(Sources[I].Language + (Sources[I].ModuleInterface ? "+pcm" : ""));
+      H.add(Content);
+      SourceKeys[I] = H.hex();
     }
-    std::vector<std::string> Args{Driver};
-    llvm::append_range(Args, CompileOptions);
-    llvm::append_range(Args, S.DiagnosticOptions);
-    if (I < Pch.size() && !Pch[I].empty()) {
+    Keys = SourceKeys;
+    return true;
+  }
+
+  /// A source with a prelude: compiled with its precompiled header, under a
+  /// key of its own (the header's object key is part of it). The header is
+  /// the same for every module: built without module files.
+  void addPrecompiledHeaders() {
+    std::vector<std::string> PreludeOpts;
+    forEachOption(Options, llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string> Words) {
+                    if (!A.getOption().matches(options::OPT_fmodule_file))
+                      llvm::append_range(PreludeOpts, Words);
+                  });
+    for (size_t I = 0; I != Sources.size(); ++I) {
+      if (Sources[I].Prelude.empty())
+        continue;
+      C.finishPrepare();
+      Object P;
+      if (!C.buildPrelude(Sources[I].Prelude, PreludeOpts, P))
+        continue;
+      Pch[I] = P.Path;
+      Hasher H;
+      H.add(SourceKeys[I]);
+      H.add("pch");
+      H.add(P.Key);
+      Keys[I] = H.hex();
+    }
+  }
+
+  /// Takes the objects of the sources \p Which from the cache, builds them
+  /// here, or waits for another compiler that builds them. \p Retry gets
+  /// those that did not compile with their precompiled header.
+  void build(ArrayRef<size_t> Which, SmallVectorImpl<size_t> &Retry) {
+    SmallVector<size_t, 8> Mine, Theirs;
+    std::vector<CacheLock> Held;
+    for (size_t I : Which) {
+      if (found(I))
+        continue;
+      bool LockError;
+      CacheLock L = tryLock(join(C.Root, "lock", Keys[I]), LockError);
+      if (!L && !LockError) {
+        Theirs.push_back(I);
+        continue;
+      }
+      if (L)
+        Held.push_back(std::move(L));
+      Mine.push_back(I);
+    }
+    Ok &= run(Mine, &Retry);
+    // Released before waiting for others, who may wait for these.
+    Held.clear();
+    for (size_t I : Theirs)
+      waitFor(I, Retry);
+  }
+
+private:
+  /// The text of source \p I.
+  bool read(size_t I, std::string &Content) {
+    if (Sources[I].Text) {
+      Content = *Sources[I].Text;
+      return true;
+    }
+    SmallString<256> P(Sources[I].Name);
+    C.makeAbsolute(P);
+    Paths[I] = std::string(P);
+    auto Buf = llvm::MemoryBuffer::getFile(Paths[I], /*IsText=*/false,
+                                           /*RequiresNullTerminator=*/false);
+    if (!Buf) {
+      C.Diags.Report(Loc, diag::err_native_source_read)
+          << Sources[I].Name << Buf.getError().message();
+      return false;
+    }
+    Content = (*Buf)->getBuffer().str();
+    return true;
+  }
+
+  void remark(size_t I, VerboseWhat What, StringRef Command = "") {
+    if (C.S.Verbose)
+      C.Diags.Report(Loc, diag::remark_native_source)
+          << 0 << Sources[I].describe() << What << Command;
+  }
+
+  /// Whether the object of source \p I is in the cache, or the failure of
+  /// its compile (reported).
+  bool found(size_t I) {
+    if (C.lookupObject(Keys[I], Objects[I])) {
+      remark(I, FoundInCache);
+      return true;
+    }
+    // Failures are recorded for the compile without a precompiled header.
+    Failure F;
+    if (!C.lookupFailure(SourceKeys[I], F))
+      return false;
+    remark(I, FoundInCache);
+    C.reportCompileError(Loc, Sources[I], F);
+    Ok = false;
+    return true;
+  }
+
+  /// The build of source \p I by another compiler: waits, then takes the
+  /// object or the failure it recorded, or builds it here if it built
+  /// nothing. A unit taken over is built before the next wait: a compiler
+  /// waits holding no lock, so two cannot wait for each other.
+  void waitFor(size_t I, SmallVectorImpl<size_t> &Retry) {
+    std::string Lock = join(C.Root, "lock", Keys[I]);
+    Failure F;
+    bool Failed = false;
+    Waited W;
+    CacheLock L = lockOrWait(
+        Lock,
+        [&] {
+          return C.lookupObject(Keys[I], Objects[I]) ||
+                 (Failed = C.lookupFailure(SourceKeys[I], F));
+        },
+        W);
+    if (W == Waited::Mine) {
+      size_t One[] = {I};
+      Ok &= run(One, &Retry);
+    } else if (W == Waited::TimedOut) {
+      C.Diags.Report(Loc, diag::err_native_source_locked)
+          << Sources[I].describe() << StaleAfter.count() / 60 << Lock + ".lock";
+      Ok = false;
+    } else if (Failed) {
+      C.reportCompileError(Loc, Sources[I], F);
+      Ok = false;
+    } else {
+      remark(I, BuiltByOther);
+    }
+  }
+
+  /// Compiles the sources \p Which here, several at once. A source that
+  /// does not compile with its precompiled header goes to \p Retry instead
+  /// (its failure is not recorded).
+  bool run(ArrayRef<size_t> Which, SmallVectorImpl<size_t> *Retry) {
+    if (Which.empty())
+      return true;
+    llvm::TimeTraceScope Trace("NativeCompile");
+    sweepTmp(join(C.Root, "tmp"));
+    std::string Tag = "." + std::to_string(llvm::sys::Process::getProcessId());
+    std::vector<std::string> Tmp, Input;
+    std::vector<std::vector<std::string>> Commands;
+    for (size_t I : Which) {
+      Tmp.push_back(join(C.Root, "tmp", Keys[I] + Tag));
+      Input.push_back(input(I, Tmp.back()));
+      Commands.push_back(command(I, Tmp.back(), Input.back()));
+    }
+    std::vector<NativeUnitBuilder::Result> Results(Which.size());
+    {
+      llvm::DefaultThreadPool Pool(llvm::hardware_concurrency(C.S.Jobs));
+      for (size_t K = 0; K != Which.size(); ++K)
+        Pool.async([&, K] {
+          Results[K] =
+              C.Builder->run(C.Driver, ArrayRef(Commands[K]).drop_front(),
+                             Tmp[K] + ".out", Tmp[K] + ".dia");
+        });
+      Pool.wait();
+    }
+    bool Done = true;
+    for (size_t K = 0; K != Which.size(); ++K) {
+      size_t I = Which[K];
+      Done &= finish(I, Tmp[K], Input[K], Results[K], Retry);
+      llvm::sys::fs::remove(Tmp[K] + ".d");
+      llvm::sys::fs::remove(Tmp[K] + ".o");
+      llvm::sys::fs::remove(Tmp[K] + ".pcm");
+      if (Sources[I].Text)
+        llvm::sys::fs::remove(Input[K]);
+    }
+    return Done;
+  }
+
+  /// The file source \p I is compiled from: generated text is written to a
+  /// temporary file beside \p Tmp.
+  std::string input(size_t I, const std::string &Tmp) {
+    if (!Sources[I].Text)
+      return Paths[I];
+    std::string In = Tmp + ".cpp";
+    std::error_code EC;
+    llvm::raw_fd_ostream OS(In, EC, llvm::sys::fs::OF_None);
+    if (!EC)
+      OS << *Sources[I].Text;
+    return In;
+  }
+
+  /// The compile of source \p I from \p In, its outputs beside \p Tmp.
+  std::vector<std::string> command(size_t I, const std::string &Tmp,
+                                   const std::string &In) {
+    std::vector<std::string> Args{C.Driver};
+    llvm::append_range(Args, Options);
+    llvm::append_range(Args, C.S.DiagnosticOptions);
+    if (!Pch[I].empty()) {
       llvm::append_range(Args, PchOptions);
       Args.push_back("-include-pch");
       Args.push_back(Pch[I]);
     }
     for (const char *A : {"-c", "-MD", "-MF"})
       Args.push_back(A);
-    Args.push_back(Tmp.back() + ".d");
+    Args.push_back(Tmp + ".d");
     if (Sources[I].ModuleInterface)
-      Args.push_back("-fmodule-output=" + Tmp.back() + ".pcm");
+      Args.push_back("-fmodule-output=" + Tmp + ".pcm");
     if (!Sources[I].Language.empty()) {
       Args.push_back("-x");
       Args.push_back(Sources[I].Language);
     }
-    Args.push_back(Input.back());
+    Args.push_back(In);
     Args.push_back("-o");
-    Args.push_back(Tmp.back() + ".o");
-    if (S.Verbose)
-      Diags.Report(Loc, diag::remark_native_source)
-          << 0 << Sources[I].describe() << Compiling << commandText(Args);
-    Commands.push_back(std::move(Args));
+    Args.push_back(Tmp + ".o");
+    remark(I, Compiling, commandText(Args));
+    return Args;
   }
 
-  std::vector<NativeUnitBuilder::Result> Results(Which.size());
-  {
-    llvm::DefaultThreadPool Pool(llvm::hardware_concurrency(S.Jobs));
-    for (size_t K = 0; K != Which.size(); ++K)
-      Pool.async([&, K] {
-        Results[K] = Builder->run(Driver, ArrayRef(Commands[K]).drop_front(),
-                                  Tmp[K] + ".out", Tmp[K] + ".dia");
-      });
-    Pool.wait();
-  }
-
-  for (size_t K = 0; K != Which.size(); ++K) {
-    size_t I = Which[K];
-    const NativeUnitBuilder::Result &R = Results[K];
-    if (R.Started && !R.Ok && Retry && I < Pch.size() && !Pch[I].empty()) {
+  /// What the compile \p R of source \p I gave: its object stored, its
+  /// failure recorded and reported, or a retry without its precompiled
+  /// header.
+  bool finish(size_t I, const std::string &Tmp, const std::string &In,
+              const NativeUnitBuilder::Result &R,
+              SmallVectorImpl<size_t> *Retry) {
+    if (R.Started && !R.Ok && Retry && !Pch[I].empty()) {
       // Compiled again without the precompiled header, which reports and
       // records the result.
       Retry->push_back(I);
-    } else if (!R.Started) {
-      Diags.Report(Loc, diag::err_native_source_run)
-          << Driver << 0 << Sources[I].describe() << R.Error;
-      Ok = false;
-    } else if (!R.Ok) {
+      return true;
+    }
+    if (!R.Started) {
+      C.Diags.Report(Loc, diag::err_native_source_run)
+          << C.Driver << 0 << Sources[I].describe() << R.Error;
+      return false;
+    }
+    if (!R.Ok) {
       // Kept as an object is: a compile that failed fails again until its
       // source, its options or one of its inputs changes.
-      std::vector<std::string> Deps = readDepfile(Tmp[K] + ".d", Input[K]);
-      llvm::append_range(Deps, moduleFilesOf(CompileOptions));
-      Failure F{R.FirstErrorFile == Input[K] ? R.FirstErrorLine : 0, R.Output};
-      recordFailure(SourceKeys[I], Deps, F);
-      reportCompileError(Loc, Sources[I], F);
-      Ok = false;
-    } else {
-      Object O;
-      recordObject(SourceKeys[I], readDepfile(Tmp[K] + ".d", Input[K]), O);
-      O.Path = join(Root, "obj", O.Key + ".o");
-      // The module file first: an object in place means both are.
-      if (Sources[I].ModuleInterface) {
-        O.ModuleFile = join(Root, "obj", O.Key + ".pcm");
-        if (!moveIntoPlace(Tmp[K] + ".pcm", O.ModuleFile))
-          O.ModuleFile.clear();
-      }
-      if ((!Sources[I].ModuleInterface || !O.ModuleFile.empty()) &&
-          moveIntoPlace(Tmp[K] + ".o", O.Path)) {
-        Objects[I] = std::move(O);
-      } else {
-        Diags.Report(Loc, diag::err_native_source_store)
-            << 0 << Sources[I].describe() << Root << "cannot rename the object";
-        Ok = false;
-      }
+      std::vector<std::string> Deps = readDepfile(Tmp + ".d", In);
+      llvm::append_range(Deps, moduleFilesOf(Options));
+      Failure F{R.FirstErrorFile == In ? R.FirstErrorLine : 0, R.Output};
+      C.recordFailure(Keys[I], Deps, F);
+      C.reportCompileError(Loc, Sources[I], F);
+      return false;
     }
-    llvm::sys::fs::remove(Tmp[K] + ".d");
-    llvm::sys::fs::remove(Tmp[K] + ".o");
-    llvm::sys::fs::remove(Tmp[K] + ".pcm");
-    if (Sources[I].Text)
-      llvm::sys::fs::remove(Input[K]);
+    return store(I, Tmp, In);
   }
-  return Ok;
+
+  /// Moves the object of source \p I (and its module file) into the cache.
+  bool store(size_t I, const std::string &Tmp, const std::string &In) {
+    Object O;
+    C.recordObject(Keys[I], readDepfile(Tmp + ".d", In), O);
+    O.Path = join(C.Root, "obj", O.Key + ".o");
+    // The module file first: an object in place means both are.
+    if (Sources[I].ModuleInterface) {
+      O.ModuleFile = join(C.Root, "obj", O.Key + ".pcm");
+      if (!moveIntoPlace(Tmp + ".pcm", O.ModuleFile))
+        O.ModuleFile.clear();
+    }
+    if ((!Sources[I].ModuleInterface || !O.ModuleFile.empty()) &&
+        moveIntoPlace(Tmp + ".o", O.Path)) {
+      Objects[I] = std::move(O);
+      return true;
+    }
+    C.Diags.Report(Loc, diag::err_native_source_store)
+        << 0 << Sources[I].describe() << C.Root << "cannot rename the object";
+    return false;
+  }
+};
+
+bool NativeBuildCache::checkBuilder(SourceLocation Loc,
+                                    const Source *Compiled) {
+  if (Driver.empty()) {
+    Diags.Report(Loc, diag::err_native_source_no_driver);
+    return false;
+  }
+  if (Builder)
+    return true;
+  Diags.Report(Loc, diag::err_native_source_run)
+      << Driver << (Compiled ? 0 : 1)
+      << (Compiled ? Compiled->describe() : std::string()) << NoBuilder;
+  return false;
 }
 
 bool NativeBuildCache::buildObjects(SourceLocation Loc,
-                                    ArrayRef<Source> Sources,
-                                    StringRef Options,
+                                    ArrayRef<Source> Sources, StringRef Options,
                                     std::vector<Object> &Objects) {
   // The cache and the native compiler are outside the compilation's file
   // system: this bypasses the IO sandbox of -cc1, as loading the library
   // does.
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (Driver.empty()) {
-    Diags.Report(Loc, diag::err_native_source_no_driver);
+  if (!checkBuilder(Loc, Sources.data()))
     return false;
-  }
-  if (!Builder) {
-    Diags.Report(Loc, diag::err_native_source_run)
-        << Driver << 0 << Sources.front().describe() << NoBuilder;
-    return false;
-  }
   for (const char *D : {"manifest", "obj", "lib", "lock", "tmp", "failed"})
     llvm::sys::fs::create_directories(join(Root, D));
-
-  std::vector<std::string> Opts = compileOptions(Options);
-  std::string OptKey = keyText(Opts);
-
-  size_t N = Sources.size();
-  std::vector<std::string> Paths(N), SourceKeys(N);
-  Objects.assign(N, Object());
-  for (size_t I = 0; I != N; ++I) {
-    std::string Content;
-    if (Sources[I].Text) {
-      Content = *Sources[I].Text;
-    } else {
-      SmallString<256> P(Sources[I].Name);
-      makeAbsolute(P);
-      Paths[I] = std::string(P);
-      auto Buf = llvm::MemoryBuffer::getFile(Paths[I], /*IsText=*/false,
-                                             /*RequiresNullTerminator=*/false);
-      if (!Buf) {
-        Diags.Report(Loc, diag::err_native_source_read)
-            << Sources[I].Name << Buf.getError().message();
-        return false;
-      }
-      Content = (*Buf)->getBuffer().str();
-    }
-    Hasher H;
-    H.add(Identity);
-    H.add(OptKey);
-    // How it is compiled, when not as its name says (a module interface).
-    if (!Sources[I].Language.empty() || Sources[I].ModuleInterface)
-      H.add(Sources[I].Language + (Sources[I].ModuleInterface ? "+pcm" : ""));
-    H.add(Content);
-    SourceKeys[I] = H.hex();
-  }
-
-  // A source with a prelude: compiled with its precompiled header, under a
-  // key of its own (the header's object key is part of it).
-  // The header is the same for every module: built without module files.
-  std::vector<std::string> Pch(N), Keys = SourceKeys, PreludeOpts;
-  forEachOption(Opts, llvm::opt::Visibility(options::ClangOption),
-                [&](const llvm::opt::Arg &A, ArrayRef<std::string> Words) {
-                  if (!A.getOption().matches(options::OPT_fmodule_file))
-                    llvm::append_range(PreludeOpts, Words);
-                });
-  for (size_t I = 0; I != N; ++I) {
-    if (Sources[I].Prelude.empty())
-      continue;
-    finishPrepare();
-    Object P;
-    if (!buildPrelude(Sources[I].Prelude, PreludeOpts, P))
-      continue;
-    Pch[I] = P.Path;
-    Hasher H;
-    H.add(SourceKeys[I]);
-    H.add("pch");
-    H.add(P.Key);
-    Keys[I] = H.hex();
-  }
-
-  // Found in the cache, built here, or being built by another compiler.
-  bool Ok = true;
-  auto Build = [&](ArrayRef<size_t> Which, SmallVectorImpl<size_t> &Retry) {
-    SmallVector<size_t, 8> Mine, Theirs;
-    std::vector<CacheLock> Held;
-    for (size_t I : Which) {
-      Failure F;
-      if (lookupObject(Keys[I], Objects[I])) {
-        if (S.Verbose)
-          Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].describe() << FoundInCache << "";
-      } else if (lookupFailure(SourceKeys[I], F)) {
-        // Failures are recorded for the compile without a precompiled
-        // header.
-        if (S.Verbose)
-          Diags.Report(Loc, diag::remark_native_source)
-              << 0 << Sources[I].describe() << FoundInCache << "";
-        reportCompileError(Loc, Sources[I], F);
-        Ok = false;
-      } else {
-        bool LockError;
-        CacheLock L = tryLock(join(Root, "lock", Keys[I]), LockError);
-        if (L || LockError) {
-          if (L)
-            Held.push_back(std::move(L));
-          Mine.push_back(I);
-        } else {
-          Theirs.push_back(I);
-        }
-      }
-    }
-    Ok &= runJobs(Loc, Mine, Sources, Paths, Keys, Opts, Objects, Pch, &Retry);
-    // Released before waiting for others, who may wait for these.
-    Held.clear();
-
-    // The builds of other compilers: wait, then take the result or the
-    // failure they recorded, or build it here if they built nothing. A unit
-    // taken over is built before the next wait: a compiler waits holding no
-    // lock, so two cannot wait for each other.
-    for (size_t I : Theirs) {
-      std::string Lock = join(Root, "lock", Keys[I]);
-      Failure F;
-      bool Failed = false;
-      Waited W;
-      CacheLock L = lockOrWait(
-          Lock,
-          [&] {
-            return lookupObject(Keys[I], Objects[I]) ||
-                   (Failed = lookupFailure(SourceKeys[I], F));
-          },
-          W);
-      if (W == Waited::Mine) {
-        size_t One[] = {I};
-        Ok &= runJobs(Loc, One, Sources, Paths, Keys, Opts, Objects, Pch,
-                      &Retry);
-      } else if (W == Waited::TimedOut) {
-        Diags.Report(Loc, diag::err_native_source_locked)
-            << Sources[I].describe() << StaleAfter.count() / 60
-            << Lock + ".lock";
-        Ok = false;
-      } else if (Failed) {
-        reportCompileError(Loc, Sources[I], F);
-        Ok = false;
-      } else if (S.Verbose) {
-        Diags.Report(Loc, diag::remark_native_source)
-            << 0 << Sources[I].describe() << BuiltByOther << "";
-      }
-    }
-  };
+  Batch B(*this, Loc, Sources, Objects, Options);
+  if (!B.readSources())
+    return false;
+  B.addPrecompiledHeaders();
   SmallVector<size_t, 8> All, Retry, Unused;
-  for (size_t I = 0; I != N; ++I)
+  for (size_t I = 0; I != Sources.size(); ++I)
     All.push_back(I);
-  Build(All, Retry);
+  B.build(All, Retry);
   // Those that did not compile with their precompiled header: without it.
   for (size_t I : Retry) {
-    Pch[I].clear();
-    Keys[I] = SourceKeys[I];
+    B.Pch[I].clear();
+    B.Keys[I] = B.SourceKeys[I];
   }
-  Build(Retry, Unused);
-  return Ok;
+  B.build(Retry, Unused);
+  return B.Ok;
 }
 
 std::vector<std::string>
 NativeBuildCache::compileOptions(StringRef Options) const {
   std::vector<std::string> Opts = baseOptions(/*Link=*/false);
   llvm::append_range(Opts, splitOptions(Options));
-  // -Xnative arguments come last: they add or override anything (4.5).
+  // -Xnative arguments come last: they add or override anything.
   llvm::append_range(Opts, S.Extra);
   return Opts;
 }
@@ -851,11 +927,17 @@ bool NativeBuildCache::buildPrelude(StringRef Prelude,
     return false;
   std::string Lock = join(Root, "lock", Key);
   Waited W;
-  CacheLock Held = lockOrWait(
-      Lock, [&] { return lookupObject(Key, Out, ".pch"); }, W);
+  CacheLock Held =
+      lockOrWait(Lock, [&] { return lookupObject(Key, Out, ".pch"); }, W);
   // Without it after the wait, the units compile without the header.
   if (W != Waited::Mine)
     return W == Waited::Done;
+  return compilePrelude(Prelude, Opts, Key, Out);
+}
+
+bool NativeBuildCache::compilePrelude(StringRef Prelude,
+                                      ArrayRef<std::string> Opts,
+                                      const std::string &Key, Object &Out) {
   // The header stays in the cache: the precompiled header names it.
   std::string Tmp =
       join(Root, "tmp",
@@ -904,8 +986,7 @@ void NativeBuildCache::prepare(StringRef Prelude) {
   // it is joined.
   auto Mine = std::make_shared<NativeBuildCache>(Diags, S);
   Preparer = Mine;
-  Preparing = std::thread([Mine, P = Prelude.str(),
-                           Opts = compileOptions("")] {
+  Preparing = std::thread([Mine, P = Prelude.str(), Opts = compileOptions("")] {
     Object O;
     Mine->buildPrelude(P, Opts, O);
   });
@@ -930,22 +1011,15 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
                                            StringRef Options, bool Minimal) {
   llvm::TimeTraceScope Trace("NativeLink");
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (Driver.empty()) {
-    Diags.Report(Loc, diag::err_native_source_no_driver);
+  if (!checkBuilder(Loc, /*Compiled=*/nullptr))
     return "";
-  }
-  if (!Builder) {
-    Diags.Report(Loc, diag::err_native_source_run)
-        << Driver << 1 << "" << NoBuilder;
-    return "";
-  }
   Minimal &= minimalLinks();
   std::vector<std::string> Opts = baseOptions(/*Link=*/true);
   if (Minimal)
     Opts.push_back("-nodefaultlibs");
   else
     llvm::append_range(Opts, splitOptions(Options));
-  // -Xnative arguments come last: they add or override anything (4.5).
+  // -Xnative arguments come last: they add or override anything.
   llvm::append_range(Opts, S.Extra);
   std::vector<std::string> Sorted;
   for (const Object &O : Objects)
@@ -961,18 +1035,24 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
   // After the wait, linked here without the lock: the library moves into
   // place whole.
   Waited W;
-  CacheLock Held = lockOrWait(
-      Lock, [&] { return llvm::sys::fs::exists(Lib); }, W);
+  CacheLock Held =
+      lockOrWait(Lock, [&] { return llvm::sys::fs::exists(Lib); }, W);
   if (W == Waited::Done) {
     if (S.Verbose)
       Diags.Report(Loc, diag::remark_native_source)
           << 1 << Lib << FoundInCache << "";
     return Lib;
   }
+  return linkLibrary(Loc, Objects, Opts, Key, Lib) ? Lib : "";
+}
 
-  std::string Tmp = join(
-      Root, "tmp",
-      Key + "." + std::to_string(llvm::sys::Process::getProcessId()));
+bool NativeBuildCache::linkLibrary(SourceLocation Loc, ArrayRef<Object> Objects,
+                                   ArrayRef<std::string> Opts,
+                                   const std::string &Key,
+                                   const std::string &Lib) {
+  std::string Tmp =
+      join(Root, "tmp",
+           Key + "." + std::to_string(llvm::sys::Process::getProcessId()));
   std::string TmpLib = Tmp + librarySuffix();
   std::vector<std::string> Args{Driver};
   llvm::append_range(Args, Opts);
@@ -999,11 +1079,76 @@ std::string NativeBuildCache::buildLibrary(SourceLocation Loc,
     Ok = false;
   }
   llvm::sys::fs::remove(TmpLib);
-  return Ok ? Lib : "";
+  return Ok;
 }
 
-std::string NativeBuildCache::importLibrary(SourceLocation Loc,
-                                            StringRef Dll) {
+/// For the MSVC target: whether the DLL \p Obj uses the DLL runtime of the
+/// native code: vcruntime140.dll (/MD) or vcruntime140d.dll (/MDd, with
+/// \p DebugRuntime); false after an error.
+static bool checkDllRuntime(DiagnosticsEngine &Diags, SourceLocation Loc,
+                            StringRef Dll,
+                            const llvm::object::COFFObjectFile &Obj,
+                            bool DebugRuntime) {
+  bool Release = false, Debug = false;
+  for (const llvm::object::ImportDirectoryEntryRef &I :
+       Obj.import_directories()) {
+    StringRef Name;
+    if (I.getName(Name))
+      continue;
+    Release |= Name.equals_insensitive("vcruntime140.dll");
+    Debug |= Name.starts_with_insensitive("vcruntime140d");
+  }
+  if (!Release && !Debug) {
+    Diags.Report(Loc, diag::err_native_msvc_runtime) << 1 << Dll;
+    Diags.Report(Loc, diag::note_native_msvc_runtime) << 0;
+    return false;
+  }
+  if (Debug != DebugRuntime) {
+    Diags.Report(Loc, diag::err_native_msvc_runtime_mixed)
+        << 1 << Dll << Debug << DebugRuntime;
+    Diags.Report(Loc, diag::note_native_msvc_runtime) << 1;
+    return false;
+  }
+  return true;
+}
+
+/// Whether the export at \p RVA of \p Obj is data: not in a section of code.
+static bool isDataExport(const llvm::object::COFFObjectFile &Obj,
+                         uint32_t RVA) {
+  for (const llvm::object::SectionRef &Sec : Obj.sections()) {
+    const llvm::object::coff_section *CS = Obj.getCOFFSection(Sec);
+    if (RVA >= CS->VirtualAddress && RVA < CS->VirtualAddress + CS->VirtualSize)
+      return !(CS->Characteristics & (llvm::COFF::IMAGE_SCN_CNT_CODE |
+                                      llvm::COFF::IMAGE_SCN_MEM_EXECUTE));
+  }
+  return true;
+}
+
+/// The named exports of the DLL \p Obj; an error if they cannot be read.
+static llvm::Error
+dllExports(const llvm::object::COFFObjectFile &Obj,
+           std::vector<llvm::object::COFFShortExport> &Exports) {
+  for (const llvm::object::ExportDirectoryEntryRef &E :
+       Obj.export_directories()) {
+    StringRef Name;
+    uint32_t RVA = 0;
+    bool Forwarder = false;
+    if (llvm::Error Err = E.getSymbolName(Name))
+      return Err;
+    if (llvm::Error Err = E.isForwarder(Forwarder))
+      return Err;
+    if (Name.empty())
+      continue;
+    llvm::object::COFFShortExport X;
+    X.Name = Name.str();
+    if (!Forwarder && !E.getExportRVA(RVA))
+      X.Data = isDataExport(Obj, RVA);
+    Exports.push_back(std::move(X));
+  }
+  return llvm::Error::success();
+}
+
+std::string NativeBuildCache::importLibrary(SourceLocation Loc, StringRef Dll) {
   // Content-addressed: a rebuilt DLL gets a new import library.
   std::string Hash = contentHash(Dll);
   auto Fail = [&](const Twine &Why) {
@@ -1019,71 +1164,22 @@ std::string NativeBuildCache::importLibrary(SourceLocation Loc,
   std::string Path = join(Root, "implib", Hash + (MSVC ? ".lib" : ".dll.a"));
   if (llvm::sys::fs::exists(Path))
     return Path;
-
   auto Bin = llvm::object::createBinary(Dll);
   if (!Bin)
     return Fail(llvm::toString(Bin.takeError()));
   auto *Obj = dyn_cast<llvm::object::COFFObjectFile>(Bin->getBinary());
   if (!Obj || !Obj->getDOSHeader())
     return Fail("it is not a DLL");
-  // Code for the MSVC target uses a DLL runtime, the same as the native
-  // code: the library imports vcruntime140.dll (/MD) or vcruntime140d.dll
-  // (/MDd).
-  if (MSVC) {
-    bool Release = false, Debug = false;
-    for (const llvm::object::ImportDirectoryEntryRef &I :
-         Obj->import_directories()) {
-      StringRef Name;
-      if (I.getName(Name))
-        continue;
-      Release |= Name.equals_insensitive("vcruntime140.dll");
-      Debug |= Name.starts_with_insensitive("vcruntime140d");
-    }
-    if (!Release && !Debug) {
-      Diags.Report(Loc, diag::err_native_msvc_runtime) << 1 << Dll;
-      Diags.Report(Loc, diag::note_native_msvc_runtime) << 0;
-      return std::string();
-    }
-    if (Debug != S.DebugRuntime) {
-      Diags.Report(Loc, diag::err_native_msvc_runtime_mixed)
-          << 1 << Dll << Debug << S.DebugRuntime;
-      Diags.Report(Loc, diag::note_native_msvc_runtime) << 1;
-      return std::string();
-    }
-  }
+  // Code for the MSVC target uses a DLL runtime, the same as the native code.
+  if (MSVC && !checkDllRuntime(Diags, Loc, Dll, *Obj, S.DebugRuntime))
+    return std::string();
   std::vector<llvm::object::COFFShortExport> Exports;
-  for (const llvm::object::ExportDirectoryEntryRef &E :
-       Obj->export_directories()) {
-    StringRef Name;
-    uint32_t RVA = 0;
-    bool Forwarder = false;
-    if (llvm::Error Err = E.getSymbolName(Name))
-      return Fail(llvm::toString(std::move(Err)));
-    if (llvm::Error Err = E.isForwarder(Forwarder))
-      return Fail(llvm::toString(std::move(Err)));
-    if (Name.empty())
-      continue;
-    llvm::object::COFFShortExport X;
-    X.Name = Name.str();
-    // A data export: it is not in a section of code.
-    if (!Forwarder && !E.getExportRVA(RVA)) {
-      X.Data = true;
-      for (const llvm::object::SectionRef &Sec : Obj->sections()) {
-        const llvm::object::coff_section *CS = Obj->getCOFFSection(Sec);
-        if (RVA >= CS->VirtualAddress &&
-            RVA < CS->VirtualAddress + CS->VirtualSize) {
-          X.Data = !(CS->Characteristics & (llvm::COFF::IMAGE_SCN_CNT_CODE |
-                                            llvm::COFF::IMAGE_SCN_MEM_EXECUTE));
-          break;
-        }
-      }
-    }
-    Exports.push_back(std::move(X));
-  }
-  std::string Tmp = join(
-      Root, "tmp",
-      Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
-          (MSVC ? ".lib" : ".dll.a"));
+  if (llvm::Error Err = dllExports(*Obj, Exports))
+    return Fail(llvm::toString(std::move(Err)));
+  std::string Tmp =
+      join(Root, "tmp",
+           Hash + "." + std::to_string(llvm::sys::Process::getProcessId()) +
+               (MSVC ? ".lib" : ".dll.a"));
   llvm::sys::fs::create_directories(join(Root, "tmp"));
   // The DLL is imported by its file name: the loader takes the one already
   // loaded (-fnative-macro-lib= libraries are loaded first).
