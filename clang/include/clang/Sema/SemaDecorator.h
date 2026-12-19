@@ -307,6 +307,16 @@ public:
                                ArrayRef<std::pair<Decl *, Decl *>> Members,
                                const MultiLevelTemplateArgumentList &Args,
                                bool MembersRun);
+  /// The members decorators of its member template, or template code that
+  /// uses macros, gave every specialization: injected into \p CTS.
+  void injectSpecializationMembers(ClassTemplateSpecializationDecl *CTS);
+  /// The on_instantiation metafunctions of the template of \p CTS and the
+  /// template code queue_meta_function added to it.
+  void runTemplateHooks(ClassTemplateSpecializationDecl *CTS, RunContext &Ctx);
+  /// The default member initializers given to or removed from the
+  /// instantiated \p Members of \p Inst.
+  void applyGivenInitializers(CXXRecordDecl *Inst,
+                              ArrayRef<std::pair<Decl *, Decl *>> Members);
   /// Sema::InstantiateFunctionDefinition: if a decorator gave the
   /// specialization \p FD a body (set_body), parses it as the definition of
   /// \p FD and returns true; false if there is none.
