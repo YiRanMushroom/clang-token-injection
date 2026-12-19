@@ -165,6 +165,14 @@ unsigned TokenInjectionParser::nestingDepth(SourceLocation Loc) const {
 
 /// The token \p I tokens after the parser's current token (0: the current
 /// token).
+static bool isOpenBracket(const Token &T) {
+  return T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace);
+}
+
+static bool isCloseBracket(const Token &T) {
+  return T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace);
+}
+
 static const Token &peekToken(Parser &P, unsigned I) {
   return I == 0 ? P.getCurToken() : P.GetLookAheadToken(I);
 }
@@ -2586,38 +2594,77 @@ static Token makeRewriteToken(Preprocessor &PP, tok::TokenKind K,
   return T;
 }
 
-void TokenInjectionParser::rewriteMacroDeclaration(
-    DeclSpec &DS, Parser::DeclSpecContext DSC) {
-  using Ctx = Parser::DeclSpecContext;
-  if (DSC != Ctx::DSC_normal && DSC != Ctx::DSC_class &&
-      DSC != Ctx::DSC_top_level)
-    return;
+/// Reads a macro declaration ahead of the current token, by index from it,
+/// and rewrites it (rewriteMacroDeclaration):
+///   friend_opt consteval name ! ( params ) = impl ;
+///   friend_opt consteval operator-function-id ( params ) = impl ;
+///   friend_opt consteval name ( ... ) = impl ;
+struct TokenInjectionParser::MacroDeclarationRewriter {
+  TokenInjectionParser &TIP;
+  Parser &P;
+  Parser::DeclSpecContext DSC;
 
-  // friend_opt consteval, then name ! or an operator-function-id, then '('.
-  unsigned I = 0;
-  bool WroteFriend = P.Tok.is(tok::kw_friend);
-  if (WroteFriend)
-    ++I;
-  if (peekToken(P, I).isNot(tok::kw_consteval))
-    return;
-  unsigned NameIdx = I + 1, NameLen;
+  bool WroteFriend = false;
+  /// The index of 'consteval'.
+  unsigned ConstevalIdx = 0;
+  /// The name: an identifier, a keyword or 'operator' and what follows it,
+  /// with the template arguments of an explicit specialization.
+  unsigned NameIdx = 0, NameLen = 0;
+  Token NameTok;
   bool IsOperator = false;
-  // name<args>! of an explicit specialization: the template arguments end
-  // before the '!'.
-  unsigned BangIdx = NameIdx + 1;
-  if (peekToken(P, NameIdx).is(tok::identifier) &&
-      peekToken(P, BangIdx).is(tok::less)) {
+  /// Declared without '!' (an identifier followed by '(').
+  bool NoBang = false;
+  /// A keyword other than those that may name a macro.
+  bool BadKeywordName = false;
+  /// The parameter list's brackets.
+  unsigned OpenIdx = 0, CloseIdx = 0;
+  /// The token after the parameters.
+  Token After;
+  bool HasEq = false;
+  /// The name as diagnostics show it, quoted.
+  std::string Display;
+  /// The last token replaced, the end of the implementation, and whether a
+  /// ';' must be supplied (none follows the replaced tokens).
+  unsigned Last = 0, ImplEnd = 0;
+  bool AddSemi = false;
+  bool Erroneous = false;
+  /// A receiver parameter 'this', and one of a position with a written type
+  /// that takes any receiver.
+  bool Receiver = false, AnyReceiver = false;
+
+  const Token &peek(unsigned I) const { return peekToken(P, I); }
+
+  /// Rewrites the declaration if one is ahead; else nothing is consumed.
+  void run(DeclSpec &DS) {
+    if (!readName() || !readParameters())
+      return;
+    Display = displayName();
+    readEnd();
+    checkForm();
+    Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+    SmallVector<Token, 32> Written = takeTokens();
+    TIP.spliceTokens(Begin, rewritten(Written));
+    Expr *Impl = HasEq && !Erroneous ? parseImplementation() : nullptr;
+    unsigned Form = IsOperator ? TIMacroAttr::OperatorForm
+                    : NoBang   ? TIMacroAttr::NoBangForm
+                    : Receiver ? TIMacroAttr::ReceiverForm
+                               : TIMacroAttr::PlainForm;
+    DS.setTIMacro(Form, Impl, AnyReceiver);
+  }
+
+  /// The index after the template arguments of name<args>!, which start at
+  /// \p I: the index of the '!'; none if they do not end there.
+  std::optional<unsigned> afterTemplateArgs(unsigned I) const {
     int Angles = 0;
     unsigned Depth = 0;
-    for (;; ++BangIdx) {
-      const Token &T = peekToken(P, BangIdx);
+    for (;; ++I) {
+      const Token &T = peek(I);
       if (T.isOneOf(tok::eof, tok::semi))
-        return;
-      if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+        return std::nullopt;
+      if (isOpenBracket(T))
         ++Depth;
-      else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
-               Depth-- == 0)
-        return;
+      else if (isCloseBracket(T) && Depth-- == 0)
+        return std::nullopt;
       else if (!Depth && T.is(tok::less))
         ++Angles;
       else if (!Depth && T.is(tok::greater))
@@ -2628,247 +2675,271 @@ void TokenInjectionParser::rewriteMacroDeclaration(
         break;
     }
     if (Angles < 0)
-      return;
-    ++BangIdx;
-  }
-  bool NoBang = false;
-  // Spec 3.1: a keyword names a macro when 'kw ! (' never begins standard
-  // code; another keyword is an error.
-  const Token NameTok = peekToken(P, NameIdx);
-  const IdentifierInfo *NameII =
-      NameTok.isAnnotation() ? nullptr : NameTok.getIdentifierInfo();
-  bool KeywordName = NameTok.isNot(tok::identifier) &&
-                     NameTok.isNot(tok::kw_operator) && NameII &&
-                     BangIdx == NameIdx + 1 &&
-                     peekToken(P, BangIdx).is(tok::exclaim) &&
-                     peekToken(P, BangIdx + 1).is(tok::l_paren);
-  bool BadKeywordName = KeywordName && !NameII->isTIKeywordMacroName();
-  if ((NameTok.is(tok::identifier) || KeywordName) &&
-      peekToken(P, BangIdx).is(tok::exclaim)) {
-    NameLen = BangIdx - NameIdx;
-  } else if (peekToken(P, NameIdx).is(tok::kw_operator)) {
-    unsigned L = operatorIdLength(P, NameIdx + 1);
-    if (!L)
-      return;
-    NameLen = 1 + L;
-    IsOperator = true;
-  } else if (peekToken(P, NameIdx).is(tok::identifier) &&
-             peekToken(P, NameIdx + 1).is(tok::l_paren)) {
-    // recon/spec/behavior.md 3.10: consteval name(...) = impl;
-    NameLen = 1;
-    NoBang = true;
-  } else {
-    return;
-  }
-  unsigned OpenIdx = NameIdx + NameLen + (IsOperator || NoBang ? 0 : 1);
-  if (peekToken(P, OpenIdx).isNot(tok::l_paren))
-    return;
-
-  // The parameter list, by brackets.
-  unsigned CloseIdx = OpenIdx, Depth = 0;
-  for (;; ++CloseIdx) {
-    const Token &T = peekToken(P, CloseIdx);
-    if (T.is(tok::eof))
-      return;
-    if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-      ++Depth;
-    else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
-             --Depth == 0)
-      break;
+      return std::nullopt;
+    return I + 1;
   }
 
-  // '= impl ;'. An operator-function-id declaration without '= x' (or with
-  // '= default', '= delete') is an ordinary declaration (GCC).
-  const Token &After = peekToken(P, CloseIdx + 1);
-  bool HasEq = After.is(tok::equal);
-  if (IsOperator &&
-      (!HasEq || peekToken(P, CloseIdx + 2)
-                     .isOneOf(tok::kw_default, tok::kw_delete, tok::semi)))
-    return;
-  // Without '!', only 'name ( params ) = impl' is a macro (a constructor
-  // '= default', '= delete' is not).
-  if (NoBang &&
-      (!HasEq || peekToken(P, CloseIdx + 2)
-                     .isOneOf(tok::kw_default, tok::kw_delete, tok::semi,
-                              tok::numeric_constant)))
-    return;
-
-  std::string Display = "'";
-  for (unsigned J = NameIdx; J != NameIdx + NameLen; ++J) {
-    const Token &T = peekToken(P, J);
-    if (J != NameIdx && T.is(tok::identifier))
-      Display += ' ';
-    const char *Punct = tok::getPunctuatorSpelling(T.getKind());
-    Display += Punct ? std::string(Punct) : P.PP.getSpelling(T);
-    if (J == NameIdx && IsOperator &&
-        (peekToken(P, J + 1).is(tok::kw_co_await)))
-      Display += ' ';
+  /// friend_opt consteval, then name ! or an operator-function-id or a name
+  /// without '!', then '('.
+  bool readName() {
+    WroteFriend = P.Tok.is(tok::kw_friend);
+    ConstevalIdx = WroteFriend ? 1 : 0;
+    if (peek(ConstevalIdx).isNot(tok::kw_consteval))
+      return false;
+    NameIdx = ConstevalIdx + 1;
+    NameTok = peek(NameIdx);
+    unsigned BangIdx = NameIdx + 1;
+    if (NameTok.is(tok::identifier) && peek(BangIdx).is(tok::less)) {
+      std::optional<unsigned> Bang = afterTemplateArgs(BangIdx);
+      if (!Bang)
+        return false;
+      BangIdx = *Bang;
+    }
+    // A keyword names a macro when 'kw ! (' never begins standard code;
+    // another keyword is an error.
+    const IdentifierInfo *NameII =
+        NameTok.isAnnotation() ? nullptr : NameTok.getIdentifierInfo();
+    bool KeywordName =
+        NameTok.isNot(tok::identifier) && NameTok.isNot(tok::kw_operator) &&
+        NameII && BangIdx == NameIdx + 1 && peek(BangIdx).is(tok::exclaim) &&
+        peek(BangIdx + 1).is(tok::l_paren);
+    BadKeywordName = KeywordName && !NameII->isTIKeywordMacroName();
+    if ((NameTok.is(tok::identifier) || KeywordName) &&
+        peek(BangIdx).is(tok::exclaim)) {
+      NameLen = BangIdx - NameIdx;
+    } else if (NameTok.is(tok::kw_operator)) {
+      unsigned L = operatorIdLength(P, NameIdx + 1);
+      if (!L)
+        return false;
+      NameLen = 1 + L;
+      IsOperator = true;
+    } else if (NameTok.is(tok::identifier) &&
+               peek(NameIdx + 1).is(tok::l_paren)) {
+      // consteval name(...) = impl;
+      NameLen = 1;
+      NoBang = true;
+    } else {
+      return false;
+    }
+    OpenIdx = NameIdx + NameLen + (IsOperator || NoBang ? 0 : 1);
+    return peek(OpenIdx).is(tok::l_paren);
   }
-  Display += "'";
 
-  // The last token replaced, the end of the implementation, and whether a
-  // ';' must be supplied (none follows the replaced tokens).
-  unsigned Last, ImplEnd = 0;
-  bool AddSemi = false, Erroneous = false;
-  SourceLocation EqLoc = After.getLocation();
-  if (HasEq) {
-    unsigned J = CloseIdx + 2;
-    Depth = 0;
-    for (;; ++J) {
-      const Token &T = peekToken(P, J);
+  /// The parameter list, by brackets, and whether '= impl' follows. An
+  /// operator-function-id declaration without '= x' (or with '= default',
+  /// '= delete') is an ordinary declaration; without '!', only
+  /// 'name ( params ) = impl' is a macro (a constructor '= default',
+  /// '= delete' is not).
+  bool readParameters() {
+    unsigned Depth = 0;
+    for (CloseIdx = OpenIdx;; ++CloseIdx) {
+      const Token &T = peek(CloseIdx);
+      if (T.is(tok::eof))
+        return false;
+      if (isOpenBracket(T))
+        ++Depth;
+      else if (isCloseBracket(T) && --Depth == 0)
+        break;
+    }
+    After = peek(CloseIdx + 1);
+    HasEq = After.is(tok::equal);
+    if (IsOperator &&
+        (!HasEq || peek(CloseIdx + 2)
+                       .isOneOf(tok::kw_default, tok::kw_delete, tok::semi)))
+      return false;
+    if (NoBang && (!HasEq || peek(CloseIdx + 2)
+                                 .isOneOf(tok::kw_default, tok::kw_delete,
+                                          tok::semi, tok::numeric_constant)))
+      return false;
+    return true;
+  }
+
+  std::string displayName() const {
+    std::string Display = "'";
+    for (unsigned J = NameIdx; J != NameIdx + NameLen; ++J) {
+      const Token &T = peek(J);
+      if (J != NameIdx && T.is(tok::identifier))
+        Display += ' ';
+      const char *Punct = tok::getPunctuatorSpelling(T.getKind());
+      Display += Punct ? std::string(Punct) : P.PP.getSpelling(T);
+      if (J == NameIdx && IsOperator && peek(J + 1).is(tok::kw_co_await))
+        Display += ' ';
+    }
+    return Display + "'";
+  }
+
+  /// The index of the ';' or closing bracket that ends the declaration's
+  /// tokens from \p I, at their own level (or of the eof).
+  unsigned declarationEnd(unsigned I) const {
+    unsigned Depth = 0;
+    for (;; ++I) {
+      const Token &T = peek(I);
       if (T.is(tok::eof) ||
           (Depth == 0 && T.isOneOf(tok::semi, tok::r_brace, tok::r_paren,
                                    tok::r_square)))
-        break;
-      if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+        return I;
+      if (isOpenBracket(T))
         ++Depth;
-      else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+      else if (isCloseBracket(T))
         --Depth;
     }
-    ImplEnd = J;
-    Last = J - 1;
-    AddSemi = peekToken(P, J).isNot(tok::semi);
-    if (ImplEnd == CloseIdx + 2) {
-      P.Diag(peekToken(P, J), diag::err_ti_macro_decl_empty_impl)
-          << IsOperator << Display;
-      Erroneous = true;
+  }
+
+  /// The index of the '}' that closes the '{' at \p I (or of the eof).
+  unsigned braceGroupEnd(unsigned I) const {
+    unsigned Depth = 0;
+    for (;; ++I) {
+      const Token &T = peek(I);
+      if (T.is(tok::eof))
+        return I;
+      if (T.is(tok::l_brace))
+        ++Depth;
+      else if (T.is(tok::r_brace) && --Depth == 0)
+        return I;
     }
-  } else {
+  }
+
+  /// Where the declaration ends: after '= impl', or, without one (an error),
+  /// after a body or the rest of the declaration (a cv-qualifier before
+  /// '= impl', say: one error).
+  void readEnd() {
+    if (HasEq) {
+      ImplEnd = declarationEnd(CloseIdx + 2);
+      Last = ImplEnd - 1;
+      AddSemi = peek(ImplEnd).isNot(tok::semi);
+      if (ImplEnd == CloseIdx + 2) {
+        P.Diag(peek(ImplEnd), diag::err_ti_macro_decl_empty_impl)
+            << IsOperator << Display;
+        Erroneous = true;
+      }
+      return;
+    }
     P.Diag(After, diag::err_ti_macro_decl_expected_impl) << IsOperator
                                                           << Display;
     Erroneous = true;
     Last = CloseIdx;
-    if (After.is(tok::l_brace)) {
-      // A body: skip it.
-      unsigned J = CloseIdx + 1;
-      Depth = 0;
-      for (;; ++J) {
-        const Token &T = peekToken(P, J);
-        if (T.is(tok::eof))
-          break;
-        if (T.is(tok::l_brace))
-          ++Depth;
-        else if (T.is(tok::r_brace) && --Depth == 0)
-          break;
-      }
-      Last = J;
-    } else if (After.isNot(tok::semi)) {
-      // Something else after the parameters (a cv-qualifier before
-      // '= impl', say): the rest of the declaration goes with it, up to its
-      // ';' (GCC: one error).
-      unsigned J = CloseIdx + 1;
-      Depth = 0;
-      for (;; ++J) {
-        const Token &T = peekToken(P, J);
-        if (T.is(tok::eof) ||
-            (Depth == 0 && T.isOneOf(tok::semi, tok::r_brace, tok::r_paren,
-                                     tok::r_square)))
-          break;
-        if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-          ++Depth;
-        else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
-          --Depth;
-      }
-      Last = J - 1;
+    if (After.is(tok::l_brace))
+      Last = braceGroupEnd(CloseIdx + 1);
+    else if (After.isNot(tok::semi))
+      Last = declarationEnd(CloseIdx + 1) - 1;
+    AddSemi = peek(Last + 1).isNot(tok::semi);
+  }
+
+  /// A macro without '!' takes '(...)' only; a keyword name must be one
+  /// that may name a macro.
+  void checkForm() {
+    if (NoBang &&
+        !(CloseIdx == OpenIdx + 2 && peek(OpenIdx + 1).is(tok::ellipsis))) {
+      P.Diag(peek(OpenIdx), diag::err_ti_plain_macro_params);
+      Erroneous = true;
     }
-    AddSemi = peekToken(P, Last + 1).isNot(tok::semi);
+    if (BadKeywordName) {
+      StringRef Name = NameTok.getIdentifierInfo()->getName();
+      P.Diag(NameTok, diag::err_ti_macro_keyword_name) << Name;
+      P.Diag(NameTok, diag::note_ti_macro_keyword_name) << Name;
+      Erroneous = true;
+    }
   }
 
-  if (NoBang && !(CloseIdx == OpenIdx + 2 &&
-                  peekToken(P, OpenIdx + 1).is(tok::ellipsis))) {
-    P.Diag(peekToken(P, OpenIdx), diag::err_ti_plain_macro_params);
-    Erroneous = true;
-  }
-  if (BadKeywordName) {
-    P.Diag(NameTok, diag::err_ti_macro_keyword_name) << NameII->getName();
-    P.Diag(NameTok, diag::note_ti_macro_keyword_name) << NameII->getName();
-    Erroneous = true;
-  }
-  // Take the tokens.
-  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
-  SmallVector<Token, 32> Written;
-  for (unsigned J = 0;; ++J) {
-    Written.push_back(P.Tok);
-    if (J == Last)
-      break;
-    P.ConsumeAnyToken();
+  /// Consumes the tokens to the last one replaced, and returns them.
+  SmallVector<Token, 32> takeTokens() {
+    SmallVector<Token, 32> Written;
+    for (unsigned J = 0;; ++J) {
+      Written.push_back(P.Tok);
+      if (J == Last)
+        return Written;
+      P.ConsumeAnyToken();
+    }
   }
 
-  // The rewrite: 'impl ;' (the ';' marked by the location of '='), then
-  // the declaration. The implementation is a name (spec 3.1), resolved as
-  // one (SemaTokenInjection::ActOnMacroDeclaration).
-  SmallVector<Token, 32> Rewrite;
-  bool ParseImpl = HasEq && !Erroneous;
-  if (ParseImpl) {
-    Rewrite.append(Written.begin() + CloseIdx + 2, Written.begin() + ImplEnd);
-    Rewrite.push_back(makeRewriteToken(P.PP, tok::semi, EqLoc));
+  Token makeToken(tok::TokenKind K, SourceLocation Loc) const {
+    return makeRewriteToken(P.PP, K, Loc);
   }
-  const Token &ConstevalTok = Written[I];
-  // 3.5: at class scope a macro is a member, named through the class, unless
-  // it is declared a friend. An operator macro follows the rules of operator
-  // overloading (3.6): at class scope it is an ordinary member operator.
-  if (DSC == Ctx::DSC_class && !WroteFriend && !IsOperator)
-    Rewrite.push_back(
-        makeRewriteToken(P.PP, tok::kw_static, ConstevalTok.getLocation()));
-  Rewrite.append(Written.begin(), Written.begin() + NameIdx);
-  SourceLocation NameLoc = Written[NameIdx].getLocation();
-  for (tok::TokenKind K :
-       {tok::kw_decltype, tok::l_paren, tok::kw_auto, tok::r_paren})
-    Rewrite.push_back(makeRewriteToken(P.PP, K, NameLoc));
-  if (IsOperator || NoBang) {
-    // 3.10: a macro without '!' is declared with its name, which is not a
-    // use of a visible macro of the name when it is read again.
-    Rewrite.append(Written.begin() + NameIdx,
-                   Written.begin() + NameIdx + NameLen);
-    if (NoBang)
-      Rewrite.back().setFlag(Token::DisableExpand);
-  } else {
-    // The name is the identifier "name!" (3.5), followed by the template
-    // arguments of an explicit specialization.
-    Token Id = Written[NameIdx];
-    Id.setKind(tok::identifier); // also a keyword name (spec 3.1)
-    Id.setIdentifierInfo(P.Actions.TokenInjection().getMacroIdentifier(
-        Written[NameIdx].getIdentifierInfo()));
-    Rewrite.push_back(Id);
-    Rewrite.append(Written.begin() + NameIdx + 1,
-                   Written.begin() + NameIdx + NameLen);
-  }
-  // The parameters, without a 'this' before the first one; a member operator
-  // macro keeps it (an explicit object parameter, 3.6).
-  unsigned FirstParam = OpenIdx + 1;
-  bool MemberOperator = IsOperator && DSC == Ctx::DSC_class && !WroteFriend;
-  bool HasThis = Written[FirstParam].is(tok::kw_this);
-  bool Receiver = !IsOperator && HasThis;
-  unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
-  // Spec 3.2: a receiver 'this ...' accepts any receiver, as plain tokens,
-  // and does not rank it. Followed by '...' only (or by nothing), the
-  // receiver and the arguments meet the parameter list '(...)'. Followed by
-  // a position with a written type, the receiver is a parameter 'auto &&'
-  // that selectMacro leaves out of the ranking (AnyReceiver).
-  bool AnyReceiver = false;
-  if (Receiver && FirstParam + 2 < CloseIdx &&
-      Written[FirstParam + 1].is(tok::ellipsis) &&
-      Written[FirstParam + 2].is(tok::comma)) {
-    Skip = 3;
-    AnyReceiver = !(Written[FirstParam + 3].is(tok::ellipsis) &&
-                    FirstParam + 4 == CloseIdx);
-  }
-  Rewrite.push_back(Written[OpenIdx]);
-  if (AnyReceiver)
-    for (tok::TokenKind K : {tok::kw_auto, tok::ampamp, tok::comma})
+
+  /// The rewrite of \p Written: 'impl ;' (the ';' marked by the location of
+  /// '='), then the declaration 'static_opt consteval decltype(auto) NAME (
+  /// params ) ;'. The implementation is a name, resolved as one
+  /// (SemaTokenInjection::ActOnMacroDeclaration).
+  SmallVector<Token, 32> rewritten(ArrayRef<Token> Written) {
+    SmallVector<Token, 32> Rewrite;
+    if (HasEq && !Erroneous) {
+      Rewrite.append(Written.begin() + CloseIdx + 2, Written.begin() + ImplEnd);
+      Rewrite.push_back(makeToken(tok::semi, After.getLocation()));
+    }
+    // At class scope a macro is a member, named through the class, unless it
+    // is declared a friend. An operator macro follows the rules of operator
+    // overloading: at class scope it is an ordinary member operator.
+    if (DSC == Parser::DeclSpecContext::DSC_class && !WroteFriend &&
+        !IsOperator)
       Rewrite.push_back(
-          makeRewriteToken(P.PP, K, Written[FirstParam].getLocation()));
-  Rewrite.append(Written.begin() + FirstParam + Skip,
-                 Written.begin() + CloseIdx + 1);
-  if (AddSemi)
-    Rewrite.push_back(
-        makeRewriteToken(P.PP, tok::semi, Written[Last].getEndLoc()));
-  spliceTokens(Begin, Rewrite);
+          makeToken(tok::kw_static, Written[ConstevalIdx].getLocation()));
+    Rewrite.append(Written.begin(), Written.begin() + NameIdx);
+    SourceLocation NameLoc = Written[NameIdx].getLocation();
+    for (tok::TokenKind K :
+         {tok::kw_decltype, tok::l_paren, tok::kw_auto, tok::r_paren})
+      Rewrite.push_back(makeToken(K, NameLoc));
+    appendName(Rewrite, Written);
+    appendParameters(Rewrite, Written);
+    if (AddSemi)
+      Rewrite.push_back(makeToken(tok::semi, Written[Last].getEndLoc()));
+    return Rewrite;
+  }
 
-  Expr *Impl = nullptr;
-  if (ParseImpl) {
-    // The implementation is named, not called here: a consteval function
-    // named outside an immediate invocation is no escaping reference.
+  void appendName(SmallVectorImpl<Token> &Rewrite, ArrayRef<Token> Written) {
+    ArrayRef<Token> Name = Written.slice(NameIdx, NameLen);
+    if (IsOperator || NoBang) {
+      // A macro without '!' is declared with its name, which is not a use of
+      // a visible macro of the name when it is read again.
+      Rewrite.append(Name.begin(), Name.end());
+      if (NoBang)
+        Rewrite.back().setFlag(Token::DisableExpand);
+      return;
+    }
+    // The name is the identifier "name!", followed by the template
+    // arguments of an explicit specialization.
+    Token Id = Name.front();
+    Id.setKind(tok::identifier); // also a keyword name
+    Id.setIdentifierInfo(P.Actions.TokenInjection().getMacroIdentifier(
+        Name.front().getIdentifierInfo()));
+    Rewrite.push_back(Id);
+    Rewrite.append(Name.begin() + 1, Name.end());
+  }
+
+  /// The parameters, without a 'this' before the first one; a member
+  /// operator macro keeps it (an explicit object parameter). A receiver
+  /// 'this ...' accepts any receiver, as plain tokens, and does not rank it:
+  /// followed by '...' only (or by nothing), the receiver and the arguments
+  /// meet the parameter list '(...)'; followed by a position with a written
+  /// type, the receiver is a parameter 'auto &&' that selectMacro leaves out
+  /// of the ranking (AnyReceiver).
+  void appendParameters(SmallVectorImpl<Token> &Rewrite,
+                        ArrayRef<Token> Written) {
+    unsigned FirstParam = OpenIdx + 1;
+    bool MemberOperator =
+        IsOperator && DSC == Parser::DeclSpecContext::DSC_class && !WroteFriend;
+    bool HasThis = Written[FirstParam].is(tok::kw_this);
+    Receiver = !IsOperator && HasThis;
+    unsigned Skip = HasThis && !MemberOperator ? 1 : 0;
+    if (Receiver && FirstParam + 2 < CloseIdx &&
+        Written[FirstParam + 1].is(tok::ellipsis) &&
+        Written[FirstParam + 2].is(tok::comma)) {
+      Skip = 3;
+      AnyReceiver = !(Written[FirstParam + 3].is(tok::ellipsis) &&
+                      FirstParam + 4 == CloseIdx);
+    }
+    Rewrite.push_back(Written[OpenIdx]);
+    if (AnyReceiver)
+      for (tok::TokenKind K : {tok::kw_auto, tok::ampamp, tok::comma})
+        Rewrite.push_back(makeToken(K, Written[FirstParam].getLocation()));
+    Rewrite.append(Written.begin() + FirstParam + Skip,
+                   Written.begin() + CloseIdx + 1);
+  }
+
+  /// Parses 'impl ;' of the rewrite: the implementation, which is named, not
+  /// called here (a consteval function named outside an immediate
+  /// invocation is no escaping reference). Null if it is erroneous.
+  Expr *parseImplementation() {
+    SourceLocation EqLoc = After.getLocation();
     EnterExpressionEvaluationContext Named(
         P.Actions, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
     // A type is no function (not the start of a functional cast).
@@ -2887,25 +2958,30 @@ void TokenInjectionParser::rewriteMacroDeclaration(
                        : P.ParseCastExpression(CastParseKind::UnaryExprOnly);
     if (NamesType)
       P.ConsumeAnnotationToken();
-    if (!(P.Tok.is(tok::semi) && P.Tok.getLocation() == EqLoc)) {
+    auto AtEnd = [&] {
+      return P.Tok.is(tok::semi) && P.Tok.getLocation() == EqLoc;
+    };
+    if (!AtEnd()) {
       if (E.isUsable())
         P.Diag(P.Tok, diag::err_ti_macro_decl_after_impl) << IsOperator
                                                            << Display;
       E = ExprError();
-      while (!(P.Tok.is(tok::semi) && P.Tok.getLocation() == EqLoc) &&
-             P.Tok.isNot(tok::eof))
+      while (!AtEnd() && P.Tok.isNot(tok::eof))
         P.ConsumeAnyToken();
     }
     if (P.Tok.is(tok::semi))
       P.ConsumeToken();
-    if (E.isUsable())
-      Impl = E.get();
+    return E.isUsable() ? E.get() : nullptr;
   }
-  unsigned Form = IsOperator ? TIMacroAttr::OperatorForm
-                  : NoBang   ? TIMacroAttr::NoBangForm
-                  : Receiver ? TIMacroAttr::ReceiverForm
-                             : TIMacroAttr::PlainForm;
-  DS.setTIMacro(Form, Impl, AnyReceiver);
+};
+
+void TokenInjectionParser::rewriteMacroDeclaration(
+    DeclSpec &DS, Parser::DeclSpecContext DSC) {
+  using Ctx = Parser::DeclSpecContext;
+  if (DSC != Ctx::DSC_normal && DSC != Ctx::DSC_class &&
+      DSC != Ctx::DSC_top_level)
+    return;
+  MacroDeclarationRewriter{*this, P, DSC}.run(DS);
 }
 
 /// Whether \p D, or a member of the class \p D, at any depth, has decorators

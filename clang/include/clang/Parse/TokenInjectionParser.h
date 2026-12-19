@@ -1028,6 +1028,7 @@ private:
 
   /// See onDeclSpecifiersStart() (ParseMacroCall.cpp).
   void rewriteMacroDeclaration(DeclSpec &DS, Parser::DeclSpecContext DSC);
+  struct MacroDeclarationRewriter;
 
   /// The bracketed arguments of a macro call (also of a decorator macro),
   /// from the opening bracket, the current token, on: appends the tokens
