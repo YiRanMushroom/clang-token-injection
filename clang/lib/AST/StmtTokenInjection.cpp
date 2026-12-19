@@ -7,6 +7,13 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 //
 //===----------------------------------------------------------------------===//
+//
+// The AST nodes of token injection: the injected tokens a template keeps
+// until it is instantiated (InjectedTokensStmt, InjectedTokensExpr), token
+// sequence literals (CXXTokenSequenceExpr), and the stand-ins of kept bodies
+// and members.
+//
+//===----------------------------------------------------------------------===//
 
 #include "clang/AST/StmtTokenInjection.h"
 #include "clang/AST/ASTContext.h"
@@ -79,6 +86,19 @@ StringRef InjectedTokensStmt::getFormName(InjectedTokensForm F) {
   llvm_unreachable("unknown injected tokens form");
 }
 
+StringRef
+InjectedTokensStmt::getBindingKindName(InjectedTokensBindingKind K) {
+  switch (K) {
+  case InjectedTokensBindingKind::TemplateParameter:
+    return "template-parameter";
+  case InjectedTokensBindingKind::Local:
+    return "local";
+  case InjectedTokensBindingKind::StructuredBinding:
+    return "structured-binding";
+  }
+  llvm_unreachable("unknown injected tokens binding kind");
+}
+
 //===----------------------------------------------------------------------===//
 // InjectedTokensExpr
 //===----------------------------------------------------------------------===//
@@ -109,20 +129,6 @@ InjectedTokensExpr *InjectedTokensExpr::CreateEmpty(const ASTContext &C,
   void *Mem = C.Allocate(totalSizeToAlloc<Stmt *>(1 + NumOperands),
                          alignof(InjectedTokensExpr));
   return new (Mem) InjectedTokensExpr(EmptyShell(), NumOperands);
-}
-
-StringRef
-InjectedTokensStmt::getBindingKindName(InjectedTokensBindingKind K) {
-
-  switch (K) {
-  case InjectedTokensBindingKind::TemplateParameter:
-    return "template-parameter";
-  case InjectedTokensBindingKind::Local:
-    return "local";
-  case InjectedTokensBindingKind::StructuredBinding:
-    return "structured-binding";
-  }
-  llvm_unreachable("unknown injected tokens binding kind");
 }
 
 //===----------------------------------------------------------------------===//
@@ -181,6 +187,10 @@ Token CXXTokenSequenceExpr::makeInterpolationSlot(SourceLocation Loc) {
   T.setAnnotationValue(nullptr);
   return T;
 }
+
+//===----------------------------------------------------------------------===//
+// Stand-ins
+//===----------------------------------------------------------------------===//
 
 Stmt *clang::getKeptBodyStandIn(const Stmt *Body) {
   const auto *CS = dyn_cast_or_null<CompoundStmt>(Body);
