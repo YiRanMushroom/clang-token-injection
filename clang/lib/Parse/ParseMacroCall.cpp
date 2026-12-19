@@ -9,28 +9,25 @@
 // This file implements the macro-call splice sites of the token injection
 // extension: a raw-token macro call name!(...) met where the parser chooses a
 // production is replaced by its expansion in the token stream, and the parser
-// goes on with the expansion's first token. GCC's model: the call is evaluated
-// once, at the first parse that reaches it, and the expansion stays in the
-// token stream whatever a tentative parse around it decides
-// (recon/clang/spikes/spike-a-backtracking.md).
+// goes on with the expansion's first token. The call is evaluated once, at the
+// first parse that reaches it, and the expansion stays in the token stream
+// whatever a tentative parse around it decides.
 //
-// Without a bracket after the '!' (T2-BRACKETLESS, GCC bracketless-basic.C,
-// seq-var-*.C): name! whose name is a token sequence variable is replaced by
-// the variable's value (with or without a bracket after it, which then
-// stays); name! of a raw-token macro is name!(); any other name! is left to
-// the parser. obj.name! is obj.name!().
+// Without a bracket after the '!': name! whose name is a token sequence
+// variable is replaced by the variable's value (with or without a bracket after
+// it, which then stays); name! of a raw-token macro is name!(); any other name!
+// is left to the parser. obj.name! is obj.name!().
 //
-// Expression macros (T2-OPER): the name decides (SemaTokenInjection::
+// Expression macros: the name decides (SemaTokenInjection::
 // ActOnMacroCall); their arguments are parsed in place as an expression-list,
 // and the expansion is parsed as one expression, which replaces the call as
 // an annotation token. Their declarations, 'consteval name!(params) = impl;'
 // and 'consteval operator@(params) = impl;', are rewritten at the start of
-// the decl-specifier-seq (rewriteMacroDeclaration, GCC
-// cp_parser_macro_declaration).
+// the decl-specifier-seq (rewriteMacroDeclaration).
 //
-// Explicit template arguments (T2-TMPLNAME, GCC M8): name<args>!(...), also
+// Explicit template arguments: name<args>!(...), also
 // qualified and as obj.name<args>!(...), where the template argument list is
-// found by counting brackets (GCC cp_macro_name_bang); an unqualified name
+// found by counting brackets; an unqualified name
 // that names a variable, a parameter, a data member or an enumerator makes
 // a < b > !(c) a comparison, as a < b > (c) is. Sema decides what the call
 // is (SemaTokenInjection::ActOnMacroCall).
@@ -60,7 +57,7 @@ using namespace clang;
 
 void TokenInjectionParser::spliceTokens(Preprocessor::CurrentTokenMark Begin,
                                         ArrayRef<Token> Expansion) {
-  // 3.10: the preprocessor does not see these tokens again.
+  // The preprocessor does not see these tokens again.
   SmallVector<Token, 32> Expanded;
   if (llvm::any_of(Expansion, [](const Token &T) {
         return T.is(tok::identifier) && !T.isExpandDisabled() &&
@@ -70,8 +67,7 @@ void TokenInjectionParser::spliceTokens(Preprocessor::CurrentTokenMark Begin,
     expandPlainMacrosIn(Expanded);
     Expansion = Expanded;
   }
-  // For editors: completion in a literal whose tokens are read here
-  // (spec 18).
+  // For editors: completion in a literal whose tokens are read here.
   P.PP.recordTokenSequenceInjection(Begin.getLocation(), Expansion);
   P.PP.SpliceTokens(Begin, Expansion);
   // -fconsteval-profile: the tokens are parsed once the parser reads the
@@ -194,7 +190,7 @@ struct MacroCallShape {
 /// [::] (identifier ::)* name ! bracket, the qualifier possibly annotated
 /// already, the bracket optional if \p Bracketless. The name is an
 /// identifier, possibly followed by a template argument list '<' ... '>'
-/// found by counting brackets (GCC cp_macro_name_bang), or a template-id
+/// found by counting brackets, or a template-id
 /// annotated already. (No other construct has an identifier followed by '!';
 /// '!=' is one token.) If \p CheckTemplate, the name is the first token and
 /// has a template argument list, it is not a call if it names a variable (a
@@ -239,7 +235,7 @@ static unsigned afterTemplateArguments(Parser &P, unsigned I) {
   return Angles < 0 ? 0 : I + 1;
 }
 
-/// Whether a macro may be called \p Name! (or, 3.10, \p Name is a macro
+/// Whether a macro may be called \p Name! (or \p Name is a macro
 /// declared without '!'): before the template argument list after \p Name
 /// is looked for, which is a scan to the end of the expression when '<' is a
 /// comparison.
@@ -323,7 +319,7 @@ class TokenInjectionParser::MacroCallParser {
 public:
   explicit MacroCallParser(TokenInjectionParser &TIP) : TIP(TIP), P(TIP.P) {}
 
-  /// The call after an '@' with its '!' left out (spec 13.3): the bracket,
+  /// The call after an '@' with its '!' left out: the bracket,
   /// if any, follows the name directly.
   void setImplicitBang() { ImplicitBang = true; }
 
@@ -348,7 +344,7 @@ public:
   /// evaluates it into \p Exp (no tokens if it is erroneous) and returns
   /// true. An invalid receiver makes the call erroneous without evaluating
   /// it: the call is consumed and the result is false (one diagnostic, the
-  /// receiver's; GCC reports the receiver twice, KNOWN_ISSUES 64).
+  /// receiver's).
   bool parseReceiverCall(SourceLocation Start, ExprResult Object,
                          SemaTokenInjection::MacroExpansion &Exp,
                          ArrayRef<Token> GivenReceiver = {});
@@ -363,9 +359,9 @@ public:
   void splice(Preprocessor::CurrentTokenMark Begin, MacroCallSite Site,
               const SemaTokenInjection::MacroExpansion &Exp);
 
-  /// The receiver call at the start of a statement or declaration (GCC M7,
-  /// cp_parser_receiver_macro_in_place): finds the candidate '.' or '->'
-  /// from the current token into \p SC (false if there is none).
+  /// The receiver call at the start of a statement or declaration: finds the
+  /// candidate '.' or '->' from the current token into \p SC (false if there is
+  /// none).
   static bool findStatementCall(TokenInjectionParser &TIP, StatementCall &SC);
 
   /// Parses the expression that starts at the current token, stopping at
@@ -411,14 +407,14 @@ private:
   /// The first token of the call after the receiver: the qualifier or the
   /// name.
   SourceLocation CallStart;
-  /// The explicit template arguments of name<args>! (T2-TMPLNAME).
+  /// The explicit template arguments of name<args>!.
   bool HasTemplateArgs = false;
   bool TemplateArgsInvalid = false;
   TemplateArgumentListInfo TemplateArgs;
   SmallVector<Token, 32> Args;
   SourceRange CallRange;
   bool Balanced = true;
-  /// An unterminated argument takes the rest of the file, as in GCC; the
+  /// An unterminated argument takes the rest of the file; the
   /// call is then erroneous like any other.
   bool Unterminated = false;
   /// name! without a bracket after it: no arguments.
@@ -428,7 +424,7 @@ private:
   /// The current token after the call is not part of it: it follows the
   /// expansion (a call after '@' without '!' and without a bracket).
   bool KeepCurrent = false;
-  /// With KeepCurrent: queue_resume_at removed the current token too (2.9).
+  /// With KeepCurrent: queue_resume_at removed the current token too.
   bool DropCurrent = false;
   /// The receiver of a receiver call as written, and the '.' or '->' after
   /// it with the 'template' that may follow.
@@ -443,7 +439,7 @@ private:
   /// Whether the arguments have been parsed (an expression macro).
   bool ArgsParsed = false;
   /// The result of this run is the call's (MacroCallResults), with what it
-  /// skipped (2.9).
+  /// skipped.
   bool KeepResult = false;
   unsigned ResultSkip = 0;
   /// The result of the call's run, when this read uses it.
@@ -616,7 +612,7 @@ void TokenInjectionParser::MacroCallParser::parseArguments() {
                                                   : P.Tok.getLocation());
     return;
   }
-  // name! without a bracket after it is name!() (GCC); the '!' is the last
+  // name! without a bracket after it is name!(); the '!' is the last
   // token of the call.
   if (closerOf(P.NextToken().getKind()) == tok::unknown) {
     Bracketless = true;
@@ -690,14 +686,14 @@ bool TokenInjectionParser::parseMacroArguments(SmallVectorImpl<Token> &Args,
 
 void TokenInjectionParser::appendArgumentToken(SmallVectorImpl<Token> &Out,
                                                SourceLocation &EntityLoc) {
-  // A token of the parse cache: the tokens it stands for (GCC).
+  // A token of the parse cache: the tokens it stands for.
   if (P.Tok.is(tok::annot_ti_parsed_operand)) {
     ArrayRef<Token> Toks = getParsedOperandTokens(P.Tok);
     Out.append(Toks.begin(), Toks.end());
   } else if (const Token *Entity = findInjectedEntityToken(P.Tok)) {
     // An entity token of injected tokens was materialized as the splice
     // '[: r :]' (or a type name) for the parser, with every token at its
-    // location; the macro receives the entity token, one token (GCC).
+    // location; the macro receives the entity token, one token.
     if (EntityLoc != Entity->getLocation())
       Out.push_back(*Entity);
     EntityLoc = Entity->getLocation();
@@ -905,12 +901,12 @@ std::string TokenInjectionParser::MacroCallParser::diagName() const {
 
 ExprResult
 TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
-  // Spec 3a.5 (both versions; restrictive P3294 bb3efe0): in a template only
+  // In a template only
   // an operator expression waits for the instantiation. A macro call that
   // cannot be expanded where it is read (a written type meets an argument or
   // a receiver whose type depends on a template parameter, a macro template
   // whose template arguments depend on one) is ill-formed. In template code
-  // read at an instantiation (-fexperimental-macro-support, 3a.2) no call
+  // read at an instantiation (-fexperimental-macro-support) no call
   // the user writes waits; two that are read there before their types are
   // known are kept as their tokens as written and parsed again when they
   // are (InjectedTokensExpr): the pattern of a pack expansion with no
@@ -1186,7 +1182,7 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
       TIP.getReceiverTokens(Start, P.Tok.getLocation(), ReceiverTokens);
   ReceiverOps.push_back(P.Tok);
   P.ConsumeToken(); // '.' or '->'
-  // GCC skips 'template' (obj.template name!(...) is obj.name!(...)).
+  // 'template' is skipped (obj.template name!(...) is obj.name!(...)).
   if (P.Tok.is(tok::kw_template)) {
     ReceiverOps.push_back(P.Tok);
     P.ConsumeToken();
@@ -1225,7 +1221,7 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   Receiver.Tokens = ReceiverTokens;
   Receiver.IsArrow = IsArrow;
   Operands.push_back(Object.get());
-  // 0.1, 3.3: the calls in the receiver are replaced first.
+  // The calls in the receiver are replaced by their results first.
   if (!Given)
     TIP.expandCallsIn(ReceiverTokens, Start);
   Receiver.Tokens = ReceiverTokens;
@@ -1374,7 +1370,7 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   }
 
   // name! without a bracket is a call only of a macro. name<args>! is a
-  // call (GCC), and so is [: M :]! (T2-SPLICEMAC).
+  // call, and so is [: M :]!.
   MacroCallParser Call(*this);
   SemaTokenInjection::MacroNameKind Kind =
       Shape->TemplateArgs
@@ -1444,7 +1440,7 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
 }
 
 //===----------------------------------------------------------------------===//
-// Receiver calls obj.name!(...) (T2-RECV)
+// Receiver calls obj.name!(...)
 //===----------------------------------------------------------------------===//
 //
 // The receiver is the tokens as written of the postfix-expression left of the
@@ -1569,7 +1565,7 @@ bool TokenInjectionParser::collectLayerTokens(
     }
     // The end of tokens parsed on their own (InjectedParseScope): the parse
     // stops at the end of their last token (the arguments of a typed macro
-    // read for their types, 3.4).
+    // read for their types).
     if (!Inclusive && !Layer.empty() && Layer.back().getEndLoc() == Stop)
       return true;
     if (Entry == Source)
@@ -1617,14 +1613,14 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
 }
 
 //===----------------------------------------------------------------------===//
-// Operator macros (T2-OPER-FORM)
+// Operator macros
 //===----------------------------------------------------------------------===//
 //
 // The selection is made on the parse of the operator
 // expression and stands; receiver = the left or only operand as written,
 // args = the right operand or what is between the brackets; the tokens of
-// the expression are replaced by the expansion in parentheses (one operand,
-// spec 3.6), which is parsed from there as the replaced tokens would have
+// the expression are replaced by the expansion in parentheses (one operand),
+// which is parsed from there as the replaced tokens would have
 // been. Operators in the expansion select
 // operator macros again (the depth limit stops a macro that expands to
 // itself).
@@ -1808,7 +1804,7 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
 }
 
 //===----------------------------------------------------------------------===//
-// The parse cache (T2-OPER-CACHE)
+// The parse cache
 //===----------------------------------------------------------------------===//
 
 void TokenInjectionParser::noteParsedPiece(ParsedPieces &Pieces,
@@ -1817,7 +1813,7 @@ void TokenInjectionParser::noteParsedPiece(ParsedPieces &Pieces,
   // expression that cannot stand for its tokens elsewhere: an overload set,
   // a bound member function, a braced list, a pack expansion, an erroneous
   // expression. A dependent one is code of the template, which the
-  // expansion of a call decided with the known arguments is (T3-DEPMAC); a
+  // expansion of a call decided with the known arguments is; a
   // call that depends on a template parameter otherwise waits and uses no
   // pieces.
   if (Toks.size() < 2 || !E || E->containsErrors() ||
@@ -1853,8 +1849,8 @@ void TokenInjectionParser::separateCopies(MutableArrayRef<Token> Toks,
       New = Given[Made.size()];
     } else if (L.isMacroID()) {
       // A token relocated to the site (relocateInjectedTokens()): a copy
-      // there, spelled where the first is, introduced as the first is (spec
-      // 2.5: a bracket of a ^^{ } interpolated into itself is introduced at
+      // there, spelled where the first is, introduced as the first is (a
+      // bracket of a ^^{ } interpolated into itself is introduced at
       // each level).
       CharSourceRange Range = SM.getImmediateExpansionRange(L);
       New = P.PP.createInsertedExpansionLoc(
@@ -1877,7 +1873,7 @@ void TokenInjectionParser::separateCopies(MutableArrayRef<Token> Toks,
 void TokenInjectionParser::findParsedRuns(ArrayRef<Token> Toks, unsigned From,
                                           const ParsedPieces &Pieces,
                                           SmallVectorImpl<ParsedRun> &Runs) {
-  // GCC cp_materialize_injection: identity is by tokens, not by how the
+  // Identity is by tokens, not by how the
   // macro produced them; a piece rebuilt from its tokens in the same order
   // is the same run.
   for (const ParsedPiece &Piece : Pieces) {
@@ -1926,7 +1922,7 @@ ExprResult TokenInjectionParser::parseParsedOperand() {
   // expansion, sizeof, noexcept, a requires-expression), and at a further
   // place, its tokens are parsed again as one operand. An element token
   // stands for its expression everywhere (it has no other tokens). In
-  // template code parsed at an instantiation (T3-DEPMAC) the expression is
+  // template code parsed at an instantiation the expression is
   // one of the instantiation; the substitution that follows keeps it.
   ExprResult E;
   if (PO->Element ||
@@ -1945,8 +1941,7 @@ bool TokenInjectionParser::MacroCallParser::findStatementCall(
   Parser &P = TIP.P;
   // The first '.' or '->' outside brackets, before the ';' or a closing
   // bracket that ends the statement, followed by a macro call name. Braces
-  // are brackets too (GCC stops at a '{': S{4}.decl!(k); is not a statement
-  // macro there, KNOWN_ISSUES 62).
+  // are brackets too.
   unsigned Depth = 0;
   for (unsigned I = 0;; ++I) {
     const Token &T = peekToken(P, I);
@@ -1971,7 +1966,7 @@ bool TokenInjectionParser::MacroCallParser::findStatementCall(
       break;
     case tok::period:
     case tok::arrow:
-      // GCC: also a call without a bracket (the '!' then ends it).
+      // Also a call without a bracket (the '!' then ends it).
       if (Depth == 0 &&
           macroCallName(P, I + 1, /*Bracketless=*/true)) {
         SC.Start = P.Tok.getLocation();
@@ -2043,13 +2038,13 @@ bool TokenInjectionParser::MacroCallParser::spliceLeadingReceiverCall(
   switch (Site) {
   case MacroCallSite::Declaration:
   case MacroCallSite::MemberDeclaration:
-    // GCC kind 1 (Clang also at class scope, which GCC lacks: KNOWN_ISSUES
-    // 65): a receiver call at the start of what is not a declaration.
+    // A receiver call at the start of what is not a declaration (also at
+    // class scope).
     if (!findStatementCall(TIP, SC) || P.isDeclarationStatement())
       return false;
     break;
   case MacroCallSite::DeclSpecifier:
-    // GCC kind -3: a type-specifier-seq starting with name.m!(...) or
+    // A type-specifier-seq starting with name.m!(...) or
     // name->m!(...) (or name.m!), which no type can start with.
     if (P.Tok.isNot(tok::identifier) ||
         !P.NextToken().isOneOf(tok::period, tok::arrow) ||
@@ -2081,9 +2076,9 @@ bool TokenInjectionParser::MacroCallParser::spliceLeadingReceiverCall(
 }
 
 // The test hook and the stress mode splice the same tokens at every site; the
-// real calls (T2-CALL, T2-RECV) depend on Site.
+// real calls depend on Site.
 //===----------------------------------------------------------------------===//
-// Macros declared without '!' (recon/spec/behavior.md 3.10)
+// Macros declared without '!'
 //===----------------------------------------------------------------------===//
 //
 // An identifier that ordinary lookup finds to be such a macro is a call of
@@ -2102,7 +2097,7 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
                                            const ConstevalBlockDecl **BlockOut) {
   Sema &S = P.Actions;
   const ConstevalBlockDecl *Block = nullptr;
-  // Spec 0.1: deeper than -fexpansion-depth is an error.
+  // Deeper than -fexpansion-depth is an error.
   if (unsigned Max = P.getLangOpts().ExpansionDepth;
       Max && nestingDepth(Name.getLocation()) >= Max) {
     P.Diag(Name, diag::err_ti_expansion_depth) << Max;
@@ -2114,7 +2109,7 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
     return false;
   if (BlockOut)
     *BlockOut = Block;
-  // 3.1: what the implementation queued itself comes first.
+  // What the implementation queued itself comes first.
   if (Block) {
     sema::EffectJournal &J = S.TokenInjection().getEffectJournal();
     unsigned Depth = nestingDepth(Name.getLocation()) + 1;
@@ -2130,7 +2125,7 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
   Out.append(Seq->tokens().begin(), Seq->tokens().end());
   P.PP.relocateInjectedTokens(MutableArrayRef<Token>(Out).drop_front(Queued),
                               Site, SrcMgr::ExpansionKind::MacroCall);
-  // 3.10, as in C: in its expansion, neither the macro nor a macro whose
+  // As in C: in its expansion, neither the macro nor a macro whose
   // expansion the call is in is a call again.
   const SourceManager &SM = P.PP.getSourceManager();
   const IdentifierInfo *II = Name.getIdentifierInfo();
@@ -2152,6 +2147,52 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
   return true;
 }
 
+bool TokenInjectionParser::lexPlainMacroArguments(const Token &Name,
+                                                  SmallVectorImpl<Token> &Args,
+                                                  std::optional<Token> &After) {
+  llvm::SaveAndRestore Collecting(CollectingPlainArgs, true);
+  unsigned Depth = 0;
+  do {
+    Token T;
+    P.PP.Lex(T);
+    if (T.is(tok::eof)) {
+      P.Diag(Name, diag::err_ti_macro_unterminated);
+      After = T;
+      return false;
+    }
+    Args.push_back(T);
+    if (isOpenBracket(T))
+      ++Depth;
+    else if (isCloseBracket(T))
+      --Depth;
+  } while (Depth);
+  return true;
+}
+
+/// Makes \p Toks the next tokens the preprocessor returns.
+static void enterTokenStream(Preprocessor &PP, ArrayRef<Token> Toks) {
+  if (Toks.empty())
+    return;
+  auto Buf = std::make_unique<Token[]>(Toks.size());
+  llvm::copy(Toks, Buf.get());
+  PP.EnterTokenStream(std::move(Buf), Toks.size(),
+                      /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
+}
+
+/// The tokens of \p Input after the \p Skip that queue_resume_at removed, up
+/// to the end of a late-parsed member's tokens, without the end of the file
+/// (which is lexed again).
+static SmallVector<Token, 8>
+unskippedInput(const TokenInjectionParser::InputSession &Input, unsigned Skip) {
+  size_t RestEnd = Input.Tail ? *Input.Tail : Input.Read.size();
+  SmallVector<Token, 8> Rest(Input.Read.begin() +
+                                 std::min<size_t>(Skip, RestEnd),
+                             Input.Read.begin() + RestEnd);
+  if (!Rest.empty() && Rest.back().is(tok::eof))
+    Rest.pop_back();
+  return Rest;
+}
+
 bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
   if (CollectingPlainArgs)
     return false;
@@ -2163,30 +2204,13 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
   // The arguments: the bracketed group after the name, the brackets
   // included (preprocessor macros in it are replaced as it is read).
   SmallVector<Token, 16> Args;
-  SourceLocation End = Name.getLocation();
   std::optional<Token> After;
-  if (HasArgs) {
-    llvm::SaveAndRestore Collecting(CollectingPlainArgs, true);
-    unsigned Depth = 0;
-    do {
-      Token T;
-      P.PP.Lex(T);
-      if (T.is(tok::eof)) {
-        P.Diag(Name, diag::err_ti_macro_unterminated);
-        After = T;
-        break;
-      }
-      Args.push_back(T);
-      if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-        ++Depth;
-      else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
-        --Depth;
-    } while (Depth);
-    if (!Args.empty())
-      End = Args.back().getLocation();
-  }
+  if (HasArgs)
+    lexPlainMacroArguments(Name, Args, After);
+  SourceLocation End =
+      Args.empty() ? Name.getLocation() : Args.back().getLocation();
   SmallVector<Token, 32> Expansion;
-  // 2.9: the tokens after the call are read from the preprocessor into the
+  // The tokens after the call are read from the preprocessor into the
   // session and put back after the evaluation, but for those
   // queue_resume_at removes.
   beginInput(InputMode::Lexer, Name.getLocation());
@@ -2195,35 +2219,53 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
     expandPlainCall(Macro, Name, Args, SourceRange(Name.getLocation(), End),
                     Expansion, &Block);
   auto [Skip, Input] = endInput(Block);
-  // The token after a late-parsed member's tokens is not among them.
-  size_t RestEnd = Input.Tail ? *Input.Tail : Input.Read.size();
-  SmallVector<Token, 8> Rest(Input.Read.begin() +
-                                 std::min<size_t>(Skip, RestEnd),
-                             Input.Read.begin() + RestEnd);
-  // The end of the file is lexed again.
-  if (!Rest.empty() && Rest.back().is(tok::eof))
-    Rest.pop_back();
-  if (!Rest.empty()) {
-    auto Buf = std::make_unique<Token[]>(Rest.size());
-    std::copy(Rest.begin(), Rest.end(), Buf.get());
-    P.PP.EnterTokenStream(std::move(Buf), Rest.size(),
-                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-  }
+  enterTokenStream(P.PP, unskippedInput(Input, Skip));
   if (After)
     Expansion.push_back(*After);
-  if (!Expansion.empty()) {
-    auto Buf = std::make_unique<Token[]>(Expansion.size());
-    std::copy(Expansion.begin(), Expansion.end(), Buf.get());
-    P.PP.EnterTokenStream(std::move(Buf), Expansion.size(),
-                          /*DisableMacroExpansion=*/true, /*IsReinject=*/true);
-  }
+  enterTokenStream(P.PP, Expansion);
   return true;
+}
+
+/// Whether the identifier at \p I of \p Toks, outside token sequence
+/// literals, may be a use of a macro declared without '!': not after '.',
+/// '->', '::' or '^^', not before '!', and not the name a macro declaration
+/// declares (Preprocessor::expandTIPlainMacro).
+static bool mayUsePlainMacro(ArrayRef<Token> Toks, unsigned I) {
+  const Token &T = Toks[I];
+  if (T.isNot(tok::identifier) || T.isExpandDisabled() ||
+      !T.getIdentifierInfo()->isTIPlainMacro())
+    return false;
+  if (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
+                               tok::caretcaret))
+    return false;
+  if (I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim))
+    return false;
+  return !(I && Toks[I - 1].is(tok::kw_consteval) && I + 4 < Toks.size() &&
+           Toks[I + 1].is(tok::l_paren) && Toks[I + 2].is(tok::ellipsis) &&
+           Toks[I + 3].is(tok::r_paren) && Toks[I + 4].is(tok::equal));
+}
+
+/// The index after the call of a macro declared without '!' whose name is at
+/// \p I: after its bracketed group, if '(' follows; none if that group is
+/// not closed.
+static std::optional<unsigned> plainCallEnd(ArrayRef<Token> Toks, unsigned I) {
+  unsigned E = I + 1;
+  if (E == Toks.size() || Toks[E].isNot(tok::l_paren))
+    return E;
+  unsigned Depth = 0;
+  for (; E < Toks.size(); ++E) {
+    if (isOpenBracket(Toks[E]))
+      ++Depth;
+    else if (isCloseBracket(Toks[E]) && --Depth == 0)
+      return E + 1;
+  }
+  return std::nullopt;
 }
 
 void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
   CXXScopeSpec NoSS;
-  // 1.1: the tokens of a literal among them are not looked up; the operand
-  // of an interpolation that the literal fills in is code.
+  // The tokens of a literal among them are not looked up; the operand of an
+  // interpolation that the literal fills in is code.
   TokenSequenceLiteralTracker Literals;
   SourceManager &SM = P.PP.getSourceManager();
   auto Note = [&](const Token &T) {
@@ -2234,53 +2276,29 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
   };
   for (unsigned I = 0; I < Toks.size();) {
     const Token &T = Toks[I];
-    bool Candidate =
-        !Literals.inLiteralTokens() &&
-        T.is(tok::identifier) && !T.isExpandDisabled() &&
-        T.getIdentifierInfo()->isTIPlainMacro() &&
-        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon,
-                                   tok::caretcaret)) &&
-        !(I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim)) &&
-        // The name a macro declaration declares (Preprocessor::
-        // expandTIPlainMacro).
-        !(I && Toks[I - 1].is(tok::kw_consteval) && I + 4 < Toks.size() &&
-          Toks[I + 1].is(tok::l_paren) && Toks[I + 2].is(tok::ellipsis) &&
-          Toks[I + 3].is(tok::r_paren) && Toks[I + 4].is(tok::equal));
     FunctionDecl *Macro =
-        Candidate ? P.Actions.TokenInjection().findPlainMacro(
-                        P.getCurScope(), NoSS, T.getIdentifierInfo(),
-                        T.getLocation())
-                  : nullptr;
+        !Literals.inLiteralTokens() && mayUsePlainMacro(Toks, I)
+            ? P.Actions.TokenInjection().findPlainMacro(
+                  P.getCurScope(), NoSS, T.getIdentifierInfo(), T.getLocation())
+            : nullptr;
     if (!Macro) {
       Note(T);
       ++I;
       continue;
     }
     Token Name = T;
-    unsigned E = I + 1;
-    if (E < Toks.size() && Toks[E].is(tok::l_paren)) {
-      unsigned Depth = 0;
-      for (; E < Toks.size(); ++E) {
-        if (Toks[E].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-          ++Depth;
-        else if (Toks[E].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
-                 --Depth == 0)
-          break;
-      }
-      if (E == Toks.size()) {
-        P.Diag(Name, diag::err_ti_macro_unterminated);
-        E = I + 1;
-      } else {
-        ++E;
-      }
+    std::optional<unsigned> E = plainCallEnd(Toks, I);
+    if (!E) {
+      P.Diag(Name, diag::err_ti_macro_unterminated);
+      E = I + 1;
     }
-    SmallVector<Token, 16> Args(Toks.begin() + I + 1, Toks.begin() + E);
+    SmallVector<Token, 16> Args(Toks.begin() + I + 1, Toks.begin() + *E);
     SmallVector<Token, 32> Expansion;
     SourceRange Site(Name.getLocation(),
                      Args.empty() ? Name.getLocation()
                                   : Args.back().getLocation());
     expandPlainCall(Macro, Name, Args, Site, Expansion);
-    Toks.erase(Toks.begin() + I, Toks.begin() + E);
+    Toks.erase(Toks.begin() + I, Toks.begin() + *E);
     Toks.insert(Toks.begin() + I, Expansion.begin(), Expansion.end());
     // The expansion is read again (expandPlainCall disabled the macros it
     // is an expansion of).
@@ -2288,7 +2306,7 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
 }
 
 //===----------------------------------------------------------------------===//
-// The tokens after a block or a macro call (recon/spec/behavior.md 2.9)
+// The tokens after a block or a macro call
 //===----------------------------------------------------------------------===//
 //
 // A session lasts while a consteval block or a macro call is evaluated. Its
@@ -2462,7 +2480,7 @@ void TokenInjectionParser::expandPeekedPlainMacros(const InputSession &S,
   P.PP.replaceUnreadCachedTokens(ArrayRef<Token>(Toks).drop_front());
 }
 
-bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
+bool TokenInjectionParser::qualifiedPlainMacroAhead() {
   // [::] (identifier ::)* name, the qualifier possibly annotated already,
   // name naming macros declared without '!'.
   if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope))
@@ -2484,8 +2502,29 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
       !NameTok.getIdentifierInfo()->isTIPlainMacro() ||
       peekToken(P, I + 1).is(tok::exclaim))
     return false;
-  if (P.Tok.isNot(tok::annot_cxxscope) &&
-      (P.TryAnnotateCXXScopeToken() || P.Tok.isNot(tok::annot_cxxscope)))
+  return P.Tok.is(tok::annot_cxxscope) ||
+         (!P.TryAnnotateCXXScopeToken() && P.Tok.is(tok::annot_cxxscope));
+}
+
+bool TokenInjectionParser::parsePlainCallArguments(SmallVectorImpl<Token> &Args,
+                                                   SourceLocation &End,
+                                                   bool &Unterminated) {
+  if (P.Tok.isNot(tok::l_paren))
+    return false;
+  Token Open = P.Tok;
+  SmallVector<Token, 16> Inner;
+  parseMacroArguments(Inner, Unterminated);
+  Args.push_back(Open);
+  Args.append(Inner.begin(), Inner.end());
+  if (Unterminated)
+    return false;
+  Args.push_back(P.Tok);
+  End = P.Tok.getLocation();
+  return true;
+}
+
+bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
+  if (!qualifiedPlainMacroAhead())
     return false;
   CXXScopeSpec SS;
   P.Actions.RestoreNestedNameSpecifierAnnotation(
@@ -2501,22 +2540,12 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   P.ConsumeAnnotationToken();
   SourceLocation End = P.ConsumeToken();
   SmallVector<Token, 16> Args;
-  bool KeepCurrent = true, Unterminated = false;
-  if (P.Tok.is(tok::l_paren)) {
-    Token Open = P.Tok;
-    SmallVector<Token, 16> Inner;
-    parseMacroArguments(Inner, Unterminated);
-    Args.push_back(Open);
-    Args.append(Inner.begin(), Inner.end());
-    if (!Unterminated) {
-      Args.push_back(P.Tok);
-      End = P.Tok.getLocation();
-      KeepCurrent = false;
-    }
-  }
+  bool Unterminated = false;
+  // Without a closed bracketed group, the current token follows the call.
+  bool KeepCurrent = !parsePlainCallArguments(Args, End, Unterminated);
   SmallVector<Token, 32> Expansion;
-  // 2.9: the tokens after the call; what queue_resume_at removes is
-  // replaced with the call.
+  // The tokens after the call; what queue_resume_at removes is replaced
+  // with the call.
   beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
              Name.getLocation());
   const ConstevalBlockDecl *Block = nullptr;
@@ -2577,7 +2606,7 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
     }
     return true;
   }
-  // Spec 2.6: in a template the block runs when the parser reaches it, at
+  // In a template the block runs when the parser reaches it, at
   // the definition, once; its tokens are ordinary template code and nothing
   // waits. (In template code that is read at an instantiation, a waiting
   // part after a macro call, the parser reaches it then.)
@@ -2630,11 +2659,11 @@ void TokenInjectionParser::addErrorPlaceholder(MacroCallSite Site,
 }
 
 //===----------------------------------------------------------------------===//
-// Expression macros (T2-OPER)
+// Expression macros
 //===----------------------------------------------------------------------===//
 
 /// The number of tokens of the operator-function-id after 'operator' that
-/// starts at the \p I-th token (GCC cp_macro_operator_id_length): one
+/// starts at the \p I-th token: one
 /// overloadable punctuator, '()', '[]' or 'co_await'; 0 if there is none
 /// (conversion functions, literal operators, new and delete declare no
 /// macro).
@@ -3061,7 +3090,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
 }
 
 /// Whether \p D, or a member of the class \p D, at any depth, has decorators
-/// that run on each specialization (spec 12.4).
+/// that run on each specialization.
 static bool decoratedPerSpecialization(const Decl *D) {
   if (const auto *A = D->getAttr<TIDecoratorsAttr>(); A && A->getPerSpecialization())
     return true;
@@ -3080,7 +3109,7 @@ void TokenInjectionParser::onBlockStatementEnd(Parser::StmtVector &Stmts,
     BlockStatements.clear();
   });
   SemaTokenInjection &TI = P.Actions.TokenInjection();
-  // A decorated declaration of a templated function (spec 12.4): its
+  // A decorated declaration of a templated function: its
   // decorators run on each specialization, where it is instantiated, with
   // the names visible before it. A local class runs them at its own
   // instantiation, in that place too (define_outside into the block).
