@@ -829,107 +829,161 @@ bool SemaDecorator::isReplacedVarSpecialization(const VarDecl *VS) const {
   return VS->getCanonicalDecl()->hasAttr<TIReplacedSpecializationAttr>();
 }
 
-bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
-                                            const Operation &Op,
-                                            SmallVectorImpl<Operation> &Later) {
-  sema::TokenInjectionHandler *H =
-      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
-  if (!H || !generatedDepthOk(Op.Tokens, Op.Site))
-    return false;
-  ArrayRef<Token> T = Op.Tokens->tokens();
-  size_t Begin;
-  size_t End = H->replacementDeclarationEnd(T, Begin);
-  auto BadKind = [&] {
-    S.Diag(Op.Site, diag::err_ti_replace_kind) << VS;
-    return false;
-  };
-  if (End == Begin)
-    return BadKind();
-  ArrayRef<Token> Decl = T.slice(Begin, End - Begin);
-  if (!Decl.empty() && Decl.back().is(tok::semi))
-    Decl = Decl.drop_back();
-  // [specifiers] type-specifiers declarator-with-the-name [initializer]: the
-  // type-id is the tokens without the name, the specifiers and the
-  // initializer.
-  // Spec 12.2: the name is an entity token for the specialization
-  // (std::meta::decl_of, or \(v)), not 'template <>' or the template's name.
-  const IdentifierInfo *Name = VS->getIdentifier();
-  if (!Decl.empty() && Decl.front().is(tok::kw_template)) {
-    S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << VS << 0;
-    return false;
-  }
-  size_t NameAt = Decl.size();
-  for (size_t I = 0; I != Decl.size(); ++I) {
-    if (entityTokenNames(Decl[I], VS)) {
-      NameAt = I;
-      break;
-    }
-    if (Decl[I].is(tok::identifier) && Decl[I].getIdentifierInfo() == Name &&
-        !(I && Decl[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow))) {
-      S.Diag(Op.Site, diag::err_ti_replace_spec_decl_of) << VS << 1;
-      return false;
-    }
-  }
-  if (NameAt == Decl.size())
-    return BadKind();
-  size_t InitAt = Decl.size();
+/// Where the initializer of the variable declaration \p Decl, whose name is
+/// at \p NameAt, begins: its '=' or '{' outside brackets; the size of
+/// \p Decl if it has none.
+static size_t initializerStart(ArrayRef<Token> Decl, size_t NameAt) {
   unsigned Depth = 0;
   for (size_t I = NameAt + 1; I != Decl.size(); ++I) {
-    if (!Depth && Decl[I].isOneOf(tok::equal, tok::l_brace)) {
-      InitAt = I;
-      break;
-    }
+    if (!Depth && Decl[I].isOneOf(tok::equal, tok::l_brace))
+      return I;
     if (Decl[I].isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
       ++Depth;
     else if (Decl[I].isOneOf(tok::r_paren, tok::r_square, tok::r_brace) &&
              Depth)
       --Depth;
   }
-  bool Constexpr = false, Inline = false;
+  return Decl.size();
+}
+
+/// Whether \p Tok is the keyword \p K; a keyword in a token sequence may
+/// still be an identifier token.
+static bool isKeyword(const Token &Tok, tok::TokenKind K) {
+  return Tok.is(K) || (Tok.is(tok::identifier) && Tok.getIdentifierInfo() &&
+                       Tok.getIdentifierInfo()->getTokenID() == K);
+}
+
+/// The type-id of the variable declaration \p Decl before \p InitAt: the
+/// tokens without the name at \p NameAt and the specifiers; constexpr and
+/// inline are reported in \p Constexpr and \p Inline.
+static SmallVector<Token, 16> variableTypeTokens(ArrayRef<Token> Decl,
+                                                 size_t NameAt, size_t InitAt,
+                                                 bool &Constexpr,
+                                                 bool &Inline) {
   SmallVector<Token, 16> Type;
-  // A keyword in a token sequence may still be an identifier token.
-  auto IsKeyword = [](const Token &Tok, tok::TokenKind K) {
-    return Tok.is(K) || (Tok.is(tok::identifier) && Tok.getIdentifierInfo() &&
-                         Tok.getIdentifierInfo()->getTokenID() == K);
-  };
   for (size_t I = 0; I != InitAt; ++I) {
     if (I == NameAt)
       continue;
     const Token &Tok = Decl[I];
     if (I < NameAt) {
-      if (IsKeyword(Tok, tok::kw_constexpr)) {
+      if (isKeyword(Tok, tok::kw_constexpr)) {
         Constexpr = true;
         continue;
       }
-      if (IsKeyword(Tok, tok::kw_inline)) {
+      if (isKeyword(Tok, tok::kw_inline)) {
         Inline = true;
         continue;
       }
-      if (IsKeyword(Tok, tok::kw_static) || IsKeyword(Tok, tok::kw_extern) ||
-          IsKeyword(Tok, tok::kw_thread_local) ||
-          IsKeyword(Tok, tok::kw_constinit))
+      if (isKeyword(Tok, tok::kw_static) || isKeyword(Tok, tok::kw_extern) ||
+          isKeyword(Tok, tok::kw_thread_local) ||
+          isKeyword(Tok, tok::kw_constinit))
         continue;
     }
     Type.push_back(Tok);
   }
-  if (Type.empty())
-    return BadKind();
-  // An explicit specialization (spec 12.5): its type is read where it is
-  // declared; one made from the template: with the template parameters
-  // bound to its arguments.
-  InjectionContext IC;
+  return Type;
+}
+
+std::optional<size_t>
+SemaDecorator::specializationNameAt(ArrayRef<Token> Decl,
+                                    VarTemplateSpecializationDecl *VS,
+                                    SourceLocation Site) {
+  // The name is an entity token for the specialization (std::meta::decl_of,
+  // or \(v)), not 'template <>' or the template's name.
+  if (!Decl.empty() && Decl.front().is(tok::kw_template)) {
+    S.Diag(Site, diag::err_ti_replace_spec_decl_of) << VS << 0;
+    return std::nullopt;
+  }
+  const IdentifierInfo *Name = VS->getIdentifier();
+  for (size_t I = 0; I != Decl.size(); ++I) {
+    if (entityTokenNames(Decl[I], VS))
+      return I;
+    if (Decl[I].is(tok::identifier) && Decl[I].getIdentifierInfo() == Name &&
+        !(I && Decl[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow))) {
+      S.Diag(Site, diag::err_ti_replace_spec_decl_of) << VS << 1;
+      return std::nullopt;
+    }
+  }
+  S.Diag(Site, diag::err_ti_replace_kind) << VS;
+  return std::nullopt;
+}
+
+bool SemaDecorator::specializationTypeContext(VarTemplateSpecializationDecl *VS,
+                                              SourceLocation Site,
+                                              InjectionContext &IC) {
+  // An explicit specialization: its type is read where it is declared; one
+  // made from the template: with the template parameters bound to its
+  // arguments.
   if (VS->getSpecializationKind() == TSK_ExplicitSpecialization) {
-    IC.Loc = Op.Site;
+    IC.Loc = Site;
     IC.Context = VS->getDeclContext();
   } else {
     const VarDecl *Pattern = VS->getTemplateInstantiationPattern();
-    if (!Pattern)
-      return BadKind();
+    if (!Pattern) {
+      S.Diag(Site, diag::err_ti_replace_kind) << VS;
+      return false;
+    }
     MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(VS);
     IC = InjectionContext(S.TokenInjection().makeSpecializationSite(
-        Pattern, VS->getDeclContext(), Args, Op.Site));
+        Pattern, VS->getDeclContext(), Args, Site));
   }
   IC.Owner = VS;
+  return true;
+}
+
+void SemaDecorator::redeclareVarSpecialization(
+    VarTemplateSpecializationDecl *VS, TypeSourceInfo *TSI, bool Constexpr,
+    bool Inline, SourceLocation Site) {
+  // As in a declarator: constexpr makes an object const.
+  QualType Ty = TSI->getType();
+  if (Constexpr && Ty->isObjectType() && !Ty.isConstQualified()) {
+    Ty.addConst();
+    TSI =
+        S.Context.getTrivialTypeSourceInfo(Ty, TSI->getTypeLoc().getBeginLoc());
+  }
+  VS->setType(Ty);
+  VS->setTypeSourceInfo(TSI);
+  mark(VS->getCanonicalDecl(), TIReplacedSpecializationAttr::CreateImplicit(
+                                   S.Context, SourceRange(Site)));
+  VS->setConstexpr(Constexpr);
+  if (Inline)
+    VS->setInlineSpecified();
+}
+
+bool SemaDecorator::replaceVarSpecialization(
+    VarTemplateSpecializationDecl *VS, const Operation &Op,
+    SmallVectorImpl<Operation> &Later) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Op.Site);
+  if (!H || !generatedDepthOk(Op.Tokens, Op.Site))
+    return false;
+  auto BadKind = [&] {
+    S.Diag(Op.Site, diag::err_ti_replace_kind) << VS;
+    return false;
+  };
+  ArrayRef<Token> T = Op.Tokens->tokens();
+  size_t Begin;
+  size_t End = H->replacementDeclarationEnd(T, Begin);
+  if (End == Begin)
+    return BadKind();
+  // [specifiers] type-specifiers declarator-with-the-name [initializer]: the
+  // type-id is the tokens without the name, the specifiers and the
+  // initializer.
+  ArrayRef<Token> Decl = T.slice(Begin, End - Begin);
+  if (!Decl.empty() && Decl.back().is(tok::semi))
+    Decl = Decl.drop_back();
+  std::optional<size_t> NameAt = specializationNameAt(Decl, VS, Op.Site);
+  if (!NameAt)
+    return false;
+  size_t InitAt = initializerStart(Decl, *NameAt);
+  bool Constexpr = false, Inline = false;
+  SmallVector<Token, 16> Type =
+      variableTypeTokens(Decl, *NameAt, InitAt, Constexpr, Inline);
+  if (Type.empty())
+    return BadKind();
+  InjectionContext IC;
+  if (!specializationTypeContext(VS, Op.Site, IC))
+    return false;
   S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Op.Site),
                                              SrcMgr::ExpansionKind::Injection);
   InjectedResult R;
@@ -938,34 +992,14 @@ bool SemaDecorator::replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
     if (!H->ParseInjected(InjectedPosition::TypeId, Type, IC, R) || !R.Type)
       return false;
   }
-  // As in a declarator: constexpr makes an object const.
-  QualType Ty = R.Type->getType();
-  TypeSourceInfo *TSI = R.Type;
-  if (Constexpr && Ty->isObjectType() && !Ty.isConstQualified()) {
-    Ty.addConst();
-    TSI = S.Context.getTrivialTypeSourceInfo(Ty, TSI->getTypeLoc().getBeginLoc());
-  }
-  VS->setType(Ty);
-  VS->setTypeSourceInfo(TSI);
-  mark(VS->getCanonicalDecl(),
-       TIReplacedSpecializationAttr::CreateImplicit(S.Context,
-                                                    SourceRange(Op.Site)));
-  VS->setConstexpr(Constexpr);
-  if (Inline)
-    VS->setInlineSpecified();
+  redeclareVarSpecialization(VS, R.Type, Constexpr, Inline, Op.Site);
   // The initializer of the tokens (none: none), parsed in place of the
   // template's (initializeSpecialization).
   GivenCode Old;
   give(givenKey(VS),
        TokenSequence::create(S.Context, Decl.drop_front(InitAt)), Op.Site,
        Old);
-  if (End < T.size()) {
-    Operation Rest;
-    Rest.Kind = DefineOutside;
-    Rest.Tokens = TokenSequence::create(S.Context, T.drop_front(End));
-    Rest.Site = Op.Site;
-    Later.push_back(Rest);
-  }
+  deferRest(Op, T.drop_front(End), Later);
   return true;
 }
 
