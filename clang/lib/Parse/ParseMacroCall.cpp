@@ -398,6 +398,14 @@ private:
   /// waits for the instantiation as the call's tokens, or an error
   /// (diagnosed).
   ExprResult waitingCall(MacroCallSite Site);
+  /// A call that cannot wait: the error, diagnosed, that stands for it at
+  /// \p Site.
+  ExprResult failedWaitingCall(MacroCallSite Site);
+  /// The call as written, for the expression that waits.
+  InjectedTokensCall writtenCall() const;
+  /// After the '.' or '->' of a receiver call: annotates the qualifier
+  /// before the name, looked up as written; an erroneous one is skipped.
+  void annotateReceiverCallQualifier();
 
   TokenInjectionParser &TIP;
   Parser &P;
@@ -702,50 +710,50 @@ void TokenInjectionParser::appendArgumentToken(SmallVectorImpl<Token> &Out,
   }
 }
 
+/// Whether \p T may end a unit of a receiver chain: a name, 'this', a
+/// literal, an annotation or a closing bracket.
+static bool isReceiverUnitEnd(const Token &T) {
+  return T.isOneOf(tok::identifier, tok::kw_this, tok::r_paren, tok::r_square,
+                   tok::r_brace) ||
+         T.isLiteral() || T.isAnnotation();
+}
+
+/// The start of the unit of a receiver chain that ends before \p End in
+/// \p Toks: one token, or a bracket group (0 if it is not closed); \p Group:
+/// it is a '(' or '[' group, which may follow the unit before it directly (a
+/// call, a subscript).
+static size_t receiverUnitStart(ArrayRef<Token> Toks, size_t End, bool &Group) {
+  const Token &T = Toks[End - 1];
+  Group = false;
+  if (!isCloseBracket(T))
+    return End - 1;
+  unsigned Depth = 0;
+  for (size_t I = End; I--;) {
+    if (isCloseBracket(Toks[I]))
+      ++Depth;
+    else if (isOpenBracket(Toks[I]) && --Depth == 0) {
+      Group = !T.is(tok::r_brace);
+      return I;
+    }
+  }
+  return 0;
+}
+
 /// The receiver of a receiver call written at the end of \p Toks (before
-/// its '.' or '->'), as main decided for tokens that are not parsed: the
-/// postfix chain of names, '::', 'this', literals and bracket groups joined
-/// by '.', '->' and '::' (a '(' or '[' group may follow the unit before it
-/// directly). Returns the index of its first token, or Toks.size() if there
-/// is none.
+/// its '.' or '->'), for tokens that are not parsed: the postfix chain of
+/// names, '::', 'this', literals and bracket groups joined by '.', '->' and
+/// '::' (a '(' or '[' group may follow the unit before it directly). Returns
+/// the index of its first token, or Toks.size() if there is none.
 static size_t receiverChainStart(ArrayRef<Token> Toks) {
   size_t B = Toks.size();
-  auto IsUnitEnd = [](const Token &T) {
-    return T.isOneOf(tok::identifier, tok::kw_this, tok::r_paren,
-                     tok::r_square, tok::r_brace) ||
-           T.isLiteral() || T.isAnnotation();
-  };
-  // Takes the unit that ends at B; Group: it is a '(' or '[' group, which
-  // may follow the unit before it directly (a call, a subscript).
-  bool Group = false;
-  auto TakeUnit = [&] {
-    const Token &T = Toks[B - 1];
-    if (!T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace)) {
-      --B;
-      Group = false;
-      return;
-    }
-    unsigned Depth = 0;
-    for (size_t I = B; I--;) {
-      if (Toks[I].isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
-        ++Depth;
-      else if (Toks[I].isOneOf(tok::l_paren, tok::l_square, tok::l_brace) &&
-               --Depth == 0) {
-        B = I;
-        Group = !T.is(tok::r_brace);
-        return;
-      }
-    }
-    B = 0;
-    Group = false;
-  };
-  if (!B || !IsUnitEnd(Toks[B - 1]))
+  if (!B || !isReceiverUnitEnd(Toks[B - 1]))
     return Toks.size();
-  TakeUnit();
+  bool Group = false;
+  B = receiverUnitStart(Toks, B, Group);
   while (B) {
     const Token &T = Toks[B - 1];
-    if (Group && IsUnitEnd(T)) {
-      TakeUnit();
+    if (Group && isReceiverUnitEnd(T)) {
+      B = receiverUnitStart(Toks, B, Group);
       continue;
     }
     // '.', '->' or '::' (and 'template' after it) joins a unit before it; a
@@ -758,8 +766,8 @@ static size_t receiverChainStart(ArrayRef<Token> Toks) {
       break;
     }
     --B;
-    if (B && IsUnitEnd(Toks[B - 1])) {
-      TakeUnit();
+    if (B && isReceiverUnitEnd(Toks[B - 1])) {
+      B = receiverUnitStart(Toks, B, Group);
       continue;
     }
     if (!Toks[B].is(tok::coloncolon))
@@ -900,68 +908,68 @@ std::string TokenInjectionParser::MacroCallParser::diagName() const {
 }
 
 ExprResult
+TokenInjectionParser::MacroCallParser::failedWaitingCall(MacroCallSite Site) {
+  // An error is an expression that contains errors, of no type, so that what
+  // it stands in (a deduced return type) is not taken as 'void'; it holds
+  // the arguments, so that a pack among them is still expanded. Where a type
+  // is read, it is an invalid expression, as for any erroneous call.
+  P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
+      << diagName() << dependentTemplateArgs();
+  if (Site == MacroCallSite::DeclSpecifier ||
+      Site == MacroCallSite::DeclSpecifierScan)
+    return ExprError();
+  return P.Actions.CreateRecoveryExpr(NameLoc, P.Tok.getLocation(), Operands);
+}
+
+InjectedTokensCall TokenInjectionParser::MacroCallParser::writtenCall() const {
+  InjectedTokensCall Call;
+  Call.Name = Name;
+  Call.Qualifier = SS.getScopeRep();
+  Call.HasReceiver = !ReceiverOps.empty();
+  Call.IsArrow = Call.HasReceiver && ReceiverOps.front().is(tok::arrow);
+  if (HasTemplateArgs)
+    Call.TemplateArgs =
+        ASTTemplateArgumentListInfo::Create(P.Actions.Context, TemplateArgs);
+  if (!ArgsParsed)
+    Call.RawArgs = TokenSequence::create(P.Actions.Context, Args);
+  return Call;
+}
+
+ExprResult
 TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
-  // In a template only
-  // an operator expression waits for the instantiation. A macro call that
-  // cannot be expanded where it is read (a written type meets an argument or
-  // a receiver whose type depends on a template parameter, a macro template
-  // whose template arguments depend on one) is ill-formed. In template code
-  // read at an instantiation (-fexperimental-macro-support) no call
-  // the user writes waits; two that are read there before their types are
-  // known are kept as their tokens as written and parsed again when they
-  // are (InjectedTokensExpr): the pattern of a pack expansion with no
-  // element, never expanded, and a member macro whose implementation is a
-  // member of the class whose member list is being read, in a member
-  // initializer (the read copy is instantiated as usual, where the call is
-  // expanded for the specialization). A receiver call keeps its receiver as
-  // written and the '.' or '->' in front of the call (the whole
-  // postfix-expression is replaced).
-  // An error is an expression that contains errors, of no type, so that
-  // what it stands in (a deduced return type) is not taken as 'void'; it
-  // holds the arguments, so that a pack among them is still expanded. Where
-  // a type is read, it is an invalid expression, as for any erroneous call.
-  auto Failed = [&]() -> ExprResult {
-    P.Diag(NameLoc, diag::err_ti_macro_expr_dependent)
-        << diagName() << dependentTemplateArgs();
-    if (Site == MacroCallSite::DeclSpecifier ||
-        Site == MacroCallSite::DeclSpecifierScan)
-      return ExprError();
-    return P.Actions.CreateRecoveryExpr(NameLoc, P.Tok.getLocation(),
-                                        Operands);
-  };
+  // In a template only an operator expression waits for the instantiation.
+  // A macro call that cannot be expanded where it is read (a written type
+  // meets an argument or a receiver whose type depends on a template
+  // parameter, a macro template whose template arguments depend on one) is
+  // ill-formed. In template code read at an instantiation
+  // (-fexperimental-macro-support) no call the user writes waits; two that
+  // are read there before their types are known are kept as their tokens as
+  // written and parsed again when they are (InjectedTokensExpr): the pattern
+  // of a pack expansion with no element, never expanded, and a member macro
+  // whose implementation is a member of the class whose member list is
+  // being read, in a member initializer (the read copy is instantiated as
+  // usual, where the call is expanded for the specialization). A receiver
+  // call keeps its receiver as written and the '.' or '->' in front of the
+  // call (the whole postfix-expression is replaced).
   if (!P.Actions.TokenInjection().isParsingTemplateCode())
-    return Failed();
+    return failedWaitingCall(Site);
   SmallVector<Token, 32> Toks(ReceiverTokens.begin(), ReceiverTokens.end());
   Toks.append(ReceiverOps.begin(), ReceiverOps.end());
   size_t Kept = Toks.size();
-  if (!Unterminated && Site != MacroCallSite::Declaration &&
-      Site != MacroCallSite::MemberDeclaration &&
-      Site != MacroCallSite::Enumerator &&
-      TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) &&
-      Toks.size() != Kept &&
-      Toks.back().getLocation() == P.Tok.getLocation()) {
-    SourceLocation Start = Toks.front().getLocation();
-    InjectionSite At = P.Actions.TokenInjection().captureWaitingSite(
-        P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth,
-        Start);
-    // The call as written, for its mangling (a spliced macro is not
-    // described).
-    InjectedTokensCall Call;
-    Call.Name = Name;
-    Call.Qualifier = SS.getScopeRep();
-    Call.HasReceiver = !ReceiverOps.empty();
-    Call.IsArrow = Call.HasReceiver && ReceiverOps.front().is(tok::arrow);
-    if (HasTemplateArgs)
-      Call.TemplateArgs =
-          ASTTemplateArgumentListInfo::Create(P.Actions.Context, TemplateArgs);
-    if (!ArgsParsed)
-      Call.RawArgs = TokenSequence::create(P.Actions.Context, Args);
-    return P.Actions.TokenInjection().BuildInjectedTokensExpr(
-        At, TokenSequence::create(P.Actions.Context, Toks),
-        SourceRange(Start, P.Tok.getLocation()), Operands, Call);
-  }
-
-  return Failed();
+  if (Unterminated || Site == MacroCallSite::Declaration ||
+      Site == MacroCallSite::MemberDeclaration ||
+      Site == MacroCallSite::Enumerator ||
+      !TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) ||
+      Toks.size() == Kept || Toks.back().getLocation() != P.Tok.getLocation())
+    return failedWaitingCall(Site);
+  SourceLocation Start = Toks.front().getLocation();
+  InjectionSite At = P.Actions.TokenInjection().captureWaitingSite(
+      P.getCurScope(), P.Actions.CurContext, P.TemplateParameterDepth, Start);
+  // The call as written, for its mangling (a spliced macro is not
+  // described).
+  return P.Actions.TokenInjection().BuildInjectedTokensExpr(
+      At, TokenSequence::create(P.Actions.Context, Toks),
+      SourceRange(Start, P.Tok.getLocation()), Operands, writtenCall());
 }
 
 bool TokenInjectionParser::MacroCallParser::namesParameter() const {
@@ -1166,6 +1174,27 @@ TokenInjectionParser::MacroCallParser::evaluate(
   return Exp;
 }
 
+void TokenInjectionParser::MacroCallParser::annotateReceiverCallQualifier() {
+  // A qualifier is looked up as written, not in the class of the object.
+  auto AtName = [&] {
+    return P.Tok.isOneOf(tok::annot_template_id, tok::l_splice,
+                         tok::annot_splice) ||
+           (P.Tok.is(tok::identifier) && P.NextToken().isNot(tok::coloncolon));
+  };
+  if (AtName())
+    return;
+  if (P.Tok.isNot(tok::annot_cxxscope))
+    P.TryAnnotateCXXScopeToken();
+  // An erroneous qualifier that was not annotated: skip it.
+  while (P.Tok.isOneOf(tok::coloncolon, tok::annot_cxxscope, tok::identifier) &&
+         !AtName() &&
+         !(P.Tok.is(tok::annot_cxxscope) &&
+           P.NextToken().isOneOf(tok::identifier, tok::annot_template_id))) {
+    SS.SetInvalid(P.Tok.getLocation());
+    P.ConsumeAnyToken();
+  }
+}
+
 bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     SourceLocation Start, ExprResult Object,
     SemaTokenInjection::MacroExpansion &Exp, ArrayRef<Token> GivenReceiver) {
@@ -1187,25 +1216,7 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     ReceiverOps.push_back(P.Tok);
     P.ConsumeToken();
   }
-  // A qualifier is looked up as written, not in the class of the object.
-  auto AtName = [&] {
-    return P.Tok.isOneOf(tok::annot_template_id, tok::l_splice,
-                         tok::annot_splice) ||
-           (P.Tok.is(tok::identifier) && P.NextToken().isNot(tok::coloncolon));
-  };
-  if (!AtName()) {
-    if (P.Tok.isNot(tok::annot_cxxscope))
-      P.TryAnnotateCXXScopeToken();
-    // An erroneous qualifier that was not annotated: skip it.
-    while (P.Tok.isOneOf(tok::coloncolon, tok::annot_cxxscope,
-                         tok::identifier) &&
-           !AtName() &&
-           !(P.Tok.is(tok::annot_cxxscope) &&
-             P.NextToken().isOneOf(tok::identifier, tok::annot_template_id))) {
-      SS.SetInvalid(P.Tok.getLocation());
-      P.ConsumeAnyToken();
-    }
-  }
+  annotateReceiverCallQualifier();
   parseFromName();
   if (!Object.isUsable() || Object.get()->containsErrors()) {
     // The receiver has been diagnosed; the call is consumed unevaluated.
@@ -1218,7 +1229,6 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     return true;
   }
   SemaTokenInjection::MacroReceiver Receiver;
-  Receiver.Tokens = ReceiverTokens;
   Receiver.IsArrow = IsArrow;
   Operands.push_back(Object.get());
   // The calls in the receiver are replaced by their results first.
