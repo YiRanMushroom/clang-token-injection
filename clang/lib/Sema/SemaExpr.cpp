@@ -244,7 +244,7 @@ bool Sema::DiagnoseUseOfDecl(NamedDecl *D, ArrayRef<SourceLocation> Locs,
                              ObjCInterfaceDecl *ClassReceiver,
                              bool SkipTrailingRequiresClause) {
   SourceLocation Loc = Locs.front();
-  // An expression or operator macro is only called as a macro (T2-OPER).
+  // An expression or operator macro is only called as a macro.
   if (D->hasAttr<TIMacroAttr>() && TokenInjection().diagnoseMacroUse(D, Loc))
     return true;
   if (getLangOpts().CPlusPlus && isa<FunctionDecl>(D)) {
@@ -2653,7 +2653,7 @@ bool Sema::DiagnoseDependentMemberLookup(const LookupResult &R) {
                  CurContext)) {
     // Token injection: a member of the class itself, which a consteval block
     // of the class template added (CXXRecordDecl::hasAnyDependentBases): to
-    // the code as written the name is undeclared (spec 20: no note, the
+    // the code as written the name is undeclared (no note, the
     // compiler cannot tell where the user expected the name from).
     Diag(R.getNameLoc(), diag::err_undeclared_var_use) << R.getLookupName();
     if (isDefaultArgument && ((*R.begin())->isCXXInstanceMember())) {
@@ -2704,7 +2704,7 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
   DeclarationName Name = R.getLookupName();
   SourceRange NameRange = R.getLookupNameInfo().getSourceRange();
 
-  // Spec 3a.1: the name is a member of a dependent base, which tokens parsed
+  // The name is a member of a dependent base, which tokens parsed
   // at an instantiation do not see unqualified (as in C++ templates).
   if (getLangOpts().TokenInjection && SS.isEmpty())
     if (NamedDecl *D = TokenInjection().takeSkippedBaseMember(Name)) {
@@ -2720,7 +2720,7 @@ bool Sema::DiagnoseEmptyLookup(Scope *S, CXXScopeSpec &SS, LookupResult &R,
       Diag(D->getLocation(), diag::note_member_declared_at);
       return true;
     }
-  // Spec 3a.5: a local named only by an operator macro's expansion.
+  // A local named only by an operator macro's expansion.
   if (getLangOpts().TokenInjection && SS.isEmpty() &&
       TokenInjection().diagnoseUncapturedInOperatorExpansion(Name,
                                                              R.getNameLoc()))
@@ -3498,7 +3498,7 @@ ExprResult Sema::BuildDeclarationNameExpr(
          "Cannot refer unambiguously to a function template");
 
   SourceLocation Loc = NameInfo.getLoc();
-  // Token injection (T3-INST): the name of a non-type template parameter,
+  // Token injection: the name of a non-type template parameter,
   // bound for tokens parsed at instantiation, is its argument.
   if (getLangOpts().TokenInjection && SS.isEmpty() && isa<VarDecl>(D))
     if (std::optional<ExprResult> R =
@@ -6114,7 +6114,7 @@ static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
     return Pattern;
   auto *ParentRD = cast<CXXRecordDecl>(Field->getParent());
   CXXRecordDecl *ClassPattern = ParentRD->getTemplateInstantiationPattern();
-  // Token injection (spec 3a.2): a member list read for the specialization.
+  // Token injection: a member list read for the specialization.
   if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
     ClassPattern = Read;
   DeclContext::lookup_result Lookup =
@@ -6148,7 +6148,7 @@ ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
     assert((Pattern || getLangOpts().TokenInjection) &&
            "We must have set the Pattern!");
     // A decorator of the member may have given it one that the pattern does
-    // not have (T4-SPEC, std::meta::set_initializer).
+    // not have (std::meta::set_initializer).
     if (Pattern &&
         ((!Pattern->hasInClassInitializer() &&
           !Field->hasInClassInitializer()) ||
@@ -19130,8 +19130,7 @@ ExprResult Sema::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
 
   // [expr.reflect]/5.1 makes reflection-names found through using-declarations
   // ill-formed. A cv-qualified or elaborated type-id instead reflects its type.
-  // A using-declaration in the entity's own namespace is transparent
-  // (recon/spec/behavior.md 5.5).
+  // A using-declaration in the entity's own namespace is transparent.
   if (const auto *UT = dyn_cast<UsingType>(QT.getTypePtr())) {
     if (!QT.hasLocalQualifiers() &&
         UT->getKeyword() == ElaboratedTypeKeyword::None) {
@@ -19291,7 +19290,7 @@ ExprResult Sema::CheckForImmediateInvocation(ExprResult E, FunctionDecl *Decl) {
   // immediate invocation.
   //
   // Whether it is one is only tried: its failure makes the function immediate,
-  // not the program ill-formed, so it runs no native call (behavior.md 4.3),
+  // not the program ill-formed, so it runs no native call,
   // which is then not a constant expression. The call runs once, when the
   // function that escalated is evaluated.
   APValue Cached;
@@ -19438,10 +19437,10 @@ static void RemoveNestedImmediateInvocation(
     /// Base::TransformImplicitCastExpr transforms getSubExprAsWritten(), which
     /// skips a ConstantExpr below the cast (a full-expression): handle it here.
     /// C++23 [expr.const]: only the outermost immediate invocation is checked;
-    /// a nested one is part of its evaluation (GCC checks only the outermost
-    /// one too). TransformConstantExpr marks it and unwraps it, unless it
-    /// already holds a value (a narrowing check or an escalation probe
-    /// evaluated it, with its effects): then it is kept and read.
+    /// a nested one is part of its evaluation. TransformConstantExpr marks it
+    /// and unwraps it, unless it already holds a value (a narrowing check or an
+    /// escalation probe evaluated it, with its effects): then it is kept and
+    /// read.
     ExprResult TransformImplicitCastExpr(ImplicitCastExpr *E) {
       Expr *Sub = E->getSubExpr();
       while (true) {
@@ -19898,7 +19897,7 @@ void Sema::MarkFunctionReferenced(SourceLocation Loc, FunctionDecl *Func,
 
   Func->setReferenced();
 
-  // Token injection (T4-SPEC): a specialization of a function template
+  // Token injection: a specialization of a function template
   // decorated after its template-head runs its decorators at its first use,
   // before its definition is instantiated.
   if (getLangOpts().Decorators && Func->isFunctionTemplateSpecialization())
@@ -20398,7 +20397,7 @@ static bool isVariableCapturable(CapturingScopeInfo *CSI, ValueDecl *Var,
   // FIXME: The C++11 rule don't actually state this explicitly, but I'm
   // assuming that's the intent.
   // An unnamed parameter is named only by a splice of its reflection (token
-  // injection, spec 10.4); it is captured like any parameter.
+  // injection); it is captured like any parameter.
   if (IsLambda && !Var->getDeclName() && !isa<ParmVarDecl>(Var)) {
     if (Diagnose) {
       S.Diag(Loc, diag::err_lambda_capture_anonymous_var);
@@ -20979,7 +20978,7 @@ bool Sema::tryCaptureVariable(
     if (isGenericLambdaCallOperatorSpecialization(DC)) {
       if (BuildAndDiagnose) {
         LambdaScopeInfo *LSI = cast<LambdaScopeInfo>(CSI);
-        // Token injection (spec 3a.2): the body of a generic lambda with a
+        // Token injection: the body of a generic lambda with a
         // capture-default read at the instantiation of its call operator
         // captured what its tokens name; only an expansion adds a name.
         if (getLangOpts().ExperimentalMacroSupport &&
@@ -21273,8 +21272,8 @@ static ExprResult rebuildPotentialResultsAsNonOdrUsed(Sema &S, Expr *E,
         return true;
       // A variable that is not usable in constant expressions was odr-used
       // (and captured) when it was named, see DoMarkVarDeclReferenced; only a
-      // constant variable's odr-use is still pending here. This matches GCC,
-      // which rejects '[] { x; }' for a non-constant local 'x'.
+      // constant variable's odr-use is still pending here: '[] { x; }' is
+      // rejected for a non-constant local 'x'.
       if (!VD->isUsableInConstantExpressions(S.Context))
         return true;
       break;
