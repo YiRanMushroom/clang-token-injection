@@ -164,7 +164,7 @@ static void instantiateCxx26AnnotationAttr(
   // annotation of this declaration (annotations_of skips such copies).
   if (Annotation->isInherited())
     return;
-  // Spec 12.4: given once to the function a friend declaration names.
+  // Given once to the function a friend declaration names.
   if (S.getLangOpts().Decorators &&
       !S.TokenInjection().decorators().takeFriendAnnotation(Tmpl, Annotation))
     return;
@@ -995,7 +995,7 @@ void Sema::InstantiateAttrs(const MultiLevelTemplateArgumentList &TemplateArgs,
     }
 
     // An expression or operator macro: its implementation is substituted and
-    // checked (T2-OPER).
+    // checked.
     if (const auto *Macro = dyn_cast<TIMacroAttr>(TmplAttr)) {
       TokenInjection().instantiateMacroAttr(TemplateArgs, Macro, New);
       continue;
@@ -1958,7 +1958,7 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   SemaRef.BuildVariableInstantiation(Var, D, TemplateArgs, LateAttrs, Owner,
                                      StartingScope, InstantiatingVarTemplate);
-  // Token injection (spec 7.5): replaced by its decorator, a variable of a
+  // Token injection: replaced by its decorator, a variable of a
   // statement place is instantiated as its replacement (one of a block is
   // replaced in its block, TransformInjectedTokens).
   if (SemaRef.getLangOpts().Decorators &&
@@ -1997,8 +1997,8 @@ Decl *TemplateDeclInstantiator::VisitVarDecl(VarDecl *D,
 
   Var->setImplicit(D->isImplicit());
 
-  // The variable of a static block (spec 16d, TokenInjectionParser::
-  // finishStaticBlock) is instantiated with the class, not on use.
+  // The variable of a static block (TokenInjectionParser::finishStaticBlock)
+  // is instantiated with the class, not on use.
   if (Var->isStaticDataMember() && D->hasAttr<TIStaticBlockAttr>() &&
       !Var->isInvalidDecl()) {
     SourceLocation Loc;
@@ -2512,7 +2512,7 @@ Decl *TemplateDeclInstantiator::VisitCXXExpansionStmtDecl(
 
 Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   // Token injection: a block of a body read at the instantiation whose call
-  // was known there ran then, in the specialization (spec 3a.2); it does not
+  // was known there ran then, in the specialization; it does not
   // run again.
   if (D->getDeclContext() == Owner)
     return D;
@@ -2523,8 +2523,7 @@ Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   if (Call.isInvalid())
     return nullptr;
 
-  // Token injection: what the block injects is parsed in the instantiation
-  // (T3-INST).
+  // Token injection: what the block injects is parsed in the instantiation.
   if (SemaRef.getLangOpts().TokenInjection)
     return SemaRef.TokenInjection().InstantiateConstevalBlock(
         D->getLocation(), Call.get(), D->getAccess(), D);
@@ -2653,7 +2652,7 @@ void TemplateDeclInstantiator::InstantiateEnumDefinition(
     // The specified value for the enumerator.
     ExprResult Value((Expr *)nullptr);
     uint64_t NativeCalls = SemaNative::callsRun();
-    // recon/spec/behavior.md 4.3: a value that depends on no template
+    // A value that depends on no template
     // parameter and ran a native call is computed once, by the first
     // instantiation (the enumeration is not evaluated where it is defined).
     ConstantExpr *Kept =
@@ -2697,7 +2696,7 @@ void TemplateDeclInstantiator::InstantiateEnumDefinition(
       Enumerators.push_back(EnumConst);
       LastEnumConst = EnumConst;
 
-      // Token injection (spec 7.5, 12.4): a decorated enumerator is
+      // Token injection: a decorated enumerator is
       // decorated for each specialization it belongs to.
       if (SemaRef.getLangOpts().Decorators &&
           SemaDecorator::atClassInstantiation(EC)) {
@@ -6177,7 +6176,7 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     Function = const_cast<FunctionDecl*>(ExistingDefn);
   }
 
-  // Token injection (T4-SPEC): the decorators of a function template
+  // Token injection: the decorators of a function template
   // specialization run before its definition is instantiated; a body that a
   // decorator of the specialization gave it (std::meta::set_body) replaces
   // the template's.
@@ -6257,7 +6256,7 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     return;
   }
 
-  // Spec 3a.2 (-fexperimental-macro-support): a body kept as tokens is read
+  // With -fexperimental-macro-support, a body kept as tokens is read
   // below, for this specialization. (The option first: a fast path for every
   // function instantiation; a kept body exists only with it.)
   bool ReadBody = getLangOpts().ExperimentalMacroSupport &&
@@ -6636,8 +6635,8 @@ void Sema::InstantiateFunctionDefinition(SourceLocation PointOfInstantiation,
     savedContext.pop();
   }
 
-  // What waits for the definition of the specialization (spec 9.3,
-  // on_definition): ran when its body was finished; at the end of the
+  // What waits for the definition of the specialization (on_definition):
+  // ran when its body was finished; at the end of the
   // translation unit no later declaration does it.
   if (getLangOpts().Decorators)
     TokenInjection().decorators().flushFinal();
@@ -6727,7 +6726,7 @@ VarTemplateSpecializationDecl *Sema::CompleteVarTemplateSpecializationDecl(
          "don't have a definition to instantiate from");
 
   // Do substitution on the type of the declaration (token injection: not for
-  // a specialization that a decorator replaced, spec 12.4).
+  // a specialization that a decorator replaced).
   if (!getLangOpts().Decorators ||
       !TokenInjection().decorators().isReplacedVarSpecialization(VarSpec)) {
     TypeSourceInfo *TSI = SubstType(PatternDecl->getTypeSourceInfo(),
@@ -6859,7 +6858,7 @@ void Sema::BuildVariableInstantiation(
   Context.setManglingNumber(NewVar, Context.getManglingNumber(OldVar));
   Context.setStaticLocalNumber(NewVar, Context.getStaticLocalNumber(OldVar));
 
-  // Token injection (spec 7.5, 10.5, 12.4): a decorated local variable runs
+  // Token injection: a decorated local variable runs
   // its decorators before its initializer, which they may give
   // (std::meta::set_initializer); a replaced one is not initialized.
   if (getLangOpts().Decorators && NewVar->isLocalVarDecl() &&
@@ -6931,7 +6930,7 @@ void Sema::InstantiateVariableInitializer(
   // suppress runtime diagnostics for constexpr/static member variables
   currentEvaluationContext().DeclForInitializer = Var;
 
-  // Token injection (T4-SPEC): the decorators of a variable template
+  // Token injection: the decorators of a variable template
   // specialization or of a static data member of a class template
   // specialization run before its initializer is instantiated; an
   // initializer that one of them gave it replaces the template's. What waits
