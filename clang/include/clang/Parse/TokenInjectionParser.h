@@ -1141,6 +1141,12 @@ private:
   void parseDeclarationSeq(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                            const InjectionContext &Ctx,
                            bool ReachConsumerWithEnclosing);
+  /// Declarations injected at Ctx's place: into a namespace from elsewhere,
+  /// in its block in this module unit, as declarations at this point of the
+  /// translation unit.
+  void parseInjectedDeclarations(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                                 const InjectionContext &Ctx,
+                                 bool ReachConsumerWithEnclosing);
   void parseExpression(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
   void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
@@ -1344,6 +1350,19 @@ private:
   /// The open sessions of well-formedness trials, innermost last.
   struct TrialSession;
   SmallVector<std::unique_ptr<TrialSession>, 1> TrialSessions;
+  /// The tokens of a trial: those queued for its place before (\p Before),
+  /// then \p Seq, each relocated at \p Depth.
+  SmallVector<Token, 64> trialTokens(ArrayRef<sema::PendingInjection> Before,
+                                     const TokenSequence *Seq, SourceRange Site,
+                                     unsigned Depth);
+  /// Parses a trial's \p Toks at its place, as members of an open class or
+  /// as statements or declarations; \p InKeptBody: into a kept body read at
+  /// an instantiation.
+  void parseTrialTokens(TrialSession &T, ArrayRef<Token> Toks,
+                        const InjectionContext &Ctx, bool InKeptBody);
+  /// Ends a trial's parse and restores the context and function scopes of
+  /// the session's start; whether the parse was left open at its cut-off.
+  bool endTrial(TrialSession &T);
 
   /// Spec 3.10 (ParseMacroCall.cpp): a qualified call of a macro declared
   /// without '!' at a splice site.
