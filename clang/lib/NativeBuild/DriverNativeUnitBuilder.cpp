@@ -162,8 +162,9 @@ public:
       R.Started = true;
     }
     std::string Commands;
-    if (auto Buf = llvm::MemoryBuffer::getFile(OutputFile, /*IsText=*/false,
-                                               /*RequiresNullTerminator=*/false))
+    if (auto Buf =
+            llvm::MemoryBuffer::getFile(OutputFile, /*IsText=*/false,
+                                        /*RequiresNullTerminator=*/false))
       Commands = (*Buf)->getBuffer().str();
     llvm::sys::fs::remove(OutputFile);
     R.Output = Run.Text + Commands;
