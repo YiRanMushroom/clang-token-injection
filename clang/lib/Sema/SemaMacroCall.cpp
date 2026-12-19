@@ -499,38 +499,14 @@ static bool turnsOffADL(const LookupResult &R) {
   });
 }
 
-/// Selects the macro declaration \p Name ("name!") called with \p Args
-/// (after the object of \p Recv) among the declarations \p R found and, if
-/// \p ADL, those argument-dependent lookup finds, with the explicit template
-/// arguments \p TemplateArgs if not null (3.4): overload resolution, a
-/// declaration being a candidate only for its own call form. Returns the
-/// selected declaration, or null after a diagnostic.
-static FunctionDecl *
-selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
-                      const TemplateArgumentListInfo *TemplateArgs,
-                      const SemaTokenInjection::MacroReceiver *Recv,
-                      ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
-                      const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
-                      ArrayRef<bool> DependentArgs = {},
-                      bool ReceiverDepends = false,
-                      bool *ChoiceDepends = nullptr,
-                      unsigned Analyzed = 0) {
-  SourceLocation Loc = R.getNameLoc();
-  DeclarationName Name = R.getLookupName();
-  SmallVector<Expr *, 8> CallArgs;
-  if (Recv) {
-    Expr *Obj = receiverArgument(*Recv);
-    if (!Obj)
-      return nullptr;
-    CallArgs.push_back(Obj);
-  }
-  CallArgs.append(Args.begin(), Args.end());
-
-  unsigned Want =
-      Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
-  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
-  F.suppressDiagnostics();
-  bool OtherForm = false;
+/// The declarations of the call form \p Want among \p R and, with \p ADL,
+/// those argument-dependent lookup finds into \p F; \p OtherForm: one of the
+/// other form was found.
+static void gatherMacroCandidates(Sema &S, LookupResult &R, bool ADL,
+                                  bool Receiver,
+                                  const SmallVectorImpl<Expr *> *ADLArgs,
+                                  ArrayRef<Expr *> CallArgs, unsigned Want,
+                                  LookupResult &F, bool &OtherForm) {
   auto Consider = [&](NamedDecl *D) {
     if (const TIMacroAttr *A = macroAttr(D); A && A->getForm() != Want) {
       OtherForm = true;
@@ -540,26 +516,27 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   };
   for (NamedDecl *D : R)
     Consider(D);
-  if (turnsOffADL(R))
-    ADL = false;
-  if (ADL) {
-    // Spec 3.5: through the receiver alone (the namespaces of its type, the
-    // friends of its class). At the definition, a receiver that depends on a
-    // template parameter brings none (\p ADLArgs leaves it out); in template
-    // code read at an instantiation, the actual type brings its own (3.7).
+  if (ADL && !turnsOffADL(R)) {
+    // Through the receiver alone (the namespaces of its type, the friends of
+    // its class). At the definition, a receiver that depends on a template
+    // parameter brings none (\p ADLArgs leaves it out); in template code read
+    // at an instantiation, the actual type brings its own.
     ADLResult Found;
-    S.ArgumentDependentLookup(
-        Name, Loc,
-        ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
-                : ArrayRef<Expr *>(CallArgs).take_front(Recv ? 1 : 0),
-        Found);
+    S.ArgumentDependentLookup(R.getLookupName(), R.getNameLoc(),
+                              ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
+                                      : CallArgs.take_front(Receiver ? 1 : 0),
+                              Found);
     for (NamedDecl *D : Found)
       Consider(D);
   }
   F.resolveKind();
-  // 3.4: no declaration found for the call has '...' at a position that was
-  // analyzed (the found ones have a type there, or argument-dependent lookup
-  // needed it).
+}
+
+/// Whether no declaration of \p F has '...' at one of the first \p Analyzed
+/// positions (the found ones have a type there, or argument-dependent lookup
+/// needed it); an error otherwise, with \p Diagnose.
+static bool checkAnalyzedPositions(Sema &S, const LookupResult &F,
+                                   unsigned Analyzed, bool Diagnose) {
   for (unsigned I = 0; I != Analyzed; ++I) {
     const NamedDecl *Dots = nullptr, *Typed = nullptr;
     for (const NamedDecl *D : F) {
@@ -570,81 +547,73 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
         Typed = D;
     }
     if (Dots) {
-      if (!ChoiceDepends)
-        diagnoseMixedPosition(S, Loc, Name, I, Dots, Typed);
-      return nullptr;
+      if (Diagnose)
+        diagnoseMixedPosition(S, F.getNameLoc(), F.getLookupName(), I, Dots,
+                              Typed);
+      return false;
     }
   }
-  // Restrictive 3a.5: the macros are those found at the definition, also
-  // for a dependent receiver; with none, the choice does not wait: the
-  // caller's selection says there is no macro.
-  if (ChoiceDepends && F.empty() && !S.getLangOpts().ExperimentalMacroSupport) {
-    *ChoiceDepends = false;
-    return nullptr;
-  }
-  if (ChoiceDepends) {
-    // Spec 3a.5 (P3294 bb3efe0): the choice depends on a template parameter
-    // when a dependent argument (\p DependentArgs; the receiver, \p
-    // ReceiverDepends, is the argument in position 0 for a candidate with a
-    // 'this' parameter) meets, in some candidate, a written type ('auto' in
-    // any form included), or when there is no candidate. Only '...' takes it
-    // as plain tokens.
-    *ChoiceDepends =
-        F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
-          const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
-          if (!FD)
-            return false;
-          const TIMacroAttr *A = macroAttr(D);
-          if (ReceiverDepends && FD->getNumParams() && A &&
-              A->getForm() == TIMacroAttr::ReceiverForm)
-            return true;
-          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
-            if (DependentArgs[I] && positionKind(D, I) == PositionKind::Typed)
-              return true;
-          return false;
-        });
-    // Restrictive 3a.5 (P3294 cfc54eb): a dependent argument at a position
-    // whose type is an unconstrained placeholder (auto, const auto&, ...) in
-    // the only declaration found that reaches it and takes the call's number
-    // of arguments accepts any type: nothing about its type decides, so the
-    // call is chosen now (the argument stands as plain tokens, as at '...').
-    // The same in both modes: the call is in a part read at the definition
-    // (with the option, a declaration part), where nothing waits.
-    if (*ChoiceDepends && !F.empty() && !ReceiverDepends) {
-      bool Binds = true;
-      for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
-        if (!DependentArgs[I])
-          continue;
-        const NamedDecl *Reaches = nullptr;
-        unsigned Count = 0;
-        for (const NamedDecl *D : F)
-          if (positionKind(D, I) != PositionKind::Absent &&
-              takesArguments(D, N)) {
-            Reaches = D;
-            ++Count;
-          }
-        Binds = Count == 1 &&
-                (positionKind(Reaches, I) == PositionKind::Dots ||
-                 acceptsAnyType(Reaches, I));
-      }
-      if (Binds)
-        *ChoiceDepends = false;
-    }
-    return nullptr;
-  }
-  if (F.empty() && NoneAccepts) {
-    *NoneAccepts = true;
-    return nullptr;
-  }
-  if (F.empty()) {
-    if (OtherForm)
-      S.Diag(Loc, diag::err_ti_macro_expr_other_form)
-          << Name.getAsString() << (Want == TIMacroAttr::PlainForm ? 0 : 1);
-    else
-      S.Diag(Loc, diag::err_ti_macro_undeclared) << Name;
-    return nullptr;
-  }
+  return true;
+}
 
+/// Whether the choice among \p F depends on a template parameter: a
+/// dependent argument (\p DependentArgs; the receiver, \p ReceiverDepends,
+/// is the argument in position 0 for a candidate with a 'this' parameter)
+/// meets, in some candidate, a written type ('auto' in any form included),
+/// or there is no candidate. Only '...' takes it as plain tokens.
+static bool choiceDepends(Sema &S, const LookupResult &F,
+                          ArrayRef<bool> DependentArgs, bool ReceiverDepends) {
+  // Without -fexperimental-macro-support the macros are those found at the
+  // definition, also for a dependent receiver; with none, the choice does
+  // not wait: the caller's selection says there is no macro.
+  if (F.empty())
+    return S.getLangOpts().ExperimentalMacroSupport;
+  bool Depends = llvm::any_of(F, [&](const NamedDecl *D) {
+    const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+    if (!FD)
+      return false;
+    const TIMacroAttr *A = macroAttr(D);
+    if (ReceiverDepends && FD->getNumParams() && A &&
+        A->getForm() == TIMacroAttr::ReceiverForm)
+      return true;
+    for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
+      if (DependentArgs[I] && positionKind(D, I) == PositionKind::Typed)
+        return true;
+    return false;
+  });
+  if (!Depends || ReceiverDepends)
+    return Depends;
+  // A dependent argument at a position whose type is an unconstrained
+  // placeholder (auto, const auto&, ...) in the only declaration found that
+  // reaches it and takes the call's number of arguments accepts any type:
+  // nothing about its type decides, so the call is chosen now (the argument
+  // stands as plain tokens, as at '...'). The same in both modes: the call
+  // is in a part read at the definition (with the option, a declaration
+  // part), where nothing waits.
+  for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I) {
+    if (!DependentArgs[I])
+      continue;
+    const NamedDecl *Reaches = nullptr;
+    unsigned Count = 0;
+    for (const NamedDecl *D : F)
+      if (positionKind(D, I) != PositionKind::Absent && takesArguments(D, N)) {
+        Reaches = D;
+        ++Count;
+      }
+    if (Count != 1 || !(positionKind(Reaches, I) == PositionKind::Dots ||
+                        acceptsAnyType(Reaches, I)))
+      return true;
+  }
+  return false;
+}
+
+/// Overload resolution of the call with \p CallArgs among \p F; the macro,
+/// or null after a diagnostic (or, with \p NoneAccepts, when none is viable).
+static FunctionDecl *resolveMacroOverload(
+    Sema &S, LookupResult &F, const TemplateArgumentListInfo *TemplateArgs,
+    bool Receiver, ArrayRef<Expr *> CallArgs, bool *NoneAccepts) {
+  SourceLocation Loc = F.getNameLoc();
+  DeclarationName Name = F.getLookupName();
   OverloadCandidateSet CS(Loc, OverloadCandidateSet::CSK_Normal);
   // (The overload machinery takes the arguments as modifiable.)
   TemplateArgumentListInfo Explicit;
@@ -652,11 +621,11 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     Explicit = *TemplateArgs;
   S.AddOverloadedCallCandidates(F, TemplateArgs ? &Explicit : nullptr,
                                 CallArgs, CS);
-  // Spec 3.2: a receiver declared 'this ...' is not ranked. As for the
-  // object of a static member function ([over.match.best]/1), its conversion
-  // is neither better nor worse than any other. (A function template's
-  // candidate is deduced first: Clang defers the deduction otherwise.)
-  if (Recv) {
+  // A receiver declared 'this ...' is not ranked. As for the object of a
+  // static member function ([over.match.best]/1), its conversion is neither
+  // better nor worse than any other. (A function template's candidate is
+  // deduced first: Clang defers the deduction otherwise.)
+  if (Receiver) {
     CS.InjectNonDeducedTemplateCandidates(S);
     for (OverloadCandidate &C : CS)
       if (const TIMacroAttr *A = macroAttr(C.FoundDecl.getDecl());
@@ -666,7 +635,7 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:
-    break;
+    return Best->Function;
   case OR_Ambiguous:
     CS.NoteCandidates(
         PartialDiagnosticAt(Loc,
@@ -685,7 +654,58 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
         S, OCD_AllCandidates, CallArgs);
     return nullptr;
   }
-  return Best->Function;
+  llvm_unreachable("unknown overload result");
+}
+
+/// Selects the macro declaration \p Name ("name!") called with \p Args
+/// (after the object of \p Recv) among the declarations \p R found and, if
+/// \p ADL, those argument-dependent lookup finds, with the explicit template
+/// arguments \p TemplateArgs if not null: overload resolution, a declaration
+/// being a candidate only for its own call form. Returns the selected
+/// declaration, or null after a diagnostic. With \p ChoiceDepends, only
+/// whether the choice depends on a template parameter is decided.
+static FunctionDecl *
+selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
+            const TemplateArgumentListInfo *TemplateArgs,
+            const SemaTokenInjection::MacroReceiver *Recv,
+            ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
+            const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
+            ArrayRef<bool> DependentArgs = {}, bool ReceiverDepends = false,
+            bool *ChoiceDepends = nullptr, unsigned Analyzed = 0) {
+  SmallVector<Expr *, 8> CallArgs;
+  if (Recv) {
+    Expr *Obj = receiverArgument(*Recv);
+    if (!Obj)
+      return nullptr;
+    CallArgs.push_back(Obj);
+  }
+  CallArgs.append(Args.begin(), Args.end());
+  unsigned Want = Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  bool OtherForm = false;
+  gatherMacroCandidates(S, R, ADL, Recv, ADLArgs, CallArgs, Want, F, OtherForm);
+  if (!checkAnalyzedPositions(S, F, Analyzed, /*Diagnose=*/!ChoiceDepends))
+    return nullptr;
+  if (ChoiceDepends) {
+    *ChoiceDepends = choiceDepends(S, F, DependentArgs, ReceiverDepends);
+    return nullptr;
+  }
+  if (F.empty() && NoneAccepts) {
+    *NoneAccepts = true;
+    return nullptr;
+  }
+  if (F.empty()) {
+    if (OtherForm)
+      S.Diag(R.getNameLoc(), diag::err_ti_macro_expr_other_form)
+          << R.getLookupName().getAsString()
+          << (Want == TIMacroAttr::PlainForm ? 0 : 1);
+    else
+      S.Diag(R.getNameLoc(), diag::err_ti_macro_undeclared)
+          << R.getLookupName();
+    return nullptr;
+  }
+  return resolveMacroOverload(S, F, TemplateArgs, Recv, CallArgs, NoneAccepts);
 }
 
 bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
