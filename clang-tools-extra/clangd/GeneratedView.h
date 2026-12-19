@@ -17,10 +17,18 @@
 #define LLVM_CLANG_TOOLS_EXTRA_CLANGD_GENERATEDVIEW_H
 
 #include "Compiler.h"
+#include "ModulesBuilder.h"
+#include "ParsedAST.h"
+#include "Protocol.h"
 #include "clang/AST/Decl.h"
 #include "clang/Tooling/CompilationDatabase.h"
-#include "llvm/Support/Error.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
+#include "llvm/Support/Chrono.h"
+#include "llvm/Support/Error.h"
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 
@@ -40,6 +48,57 @@ generatedViewPath(const tooling::CompileCommand &Cmd);
 /// Makes the directory of \p ViewPath and the .clangd of gcpp/generated
 /// that turns diagnostics off there, if the package has not.
 void prepareGeneratedViewDirectory(llvm::StringRef ViewPath);
+
+/// The source file whose generated view is \p ViewPath (the inverse of
+/// generatedViewPath), or std::nullopt if \p ViewPath is no view.
+std::optional<std::string> generatedViewSource(llvm::StringRef ViewPath);
+
+/// A name in the generated view, found in the source file's AST.
+struct ViewReference {
+  /// The name in the view.
+  Range NameRange;
+  /// Where the name is written in the source file, if it is (it was not
+  /// generated).
+  std::optional<Position> SourcePos;
+  /// What the name refers to.
+  std::vector<const NamedDecl *> Targets;
+};
+
+/// The name at \p Pos in the generated view \p ViewText (at \p ViewPath),
+/// found in \p AST, the AST of the view's source file: the declaration the
+/// view shows there comes from the view's line map, the name in it from its
+/// place among the names spelled the same.
+std::optional<ViewReference> referenceInView(ParsedAST &AST,
+                                             llvm::StringRef ViewPath,
+                                             llvm::StringRef ViewText,
+                                             Position Pos);
+
+/// The full ASTs of the source files of generated views, one per view, for
+/// answering requests in a view. Unlike the AST of an open file they parse
+/// the bodies of header functions (a preamble skips them), where code a header
+/// generated may be, and they need no open source file.
+class ViewSourceASTs {
+public:
+  /// Runs \p Action with the AST of \p View's source file parsed from
+  /// \p Inputs (null if it cannot be built). The AST kept for \p View is used
+  /// while its inputs are the same and the view has not been written since.
+  void withAST(PathRef View, const ParseInputs &Inputs,
+               llvm::function_ref<void(ParsedAST *)> Action);
+  /// Drops the AST kept for \p View.
+  void forget(PathRef View);
+
+private:
+  struct Entry {
+    std::string Contents;
+    std::vector<std::string> Command;
+    llvm::sys::TimePoint<> ViewTime;
+    /// The module files the AST reads; they live as long as it.
+    std::unique_ptr<PrerequisiteModules> Modules;
+    std::optional<ParsedAST> AST;
+  };
+  std::mutex Mutex;
+  llvm::StringMap<Entry> Entries;
+};
 
 /// The line (from 1) of \p D in the view at \p ViewPath of \p MainFile,
 /// from its line map; none if the view does not show it, or is older than

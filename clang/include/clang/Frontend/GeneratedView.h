@@ -33,18 +33,27 @@ namespace clang {
 class ASTConsumer;
 class Sema;
 
+/// An entry of a view's line map: the declaration with the key Key
+/// (TokenInjectionDump::viewKey) starts on Line (from 1); with a Column
+/// (from 1), a name there refers to it.
+struct GeneratedViewLine {
+  unsigned Line;
+  unsigned Column;
+  std::string Key;
+};
+
 /// The generated view of the translation unit \p S parsed, laid out by
 /// clang-format with the style that applies to \p SourcePath (the
 /// .clang-format found from its directory in \p FS; LLVM if none). Empty if
-/// token injection is off. \p Lines, if given, gets the line (from 1) of
-/// each generated or changed declaration, with its key
-/// (TokenInjectionDump::viewKey).
-std::string
-generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
-              std::vector<std::pair<unsigned, std::string>> *Lines = nullptr);
+/// token injection is off. \p Lines, if given, gets the line of each
+/// generated or changed declaration, and the place of each name that refers
+/// to a declaration.
+std::string generatedView(Sema &S, StringRef SourcePath,
+                          llvm::vfs::FileSystem &FS,
+                          std::vector<GeneratedViewLine> *Lines = nullptr);
 
-/// The line map written beside a view at \p ViewPath: "<line>\t<key>"
-/// per declaration.
+/// The line map written beside a view at \p ViewPath: "<line>\t<key>" per
+/// declaration, "<line>\t<column>\t=<key>" per name that refers to one.
 std::string generatedViewLinesPath(StringRef ViewPath);
 
 /// Writes the view to \p Path (stdout: "-"), creating its directory, and

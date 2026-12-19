@@ -119,6 +119,115 @@ struct NativeHelper::Process {
     }
 #endif
   }
+  /// Starts \p Program (the helper) with \p LibraryDirs; false with the
+  /// reason in \p Why.
+  bool spawn(const std::string &Program,
+             llvm::ArrayRef<std::string> LibraryDirs, std::string &Why) {
+#ifdef _WIN32
+    SECURITY_ATTRIBUTES SA{sizeof(SA), nullptr, TRUE};
+    HANDLE ChildIn = nullptr, ChildOut = nullptr;
+    if (!CreatePipe(&ChildIn, &In, &SA, 0) ||
+        !CreatePipe(&Out, &ChildOut, &SA, 0)) {
+      Why = "cannot create a pipe";
+      return false;
+    }
+    SetHandleInformation(In, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(Out, HANDLE_FLAG_INHERIT, 0);
+    // The helper ends when this process does: it waits on this handle.
+    HANDLE Self = nullptr;
+    DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(),
+                    GetCurrentProcess(), &Self, SYNCHRONIZE, TRUE, 0);
+    STARTUPINFOW SI{};
+    SI.cb = sizeof(SI);
+    SI.dwFlags = STARTF_USESTDHANDLES;
+    SI.hStdInput = ChildIn;
+    SI.hStdOutput = ChildOut;
+    SI.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION PI{};
+    // The helper's arguments: this handle, then the library directories.
+    std::string Handle = std::to_string(reinterpret_cast<uintptr_t>(Self));
+    std::vector<llvm::StringRef> Args{Program, Handle};
+    Args.insert(Args.end(), LibraryDirs.begin(), LibraryDirs.end());
+    llvm::ErrorOr<std::wstring> Cmd =
+        llvm::sys::flattenWindowsCommandLine(Args);
+    if (!Cmd) {
+      CloseHandle(ChildIn);
+      CloseHandle(ChildOut);
+      if (Self)
+        CloseHandle(Self);
+      Why = "bad path";
+      return false;
+    }
+    BOOL Ok = CreateProcessW(nullptr, Cmd->data(), nullptr, nullptr, TRUE,
+                             CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI);
+    CloseHandle(ChildIn);
+    CloseHandle(ChildOut);
+    if (Self)
+      CloseHandle(Self);
+    if (!Ok) {
+      Why = "error " + std::to_string(GetLastError());
+      return false;
+    }
+    CloseHandle(PI.hThread);
+    Proc = PI.hProcess;
+#else
+    // One stream socket: the helper's standard input and output. Not
+    // inherited by other programs started meanwhile (the helper must see its
+    // end).
+    int Sock[2];
+#ifdef SOCK_CLOEXEC
+    int R = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, Sock);
+#else
+    int R = socketpair(AF_UNIX, SOCK_STREAM, 0, Sock);
+#endif
+    if (R) {
+      Why = "cannot create a socket pair";
+      return false;
+    }
+#ifdef SO_NOSIGPIPE
+    int One = 1;
+    setsockopt(Sock[0], SOL_SOCKET, SO_NOSIGPIPE, &One, sizeof One);
+#endif
+    posix_spawn_file_actions_t FA;
+    posix_spawn_file_actions_init(&FA);
+    posix_spawn_file_actions_adddup2(&FA, Sock[1], 0);
+    posix_spawn_file_actions_adddup2(&FA, Sock[1], 1);
+    posix_spawn_file_actions_addclose(&FA, Sock[0]);
+    posix_spawn_file_actions_addclose(&FA, Sock[1]);
+    // The helper ends when this process does: it watches for another parent.
+    std::string Parent = std::to_string(getpid());
+    char *Argv[] = {const_cast<char *>(Program.c_str()),
+                    const_cast<char *>(Parent.c_str()), nullptr};
+    pid_t Child;
+    R = posix_spawn(&Child, Program.c_str(), &FA, nullptr, Argv, environ);
+    posix_spawn_file_actions_destroy(&FA);
+    ::close(Sock[1]);
+    if (R) {
+      ::close(Sock[0]);
+      Why = strerror(R);
+      return false;
+    }
+    Pid = Child;
+    In = Out = Sock[0];
+#endif
+    return true;
+  }
+
+  /// Loads the library \p Library again (a helper started again gets the
+  /// libraries of the one before, under the same handles); false with the
+  /// reason in \p Error.
+  bool reload(const std::string &Library, std::string &Error) {
+    char K = 0;
+    std::string Reply;
+    if (writeAll(nh::frame(nh::Load, Library)) &&
+        nh::readMessage([&](char *B, size_t N) { return readAll(B, N); }, K,
+                        Reply) &&
+        K == nh::Loaded)
+      return true;
+    Error = K == nh::Error ? Reply : "the helper process ended";
+    return false;
+  }
+
   ~Process() {
 #ifdef _WIN32
     if (Kill && Proc)
@@ -194,105 +303,23 @@ bool NativeHelper::start(llvm::StringRef ForLibrary, Failure &F) {
   auto Proc = std::make_unique<Process>();
   // Failing to start is failing to load the library it was started for, as
   // in this process.
-  auto CannotStart = [&](llvm::StringRef Why) {
+  std::string Why;
+  if (!Proc->spawn(Program, LibraryDirs, Why)) {
     F.Kind = Failure::Load;
     F.Library = ForLibrary.str();
-    F.Message = ("cannot start the helper process '" + Program + "': " + Why)
-                    .str();
+    F.Message = "cannot start the helper process '" + Program + "': " + Why;
     return false;
-  };
-#ifdef _WIN32
-  SECURITY_ATTRIBUTES SA{sizeof(SA), nullptr, TRUE};
-  HANDLE ChildIn = nullptr, ChildOut = nullptr;
-  if (!CreatePipe(&ChildIn, &Proc->In, &SA, 0) ||
-      !CreatePipe(&Proc->Out, &ChildOut, &SA, 0))
-    return CannotStart("cannot create a pipe");
-  SetHandleInformation(Proc->In, HANDLE_FLAG_INHERIT, 0);
-  SetHandleInformation(Proc->Out, HANDLE_FLAG_INHERIT, 0);
-  // The helper ends when this process does: it waits on this handle.
-  HANDLE Self = nullptr;
-  DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(),
-                  GetCurrentProcess(), &Self, SYNCHRONIZE, TRUE, 0);
-  STARTUPINFOW SI{};
-  SI.cb = sizeof(SI);
-  SI.dwFlags = STARTF_USESTDHANDLES;
-  SI.hStdInput = ChildIn;
-  SI.hStdOutput = ChildOut;
-  SI.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-  PROCESS_INFORMATION PI{};
-  // The helper's arguments: this handle, then the library directories.
-  std::string Handle = std::to_string(reinterpret_cast<uintptr_t>(Self));
-  std::vector<llvm::StringRef> Args{Program, Handle};
-  Args.insert(Args.end(), LibraryDirs.begin(), LibraryDirs.end());
-  llvm::ErrorOr<std::wstring> Cmd = llvm::sys::flattenWindowsCommandLine(Args);
-  if (!Cmd) {
-    CloseHandle(ChildIn);
-    CloseHandle(ChildOut);
-    if (Self)
-      CloseHandle(Self);
-    return CannotStart("bad path");
   }
-  BOOL Ok = CreateProcessW(nullptr, Cmd->data(), nullptr, nullptr, TRUE,
-                           CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI);
-  CloseHandle(ChildIn);
-  CloseHandle(ChildOut);
-  if (Self)
-    CloseHandle(Self);
-  if (!Ok)
-    return CannotStart("error " + std::to_string(GetLastError()));
-  CloseHandle(PI.hThread);
-  Proc->Proc = PI.hProcess;
-#else
-  // One stream socket: the helper's standard input and output. Not inherited
-  // by other programs started meanwhile (the helper must see its end).
-  int Sock[2];
-#ifdef SOCK_CLOEXEC
-  int R = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, Sock);
-#else
-  int R = socketpair(AF_UNIX, SOCK_STREAM, 0, Sock);
-#endif
-  if (R)
-    return CannotStart("cannot create a socket pair");
-#ifdef SO_NOSIGPIPE
-  int One = 1;
-  setsockopt(Sock[0], SOL_SOCKET, SO_NOSIGPIPE, &One, sizeof One);
-#endif
-  posix_spawn_file_actions_t FA;
-  posix_spawn_file_actions_init(&FA);
-  posix_spawn_file_actions_adddup2(&FA, Sock[1], 0);
-  posix_spawn_file_actions_adddup2(&FA, Sock[1], 1);
-  posix_spawn_file_actions_addclose(&FA, Sock[0]);
-  posix_spawn_file_actions_addclose(&FA, Sock[1]);
-  // The helper ends when this process does: it watches for another parent.
-  std::string Parent = std::to_string(getpid());
-  char *Argv[] = {const_cast<char *>(Program.c_str()),
-                  const_cast<char *>(Parent.c_str()), nullptr};
-  pid_t Pid;
-  R = posix_spawn(&Pid, Program.c_str(), &FA, nullptr, Argv, environ);
-  posix_spawn_file_actions_destroy(&FA);
-  ::close(Sock[1]);
-  if (R) {
-    ::close(Sock[0]);
-    return CannotStart(strerror(R));
-  }
-  Proc->Pid = Pid;
-  Proc->In = Proc->Out = Sock[0];
-#endif
   P = std::move(Proc);
-  // The libraries of the helper before: the same handles again.
   for (const std::string &L : Loaded) {
-    char K;
-    std::string Reply;
-    if (!P->writeAll(nh::frame(nh::Load, L)) ||
-        !nh::readMessage([&](char *B, size_t N) { return P->readAll(B, N); },
-                         K, Reply) ||
-        K != nh::Loaded) {
-      F.Kind = Failure::Load;
-      F.Library = L;
-      F.Message = K == nh::Error ? Reply : "the helper process ended";
-      stop(true);
-      return false;
-    }
+    std::string Error;
+    if (P->reload(L, Error))
+      continue;
+    F.Kind = Failure::Load;
+    F.Library = L;
+    F.Message = Error;
+    stop(true);
+    return false;
   }
   return true;
 }

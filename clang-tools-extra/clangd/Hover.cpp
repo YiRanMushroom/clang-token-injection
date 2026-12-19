@@ -2181,5 +2181,27 @@ llvm::raw_ostream &operator<<(llvm::raw_ostream &OS,
   return OS;
 }
 
+/// Lays out \p HI's definition in \p Style.
+static void formatDefinition(HoverInfo &HI, const format::FormatStyle &Style) {
+  if (HI.Definition.empty())
+    return;
+  auto Replacements = format::reformat(Style, HI.Definition,
+                                       tooling::Range(0, HI.Definition.size()));
+  if (auto Formatted =
+          tooling::applyAllReplacements(HI.Definition, Replacements))
+    HI.Definition = *Formatted;
+}
+
+HoverInfo getHoverForDecl(ParsedAST &AST, const NamedDecl &D,
+                          const format::FormatStyle &Style,
+                          const SymbolIndex *Index) {
+  PrintingPolicy PP =
+      getPrintingPolicy(AST.getASTContext().getPrintingPolicy());
+  HoverInfo HI = getHoverContents(&D, PP, Index, AST.getTokens());
+  formatDefinition(HI, Style);
+  HI.DefinitionLanguage = getMarkdownLanguage(AST.getASTContext());
+  return HI;
+}
+
 } // namespace clangd
 } // namespace clang

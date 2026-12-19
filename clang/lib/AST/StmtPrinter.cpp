@@ -1458,6 +1458,8 @@ void StmtPrinter::VisitDeclRefExpr(DeclRefExpr *Node) {
       OS << "template ";
 
     DeclarationNameInfo NameInfo = Node->getNameInfo();
+    if (Policy.Callbacks)
+      Policy.Callbacks->printingName(OS, VD);
     if (IdentifierInfo *ID = NameInfo.getName().getAsIdentifierInfo();
         !ForceAnonymous && (ID || NameInfo.getName().getNameKind() !=
                                       DeclarationName::Identifier)) {
@@ -1980,6 +1982,8 @@ void StmtPrinter::VisitMemberExpr(MemberExpr *Node) {
   Node->getQualifier().print(OS, Policy);
   if (Node->hasTemplateKeyword())
     OS << "template ";
+  if (Policy.Callbacks)
+    Policy.Callbacks->printingName(OS, Node->getMemberDecl());
   OS << Node->getMemberNameInfo();
   const TemplateParameterList *TPL = nullptr;
   if (auto *FD = dyn_cast<FunctionDecl>(Node->getMemberDecl())) {

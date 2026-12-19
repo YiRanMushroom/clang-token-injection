@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Native compile-time code (token injection, recon/spec/behavior.md ch. 4):
+/// Native compile-time code (token injection):
 /// the decorators native_consteval_as / native_consteval_implementation_as,
 /// the body of a native_consteval function, and its calls: for each native
 /// function (or specialization) needed, a translation unit is generated that
@@ -41,6 +41,7 @@
 namespace clang {
 
 class CallExpr;
+class ClassTemplateSpecializationDecl;
 class ConstantExpr;
 class Decl;
 class EnumConstantDecl;
@@ -49,7 +50,9 @@ class VarDecl;
 class FunctionDecl;
 class NativeBuildCache;
 class Sema;
+class TemplateArgumentListInfo;
 class TemplateDecl;
+struct PrintingPolicy;
 
 class SemaNative {
 public:
@@ -61,8 +64,7 @@ public:
   ~SemaNative();
 
   /// TokenInjectionSema::nativeDecorate.
-  bool decorate(bool Implementation, Decl *D, StringRef Name,
-                SourceRange Site);
+  bool decorate(bool Implementation, Decl *D, StringRef Name, SourceRange Site);
 
   /// TokenInjectionSema::nativeCall.
   bool call(const FunctionDecl *FD, StringRef In, std::string &Out,
@@ -107,7 +109,7 @@ public:
   /// loader's message), naming the library it needs that failed if known.
   void diagnoseLoadFailure(SourceLocation Loc, StringRef Lib, StringRef Err);
 
-  /// \name std::meta::native (4.4), SemaNativeQuery.cpp
+  /// \name std::meta::native, SemaNativeQuery.cpp
   ///@{
   /// Answers the query \p In (a serialized wire_data list) of the running
   /// native call: \p Out gets the encoded answer. The status: 0, or not 0
@@ -120,9 +122,8 @@ public:
   /// TokenInjectionSema::nativeReflection.
   bool reflectionFor(uint64_t Handle, APValue &Reflection);
   /// TokenInjectionSema::nativeLookup.
-  bool lookup(const APValue &Scope, StringRef Name,
-              const TokenSequence *Tokens, SourceLocation Loc, APValue &Result,
-              std::string &Error);
+  bool lookup(const APValue &Scope, StringRef Name, const TokenSequence *Tokens,
+              SourceLocation Loc, APValue &Result, std::string &Error);
   /// TokenInjectionSema::nativeDependsOn.
   void dependsOn(StringRef Path);
   ///@}
@@ -141,8 +142,7 @@ private:
   std::optional<std::string> HeldLibs;
 
 public:
-
-  /// \name A module's own policy (recon/spec/behavior.md 4.1)
+  /// \name A module's own policy
   ///@{
   struct PolicyRequest {
     /// 0: in_process, 1: isolated.
@@ -157,7 +157,7 @@ public:
   std::optional<PolicyRequest> OwnPolicy;
   ///@}
 
-  /// recon/spec/behavior.md 4.3: a native call in a template that depends on
+  /// A native call in a template that depends on
   /// no template parameter runs where the template is defined, and every
   /// instantiation uses its value. callsRun() is the number of native calls
   /// run in this thread so far, by which an evaluation tells it ran one; the
@@ -239,26 +239,42 @@ private:
   /// imports catches them (Which 2), the unit the others (Which 1).
   llvm::SmallPtrSet<const Type *, 16> CrossingSnapshot;
   ExprResult findImplementation(CallExpr *Call, bool IsSpecialization);
+  bool implementationTemplateArgs(CallExpr *Call,
+                                  TemplateArgumentListInfo &TArgs);
+  bool implementationsNamed(StringRef Name, bool IsSpecialization,
+                            SourceLocation Loc,
+                            SmallVectorImpl<FunctionDecl *> &Found);
+  FunctionDecl *
+  implementationSpecialization(FunctionDecl *FD,
+                               const TemplateArgumentListInfo &TArgs,
+                               QualType Want, SourceLocation Loc);
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
   std::string printType(QualType T) const;
+  /// \p FT with \p Declarator ("" or "(*)") before its parameters.
+  std::string printFunctionType(const FunctionProtoType *FT,
+                                StringRef Declarator) const;
+  std::string printSpecialization(const ClassTemplateSpecializationDecl *Spec,
+                                  const PrintingPolicy &P) const;
   /// std::meta::__native_translation<T>::type where the native call is
-  /// formed at \p Loc: what the native code reads a T as (4.2).
+  /// formed at \p Loc: what the native code reads a T as.
   QualType programTranslation(QualType T, SourceLocation Loc);
   /// The spelling, in the generated translation unit, of the type the
   /// native code has where the call has \p T.
   std::string nativeSpelling(QualType T, SourceLocation Loc);
+  /// Loads the libraries of -fnative-macro-lib=, from their copies in the
+  /// cache, in the helper or in this process.
   bool loadLibraries(SourceLocation Loc);
+  bool loadLibrariesInHelper(SourceLocation Loc, ArrayRef<std::string> Given,
+                             ArrayRef<std::string> Copies);
+  bool loadLibrariesInProcess(SourceLocation Loc, ArrayRef<std::string> Given,
+                              ArrayRef<std::string> Copies);
   /// \p Quiet: false without a diagnostic.
   bool nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
                     std::string &Target, bool &DebugRuntime,
                     bool Quiet = false);
-  /// \p SharedText: the shared catch unit of \p Text's imports, linked with
-  /// it.
-  Entry getEntry(const std::string &Name, const std::string &Text,
-                 const std::string &SharedText,
-                 std::function<bool(unsigned)> OnCompileError,
-                 SourceLocation Loc);
+  bool moduleFilesTarget(SourceLocation Loc, std::string &Triple, bool Quiet);
+  bool moduleFilesRuntime(SourceLocation Loc, bool &DebugRuntime, bool Quiet);
   /// The settings every native build of this compilation shares: the cache,
   /// the target, the language options, the program's other options when
   /// built for its target, -Xnative arguments.
@@ -268,7 +284,7 @@ private:
   /// without a diagnostic.
   bool makeCache(SourceLocation Loc, bool Quiet);
 
-  /// \name std::meta::native (4.4)
+  /// \name std::meta::native
   ///@{
   /// The reflections of one native call, by handle.
   struct QueryFrame {
@@ -277,8 +293,8 @@ private:
     std::vector<APValue> Handles;
     /// The handles of the values other than token sequences, by the hash
     /// of the value: a value asked for again gets its handle again.
-    llvm::DenseMap<unsigned,
-                   llvm::SmallVector<std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
+    llvm::DenseMap<unsigned, llvm::SmallVector<
+                                 std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
         ByHash;
     /// The place of the native call.
     SourceLocation Loc;
@@ -326,6 +342,8 @@ private:
   /// err_native_helper_missing was given (once).
   bool HelperMissing = false;
   CXXRecordDecl *TokenSequenceClass = nullptr;
+  /// The generated units of one native call (SemaNative.cpp).
+  class CallUnit;
   /// call() without the notes of noteOutOfDate.
   bool runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
                SourceLocation Loc, InjectionSource Source);
@@ -333,7 +351,7 @@ private:
   /// After a failed call: the native module files that are out of date, and
   /// the module of \p FD if no native module file of it was given.
   void noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc);
-  /// Spec 18.3: the native library of the module that owns \p FD is missing
+  /// The native library of the module that owns \p FD is missing
   /// or older than the module's source (its native module file is older than
   /// an input): reported at \p Loc, the call is not run.
   bool diagnoseOutOfDate(const FunctionDecl *FD, SourceLocation Loc);

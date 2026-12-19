@@ -1,4 +1,5 @@
-//===--- SemaNative.cpp - Native compile-time code -------------------------===//
+//===--- SemaNative.cpp - Native compile-time code
+//-------------------------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Native compile-time code (recon/spec/behavior.md ch. 4; SemaNative.h).
+// Native compile-time code (SemaNative.h).
 //
 //===----------------------------------------------------------------------===//
 
@@ -31,8 +32,8 @@
 #include "clang/Options/Options.h"
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/NativeBuildCache.h"
-#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/NativeCallState.h"
+#include "clang/Sema/NativeHelper.h"
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
@@ -51,10 +52,10 @@
 #include "llvm/Support/MemoryBuffer.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/Process.h"
+#include "llvm/Support/SaveAndRestore.h"
 #include "llvm/Support/TimeProfiler.h"
 #include "llvm/Support/VirtualFileSystem.h"
 #include "llvm/TargetParser/Host.h"
-#include "llvm/Support/SaveAndRestore.h"
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -125,8 +126,7 @@ void SemaNative::keepEnumerator(const EnumConstantDecl *Pattern,
   }
 }
 
-void SemaNative::importKeptEnumerator(GlobalDeclID Pattern,
-                                      GlobalDeclID Inst) {
+void SemaNative::importKeptEnumerator(GlobalDeclID Pattern, GlobalDeclID Inst) {
   ImportedEnumerators.push_back({Pattern, Inst});
 }
 SemaNative::~SemaNative() { release(); }
@@ -187,8 +187,7 @@ void SemaNative::release() {
 
 bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
                           SourceRange Site) {
-  enum { NotNamespaceScope, NotConsteval, Consteval, HasBody, NoBody,
-         NotFunction };
+  enum { NotNamespaceScope, NotConsteval, Consteval, HasBody, NotFunction };
   auto Fail = [&](unsigned Why) {
     S.Diag(Site.getBegin(), diag::err_native_decorate_kind)
         << Implementation << Why;
@@ -213,22 +212,35 @@ bool SemaNative::decorate(bool Implementation, Decl *D, StringRef Name,
     return Fail(NotConsteval);
   if (Implementation && FD->isConsteval())
     return Fail(Consteval);
-  bool Body = FD->doesThisDeclarationHaveABody() || FD->willHaveBody();
-  if (!Implementation && Body)
+  // An implementation may be a declaration: its definition is in another
+  // unit of the same native library.
+  if (!Implementation &&
+      (FD->doesThisDeclarationHaveABody() || FD->willHaveBody()))
     return Fail(HasBody);
-  if (Implementation && !Body)
-    return Fail(NoBody);
   FD->addAttr(
       TINativeAttr::CreateImplicit(S.Context, Name, Implementation, Site));
   if (Implementation) {
     OwnImplementations.push_back(FD);
   } else {
     DeclaresNativeCalls = true;
-    // Spec 3a.2: a part of a template that names it is read late.
+    // A part of a template that names it is read late.
     if (IdentifierInfo *II = FD->getIdentifier())
       II->setIsTINativeFunction();
   }
   return true;
+}
+
+/// The qualified name of \p D as native code writes it: without inline
+/// namespaces and unwritten scopes.
+static std::string nativeQualifiedName(const NamedDecl *D) {
+  PrintingPolicy P(D->getASTContext().getLangOpts());
+  P.SuppressInlineNamespace =
+      llvm::to_underlying(PrintingPolicy::SuppressInlineNamespaceMode::All);
+  P.SuppressUnwrittenScope = true;
+  std::string N;
+  llvm::raw_string_ostream OS(N);
+  D->printQualifiedName(OS, P);
+  return N;
 }
 
 std::string SemaNative::knownName(const FunctionDecl *FD) {
@@ -238,14 +250,7 @@ std::string SemaNative::knownName(const FunctionDecl *FD) {
     if (const auto *A = R->getAttr<TINativeAttr>())
       if (!A->getName().empty())
         return A->getName().str();
-  PrintingPolicy P(FD->getASTContext().getLangOpts());
-  P.SuppressInlineNamespace =
-      llvm::to_underlying(PrintingPolicy::SuppressInlineNamespaceMode::All);
-  P.SuppressUnwrittenScope = true;
-  std::string N;
-  llvm::raw_string_ostream OS(N);
-  FD->printQualifiedName(OS, P);
-  return N;
+  return nativeQualifiedName(FD);
 }
 
 //===----------------------------------------------------------------------===//
@@ -271,6 +276,91 @@ void SemaNative::libraryDecls(SmallVectorImpl<const NamedDecl *> &Decls) {
         Decls.push_back(ND);
 }
 
+/// Looks up \p R in std::meta (\p Meta, null if <meta> was not included),
+/// also where the name is not visible.
+static bool lookUpInMeta(Sema &S, NamespaceDecl *Meta, LookupResult &R) {
+  R.setAllowHidden(true);
+  return Meta && S.LookupQualifiedName(R, Meta);
+}
+
+/// A string literal of \p Text, of the character type \p CharTy.
+static StringLiteral *makeStringLiteral(Sema &S, StringRef Text,
+                                        QualType CharTy, SourceLocation Loc) {
+  QualType StrTy = S.Context.getStringLiteralArrayType(CharTy, Text.size());
+  return StringLiteral::Create(S.Context, Text, StringLiteralKind::Ordinary,
+                               /*Pascal=*/false, StrTy, Loc);
+}
+
+/// std::meta::__native_call<R, P...> (\p R, looked up) for the native
+/// function \p FD: its return type and its parameter types as declared, up
+/// to a pack (deduced). A reference stays a reference, sent with wire<R>.
+static ExprResult nativeCallCallee(Sema &S, FunctionDecl *FD, LookupResult &R,
+                                   SourceLocation Loc) {
+  QualType RetTy = FD->getReturnType();
+  TemplateArgumentListInfo TArgs(Loc, Loc);
+  TArgs.addArgument(TemplateArgumentLoc(
+      TemplateArgument(RetTy), S.Context.getTrivialTypeSourceInfo(RetTy, Loc)));
+  for (QualType PT :
+       FD->getType()->castAs<FunctionProtoType>()->getParamTypes()) {
+    if (isa<PackExpansionType>(PT))
+      break;
+    TArgs.addArgument(TemplateArgumentLoc(
+        TemplateArgument(PT), S.Context.getTrivialTypeSourceInfo(PT, Loc)));
+  }
+  CXXScopeSpec SS;
+  return S.BuildTemplateIdExpr(SS, SourceLocation(), R,
+                               /*RequiresADL=*/false, &TArgs);
+}
+
+/// std::meta::__native_values(v...) (\p Values, looked up) of the values of
+/// the non-type template parameters of \p FD, in order: a value argument is
+/// sent like a function argument.
+static ExprResult templateParameterValues(Sema &S, FunctionDecl *FD,
+                                          LookupResult &Values,
+                                          SourceLocation Loc) {
+  SmallVector<Expr *, 4> Args;
+  if (FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate()) {
+    for (NamedDecl *ND : *FT->getTemplateParameters()) {
+      auto *NTTP = dyn_cast<NonTypeTemplateParmDecl>(ND);
+      if (!NTTP)
+        continue;
+      CXXScopeSpec NoSS;
+      ExprResult E = S.BuildDeclarationNameExpr(
+          NoSS, DeclarationNameInfo(NTTP->getDeclName(), Loc), NTTP);
+      if (!E.isInvalid() && NTTP->isParameterPack())
+        E = S.ActOnPackExpansion(E.get(), Loc);
+      if (E.isInvalid())
+        return ExprError();
+      Args.push_back(E.get());
+    }
+  }
+  CXXScopeSpec SS;
+  ExprResult Fn = S.BuildDeclarationNameExpr(SS, Values, /*NeedsADL=*/false);
+  if (Fn.isInvalid())
+    return ExprError();
+  return S.BuildCallExpr(nullptr, Fn.get(), Loc, Args, Loc);
+}
+
+/// Adds the parameters of \p FD to \p Args, a pack expanded.
+static bool addParameterArguments(Sema &S, FunctionDecl *FD, SourceLocation Loc,
+                                  SmallVectorImpl<Expr *> &Args) {
+  for (ParmVarDecl *P : FD->parameters()) {
+    QualType T = P->getType();
+    bool Pack = P->isParameterPack();
+    if (Pack)
+      T = T->castAs<PackExpansionType>()->getPattern();
+    Expr *E = S.BuildDeclRefExpr(P, T.getNonReferenceType(), VK_LValue, Loc);
+    if (Pack) {
+      ExprResult X = S.ActOnPackExpansion(E, Loc);
+      if (X.isInvalid())
+        return false;
+      E = X.get();
+    }
+    Args.push_back(E);
+  }
+  return true;
+}
+
 ExprResult SemaNative::buildBody(CallExpr *Call) {
   SourceLocation Loc = Call->getBeginLoc();
   auto *FD = dyn_cast_or_null<FunctionDecl>(S.CurContext);
@@ -283,93 +373,30 @@ ExprResult SemaNative::buildBody(CallExpr *Call) {
   NamespaceDecl *Meta = getMetaNamespace(S, Loc);
   LookupResult R(S, &S.Context.Idents.get("__native_call"), Loc,
                  Sema::LookupOrdinaryName);
-  R.setAllowHidden(true);
-  if (!Meta || !S.LookupQualifiedName(R, Meta) || R.empty()) {
+  if (!lookUpInMeta(S, Meta, R) || R.empty()) {
     S.Diag(Loc, diag::err_native_ref_misuse)
         << "std::meta::__native_call is not declared (include <meta>)";
     return ExprError();
   }
-  QualType RetTy = FD->getReturnType();
-  TemplateArgumentListInfo TArgs(Loc, Loc);
-  TArgs.addArgument(TemplateArgumentLoc(
-      TemplateArgument(RetTy), S.Context.getTrivialTypeSourceInfo(RetTy, Loc)));
-  // The parameter types as declared, up to a pack (deduced): a reference
-  // stays a reference, sent with wire<R> (4.2).
-  for (QualType PT :
-       FD->getType()->castAs<FunctionProtoType>()->getParamTypes()) {
-    if (isa<PackExpansionType>(PT))
-      break;
-    TArgs.addArgument(TemplateArgumentLoc(
-        TemplateArgument(PT), S.Context.getTrivialTypeSourceInfo(PT, Loc)));
-  }
-  CXXScopeSpec SS;
-  ExprResult Callee = S.BuildTemplateIdExpr(SS, SourceLocation(), R,
-                                            /*RequiresADL=*/false, &TArgs);
+  ExprResult Callee = nativeCallCallee(S, FD, R, Loc);
   if (Callee.isInvalid())
     return ExprError();
-  SmallVector<Expr *, 4> Args;
-  // The function's qualified name, for the errors of its types (spec 20).
-  {
-    std::string Name = FD->getQualifiedNameAsString();
-    QualType StrTy = S.Context.getStringLiteralArrayType(S.Context.CharTy,
-                                                         Name.size());
-    Args.push_back(StringLiteral::Create(S.Context, Name,
-                                         StringLiteralKind::Ordinary,
-                                         /*Pascal=*/false, StrTy, Loc));
-  }
-  // The values of the non-type template parameters, in order (4.3: a value
-  // argument is sent like a function argument).
+  // The function's qualified name, for the errors of its types.
+  SmallVector<Expr *, 4> Args = {makeStringLiteral(
+      S, FD->getQualifiedNameAsString(), S.Context.CharTy, Loc)};
   LookupResult VR(S, &S.Context.Idents.get("__native_values"), Loc,
                   Sema::LookupOrdinaryName);
-  VR.setAllowHidden(true);
-  if (!S.LookupQualifiedName(VR, Meta) || VR.empty()) {
+  if (!lookUpInMeta(S, Meta, VR) || VR.empty()) {
     S.Diag(Loc, diag::err_native_ref_misuse)
         << "std::meta::__native_values is not declared (include <meta>)";
     return ExprError();
   }
-  SmallVector<Expr *, 4> Values;
-  if (FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate()) {
-    for (NamedDecl *ND : *FT->getTemplateParameters()) {
-      auto *NTTP = dyn_cast<NonTypeTemplateParmDecl>(ND);
-      if (!NTTP)
-        continue;
-      CXXScopeSpec NoSS;
-      ExprResult E = S.BuildDeclarationNameExpr(
-          NoSS, DeclarationNameInfo(NTTP->getDeclName(), Loc), NTTP);
-      if (E.isInvalid())
-        return ExprError();
-      if (NTTP->isParameterPack()) {
-        E = S.ActOnPackExpansion(E.get(), Loc);
-        if (E.isInvalid())
-          return ExprError();
-      }
-      Values.push_back(E.get());
-    }
-  }
-  CXXScopeSpec VSS;
-  ExprResult ValuesFn = S.BuildDeclarationNameExpr(VSS, VR,
-                                                   /*NeedsADL=*/false);
-  if (ValuesFn.isInvalid())
+  ExprResult Values = templateParameterValues(S, FD, VR, Loc);
+  if (Values.isInvalid())
     return ExprError();
-  ExprResult ValuesCall =
-      S.BuildCallExpr(nullptr, ValuesFn.get(), Loc, Values, Loc);
-  if (ValuesCall.isInvalid())
+  Args.push_back(Values.get());
+  if (!addParameterArguments(S, FD, Loc, Args))
     return ExprError();
-  Args.push_back(ValuesCall.get());
-  for (ParmVarDecl *P : FD->parameters()) {
-    QualType T = P->getType();
-    bool Pack = P->isParameterPack();
-    if (Pack)
-      T = T->castAs<PackExpansionType>()->getPattern();
-    Expr *E = S.BuildDeclRefExpr(P, T.getNonReferenceType(), VK_LValue, Loc);
-    if (Pack) {
-      ExprResult X = S.ActOnPackExpansion(E, Loc);
-      if (X.isInvalid())
-        return ExprError();
-      E = X.get();
-    }
-    Args.push_back(E);
-  }
   return S.BuildCallExpr(nullptr, Callee.get(), Loc, Args, Loc);
 }
 
@@ -388,11 +415,7 @@ ExprResult SemaNative::typeName(CallExpr *Call) {
     S.Diag(Loc, diag::err_native_ref_misuse) << "expected (T *)nullptr";
     return ExprError();
   }
-  std::string N = printType(T);
-  QualType StrTy = S.Context.getStringLiteralArrayType(
-      S.Context.CharTy.withConst(), N.size());
-  return StringLiteral::Create(S.Context, N, StringLiteralKind::Ordinary,
-                               /*Pascal=*/false, StrTy, Loc);
+  return makeStringLiteral(S, printType(T), S.Context.CharTy.withConst(), Loc);
 }
 
 ExprResult SemaNative::crossingTypes(CallExpr *Call, unsigned Which) {
@@ -401,8 +424,7 @@ ExprResult SemaNative::crossingTypes(CallExpr *Call, unsigned Which) {
   auto Find = [&](StringRef Name) -> ClassTemplateDecl * {
     LookupResult R(S, &S.Context.Idents.get(Name), Loc,
                    Sema::LookupOrdinaryName);
-    R.setAllowHidden(true);
-    if (!Meta || !S.LookupQualifiedName(R, Meta))
+    if (!lookUpInMeta(S, Meta, R))
       return nullptr;
     R.suppressDiagnostics();
     return R.getAsSingle<ClassTemplateDecl>();
@@ -441,16 +463,56 @@ ExprResult SemaNative::crossingTypes(CallExpr *Call, unsigned Which) {
       /*Scope=*/nullptr, /*ForNestedNameSpecifier=*/false);
   if (ListTy.isNull())
     return ExprError();
-  return S.BuildCXXTypeConstructExpr(S.Context.getTrivialTypeSourceInfo(
-                                         ListTy, Loc),
-                                     Loc, {}, Loc,
-                                     /*ListInitialization=*/true);
+  return S.BuildCXXTypeConstructExpr(
+      S.Context.getTrivialTypeSourceInfo(ListTy, Loc), Loc, {}, Loc,
+      /*ListInitialization=*/true);
+}
+
+/// The template arguments \p Args with each pack replaced by its elements.
+static void flattenPacks(ArrayRef<TemplateArgument> Args,
+                         SmallVectorImpl<TemplateArgument> &Flat) {
+  for (const TemplateArgument &A : Args) {
+    if (A.getKind() == TemplateArgument::Pack)
+      flattenPacks(A.pack_elements(), Flat);
+    else
+      Flat.push_back(A);
+  }
+}
+
+std::string SemaNative::printFunctionType(const FunctionProtoType *FT,
+                                          StringRef Declarator) const {
+  std::string R = printType(FT->getReturnType()) + " " + Declarator.str() + "(";
+  for (unsigned I = 0, N = FT->getNumParams(); I != N; ++I)
+    R += (I ? ", " : "") + printType(FT->getParamType(I));
+  return R + ")";
+}
+
+std::string
+SemaNative::printSpecialization(const ClassTemplateSpecializationDecl *Spec,
+                                const PrintingPolicy &P) const {
+  std::string R;
+  llvm::raw_string_ostream OS(R);
+  OS << "::";
+  Spec->getSpecializedTemplate()->printQualifiedName(OS, P);
+  OS << "<";
+  SmallVector<TemplateArgument, 4> Args;
+  flattenPacks(Spec->getTemplateArgs().asArray(), Args);
+  for (size_t I = 0; I != Args.size(); ++I) {
+    if (I)
+      OS << ", ";
+    if (Args[I].getKind() == TemplateArgument::Type)
+      OS << printType(Args[I].getAsType());
+    else
+      Args[I].print(P, OS, /*IncludeType=*/true);
+  }
+  OS << ">";
+  return R;
 }
 
 std::string SemaNative::printType(QualType T) const {
-  // Types are spelled by the names they are known under (4.2): a class
-  // given a name by wire_as by that name, everything else by its fully
-  // qualified name; template arguments likewise.
+  // Types are spelled by the names they are known under: a class given a
+  // name by wire_as by that name, everything else by its fully qualified
+  // name; template arguments likewise.
   T = T.getCanonicalType();
   PrintingPolicy P(S.Context.getLangOpts());
   P.FullyQualifiedName = true;
@@ -462,76 +524,41 @@ std::string SemaNative::printType(QualType T) const {
     Quals += " const";
   if (T.isVolatileQualified())
     Quals += " volatile";
-  if (const auto *FT = T->getAs<FunctionProtoType>()) {
-    std::string R = printType(FT->getReturnType()) + " (";
-    for (unsigned I = 0, N = FT->getNumParams(); I != N; ++I)
-      R += (I ? ", " : "") + printType(FT->getParamType(I));
-    return R + ")";
-  }
+  if (const auto *FT = T->getAs<FunctionProtoType>())
+    return printFunctionType(FT, "");
   if (const auto *PT = T->getAs<PointerType>()) {
     QualType Pointee = PT->getPointeeType();
-    if (const auto *FT = Pointee->getAs<FunctionProtoType>()) {
-      std::string R = printType(FT->getReturnType()) + " (*)(";
-      for (unsigned I = 0, N = FT->getNumParams(); I != N; ++I)
-        R += (I ? ", " : "") + printType(FT->getParamType(I));
-      return R + ")" + Quals;
-    }
+    if (const auto *FT = Pointee->getAs<FunctionProtoType>())
+      return printFunctionType(FT, "(*)") + Quals;
     return printType(Pointee) + " *" + Quals;
   }
-  if (const auto *TD = T->getAsTagDecl()) {
-    if (const auto *A = TD->getAttr<TINativeAttr>())
-      if (!A->getName().empty()) {
-        StringRef N = A->getName();
-        N.consume_front("::");
-        return "::" + N.str() + Quals;
-      }
-    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(TD)) {
-      std::string R;
-      llvm::raw_string_ostream OS(R);
-      OS << "::";
-      Spec->getSpecializedTemplate()->printQualifiedName(OS, P);
-      OS << "<";
-      const TemplateArgumentList &Args = Spec->getTemplateArgs();
-      bool First = true;
-      auto PrintArg = [&](const TemplateArgument &A, auto &Self) -> void {
-        if (A.getKind() == TemplateArgument::Pack) {
-          for (const TemplateArgument &E : A.pack_elements())
-            Self(E, Self);
-          return;
-        }
-        if (!First)
-          OS << ", ";
-        First = false;
-        if (A.getKind() == TemplateArgument::Type)
-          OS << printType(A.getAsType());
-        else
-          A.print(P, OS, /*IncludeType=*/true);
-      };
-      for (const TemplateArgument &A : Args.asArray())
-        PrintArg(A, PrintArg);
-      OS << ">";
-      return R + Quals;
+  const TagDecl *TD = T->getAsTagDecl();
+  if (!TD)
+    return TypeName::getFullyQualifiedName(T, S.Context, P,
+                                           /*WithGlobalNsPrefix=*/true);
+  if (const auto *A = TD->getAttr<TINativeAttr>())
+    if (!A->getName().empty()) {
+      StringRef N = A->getName();
+      N.consume_front("::");
+      return "::" + N.str() + Quals;
     }
-    // A canonical class type has no written scope, so the global prefix is
-    // not added by getFullyQualifiedName: add it here (::app::plain, 17).
-    std::string N = TypeName::getFullyQualifiedName(
-        T.getUnqualifiedType(), S.Context, P, /*WithGlobalNsPrefix=*/true);
-    if (!StringRef(N).starts_with("::"))
-      N = "::" + N;
-    return N + Quals;
-  }
-  return TypeName::getFullyQualifiedName(T, S.Context, P,
-                                         /*WithGlobalNsPrefix=*/true);
+  if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(TD))
+    return printSpecialization(Spec, P) + Quals;
+  // A canonical class type has no written scope, so the global prefix is not
+  // added by getFullyQualifiedName: add it here (::app::plain).
+  std::string N = TypeName::getFullyQualifiedName(
+      T.getUnqualifiedType(), S.Context, P, /*WithGlobalNsPrefix=*/true);
+  if (!StringRef(N).starts_with("::"))
+    N = "::" + N;
+  return N + Quals;
 }
 
 QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
   // std::meta::__native_translation<T>::type, instantiated here: the
-  // translate_wire<T> visible where the native call is formed (4.2).
-  NamespaceDecl *Meta = getMetaNamespace(S, Loc);
+  // translate_wire<T> visible where the native call is formed.
   LookupResult R(S, &S.Context.Idents.get("__native_translation"), Loc,
                  Sema::LookupOrdinaryName);
-  R.setAllowHidden(true);
-  if (!Meta || !S.LookupQualifiedName(R, Meta))
+  if (!lookUpInMeta(S, getMetaNamespace(S, Loc), R))
     return T;
   auto *CT = R.getAsSingle<ClassTemplateDecl>();
   if (!CT)
@@ -558,7 +585,7 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
 
 std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
   // The reflection types have their native counterparts by the language
-  // (4.4), whatever the translation unit of the call included: a macro call
+  //, whatever the translation unit of the call included: a macro call
   // needs no <meta> where it is written.
   QualType C = T.getCanonicalType();
   if (!C.hasQualifiers()) {
@@ -567,7 +594,7 @@ std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
     if (isTokenSequence(C))
       return "::std::meta::native::token_sequence";
   }
-  // What the native code has where the call has T (4.2): T itself, or the
+  // What the native code has where the call has T: T itself, or the
   // type translate_wire<T> names where the call is formed. translate_wire is
   // the compiler's only: the native code does not see it.
   return printType(programTranslation(T, Loc));
@@ -617,41 +644,26 @@ TemplateDecl *SemaNative::lookupTemplate(StringRef Name, SourceLocation Loc) {
   return nullptr;
 }
 
-ExprResult SemaNative::findImplementation(CallExpr *Call,
-                                           bool IsSpecialization) {
+/// The template arguments of __builtin_ti_native_ref(2), Call's arguments
+/// from the fourth on: __tin_type<T>{} (NativeUnitPrelude) for a type T, a
+/// string literal for a template by its qualified name, else the value.
+bool SemaNative::implementationTemplateArgs(CallExpr *Call,
+                                            TemplateArgumentListInfo &TArgs) {
   SourceLocation Loc = Call->getBeginLoc();
-  auto Misuse = [&](const char *What) {
-    S.Diag(Loc, diag::err_native_ref_misuse) << What;
-    return ExprError();
-  };
-  if (Call->getNumArgs() < 3)
-    return Misuse("expected a name and a function pointer type");
-  const auto *Lit =
-      dyn_cast<StringLiteral>(Call->getArg(1)->IgnoreParenImpCasts());
-  const auto *PT = Call->getArg(2)->getType()->getAs<PointerType>();
-  const FunctionProtoType *FnTy =
-      PT ? PT->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
-  if (!Lit || !FnTy)
-    return Misuse("expected a name and a function pointer type");
-  StringRef Name = Lit->getString();
-  // The template arguments: __tin_type<T>{} (NativeUnitPrelude) for a type
-  // T, else the value.
-  TemplateArgumentListInfo TArgs(Loc, Loc);
   for (unsigned I = 3, N = Call->getNumArgs(); I != N; ++I) {
     Expr *E = Call->getArg(I);
     QualType T = E->getType();
     const auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
         T->getAsCXXRecordDecl());
     if (const auto *TN = dyn_cast<StringLiteral>(E->IgnoreParenImpCasts())) {
-      // A template, by its qualified name.
       TemplateDecl *TD = lookupTemplate(TN->getString(), Loc);
       if (!TD) {
         S.Diag(Loc, diag::err_native_no_type) << TN->getString();
-        return ExprError();
+        return false;
       }
-      TArgs.addArgument(TemplateArgumentLoc(
-          S.Context, TemplateArgument(TemplateName(TD)), Loc,
-          NestedNameSpecifierLoc(), Loc));
+      TArgs.addArgument(
+          TemplateArgumentLoc(S.Context, TemplateArgument(TemplateName(TD)),
+                              Loc, NestedNameSpecifierLoc(), Loc));
     } else if (Spec && Spec->getIdentifier() &&
                Spec->getName() == "__tin_type" &&
                Spec->getDeclContext()->isTranslationUnit()) {
@@ -659,39 +671,43 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
       TArgs.addArgument(TemplateArgumentLoc(
           TemplateArgument(A), S.Context.getTrivialTypeSourceInfo(A, Loc)));
     } else {
-      TArgs.addArgument(TemplateArgumentLoc(TemplateArgument(E, /*IsCanonical=*/false), E));
+      TArgs.addArgument(
+          TemplateArgumentLoc(TemplateArgument(E, /*IsCanonical=*/false), E));
     }
   }
+  return true;
+}
 
-  // The name, looked up from the global namespace.
+/// The native implementations known under \p Name, looked up from the
+/// global namespace: functions, or with \p IsSpecialization the functions
+/// of function templates. False after an error if there is none.
+bool SemaNative::implementationsNamed(StringRef Name, bool IsSpecialization,
+                                      SourceLocation Loc,
+                                      SmallVectorImpl<FunctionDecl *> &Found) {
   SmallVector<StringRef, 4> Parts;
   Name.split(Parts, "::");
   DeclContext *DC = S.Context.getTranslationUnitDecl();
-  LookupResult R(S, DeclarationName(), Loc, Sema::LookupOrdinaryName);
-  for (unsigned I = 0, N = Parts.size(); I != N; ++I) {
-    if (I + 1 == N) {
-      R.setLookupName(&S.Context.Idents.get(Parts[I]));
-      S.LookupQualifiedName(R, DC);
-      break;
-    }
-    LookupResult NS(S, &S.Context.Idents.get(Parts[I]), Loc,
+  for (StringRef Part : ArrayRef<StringRef>(Parts).drop_back()) {
+    LookupResult NS(S, &S.Context.Idents.get(Part), Loc,
                     Sema::LookupNamespaceName);
     S.LookupQualifiedName(NS, DC);
     auto *ND = NS.getAsSingle<NamespaceDecl>();
     if (!ND) {
       S.Diag(Loc, diag::err_native_no_function) << Name;
-      return ExprError();
+      return false;
     }
     DC = ND;
   }
-  SmallVector<FunctionDecl *, 4> Candidates;
+  LookupResult R(S, &S.Context.Idents.get(Parts.back()), Loc,
+                 Sema::LookupOrdinaryName);
+  S.LookupQualifiedName(R, DC);
   for (NamedDecl *ND : R) {
     NamedDecl *U = ND->getUnderlyingDecl();
-    auto *FD = IsSpecialization
-                   ? (isa<FunctionTemplateDecl>(U)
-                          ? cast<FunctionTemplateDecl>(U)->getTemplatedDecl()
-                          : nullptr)
-                   : dyn_cast<FunctionDecl>(U);
+    FunctionDecl *FD = nullptr;
+    if (!IsSpecialization)
+      FD = dyn_cast<FunctionDecl>(U);
+    else if (auto *FTD = dyn_cast<FunctionTemplateDecl>(U))
+      FD = FTD->getTemplatedDecl();
     if (!FD)
       continue;
     const TINativeAttr *A = nullptr;
@@ -701,48 +717,74 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
     if (!A || !A->getImplementation() ||
         (!A->getName().empty() && A->getName() != Name))
       continue;
-    Candidates.push_back(FD);
+    Found.push_back(FD);
   }
-  if (Candidates.empty()) {
+  if (Found.empty())
     S.Diag(Loc, diag::err_native_no_function) << Name;
+  return !Found.empty();
+}
+
+/// The specialization of the function template of \p FD for exactly the
+/// arguments \p TArgs and the type \p Want; null if there is none.
+FunctionDecl *
+SemaNative::implementationSpecialization(FunctionDecl *FD,
+                                         const TemplateArgumentListInfo &TArgs,
+                                         QualType Want, SourceLocation Loc) {
+  FunctionTemplateDecl *FTD = FD->getDescribedFunctionTemplate();
+  TemplateParameterList *TPL = FTD->getTemplateParameters();
+  // The arguments come flattened. A pack followed by other template
+  // parameters would take them all: give the arguments up to the end of that
+  // pack; the parameters after it are deduced from the type (or have
+  // defaults), as where the program calls it.
+  TemplateArgumentListInfo Explicit = TArgs;
+  for (unsigned I = 0, N = TPL->size(); I + 1 < N; ++I) {
+    if (!TPL->getParam(I)->isTemplateParameterPack())
+      continue;
+    unsigned After = N - 1 - I;
+    if (TArgs.size() >= I + After) {
+      Explicit = TemplateArgumentListInfo(Loc, Loc);
+      for (unsigned J = 0, E = TArgs.size() - After; J != E; ++J)
+        Explicit.addArgument(TArgs[J]);
+    }
+    break;
+  }
+  FunctionDecl *Spec = nullptr;
+  sema::TemplateDeductionInfo Info(Loc);
+  if (S.DeduceTemplateArguments(FTD, &Explicit, Want, Spec, Info,
+                                /*IsAddressOfFunction=*/true) !=
+          TemplateDeductionResult::Success ||
+      !Spec || Spec->getTemplateSpecializationArgs()->size() != TPL->size())
+    return nullptr;
+  return Spec;
+}
+
+ExprResult SemaNative::findImplementation(CallExpr *Call,
+                                          bool IsSpecialization) {
+  SourceLocation Loc = Call->getBeginLoc();
+  const auto *Lit =
+      Call->getNumArgs() >= 3
+          ? dyn_cast<StringLiteral>(Call->getArg(1)->IgnoreParenImpCasts())
+          : nullptr;
+  const auto *PT =
+      Lit ? Call->getArg(2)->getType()->getAs<PointerType>() : nullptr;
+  const FunctionProtoType *FnTy =
+      PT ? PT->getPointeeType()->getAs<FunctionProtoType>() : nullptr;
+  if (!FnTy) {
+    S.Diag(Loc, diag::err_native_ref_misuse)
+        << "expected a name and a function pointer type";
     return ExprError();
   }
+  StringRef Name = Lit->getString();
+  TemplateArgumentListInfo TArgs(Loc, Loc);
+  SmallVector<FunctionDecl *, 4> Candidates;
+  if (!implementationTemplateArgs(Call, TArgs) ||
+      !implementationsNamed(Name, IsSpecialization, Loc, Candidates))
+    return ExprError();
   QualType Want(FnTy, 0);
   for (FunctionDecl *FD : Candidates) {
-    if (IsSpecialization) {
-      // The specialization for exactly these template arguments.
-      FunctionDecl *Spec = nullptr;
-      sema::TemplateDeductionInfo Info(Loc);
-      // The arguments come flattened. A pack followed by other template
-      // parameters would take them all: give the arguments up to the end of
-      // that pack; the parameters after it are deduced from the type (or
-      // have defaults), as where the program calls it.
-      TemplateArgumentListInfo Explicit = TArgs;
-      TemplateParameterList *TPL =
-          FD->getDescribedFunctionTemplate()->getTemplateParameters();
-      for (unsigned I = 0, N = TPL->size(); I + 1 < N; ++I) {
-        if (!TPL->getParam(I)->isTemplateParameterPack())
-          continue;
-        unsigned After = N - 1 - I;
-        if (TArgs.size() >= I + After) {
-          Explicit = TemplateArgumentListInfo(Loc, Loc);
-          for (unsigned J = 0, E = TArgs.size() - After; J != E; ++J)
-            Explicit.addArgument(TArgs[J]);
-        }
-        break;
-      }
-      if (S.DeduceTemplateArguments(FD->getDescribedFunctionTemplate(),
-                                    &Explicit, Want, Spec, Info,
-                                    /*IsAddressOfFunction=*/true) !=
-              TemplateDeductionResult::Success ||
-          !Spec ||
-          Spec->getTemplateSpecializationArgs()->size() !=
-              FD->getDescribedFunctionTemplate()
-                  ->getTemplateParameters()
-                  ->size())
-        continue;
-      FD = Spec;
-    }
+    if (IsSpecialization &&
+        !(FD = implementationSpecialization(FD, TArgs, Want, Loc)))
+      continue;
     if (!S.Context.hasSameFunctionTypeIgnoringExceptionSpec(FD->getType(),
                                                             Want))
       continue;
@@ -754,6 +796,25 @@ ExprResult SemaNative::findImplementation(CallExpr *Call,
     S.Diag(FD->getLocation(), diag::note_native_candidate)
         << Name << printType(FD->getType());
   return ExprError();
+}
+
+/// __builtin_ti_native_ref(6, (T *)nullptr): whether the class T has the
+/// shape the standard structural rule asks of the class itself
+/// (Sema::isStructuralClassShape), a bool.
+static ExprResult structuralClassShape(Sema &S, CallExpr *Call) {
+  SourceLocation Loc = Call->getBeginLoc();
+  QualType T = pointeeOfArg(Call);
+  if (T.isNull()) {
+    S.Diag(Loc, diag::err_native_ref_misuse) << "expected (T *)nullptr";
+    return ExprError();
+  }
+  const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+  if (RD && !S.RequireCompleteType(Loc, T, diag::err_incomplete_type))
+    RD = RD->getDefinition();
+  else
+    RD = nullptr;
+  return CXXBoolLiteralExpr::Create(
+      S.Context, RD && S.isStructuralClassShape(RD), S.Context.BoolTy, Loc);
 }
 
 ExprResult SemaNative::checkRef(CallExpr *Call) {
@@ -789,25 +850,8 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
     CrossingSnapshot.clear();
     return crossingTypes(Call, 3);
   }
-  // 6: whether the class T has the shape the standard structural rule asks
-  // of the class itself (Sema::isStructuralClassShape), a bool.
-  if (Op == 6) {
-    QualType T = pointeeOfArg(Call);
-    if (T.isNull()) {
-      S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
-          << "expected (T *)nullptr";
-      return ExprError();
-    }
-    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-    if (RD && !S.RequireCompleteType(Call->getBeginLoc(), T,
-                                     diag::err_incomplete_type))
-      RD = RD->getDefinition();
-    else
-      RD = nullptr;
-    return CXXBoolLiteralExpr::Create(S.Context,
-                                      RD && S.isStructuralClassShape(RD),
-                                      S.Context.BoolTy, Call->getBeginLoc());
-  }
+  if (Op == 6)
+    return structuralClassShape(S, Call);
   S.Diag(Call->getBeginLoc(), diag::err_native_ref_misuse)
       << "operation " + std::to_string(Op.getSExtValue()) + " does not exist";
   return ExprError();
@@ -821,9 +865,9 @@ ExprResult SemaNative::checkRef(CallExpr *Call) {
 static std::vector<std::string> peImports(StringRef Image) {
   std::vector<std::string> Names;
   auto U16 = [&](size_t O) -> uint32_t {
-    return O + 2 <= Image.size()
-               ? uint32_t(uint8_t(Image[O])) | uint32_t(uint8_t(Image[O + 1])) << 8
-               : 0;
+    return O + 2 <= Image.size() ? uint32_t(uint8_t(Image[O])) |
+                                       uint32_t(uint8_t(Image[O + 1])) << 8
+                                 : 0;
   };
   auto U32 = [&](size_t O) -> uint32_t {
     return O + 4 <= Image.size() ? U16(O) | U16(O + 2) << 16 : 0;
@@ -860,16 +904,17 @@ static std::vector<std::string> peImports(StringRef Image) {
     size_t N = ToOffset(NameRVA);
     if (!N || N >= Image.size())
       break;
-    Names.push_back(Image.substr(N).take_until([](char C) { return !C; }).str());
+    Names.push_back(
+        Image.substr(N).take_until([](char C) { return !C; }).str());
   }
   return Names;
 }
 
 /// The library \p Lib needs that could not be loaded, to name it when \p Lib
-/// fails to load (recon/spec/behavior.md 4.1): from the loader's message on
-/// ELF systems, from the DLLs a PE image imports that are found where the
-/// loader looks (4.6): neither in \p Dirs, the compiler's directory nor the
-/// system directory (not on PATH, not next to \p Lib), else "".
+/// fails to load: from the loader's message on ELF systems, from the DLLs a
+/// PE image imports that are found where the loader looks: neither in \p Dirs,
+/// the compiler's directory nor the system directory (not on PATH, not next to
+/// \p Lib), else "".
 static std::string missingDependency(StringRef Lib, StringRef LoadError,
                                      const std::vector<std::string> &Dirs) {
   auto Buf = llvm::MemoryBuffer::getFile(Lib, /*IsText=*/false,
@@ -880,8 +925,8 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
   if (!Image.starts_with("MZ")) {
     // glibc: "<needed>: cannot open shared object file: ...".
     StringRef Needed = LoadError.split(": cannot open").first;
-    if (Needed != LoadError && llvm::sys::path::filename(Needed) !=
-                                   llvm::sys::path::filename(Lib))
+    if (Needed != LoadError &&
+        llvm::sys::path::filename(Needed) != llvm::sys::path::filename(Lib))
       return Needed.str();
     return "";
   }
@@ -889,12 +934,14 @@ static std::string missingDependency(StringRef Lib, StringRef LoadError,
   static int Anchor;
   Search.push_back(std::string(llvm::sys::path::parent_path(
       llvm::sys::fs::getMainExecutable("clang", &Anchor))));
-  if (std::optional<std::string> Root = llvm::sys::Process::GetEnv("SystemRoot"))
+  if (std::optional<std::string> Root =
+          llvm::sys::Process::GetEnv("SystemRoot"))
     Search.push_back(*Root + "\\System32");
   for (const std::string &Dll : peImports(Image)) {
     StringRef D(Dll);
     // API sets are resolved by the loader itself.
-    if (D.starts_with_insensitive("api-ms-") || D.starts_with_insensitive("ext-ms-"))
+    if (D.starts_with_insensitive("api-ms-") ||
+        D.starts_with_insensitive("ext-ms-"))
       continue;
     bool Found = false;
     for (const std::string &Dir : Search) {
@@ -926,12 +973,66 @@ std::vector<std::string> SemaNative::libraryDirs() const {
 void SemaNative::diagnoseLoadFailure(SourceLocation Loc, StringRef Lib,
                                      StringRef Err) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  std::string Needed = missingDependency(absolutePath(Lib), Err,
-                                         PPOpts.NativeLibraryDirs);
+  std::string Needed =
+      missingDependency(absolutePath(Lib), Err, PPOpts.NativeLibraryDirs);
   if (Needed.empty())
     S.Diag(Loc, diag::err_native_load) << Lib << Err;
   else
     S.Diag(Loc, diag::err_native_load_needed) << Needed << Lib << Err;
+}
+
+bool SemaNative::loadLibrariesInHelper(SourceLocation Loc,
+                                       ArrayRef<std::string> Given,
+                                       ArrayRef<std::string> Copies) {
+  for (size_t I = 0; I != Copies.size(); ++I) {
+    uint32_t Handle;
+    NativeHelper::Failure F;
+    if (Helper->load(Copies[I], Handle, F))
+      continue;
+    // Named as given, as when loaded in this process.
+    if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I])
+      diagnoseLoadFailure(Loc, Given[I], F.Message);
+    else
+      diagnoseHelperFailure(F, "", Loc);
+    return false;
+  }
+  return true;
+}
+
+bool SemaNative::loadLibrariesInProcess(SourceLocation Loc,
+                                        ArrayRef<std::string> Given,
+                                        ArrayRef<std::string> Copies) {
+  std::string Key = llvm::join(Copies, "\n");
+  LoadedLibraries &LL = loadedLibraries();
+  std::lock_guard<std::mutex> Lock(LL.M);
+  // Another set no compilation holds is unloaded.
+  for (auto It = LL.Sets.begin(); It != LL.Sets.end();) {
+    if (It->first != Key && !It->second.Holders) {
+      unload(It->second);
+      It = LL.Sets.erase(It);
+    } else {
+      ++It;
+    }
+  }
+  LoadedLibrarySet &Set = LL.Sets[Key];
+  for (size_t I = Set.Libs.size(); I < Copies.size(); ++I) {
+    std::string Err;
+    llvm::sys::DynamicLibrary DL =
+        loadNativeLibrary(Copies[I], libraryDirs(), &Err);
+    quietNativeRuntimes();
+    if (!DL.isValid()) {
+      if (!Set.Holders) {
+        unload(Set);
+        LL.Sets.erase(Key);
+      }
+      diagnoseLoadFailure(Loc, Given[I], Err);
+      return false;
+    }
+    Set.Libs.push_back(DL);
+  }
+  ++Set.Holders;
+  HeldLibs = Key;
+  return true;
 }
 
 bool SemaNative::loadLibraries(SourceLocation Loc) {
@@ -957,53 +1058,9 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
     }
     Copies.push_back(Copy);
   }
-  if (isolated()) {
-    for (size_t I = 0; I != Copies.size(); ++I) {
-      uint32_t Handle;
-      NativeHelper::Failure F;
-      if (Helper->load(Copies[I], Handle, F))
-        continue;
-      // Named as given, as when loaded in this process.
-      if (F.Kind == NativeHelper::Failure::Load && F.Library == Copies[I]) {
-        diagnoseLoadFailure(Loc, Given[I], F.Message);
-        return false;
-      }
-      diagnoseHelperFailure(F, "", Loc);
-      return false;
-    }
-  } else {
-    std::string Key = llvm::join(Copies, "\n");
-    LoadedLibraries &LL = loadedLibraries();
-    std::lock_guard<std::mutex> Lock(LL.M);
-    for (auto It = LL.Sets.begin(); It != LL.Sets.end();) {
-      if (It->first != Key && !It->second.Holders) {
-        unload(It->second);
-        It = LL.Sets.erase(It);
-      } else {
-        ++It;
-      }
-    }
-    LoadedLibrarySet &Set = LL.Sets[Key];
-    if (Set.Libs.size() != Copies.size()) {
-      for (size_t I = Set.Libs.size(); I != Copies.size(); ++I) {
-        std::string Err;
-        llvm::sys::DynamicLibrary DL =
-            loadNativeLibrary(Copies[I], libraryDirs(), &Err);
-        quietNativeRuntimes();
-        if (!DL.isValid()) {
-          if (!Set.Holders) {
-            unload(Set);
-            LL.Sets.erase(Key);
-          }
-          diagnoseLoadFailure(Loc, Given[I], Err);
-          return false;
-        }
-        Set.Libs.push_back(DL);
-      }
-    }
-    ++Set.Holders;
-    HeldLibs = Key;
-  }
+  if (isolated() ? !loadLibrariesInHelper(Loc, Given, Copies)
+                 : !loadLibrariesInProcess(Loc, Given, Copies))
+    return false;
   LoadedLibs = std::move(Copies);
   State = LibState::Loaded;
   // The compile depends on the libraries it calls: a rebuilt library reruns
@@ -1013,59 +1070,35 @@ bool SemaNative::loadLibraries(SourceLocation Loc) {
   return true;
 }
 
-/// The target the native code is built for: one named in
-/// -fnative-compile-arg= (\p Target stays empty: it is passed as given),
-/// else the one the module files were built for (all the same), else the
-/// compiler's own (empty). For the MSVC target, the DLL runtime (/MD or
-/// /MDd) of the module files (all the same) goes to \p DebugRuntime.
-/// The target itself goes to \p Triple.
-bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
-                              std::string &Target, bool &DebugRuntime,
-                              bool Quiet) {
+/// The target the module files were built for, all the same, in \p Triple
+/// ("" if none says); false (after an error unless \p Quiet) if they differ.
+bool SemaNative::moduleFilesTarget(SourceLocation Loc, std::string &Triple,
+                                   bool Quiet) {
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  const std::vector<std::string> &Args = PPOpts.NativeCompileArgs;
-  std::string Given = PPOpts.NativeTarget;
-  // The last --target of the native compile options, as the driver takes it.
-  if (Given.empty())
-    forEachOption(Args, llvm::opt::Visibility(options::ClangOption),
-                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
-                    if (A.getOption().matches(options::OPT_target))
-                      Given = A.getValue();
-                  });
-  std::string FromModules;
   const auto &Builds = PPOpts.NativeModuleBuilds;
   for (size_t I = 0; I != Builds.size(); ++I) {
     if (Builds[I].Triple.empty())
       continue;
-    if (FromModules.empty()) {
-      FromModules = Builds[I].Triple;
-    } else if (llvm::Triple(FromModules) != llvm::Triple(Builds[I].Triple)) {
-      if (Quiet)
-        return false;
-      S.Diag(Loc, diag::err_native_targets_differ)
-          << PPOpts.NativeModuleFiles[0] << FromModules
-          << PPOpts.NativeModuleFiles[I] << Builds[I].Triple;
+    if (Triple.empty()) {
+      Triple = Builds[I].Triple;
+    } else if (llvm::Triple(Triple) != llvm::Triple(Builds[I].Triple)) {
+      if (!Quiet)
+        S.Diag(Loc, diag::err_native_targets_differ)
+            << PPOpts.NativeModuleFiles[0] << Triple
+            << PPOpts.NativeModuleFiles[I] << Builds[I].Triple;
       return false;
     }
   }
-  if (!PPOpts.NativeTarget.empty())
-    Target = PPOpts.NativeTarget; // -fnative-target= is not a compile arg
-  else if (Given.empty())
-    Target = FromModules;
-  // Else the program's target if it runs on this machine (4.5), else this
-  // machine's (the compiler's default).
-  if (Given.empty() && Target.empty()) {
-    const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
-    llvm::Triple Host(llvm::sys::getProcessTriple());
-    if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
-      Target = Program.str();
-  }
-  llvm::Triple T(Given.empty() ? Target : Given);
-  if (T.getTriple().empty())
-    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
-  Triple = T;
-  if (!T.isWindowsMSVCEnvironment())
-    return true;
+  return true;
+}
+
+/// For the MSVC target: whether the module files use the debug DLL runtime
+/// (/MDd rather than /MD), all the same; false (after an error unless
+/// \p Quiet) if one uses the static runtime or they differ.
+bool SemaNative::moduleFilesRuntime(SourceLocation Loc, bool &DebugRuntime,
+                                    bool Quiet) {
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  const auto &Builds = PPOpts.NativeModuleBuilds;
   std::optional<bool> Debug;
   for (size_t I = 0; I != Builds.size(); ++I) {
     if (Builds[I].Triple.empty())
@@ -1093,6 +1126,46 @@ bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
   return true;
 }
 
+/// The target the native code is built for: one named in
+/// -fnative-compile-arg= (\p Target stays empty: it is passed as given),
+/// else the one the module files were built for, else the program's if it
+/// runs on this machine, else the compiler's own (empty). The target itself
+/// goes to \p Triple; for the MSVC target, the DLL runtime of the module
+/// files to \p DebugRuntime.
+bool SemaNative::nativeTarget(SourceLocation Loc, llvm::Triple &Triple,
+                              std::string &Target, bool &DebugRuntime,
+                              bool Quiet) {
+  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
+  std::string Given = PPOpts.NativeTarget;
+  // The last --target of the native compile options, as the driver takes it.
+  if (Given.empty())
+    forEachOption(PPOpts.NativeCompileArgs,
+                  llvm::opt::Visibility(options::ClangOption),
+                  [&](const llvm::opt::Arg &A, ArrayRef<std::string>) {
+                    if (A.getOption().matches(options::OPT_target))
+                      Given = A.getValue();
+                  });
+  std::string FromModules;
+  if (!moduleFilesTarget(Loc, FromModules, Quiet))
+    return false;
+  if (!PPOpts.NativeTarget.empty())
+    Target = PPOpts.NativeTarget; // -fnative-target= is not a compile arg
+  else if (Given.empty())
+    Target = FromModules;
+  if (Given.empty() && Target.empty()) {
+    const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
+    llvm::Triple Host(llvm::sys::getProcessTriple());
+    if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
+      Target = Program.str();
+  }
+  llvm::Triple T(Given.empty() ? Target : Given);
+  if (T.getTriple().empty())
+    T = llvm::Triple(llvm::sys::getDefaultTargetTriple());
+  Triple = T;
+  return !T.isWindowsMSVCEnvironment() ||
+         moduleFilesRuntime(Loc, DebugRuntime, Quiet);
+}
+
 static std::string md5Hex(StringRef Data) {
   llvm::MD5 H;
   H.update(Data);
@@ -1111,7 +1184,7 @@ bool SemaNative::nativeSettings(SourceLocation Loc,
   if (!nativeTarget(Loc, Native, Set.Target, Set.DebugRuntime, Quiet))
     return false;
   // The program's other options (target, code generation, libraries,
-  // toolchain) when the native code is built for the program's target (4.5).
+  // toolchain) when the native code is built for the program's target.
   const llvm::Triple &Program = S.Context.getTargetInfo().getTriple();
   if (gcpp::sameMachine(Native, Program))
     llvm::append_range(Set.PassThrough, PPOpts.NativeProgramArgs);
@@ -1153,7 +1226,7 @@ bool SemaNative::makeCache(SourceLocation Loc, bool Quiet) {
     // The module files are given per call (call()): each generated unit
     // reads only the native version of the module it calls into.
     // The generated unit is native code: the module files are native
-    // versions (4.5), which it imports as the version of its own build.
+    // versions, which it imports as the version of its own build.
     Set.CompileOptions.push_back("-Xclang");
     Set.CompileOptions.push_back("-fgcpp-native-build");
     // Only the compiler sees native versions: the generated unit imports
@@ -1166,7 +1239,7 @@ bool SemaNative::makeCache(SourceLocation Loc, bool Quiet) {
 }
 
 /// The headers every generated translation unit includes first: the library
-/// types that cross (4.2) can be named there. The unit's text has it, and
+/// types that cross can be named there. The unit's text has it, and
 /// its precompiled header is made of it: the guard keeps a unit compiled
 /// with that header from defining __tin_type again (which failed every such
 /// compile, and the unit was compiled again without the header).
@@ -1198,95 +1271,6 @@ void SemaNative::prepare() {
     return;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   Cache->prepare(NativeUnitPrelude);
-}
-
-SemaNative::Entry
-SemaNative::getEntry(const std::string &Name, const std::string &Text,
-                     const std::string &SharedText,
-                     std::function<bool(unsigned)> OnCompileError,
-                     SourceLocation Loc) {
-  UsedNative = true;
-  // An isolated call and one in this process have entries of their own.
-  std::string Key = (isolated() ? "isolated\n" : "\n") + Text;
-  auto It = Entries.find(Key);
-  if (It != Entries.end())
-    return It->second;
-  // Building and loading the native code reads and writes files.
-  auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-  if (!makeCache(Loc, /*Quiet=*/false))
-    return {};
-  if (!loadLibraries(Loc))
-    return {};
-  std::vector<NativeBuildCache::Object> Objects;
-  NativeBuildCache::Source Src{Name, Text, std::move(OnCompileError)};
-  Src.Generated = true;
-  Src.Prelude = NativeUnitPrelude;
-  NativeBuildCache::Source Shared{Name, SharedText, nullptr};
-  Shared.Generated = true;
-  Shared.Prelude = NativeUnitPrelude;
-  // The module files the text names (call()).
-  std::string ModuleOptions;
-  for (StringRef Line : llvm::split(StringRef(Text), '\n')) {
-    if (!Line.consume_front("// module file "))
-      continue;
-    ModuleOptions += "'-fmodule-file=" + Line.rsplit(' ').first.str() + "' ";
-  }
-  NativeBuildCache::Source Sources[] = {std::move(Src), std::move(Shared)};
-  if (!Cache->buildObjects(Loc, Sources, ModuleOptions, Objects) ||
-      Objects.size() != 2 || Objects[0].Key.empty() || Objects[1].Key.empty())
-    return {};
-  // On ELF hosts a minimal link: the libraries it needs are loaded already
-  // (loadLibraries), and its undefined symbols are theirs.
-  std::string LinkOptions;
-  bool Minimal = Cache->minimalLinks();
-  for (const std::string &L : LoadedLibs) {
-    if (Minimal)
-      break;
-    std::string O = Cache->linkOptionsFor(Loc, L);
-    if (O.empty())
-      return {};
-    LinkOptions += O;
-  }
-  std::string Lib = Cache->buildLibrary(Loc, Objects, LinkOptions, Minimal);
-  if (Lib.empty())
-    return {};
-  llvm::TimeTraceScope Trace("NativeLoad");
-  std::string Err;
-  if (isolated()) {
-    Entry E;
-    uint32_t Handle;
-    NativeHelper::Failure F;
-    if (!Helper->load(Lib, Handle, F)) {
-      diagnoseHelperFailure(F, Name, Loc);
-      return {};
-    }
-    E.Handle = Handle;
-    Entries[Key] = E;
-    return E;
-  }
-  llvm::sys::DynamicLibrary DL = loadNativeLibrary(Lib, libraryDirs(), &Err);
-  quietNativeRuntimes();
-  if (!DL.isValid()) {
-    S.Diag(Loc, diag::err_native_load) << Lib << Err;
-    return {};
-  }
-  {
-    // Unloaded with the user's libraries it is linked with.
-    LoadedLibraries &LL = loadedLibraries();
-    std::lock_guard<std::mutex> Lock(LL.M);
-    LL.Sets[*HeldLibs].Generated.push_back(DL);
-  }
-  Entry E;
-  E.Call = reinterpret_cast<EntryFn>(
-      DL.getAddressOfSymbol("__tin_native_entry"));
-  E.Free = reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
-  if (!E.Call || !E.Free) {
-    S.Diag(Loc, diag::err_native_entry)
-        << Lib << (E.Call ? "__tin_native_free" : "__tin_native_entry");
-    return {};
-  }
-  Entries[Key] = E;
-  return E;
 }
 
 /// \p S as a string literal (octal escapes: no escape runs into the next
@@ -1366,7 +1350,7 @@ void SemaNative::requestPolicy(unsigned Policy, SourceLocation Loc) {
     return;
   }
   // A module without native code (declared without `native`): the request
-  // has no effect (4.1). A partition does not know about its module.
+  // has no effect. A partition does not know about its module.
   if (!M->getVersionWords().hasNative() && !M->isModulePartition())
     S.Diag(Loc, diag::warn_native_policy_unused)
         << M->getPrimaryModuleInterfaceName();
@@ -1402,28 +1386,36 @@ bool SemaNative::call(const FunctionDecl *FD, StringRef In, std::string &Out,
   return false;
 }
 
-bool SemaNative::diagnoseOutOfDate(const FunctionDecl *FD,
-                                   SourceLocation Loc) {
+bool SemaNative::diagnoseOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
   const Module *M = FD ? FD->getOwningModule() : nullptr;
   if (!M || !M->isNamedModule())
     return false;
   std::string Owner = M->getPrimaryModuleInterfaceName().str();
   const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  bool Stale = false;
+  // Why, each said in a note: a native module file of the module older than
+  // one of its inputs, a library that is not there.
+  SmallVector<size_t, 2> Older;
   for (size_t I = 0; I != PPOpts.NativeModuleNames.size(); ++I) {
     StringRef N = PPOpts.NativeModuleNames[I];
     if ((N == Owner || N.starts_with(Owner + ":")) &&
         I < PPOpts.NativeModuleBuilds.size() &&
         !PPOpts.NativeModuleBuilds[I].ChangedInput.empty())
-      Stale = true;
+      Older.push_back(I);
   }
+  SmallVector<StringRef, 2> Missing;
   auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
   for (const std::string &L : S.getLangOpts().NativeMacroLibs)
     if (!llvm::sys::fs::exists(absolutePath(L)))
-      Stale = true;
-  if (!Stale)
+      Missing.push_back(L);
+  if (Older.empty() && Missing.empty())
     return false;
   S.Diag(Loc, diag::err_native_library_out_of_date) << Owner;
+  for (size_t I : Older)
+    S.Diag(Loc, diag::note_native_module_out_of_date)
+        << PPOpts.NativeModuleFiles[I]
+        << PPOpts.NativeModuleBuilds[I].ChangedInput;
+  for (StringRef L : Missing)
+    S.Diag(Loc, diag::note_native_library_missing) << L;
   return true;
 }
 
@@ -1451,114 +1443,247 @@ void SemaNative::noteOutOfDate(const FunctionDecl *FD, SourceLocation Loc) {
     S.Diag(Loc, diag::note_native_module_none) << Owner;
 }
 
-bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
-                         SourceLocation Loc, InjectionSource Source) {
-  // -fnative-calls=: "none" runs no call, nor does "isolated" without the
-  // helper (clang-native-helper next to this program) when that is optional
-  // (clangd's default). The evaluation fails (note_ti_native_call_failed, by
-  // which tools leave out what depends on it); one information note says
-  // why. "isolated" runs the calls in the helper; without it, an error.
-  const PreprocessorOptions &Opts = S.getPreprocessor().getPreprocessorOpts();
-  StringRef Mode = Opts.NativeCalls;
-  // 4.1: the module of the function may ask where its calls run; from
-  // in-process to isolated always, to in-process under "isolated" with
-  // -fnative-calls-override=permissive.
-  const Module *OwnerModule = FD ? FD->getOwningModule() : nullptr;
-  if (Mode != "none" && OwnerModule && OwnerModule->isNamedModule()) {
-    StringRef Owner = OwnerModule->getPrimaryModuleInterfaceName();
-    auto It = Policies.find(Owner);
-    if (It != Policies.end()) {
-      if (It->second.Policy == 1)
-        Mode = "isolated";
-      else if (Mode == "isolated" && Opts.NativeCallsOverride == "permissive")
-        Mode = "in-process";
-      else if (Mode == "isolated" && NotGranted.insert(Owner).second)
-        S.Diag(Loc, diag::warn_native_policy_not_granted) << Owner;
-    }
+/// Bytes 0-7 of \p Bytes (as many as there are) as a little-endian number.
+static uint64_t readU64(StringRef Bytes) {
+  uint64_t V = 0;
+  for (size_t I = 0; I < 8 && I < Bytes.size(); ++I)
+    V |= uint64_t((unsigned char)Bytes[I]) << (8 * I);
+  return V;
+}
+
+/// The start of the entry of a generated unit, up to its body.
+static const char EntryHead[] =
+    "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+    "extern \"C\" int __tin_native_entry(const char *__input, unsigned long "
+    "long __n, char **__output, unsigned long long *__outn) {\n";
+
+/// After the entry: the function that frees the result buffer.
+static const char EntryTail[] =
+    "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
+    "extern \"C\" void __tin_native_free(char *__p) "
+    "{ ::std::meta::__native_free(__p); }\n";
+
+/// The shared catch unit of a set of imports: the catch of the exceptions of
+/// the types every unit with these imports has (the snapshot), compiled once
+/// for them and linked into each unit.
+static const char SharedCatch[] =
+    "bool ::std::meta::__native_shared_catch(const ::std::exception_ptr "
+    "&__e, ::std::string &__res) {\n"
+    "  return ::std::meta::__native_catch(__e, __res, "
+    "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
+    "::std::meta::__native_basic_types{}, "
+    "::std::meta::__native_types<>{});\n}\n";
+
+/// One native call: the generated translation units it needs, built, loaded
+/// and run. The unit whose entry calls the function, linked with the shared
+/// catch unit of its imports; when the function throws an exception of a
+/// type that unit does not catch, a unit that catches it.
+class SemaNative::CallUnit {
+public:
+  CallUnit(SemaNative &N, const FunctionDecl *FD, SourceLocation Loc)
+      : N(N), S(N.S), FD(FD), Loc(Loc),
+        PPOpts(N.S.getPreprocessor().getPreprocessorOpts()) {}
+
+  /// -fnative-calls= for this call: "none" runs no call, "isolated" runs it
+  /// in the helper (clang-native-helper next to this program). The module of
+  /// the function may ask where its calls run: from in-process to isolated
+  /// always, to in-process under "isolated" with
+  /// -fnative-calls-override=permissive.
+  StringRef mode() {
+    StringRef Mode = PPOpts.NativeCalls;
+    const Module *M = FD ? FD->getOwningModule() : nullptr;
+    if (Mode == "none" || !M || !M->isNamedModule())
+      return Mode;
+    StringRef Owner = M->getPrimaryModuleInterfaceName();
+    auto It = N.Policies.find(Owner);
+    if (It == N.Policies.end())
+      return Mode;
+    if (It->second.Policy == 1)
+      return "isolated";
+    if (Mode == "isolated" && PPOpts.NativeCallsOverride == "permissive")
+      return "in-process";
+    if (Mode == "isolated" && N.NotGranted.insert(Owner).second)
+      S.Diag(Loc, diag::warn_native_policy_not_granted) << Owner;
+    return Mode;
   }
-  llvm::SaveAndRestore KeepMode(CallIsolated, Mode == "isolated");
-  if (Mode == "isolated" && !Helper) {
-    std::string Program = NativeHelper::find();
-    if (!Program.empty()) {
-      // The library directories are made absolute against the working
-      // directory, which is read from the file system.
-      auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-      Helper = std::make_unique<NativeHelper>(Program, libraryDirs());
-    } else if (!Opts.NativeHelperOptional) {
-      if (!HelperMissing)
-        S.Diag(Loc, diag::err_native_helper_missing) << NativeHelper::path();
-      HelperMissing = true;
+
+  /// Whether the call runs under \p Mode. "isolated" without the helper is an
+  /// error, unless the helper is optional (clangd's default): then, as under
+  /// "none", the evaluation fails (note_ti_native_call_failed, by which tools
+  /// leave out what depends on it) and diagnoseNotRun says why.
+  bool mayRun(StringRef Mode) {
+    if (Mode == "isolated" && !N.Helper) {
+      std::string Program = NativeHelper::find();
+      if (!Program.empty()) {
+        // The library directories are made absolute against the working
+        // directory, which is read from the file system.
+        auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+        N.Helper = std::make_unique<NativeHelper>(Program, N.libraryDirs());
+      } else if (!PPOpts.NativeHelperOptional) {
+        if (!N.HelperMissing)
+          S.Diag(Loc, diag::err_native_helper_missing) << NativeHelper::path();
+        N.HelperMissing = true;
+        return false;
+      }
+    }
+    if (Mode == "none" || (Mode == "isolated" && !N.Helper)) {
+      if (N.NotRunLoc.isInvalid())
+        N.NotRunLoc = Loc;
       return false;
     }
+    return true;
   }
-  if (Mode == "none" || (Mode == "isolated" && !Helper)) {
-    if (NotRunLoc.isInvalid())
-      NotRunLoc = Loc;
-    return false;
-  }
-  std::string Name = knownName(FD);
-  // The input: the 8-byte length of the values of the template arguments,
-  // those values, the arguments (std::meta::__native_call).
-  StringRef Values;
-  {
-    uint64_t Len = 0;
-    for (int I = 0; I < 8 && I < (int)In.size(); ++I)
-      Len |= uint64_t((unsigned char)In[I]) << (8 * I);
-    if (In.size() < 8 + Len) {
-      S.Diag(Loc, diag::err_native_ref_misuse) << "malformed native call";
+
+  /// Makes the text of the units; \p Values: the values of the template
+  /// arguments. False after an error.
+  bool build(StringRef Values) {
+    Name = knownName(FD);
+    if (PPOpts.NativeModuleFiles.empty() &&
+        S.getLangOpts().NativeMacroLibs.empty()) {
+      S.Diag(Loc, diag::err_native_no_code) << Name;
       return false;
     }
-    Values = In.substr(8, Len);
-    In = In.substr(8 + Len);
+    std::string Lines = "// Generated by clang: native compile-time code.\n";
+    std::string Imports;
+    if (!addModuleFiles(owner(), Lines, Imports))
+      return false;
+    std::string Signature = signature();
+    if (!addTemplateArguments(Values))
+      return false;
+    // The library types that cross can be named after the prelude.
+    Head = Lines + NativeUnitPrelude + Imports + CrossingSnapshotLine;
+    SharedText = Head + SharedCatch;
+    Text = entryText(Signature);
+    return true;
   }
-  const PreprocessorOptions &PPOpts = S.getPreprocessor().getPreprocessorOpts();
-  if (PPOpts.NativeModuleFiles.empty() &&
-      S.getLangOpts().NativeMacroLibs.empty()) {
-    S.Diag(Loc, diag::err_native_no_code) << Name;
-    return false;
+
+  /// Runs the call with the arguments \p In; \p Out: the result, as
+  /// __native_call reads it.
+  bool run(StringRef In, std::string &Out) {
+    // An error on the line of a type argument: the native code has no type
+    // of that name.
+    auto OnCompileError = [&](unsigned Line) {
+      if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
+        return false;
+      S.Diag(Loc, diag::err_native_no_type_arg)
+          << TypeArgs[Line - FirstTypeLine].Shown << Name;
+      return true;
+    };
+    Entry E = load(Text, OnCompileError);
+    if (!E.valid())
+      return false;
+    int Status = 0;
+    if (!runEntry(E, In, Status, Out))
+      return false;
+    if (Status == 2 && Out.size() > 8 && !catchPending(Status, Out))
+      return false;
+    return result(Status, Out);
   }
-  // The generated translation unit: it imports the native version of the
-  // module the function belongs to (with its partitions), and no other: the
-  // native versions of other modules may import target versions of the same
-  // names, and no unit sees both versions of a module (4.5). Without such a
-  // module (or a module file of it), every module file given.
-  std::string Owner;
-  if (const Module *M = FD->getOwningModule())
-    if (M->isNamedModule())
-      Owner = M->getPrimaryModuleInterfaceName().str();
-  // Declared outside any module: the module whose native version has a
-  // native implementation known under the name. The native versions of
-  // other modules may import the target version of that module.
-  if (Owner.empty()) {
+
+private:
+  SemaNative &N;
+  Sema &S;
+  const FunctionDecl *FD;
+  SourceLocation Loc;
+  const PreprocessorOptions &PPOpts;
+  /// The name the function is known under in native code.
+  std::string Name;
+  /// What every unit of the call begins with: its module files, the
+  /// prelude, its imports and the crossing snapshot.
+  std::string Head;
+  /// The unit whose entry calls the function, and the shared catch unit.
+  std::string Text, SharedText;
+  /// A type argument: as the native code spells it, and as an error shows
+  /// it. Each is named on a line of its own in the unit (__tin_targN), the
+  /// first at FirstTypeLine, so that a type the native code does not have is
+  /// reported by its name.
+  struct TypeArgument {
+    std::string Spelling, Shown;
+  };
+  std::vector<TypeArgument> TypeArgs;
+  unsigned FirstTypeLine = 0;
+  /// The template arguments, as the entry passes them on.
+  std::string TemplateArgText;
+  /// The values of the template arguments, and as a string literal.
+  StringRef CallValues;
+  std::string CallValuesLiteral;
+  unsigned ValueIndex = 0;
+
+  /// The module whose native version the units import: the one the function
+  /// belongs to; for a function declared outside any module, the one whose
+  /// native version has a native implementation known under its name. ""
+  /// for none.
+  std::string owner() const {
+    if (const Module *M = FD->getOwningModule())
+      if (M->isNamedModule())
+        return M->getPrimaryModuleInterfaceName().str();
     StringRef Wanted = StringRef(Name).ltrim(':');
     for (size_t I = 0; I != PPOpts.NativeModuleBuilds.size() &&
-                       I != PPOpts.NativeModuleNames.size() && Owner.empty();
+                       I != PPOpts.NativeModuleNames.size();
          ++I)
-      for (const std::string &N : PPOpts.NativeModuleBuilds[I].Implementations)
-        if (StringRef(N).ltrim(':') == Wanted) {
-          Owner = StringRef(PPOpts.NativeModuleNames[I]).split(':').first.str();
-          break;
-        }
+      for (const std::string &Impl :
+           PPOpts.NativeModuleBuilds[I].Implementations)
+        if (StringRef(Impl).ltrim(':') == Wanted)
+          return StringRef(PPOpts.NativeModuleNames[I]).split(':').first.str();
+    return "";
   }
-  auto OwnedBy = [&](StringRef N) {
-    return N == Owner || N.starts_with(Owner + ":");
-  };
-  bool AnyOwned = !Owner.empty() &&
-                  llvm::any_of(PPOpts.NativeModuleNames,
-                               [&](const std::string &N) { return OwnedBy(N); });
-  std::string Text = "// Generated by clang: native compile-time code "
-                     "(recon/spec/behavior.md 4.1).\n";
-  std::string Imports;
-  for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I) {
-    if (AnyOwned && !OwnedBy(PPOpts.NativeModuleNames[I]))
-      continue;
+
+  /// Adds the module file lines of the units to \p Lines (getEntry gives a
+  /// unit exactly the files named there) and their imports to \p Imports.
+  /// The units import the native version of \p Owner (with its partitions)
+  /// and no other: the native versions of other modules may import target
+  /// versions of the same names, and no unit sees both versions of a module.
+  /// Without such a module (or a module file of it), every module file given.
+  bool addModuleFiles(const std::string &Owner, std::string &Lines,
+                      std::string &Imports) {
+    auto OwnedBy = [&](StringRef M) {
+      return M == Owner || M.starts_with(Owner + ":");
+    };
+    bool AnyOwned = !Owner.empty() && llvm::any_of(PPOpts.NativeModuleNames,
+                                                   [&](const std::string &M) {
+                                                     return OwnedBy(M);
+                                                   });
+    for (size_t I = 0; I != PPOpts.NativeModuleFiles.size(); ++I) {
+      if (AnyOwned && !OwnedBy(PPOpts.NativeModuleNames[I]))
+        continue;
+      if (!checkModuleFile(I))
+        return false;
+      const std::string &F = PPOpts.NativeModuleFiles[I];
+      const std::string &Hash = moduleFileHash(F);
+      std::string Abs;
+      {
+        auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+        Abs = N.absolutePath(F);
+      }
+      const std::string &ModuleName = PPOpts.NativeModuleNames[I];
+      Lines += "// module file " + ModuleName + "=" + Abs + " " + Hash + "\n";
+      // A partition is not imported: its primary interface brings in what it
+      // exports, and the file is still given (-fmodule-file=a:p=...). A
+      // native version is imported with `native import`, an ordinary module
+      // compiled for the native machine with `import`.
+      if (!StringRef(ModuleName).contains(':'))
+        Imports += (I < PPOpts.NativeModuleBuilds.size() &&
+                            PPOpts.NativeModuleBuilds[I].NativeVersion
+                        ? "native import "
+                        : "import ") +
+                   ModuleName + ";\n";
+    }
+    return true;
+  }
+
+  /// Whether the native module file \p I can be imported: it has a module
+  /// name (it was not made by another version of the compiler), and native
+  /// code is compiled in the program's language mode: a file of another is
+  /// refused, as the compiler refuses any module file of another mode, here
+  /// with both modes named.
+  bool checkModuleFile(size_t I) {
     const std::string &F = PPOpts.NativeModuleFiles[I];
+    const auto *Build = I < PPOpts.NativeModuleBuilds.size()
+                            ? &PPOpts.NativeModuleBuilds[I]
+                            : nullptr;
     if (I >= PPOpts.NativeModuleNames.size() ||
         PPOpts.NativeModuleNames[I].empty()) {
-      StringRef Version =
-          I < PPOpts.NativeModuleBuilds.size()
-              ? StringRef(PPOpts.NativeModuleBuilds[I].CompilerVersion)
-              : StringRef();
+      StringRef Version = Build ? StringRef(Build->CompilerVersion) : "";
       if (!Version.empty() && Version != getClangFullRepositoryVersion())
         S.Diag(Loc, diag::err_native_module_version)
             << F << Version << getClangFullRepositoryVersion();
@@ -1566,227 +1691,287 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
         S.Diag(Loc, diag::err_native_module_name) << F;
       return false;
     }
-    // Native code is compiled in the program's language mode (4.5): a file
-    // of another is refused, as the compiler refuses any module file of
-    // another mode, here with both modes named.
-    if (I < PPOpts.NativeModuleBuilds.size() &&
-        !PPOpts.NativeModuleBuilds[I].LangStandard.empty() &&
-        S.getLangOpts().LangStd != LangStandard::lang_unspecified) {
-      StringRef Own =
-          LangStandard::getLangStandardForKind(S.getLangOpts().LangStd)
-              .getName();
-      if (PPOpts.NativeModuleBuilds[I].LangStandard != Own) {
-        S.Diag(Loc, diag::err_native_module_standard)
-            << F << PPOpts.NativeModuleBuilds[I].LangStandard << Own;
-        return false;
-      }
-    }
-    // The content of the module file is part of the cache key: read once
-    // in a translation unit.
-    auto [It, New] = ModuleFileHashes.try_emplace(F);
-    if (New) {
-      auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-      // Read, not mapped: Windows cannot replace a mapped file, and the
-      // build rewrites module files while an editor's clangd compiles. (A
-      // file is read rather than mapped only with a null terminator.)
-      if (auto Buf = llvm::MemoryBuffer::getFile(absolutePath(F),
-                                                 /*IsText=*/false,
-                                                 /*RequiresNullTerminator=*/
-                                                 true, /*IsVolatile=*/true))
-        It->second = md5Hex((*Buf)->getBuffer());
-    }
-    const std::string &Hash = It->second;
-    // getEntry gives the unit exactly the module files named here.
-    std::string Abs;
-    {
-      auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
-      Abs = absolutePath(F);
-    }
-    Text += "// module file " + PPOpts.NativeModuleNames[I] + "=" + Abs + " " +
-            Hash + "\n";
-    // A partition is not imported: its primary interface brings in what it
-    // exports, and the file is still given (-fmodule-file=a:p=...). A native
-    // version is imported with `native import`, an ordinary module compiled
-    // for the native machine with `import` (4.5).
-    if (!StringRef(PPOpts.NativeModuleNames[I]).contains(':'))
-      Imports += (I < PPOpts.NativeModuleBuilds.size() &&
-                          PPOpts.NativeModuleBuilds[I].NativeVersion
-                      ? "native import "
-                      : "import ") +
-                 PPOpts.NativeModuleNames[I] + ";\n";
+    if (!Build || Build->LangStandard.empty() ||
+        S.getLangOpts().LangStd == LangStandard::lang_unspecified)
+      return true;
+    StringRef Own =
+        LangStandard::getLangStandardForKind(S.getLangOpts().LangStd).getName();
+    if (Build->LangStandard == Own)
+      return true;
+    S.Diag(Loc, diag::err_native_module_standard)
+        << F << Build->LangStandard << Own;
+    return false;
   }
-  // The type the native function is matched with: each parameter as the
-  // native code has it (translate_wire, 4.2); the result too (only
-  // std::meta::info has another type there, native::info, 4.4).
-  const auto *Proto = FD->getType()->castAs<FunctionProtoType>();
-  std::string SigText = nativeSpelling(Proto->getReturnType(), Loc) + " (*)(";
-  for (unsigned I = 0, N = Proto->getNumParams(); I != N; ++I)
-    SigText += (I ? ", " : "") + nativeSpelling(Proto->getParamType(I), Loc);
-  SigText += ")";
-  std::string Quoted;
-  for (char C : Name)
-    if (C != '"' && C != '\\')
-      Quoted += C;
-  // Template arguments are passed along, all of them: a type or a template
-  // by its name, a value sent like a function argument (rebuilt in the
-  // generated translation unit with wire<T>::from).
-  std::string TArgText;
-  // The type arguments, each named on a line of its own in the generated
-  // translation unit (__tin_targN), so that a type the native code does not
-  // have is reported by its name (4.3, errors at a call).
-  struct TypeArg {
-    std::string Spelling, Shown;
-  };
-  std::vector<TypeArg> TypeArgs;
-  if (const TemplateArgumentList *TAL = FD->getTemplateSpecializationArgs()) {
-    bool Ok = true;
-    unsigned ValueIndex = 0;
-    std::string ValuesLit = quoteBytes(Values);
+
+  /// The MD5 of the module file \p F, part of the cache key: read once in a
+  /// translation unit; "" if it cannot be read.
+  const std::string &moduleFileHash(const std::string &F) {
+    auto [It, New] = N.ModuleFileHashes.try_emplace(F);
+    if (!New)
+      return It->second;
+    auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+    // Read, not mapped: Windows cannot replace a mapped file, and the build
+    // rewrites module files while an editor's clangd compiles. (A file is
+    // read rather than mapped only with a null terminator.)
+    if (auto Buf = llvm::MemoryBuffer::getFile(N.absolutePath(F),
+                                               /*IsText=*/false,
+                                               /*RequiresNullTerminator=*/true,
+                                               /*IsVolatile=*/true))
+      It->second = md5Hex((*Buf)->getBuffer());
+    return It->second;
+  }
+
+  /// The type the native function is matched with: each parameter as the
+  /// native code has it (translate_wire); the result too (only
+  /// std::meta::info has another type there, native::info).
+  std::string signature() {
+    const auto *Proto = FD->getType()->castAs<FunctionProtoType>();
+    std::string Sig = N.nativeSpelling(Proto->getReturnType(), Loc) + " (*)(";
+    for (unsigned I = 0, E = Proto->getNumParams(); I != E; ++I)
+      Sig += (I ? ", " : "") + N.nativeSpelling(Proto->getParamType(I), Loc);
+    return Sig + ")";
+  }
+
+  /// Passes along the template arguments, all of them: a type or a template
+  /// by its name, a value sent like a function argument (rebuilt in the unit
+  /// with wire<T>::from from \p Values). A pointer or a reference does not
+  /// cross: an error.
+  bool addTemplateArguments(StringRef Values) {
+    const TemplateArgumentList *TAL = FD->getTemplateSpecializationArgs();
+    if (!TAL)
+      return true;
+    CallValues = Values;
+    CallValuesLiteral = quoteBytes(Values);
     QualType Bad;
-    auto AddValue = [&](QualType T) {
-      TArgText += ", ::std::meta::__native_value<" + printType(T) + ">(" +
-                  ValuesLit + ", " + std::to_string(Values.size()) + ", " +
-                  std::to_string(ValueIndex++) + ")";
-    };
-    auto Add = [&](const TemplateArgument &A, auto &Self) -> void {
-      if (!Ok)
-        return;
-      switch (A.getKind()) {
-      case TemplateArgument::Pack:
-        for (const TemplateArgument &E : A.pack_elements())
-          Self(E, Self);
-        return;
-      case TemplateArgument::Type:
-        // A type argument is passed as what the native code has for it.
-        TArgText += ", ::__tin_type<__tin_targ" +
-                    std::to_string(TypeArgs.size()) + ">{}";
-        TypeArgs.push_back(
-            {nativeSpelling(A.getAsType(), Loc), printType(A.getAsType())});
-        return;
-      case TemplateArgument::Integral:
-        AddValue(A.getIntegralType());
-        return;
-      case TemplateArgument::StructuralValue:
-        AddValue(A.getStructuralValueType());
-        return;
-      case TemplateArgument::Declaration: {
-        // A value of class type is a template parameter object; a pointer
-        // or a reference does not cross.
-        QualType T = A.getParamTypeForDecl();
-        if (isa<TemplateParamObjectDecl>(A.getAsDecl()) &&
-            !T->isReferenceType() && !T->isPointerType()) {
-          AddValue(T.getUnqualifiedType());
-          return;
-        }
-        Bad = T;
-        Ok = false;
-        return;
-      }
-      case TemplateArgument::Template: {
-        PrintingPolicy P(S.Context.getLangOpts());
-        P.SuppressInlineNamespace = llvm::to_underlying(
-            PrintingPolicy::SuppressInlineNamespaceMode::All);
-        P.SuppressUnwrittenScope = true;
-        std::string N;
-        llvm::raw_string_ostream OS(N);
-        A.getAsTemplate().getAsTemplateDecl()->printQualifiedName(OS, P);
-        TArgText += ", \"" + N + "\"";
-        return;
-      }
-      default:
-        // A reference or a pointer (Declaration, NullPtr): they do not cross.
-        Bad = A.getNonTypeTemplateArgumentType();
-        Ok = false;
-        return;
-      }
-    };
-    for (const TemplateArgument &A : TAL->asArray())
-      Add(A, Add);
-    if (!Ok) {
+    for (const TemplateArgument &A : TAL->asArray()) {
+      if (addTemplateArgument(A, Bad))
+        continue;
       S.Diag(Loc, diag::err_native_targ) << Name << Bad;
-      S.Diag(Loc, diag::note_native_targ)
-          << Bad << (Bad->isPointerType() ? 0 : Bad->isReferenceType() ? 1 : 2);
+      S.Diag(Loc, diag::note_native_targ) << Bad
+                                          << (Bad->isPointerType()     ? 0
+                                              : Bad->isReferenceType() ? 1
+                                                                       : 2);
+      return false;
+    }
+    return true;
+  }
+
+  /// One template argument (each element of a pack); false with \p Bad, its
+  /// type, if it does not cross.
+  bool addTemplateArgument(const TemplateArgument &A, QualType &Bad) {
+    switch (A.getKind()) {
+    case TemplateArgument::Pack:
+      for (const TemplateArgument &E : A.pack_elements())
+        if (!addTemplateArgument(E, Bad))
+          return false;
+      return true;
+    case TemplateArgument::Type:
+      // A type argument is passed as what the native code has for it.
+      TemplateArgText +=
+          ", ::__tin_type<__tin_targ" + std::to_string(TypeArgs.size()) + ">{}";
+      TypeArgs.push_back(
+          {N.nativeSpelling(A.getAsType(), Loc), N.printType(A.getAsType())});
+      return true;
+    case TemplateArgument::Integral:
+      addValue(A.getIntegralType());
+      return true;
+    case TemplateArgument::StructuralValue:
+      addValue(A.getStructuralValueType());
+      return true;
+    case TemplateArgument::Declaration: {
+      // A value of class type is a template parameter object; a pointer or a
+      // reference does not cross.
+      QualType T = A.getParamTypeForDecl();
+      if (isa<TemplateParamObjectDecl>(A.getAsDecl()) &&
+          !T->isReferenceType() && !T->isPointerType()) {
+        addValue(T.getUnqualifiedType());
+        return true;
+      }
+      Bad = T;
+      return false;
+    }
+    case TemplateArgument::Template:
+      TemplateArgText +=
+          ", \"" + nativeQualifiedName(A.getAsTemplate().getAsTemplateDecl()) +
+          "\"";
+      return true;
+    default:
+      // A null pointer: it does not cross.
+      Bad = A.getNonTypeTemplateArgumentType();
       return false;
     }
   }
-  const std::string BaseText = Text;
-  // The catch of the exceptions of the types every unit with these imports
-  // has (the snapshot): compiled once for them, linked into each unit.
-  const std::string SharedText =
-      BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine +
-      "bool ::std::meta::__native_shared_catch(const ::std::exception_ptr "
-      "&__e, ::std::string &__res) {\n"
-      "  return ::std::meta::__native_catch(__e, __res, "
-      "__builtin_ti_native_ref(4, (int *)nullptr, 2), "
-      "::std::meta::__native_basic_types{}, "
-      "::std::meta::__native_types<>{});\n}\n";
-  static const char EntryTail[] =
-      "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-      "extern \"C\" void __tin_native_free(char *__p) "
-      "{ ::std::meta::__native_free(__p); }\n";
-  // The reflections native code obtains during the call (4.4): the handles
-  // of the arguments were made while they were sent.
-  beginCallFrame();
-  Frames.back().Loc = Loc;
-  Frames.back().Source = Source;
-  LastWhere = APValue();
-  llvm::scope_exit EndFrame([&] { endCallFrame(); });
 
-  // The library types that cross (4.2) can be named there.
-  Text = BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine;
-  unsigned FirstTypeLine = llvm::count(Text, '\n') + 1;
-  for (size_t I = 0; I != TypeArgs.size(); ++I)
-    Text += "using __tin_targ" + std::to_string(I) + " = " +
-            TypeArgs[I].Spelling + ";\n";
-  Text +=
-      std::string(
-          "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-          "extern \"C\" int __tin_native_entry(const char *__input, unsigned "
-          "long long __n, char **__output, unsigned long long *__outn) {\n"
-          "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(") +
-      (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" + Quoted +
-      "\", static_cast<" + SigText + ">(nullptr)" + TArgText +
-      "), __input, __n, __output, __outn);\n}\n" + EntryTail;
+  /// The next value of CallValues, of type \p T.
+  void addValue(QualType T) {
+    TemplateArgText += ", ::std::meta::__native_value<" + N.printType(T) +
+                       ">(" + CallValuesLiteral + ", " +
+                       std::to_string(CallValues.size()) + ", " +
+                       std::to_string(ValueIndex++) + ")";
+  }
 
-  // An error on the line of a type argument: the native code has no type
-  // of that name. FirstTypeLine: the first line of the names checked.
-  auto OnCompileError = [&](unsigned Line) {
-    if (Line < FirstTypeLine || Line >= FirstTypeLine + TypeArgs.size())
-      return false;
-    S.Diag(Loc, diag::err_native_no_type_arg)
-        << TypeArgs[Line - FirstTypeLine].Shown << Name;
-    return true;
-  };
-  // Runs entry E with input I.
-  auto Run = [&](const Entry &E, StringRef I, int &Status) {
+  /// The unit whose entry calls the function (\p Signature: its type).
+  std::string entryText(StringRef Signature) {
+    std::string T = Head;
+    FirstTypeLine = llvm::count(T, '\n') + 1;
+    for (size_t I = 0; I != TypeArgs.size(); ++I)
+      T += "using __tin_targ" + std::to_string(I) + " = " +
+           TypeArgs[I].Spelling + ";\n";
+    std::string Quoted;
+    for (char C : Name)
+      if (C != '"' && C != '\\')
+        Quoted += C;
+    return T + EntryHead +
+           "  return ::std::meta::__native_thunk(__builtin_ti_native_ref(" +
+           (FD->getTemplateSpecializationArgs() ? "2" : "1") + ", \"" + Quoted +
+           "\", static_cast<" + Signature.str() + ">(nullptr)" +
+           TemplateArgText + "), __input, __n, __output, __outn);\n}\n" +
+           EntryTail;
+  }
+
+  /// The entry of the unit \p UnitText (linked with SharedText), built and
+  /// loaded once in a compilation; invalid after an error. \p OnCompileError
+  /// may report an error on a line of the unit.
+  Entry load(const std::string &UnitText,
+             std::function<bool(unsigned)> OnCompileError) {
+    ConstevalProfiler::NativeScope Profile(
+        S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad, FD);
+    N.UsedNative = true;
+    // An isolated call and one in this process have entries of their own.
+    std::string Key = (N.isolated() ? "isolated\n" : "\n") + UnitText;
+    auto It = N.Entries.find(Key);
+    if (It != N.Entries.end())
+      return It->second;
+    // Building and loading the native code reads and writes files.
+    auto BypassSandbox = llvm::sys::sandbox::scopedDisable();
+    if (!N.makeCache(Loc, /*Quiet=*/false) || !N.loadLibraries(Loc))
+      return {};
+    std::string Lib = buildLibrary(UnitText, std::move(OnCompileError));
+    if (Lib.empty())
+      return {};
+    llvm::TimeTraceScope Trace("NativeLoad");
+    Entry E = N.isolated() ? loadInHelper(Lib) : loadInProcess(Lib);
+    if (E.valid())
+      N.Entries[Key] = E;
+    return E;
+  }
+
+  /// The library of the unit \p UnitText and the shared catch unit, built in
+  /// the cache; "" after an error.
+  std::string buildLibrary(const std::string &UnitText,
+                           std::function<bool(unsigned)> OnCompileError) {
+    NativeBuildCache &Cache = *N.Cache;
+    NativeBuildCache::Source Src{Name, UnitText, std::move(OnCompileError)};
+    Src.Generated = true;
+    Src.Prelude = NativeUnitPrelude;
+    NativeBuildCache::Source Shared{Name, SharedText, nullptr};
+    Shared.Generated = true;
+    Shared.Prelude = NativeUnitPrelude;
+    // The module files the text names (addModuleFiles).
+    std::string ModuleOptions;
+    for (StringRef Line : llvm::split(StringRef(UnitText), '\n'))
+      if (Line.consume_front("// module file "))
+        ModuleOptions +=
+            "'-fmodule-file=" + Line.rsplit(' ').first.str() + "' ";
+    NativeBuildCache::Source Sources[] = {std::move(Src), std::move(Shared)};
+    std::vector<NativeBuildCache::Object> Objects;
+    if (!Cache.buildObjects(Loc, Sources, ModuleOptions, Objects) ||
+        Objects.size() != 2 || Objects[0].Key.empty() || Objects[1].Key.empty())
+      return "";
+    // On ELF hosts a minimal link: the libraries it needs are loaded already
+    // (loadLibraries), and its undefined symbols are theirs.
+    std::string LinkOptions;
+    bool Minimal = Cache.minimalLinks();
+    for (const std::string &L : N.LoadedLibs) {
+      if (Minimal)
+        break;
+      std::string O = Cache.linkOptionsFor(Loc, L);
+      if (O.empty())
+        return "";
+      LinkOptions += O;
+    }
+    return Cache.buildLibrary(Loc, Objects, LinkOptions, Minimal);
+  }
+
+  Entry loadInHelper(const std::string &Lib) {
+    Entry E;
+    uint32_t Handle;
+    NativeHelper::Failure F;
+    if (!N.Helper->load(Lib, Handle, F)) {
+      N.diagnoseHelperFailure(F, Name, Loc);
+      return {};
+    }
+    E.Handle = Handle;
+    return E;
+  }
+
+  Entry loadInProcess(const std::string &Lib) {
+    std::string Err;
+    llvm::sys::DynamicLibrary DL =
+        loadNativeLibrary(Lib, N.libraryDirs(), &Err);
+    quietNativeRuntimes();
+    if (!DL.isValid()) {
+      S.Diag(Loc, diag::err_native_load) << Lib << Err;
+      return {};
+    }
+    {
+      // Unloaded with the user's libraries it is linked with.
+      LoadedLibraries &LL = loadedLibraries();
+      std::lock_guard<std::mutex> Lock(LL.M);
+      LL.Sets[*N.HeldLibs].Generated.push_back(DL);
+    }
+    Entry E;
+    E.Call =
+        reinterpret_cast<EntryFn>(DL.getAddressOfSymbol("__tin_native_entry"));
+    E.Free =
+        reinterpret_cast<FreeFn>(DL.getAddressOfSymbol("__tin_native_free"));
+    if (!E.Call || !E.Free) {
+      S.Diag(Loc, diag::err_native_entry)
+          << Lib << (E.Call ? "__tin_native_free" : "__tin_native_entry");
+      return {};
+    }
+    return E;
+  }
+
+  /// Runs the entry \p E with the input \p In: \p Status and \p Out are what
+  /// it gives.
+  bool runEntry(const Entry &E, StringRef In, int &Status, std::string &Out) {
     ++CallsRun;
     ConstevalProfiler::NativeScope Profile(
         S.getASTContext(), ConstevalProfiler::EntryKind::Native, FD);
     Out.clear();
-    if (E.Handle) {
-      NativeHelper::Failure F;
-      auto Ask = [&](StringRef Query, std::string &Answer) {
-        return answerQuery(Query, Answer);
-      };
-      if (!Helper->call(*E.Handle, I, Status, Out, F, Ask)) {
-        diagnoseHelperFailure(F, Name, Loc);
-        return false;
-      }
+    if (E.Handle)
+      return runInHelper(*E.Handle, In, Status, Out);
+    return runInProcess(E, In, Status, Out);
+  }
+
+  bool runInHelper(uint32_t Handle, StringRef In, int &Status,
+                   std::string &Out) {
+    NativeHelper::Failure F;
+    auto Ask = [&](StringRef Query, std::string &Answer) {
+      return N.answerQuery(Query, Answer);
+    };
+    if (N.Helper->call(Handle, In, Status, Out, F, Ask))
       return true;
-    }
+    N.diagnoseHelperFailure(F, Name, Loc);
+    return false;
+  }
+
+  bool runInProcess(const Entry &E, StringRef In, int &Status,
+                    std::string &Out) {
     char *Buf = nullptr;
-    unsigned long long N = 0;
+    unsigned long long Size = 0;
     installInProcessHost();
-    SemaNative *Prev = exchangeActive(this);
+    SemaNative *Prev = exchangeActive(&N);
     unsigned long Exception = 0;
     std::optional<RunningCall> Outer =
-        std::exchange(Running, RunningCall{Name, Loc});
+        std::exchange(N.Running, RunningCall{Name, Loc});
     {
       native::CallStateScope State;
-      Status = native::callGuarded(E.Call, I.data(), I.size(), &Buf, &N,
+      Status = native::callGuarded(E.Call, In.data(), In.size(), &Buf, &Size,
                                    Exception);
     }
-    Running = std::move(Outer);
+    N.Running = std::move(Outer);
     exchangeActive(Prev);
     if (Exception) {
       std::string Code;
@@ -1795,40 +1980,25 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       return false;
     }
     if (Buf) {
-      Out.assign(Buf, N);
+      Out.assign(Buf, Size);
       E.Free(Buf);
     }
     return true;
-  };
-  auto Load = [&](const std::string &T, std::function<bool(unsigned)> OnError) {
-    ConstevalProfiler::NativeScope Profile(
-        S.getASTContext(), ConstevalProfiler::EntryKind::NativeLoad, FD);
-    return getEntry(Name, T, SharedText, std::move(OnError), Loc);
-  };
+  }
 
-  Entry E = Load(Text, OnCompileError);
-  if (!E.valid())
-    return false;
-  int Status = 0;
-  if (!Run(E, In, Status))
-    return false;
-  // An exception of a type the unit does not catch: the native code keeps
-  // it, and a unit of its own names the type (by the runtime's spelling)
-  // and catches it (4.3: an exception crosses if its type does). The
-  // function ran once.
-  if (Status == 2 && Out.size() > 8) {
+  /// An exception of a type the unit does not catch: the native code keeps
+  /// it (\p Out: its address and the runtime's spelling of its type), and a
+  /// unit of its own names the type and catches it; an exception crosses if
+  /// its type does. The function ran once.
+  bool catchPending(int &Status, std::string &Out) {
     std::string Address = Out.substr(0, 8), Thrown = Out.substr(8);
+    unsigned ThrownLine = llvm::count(Head, '\n') + 1;
     std::string CatchText =
-        BaseText + NativeUnitPrelude + Imports + CrossingSnapshotLine;
-    unsigned ThrownLine = llvm::count(CatchText, '\n') + 1;
-    CatchText += "using __tin_thrown = " + Thrown + ";\n" +
-                 "#ifdef _WIN32\n__declspec(dllexport)\n#endif\n"
-                 "extern \"C\" int __tin_native_entry(const char *__input, "
-                 "unsigned long long __n, char **__output, unsigned long long "
-                 "*__outn) {\n  return ::std::meta::__native_catch_pending<"
-                 "::std::meta::__native_types<__tin_thrown>>(__input, __n, "
-                 "__output, __outn);\n}\n" +
-                 EntryTail;
+        Head + "using __tin_thrown = " + Thrown + ";\n" + EntryHead +
+        "  return ::std::meta::__native_catch_pending<"
+        "::std::meta::__native_types<__tin_thrown>>(__input, __n, __output, "
+        "__outn);\n}\n" +
+        EntryTail;
     // A thrown type the native code cannot name does not cross.
     auto OnCatchError = [&](unsigned Line) {
       if (Line != ThrownLine)
@@ -1836,47 +2006,74 @@ bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
       S.Diag(Loc, diag::err_native_exception) << Name << 1 << Thrown;
       return true;
     };
-    Entry C = Load(CatchText, OnCatchError);
-    if (!C.valid() || !Run(C, Address, Status))
+    Entry C = load(CatchText, OnCatchError);
+    return C.valid() && runEntry(C, Address, Status, Out);
+  }
+
+  /// The result of the call by its status, as __native_call reads it.
+  bool result(int Status, std::string &Out) {
+    switch (Status) {
+    case 0:
+      // A value ('v'), or an exception that crosses ('x': its type's name and
+      // its value), thrown at the call.
+      Out.insert(0, 1, 'v');
+      return true;
+    case 3:
+      Out.insert(0, 1, 'x');
+      return true;
+    case 5: {
+      // A std::meta::native::exception: the 8-byte handle of where() and the
+      // message; thrown at the call as a std::meta::exception ('n').
+      uint64_t H = readU64(Out);
+      if (const APValue *W = H ? N.reflectionOf(H) : nullptr)
+        N.LastWhere = *W;
+      Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
+      return true;
+    }
+    case 1: {
+      // A std::meta::bad_wire in the native code (__native_thunk): 'a'
+      // (reading an argument), 'r' (writing the result), 'x' (writing an
+      // exception) or '-', the type, its what().
+      SmallVector<StringRef, 3> Parts;
+      StringRef(Out).split(Parts, '\x1f', 2);
+      Parts.resize(3);
+      unsigned Which = Parts[0] == "a"   ? 0
+                       : Parts[0] == "r" ? 1
+                       : Parts[0] == "x" ? 2
+                                         : 3;
+      S.Diag(Loc, diag::err_native_wire) << Which << Parts[1] << Name;
+      S.Diag(Loc, diag::note_native_wire) << Which << Parts[1] << Parts[2];
       return false;
+    }
+    default:
+      S.Diag(Loc, diag::err_native_exception) << Name << 0 << "";
+      return false;
+    }
   }
-  switch (Status) {
-  case 0:
-    // The result: a value ('v'), or an exception that crosses ('x': its
-    // type's name and its value), thrown at the call (__native_call).
-    Out.insert(0, 1, 'v');
-    return true;
-  case 3:
-    Out.insert(0, 1, 'x');
-    return true;
-  case 5: {
-    // A std::meta::native::exception (4.4): the 8-byte handle of where()
-    // and the message; thrown at the call as a std::meta::exception ('n').
-    uint64_t H = 0;
-    for (int I = 0; I < 8 && I < (int)Out.size(); ++I)
-      H |= uint64_t((unsigned char)Out[I]) << (8 * I);
-    if (const APValue *W = H ? reflectionOf(H) : nullptr)
-      LastWhere = *W;
-    Out = "n" + (Out.size() > 8 ? Out.substr(8) : std::string());
-    return true;
-  }
-  case 1: {
-    // A std::meta::bad_wire in the native code (__native_thunk): 'a' (reading
-    // an argument), 'r' (writing the result), 'x' (writing an exception) or
-    // '-', the type, its what().
-    SmallVector<StringRef, 3> Parts;
-    StringRef(Out).split(Parts, '\x1f', 2);
-    Parts.resize(3);
-    unsigned Which = Parts[0] == "a"   ? 0
-                     : Parts[0] == "r" ? 1
-                     : Parts[0] == "x" ? 2
-                                       : 3;
-    S.Diag(Loc, diag::err_native_wire) << Which << Parts[1] << Name;
-    S.Diag(Loc, diag::note_native_wire) << Which << Parts[1] << Parts[2];
+};
+
+bool SemaNative::runCall(const FunctionDecl *FD, StringRef In, std::string &Out,
+                         SourceLocation Loc, InjectionSource Source) {
+  CallUnit Unit(*this, FD, Loc);
+  StringRef Mode = Unit.mode();
+  llvm::SaveAndRestore KeepMode(CallIsolated, Mode == "isolated");
+  if (!Unit.mayRun(Mode))
+    return false;
+  // The input: the 8-byte length of the values of the template arguments,
+  // those values, the arguments (std::meta::__native_call).
+  uint64_t Len = readU64(In);
+  if (In.size() < 8 + Len) {
+    S.Diag(Loc, diag::err_native_ref_misuse) << "malformed native call";
     return false;
   }
-  default:
-    S.Diag(Loc, diag::err_native_exception) << Name << 0 << "";
+  if (!Unit.build(In.substr(8, Len)))
     return false;
-  }
+  // The reflections native code obtains during the call: the handles of the
+  // arguments were made while they were sent.
+  beginCallFrame();
+  Frames.back().Loc = Loc;
+  Frames.back().Source = Source;
+  LastWhere = APValue();
+  llvm::scope_exit EndFrame([&] { endCallFrame(); });
+  return Unit.run(In.substr(8 + Len), Out);
 }

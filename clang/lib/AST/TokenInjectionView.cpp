@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The generated view (recon/spec/behavior.md 18.3, -fprint-generated): what
+// The generated view (-fprint-generated): what
 // blocks, macros, decorators and replace produced, as C++ source to read.
 // The declarations are printed by the declaration printer from the AST, so
 // that a type is the actual type (a specialization's double, not T); the
@@ -27,6 +27,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
@@ -121,6 +122,13 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   /// Blocks and macro declarations are not printed again.
   bool commentUnnameable() const override { return true; }
 
+  /// Where each name the view writes is: names written into a temporary
+  /// string (a function's declarator, template arguments) have no place.
+  void printingName(raw_ostream &OS, const NamedDecl *ND) const override {
+    if (Entries && &OS == &Out)
+      Entries->push_back({Out.tell(), viewKey(ND), /*Reference=*/true});
+  }
+
   bool skipDecl(const Decl *X) const override {
     if (isa<ConstevalBlockDecl>(X))
       return true;
@@ -208,7 +216,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     const DeclEdits *E = D.editsOf(X);
     if (!E || !E->Replaced)
       return;
-    // Only the declaration's own decorators replace it (spec 10.4): the one
+    // Only the declaration's own decorators replace it: the one
     // that did, where it is written.
     std::string Who = E->ByWho;
     SourceLocation Where = E->ByWhere;
@@ -229,26 +237,100 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
 
   // Printing.
 
+  /// The tokens of the body of \p X if it is printed from them: a body read
+  /// at the instantiation that was not instantiated (an unused member of a
+  /// specialization); null otherwise.
+  static const TokenSequence *uninstantiatedBody(const Decl *X,
+                                                 bool DeclarationOnly) {
+    const FunctionDecl *FD = X->getAsFunction();
+    const auto *Body = FD && !DeclarationOnly
+                           ? dyn_cast_or_null<CompoundStmt>(FD->getBody())
+                           : nullptr;
+    if (!Body || Body->size() != 1)
+      return nullptr;
+    const auto *K = dyn_cast<InjectedTokensStmt>(Body->body_front());
+    if (!K || K->getGenerator() || K->getTokens()->empty() ||
+        !K->getTokens()->tokens().front().is(tok::l_brace))
+      return nullptr;
+    return K->getTokens();
+  }
+
+  /// The comment above a member printed from its tokens.
+  void uninstantiatedComment(const Decl *X, bool DeclarationOnly) {
+    if (uninstantiatedBody(X, DeclarationOnly))
+      comment("not instantiated");
+  }
+
+  /// The template arguments of \p Spec by the names of the template
+  /// parameters they are for (those of the partial specialization it was
+  /// instantiated from, if any). A pack is left out: its name stays as
+  /// written.
+  static void argumentsByName(const ClassTemplateSpecializationDecl &Spec,
+                              llvm::StringMap<const TemplateArgument *> &Args) {
+    auto From = Spec.getSpecializedTemplateOrPartial();
+    const TemplateParameterList *Params =
+        isa<ClassTemplatePartialSpecializationDecl *>(From)
+            ? cast<ClassTemplatePartialSpecializationDecl *>(From)
+                  ->getTemplateParameters()
+            : cast<ClassTemplateDecl *>(From)->getTemplateParameters();
+    ArrayRef<TemplateArgument> A =
+        Spec.getTemplateInstantiationArgs().asArray();
+    for (unsigned I = 0; I != Params->size() && I != A.size(); ++I) {
+      const NamedDecl *Param = Params->getParam(I);
+      if (!Param->isTemplateParameterPack() && Param->getIdentifier())
+        Args[Param->getName()] = &A[I];
+    }
+  }
+
+  /// The tokens \p Toks of a body that was not instantiated, of a member of
+  /// \p DC: each identifier that names a template parameter of the
+  /// specialization \p DC (not a member name, after '.', '->' or '::') as
+  /// its argument in the one form; the rest as the library wrote it.
+  void printUninstantiated(const TokenSequence &Toks, const DeclContext *DC) {
+    llvm::StringMap<const TemplateArgument *> Args;
+    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC))
+      argumentsByName(*Spec, Args);
+    ArrayRef<Token> T = Toks.tokens();
+    size_t Start = 0;
+    for (size_t I = 0; I != T.size(); ++I) {
+      if (!T[I].is(tok::identifier) ||
+          (I && T[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+        continue;
+      const TemplateArgument *A = Args.lookup(TokenSequence::spelling(T[I]));
+      if (!A)
+        continue;
+      printTokens(T.slice(Start, I - Start));
+      if (I && !TokenSequence::followsDirectly(D.Ctx, T[I - 1], T[I]))
+        Out << ' ';
+      A->print(Policy, Out, /*IncludeType=*/false);
+      if (I + 1 != T.size() &&
+          !TokenSequence::followsDirectly(D.Ctx, T[I], T[I + 1]))
+        Out << ' ';
+      Start = I + 1;
+    }
+    if (Start == 0)
+      Toks.print(Out);
+    else
+      printTokens(T.drop_front(Start));
+  }
+
+  void printTokens(ArrayRef<Token> T) {
+    if (!T.empty())
+      TokenSequence::create(D.Ctx, T, /*MarkJoints=*/false)->print(Out);
+  }
+
   /// \p X as a declaration, without its body if \p DeclarationOnly, with
   /// its terminator.
   void printDecl(const Decl *X, PrintingPolicy P, bool DeclarationOnly) {
     const FunctionDecl *FD = X->getAsFunction();
-    // A body read at the instantiation that was not instantiated (an unused
-    // member of a specialization): its tokens as injected.
-    if (const auto *Body =
-            FD && !DeclarationOnly ? dyn_cast_or_null<CompoundStmt>(FD->getBody())
-                                   : nullptr;
-        Body && Body->size() == 1)
-      if (const auto *K = dyn_cast<InjectedTokensStmt>(Body->body_front());
-          K && !K->getGenerator() && !K->getTokens()->empty() &&
-          K->getTokens()->tokens().front().is(tok::l_brace)) {
-        P.TerseOutput = true;
-        X->print(Out, P);
-        Out << ' ';
-        K->getTokens()->print(Out);
-        Out << '\n';
-        return;
-      }
+    if (const TokenSequence *Body = uninstantiatedBody(X, DeclarationOnly)) {
+      P.TerseOutput = true;
+      X->print(Out, P);
+      Out << ' ';
+      printUninstantiated(*Body, X->getDeclContext());
+      Out << '\n';
+      return;
+    }
     if (DeclarationOnly)
       P.TerseOutput = true;
     X->print(Out, P);
@@ -258,27 +340,21 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       Out << ";\n";
   }
 
-  /// Whether \p X, a member of the specialization of a class template, is
-  /// printed as a declaration: a member function the translation unit did
-  /// not use.
+  /// Whether \p X, a member of an instantiated specialization of a class
+  /// template, is printed as a declaration: a member function the
+  /// translation unit did not use. The members of an explicit specialization
+  /// have their bodies.
   static bool declarationOnly(const CXXRecordDecl *Class, const Decl *X) {
-    if (!isa<ClassTemplateSpecializationDecl>(Class))
+    const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Class);
+    if (!Spec || Spec->getSpecializationKind() == TSK_ExplicitSpecialization)
       return false;
     const auto *FD = dyn_cast<FunctionDecl>(X);
     return FD && !FD->isUsed(/*CheckUsedAttr=*/false) && !FD->isReferenced();
   }
 
-  /// \p Class whole; \p Note: the comment of a class that was generated.
-  void printClass(const CXXRecordDecl *Class, StringRef Note = {}) {
-    Printed.insert(Class);
-    // A class is printed at namespace scope, by its qualified name.
-    openNamespaces({});
-    LastNote.clear();
-    if (!Note.empty())
-      comment(Note);
-    if (const DeclEdits *CE = D.editsOf(Class); CE && !CE->BaseNotes.empty())
-      comment(CE->BaseNotes);
-    entry(Class);
+  /// The head of \p Class up to its '{': its template head, its key and
+  /// name, and its bases.
+  void printClassHead(const CXXRecordDecl *Class) {
     PrintingPolicy HP = Policy;
     HP.SuppressTagKeyword = true;
     const TemplateParameterList *Params = nullptr;
@@ -322,8 +398,11 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         Out << "...";
       First = false;
     }
-    Out << " {\n";
+  }
 
+  /// The members of \p Class, a run of members of one origin under its
+  /// comment.
+  void printMembers(const CXXRecordDecl *Class) {
     AccessSpecifier Cur = Class->isClass() ? AS_private : AS_public;
     // The comment above a run of members of one origin.
     std::string Last;
@@ -365,13 +444,30 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         Group.push_back(M);
         continue;
       }
+      // A member a block or decorator injected has its body, used or not.
+      bool DeclarationOnly = Note.empty() && declarationOnly(Class, M);
+      uninstantiatedComment(M, DeclarationOnly);
       if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
         entry(M);
-      // Spec 18.3: a member a block or decorator injected has its body, used
-      // or not.
-      printDecl(M, Policy, Note.empty() && declarationOnly(Class, M));
+      printDecl(M, Policy, DeclarationOnly);
     }
     Flush();
+  }
+
+  /// \p Class whole; \p Note: the comment of a class that was generated.
+  void printClass(const CXXRecordDecl *Class, StringRef Note = {}) {
+    Printed.insert(Class);
+    // A class is printed at namespace scope, by its qualified name.
+    openNamespaces({});
+    LastNote.clear();
+    if (!Note.empty())
+      comment(Note);
+    if (const DeclEdits *CE = D.editsOf(Class); CE && !CE->BaseNotes.empty())
+      comment(CE->BaseNotes);
+    entry(Class);
+    printClassHead(Class);
+    Out << " {\n";
+    printMembers(Class);
     Out << "};\n";
   }
 
@@ -384,8 +480,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       for (const Decl *X : DS->decls())
         if (isa<ConstevalBlockDecl>(X)) {
           std::string Note =
-              "generated by consteval block (" + where(X->getLocation()) +
-              ")";
+              "generated by consteval block (" + where(X->getLocation()) + ")";
           if (!llvm::is_contained(Notes, Note))
             Notes.push_back(Note);
         }
@@ -432,6 +527,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     replacedComment(X);
     for (const std::string &N : Notes)
       comment(N);
+    uninstantiatedComment(X, /*DeclarationOnly=*/false);
     entry(X);
     printDecl(X, P, /*DeclarationOnly=*/false);
   }
@@ -456,8 +552,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
           walk(Pattern);
         // The specializations it made; explicit ones are printed where they
         // are declared.
-        for (const ClassTemplateSpecializationDecl *S :
-             CTD->specializations())
+        for (const ClassTemplateSpecializationDecl *S : CTD->specializations())
           if (S->getSpecializationKind() != TSK_ExplicitSpecialization &&
               S->isThisDeclarationADefinition() && D.ChangedSet.count(S))
             printClass(S);
@@ -489,9 +584,8 @@ std::string TokenInjectionDump::viewKey(const Decl *D) {
   return K;
 }
 
-void TokenInjectionDump::printGeneratedView(raw_ostream &Out,
-                                            StringRef Source,
-                                            SmallVectorImpl<ViewEntry> *Entries) {
+void TokenInjectionDump::printGeneratedView(
+    raw_ostream &Out, StringRef Source, SmallVectorImpl<ViewEntry> *Entries) {
   Out << "// Generated view of " << Source
       << ": what blocks, macros and decorators produced. Not compiled.\n";
   View V(*this, Out);

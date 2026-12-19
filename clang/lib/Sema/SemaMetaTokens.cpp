@@ -182,8 +182,10 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op,
       Shapes.assign({S::Any, S::Integer}); // (p, n)
     else if (Op == 8 || Op == 9)
       Shapes.assign({S::Info}); // (r)
-    else if (Op == 10 || Op == 13)
+    else if (Op == 10)
       Shapes.assign({S::Info, S::Any, S::Integer}); // (r, p, n)
+    else if (Op == 13)
+      Shapes.assign({S::Info, S::Integer, S::Any, S::Integer}); // (r, k, p, n)
     else if (Op == 12) // (p, n, line, column, mp, mn)
       Shapes.assign(
           {S::Any, S::Integer, S::Integer, S::Integer, S::Any, S::Integer});

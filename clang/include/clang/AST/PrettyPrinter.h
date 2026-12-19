@@ -66,6 +66,11 @@ public:
   virtual bool printAsUnderlying(const TypedefNameDecl *D) const {
     return false;
   }
+
+  /// Called just before the printer writes to \p OS the name of \p D (after
+  /// its scope, if one is written): in an expression or a type that refers
+  /// to \p D, or in its qualified name.
+  virtual void printingName(raw_ostream &OS, const NamedDecl *D) const {}
 };
 
 /// Describes how types, statements, expressions, and declarations should be

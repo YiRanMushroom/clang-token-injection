@@ -111,9 +111,9 @@ std::string clang::generatedViewLinesPath(StringRef ViewPath) {
   return (ViewPath + ".lines").str();
 }
 
-std::string
-clang::generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
-                     std::vector<std::pair<unsigned, std::string>> *Lines) {
+std::string clang::generatedView(Sema &S, StringRef SourcePath,
+                                 llvm::vfs::FileSystem &FS,
+                                 std::vector<GeneratedViewLine> *Lines) {
   if (!S.getLangOpts().TokenInjection)
     return {};
   TokenInjectionDump *Dump = S.TokenInjection().getClassFinalDump();
@@ -158,12 +158,16 @@ clang::generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
     StringRef Text = *Formatted;
     for (const TokenInjectionDump::ViewEntry &E : Entries) {
       unsigned Offset = R.getShiftedCodePosition(E.Offset);
-      // The entry is the start of a line in the unformatted text: the first
-      // character that is not a space.
-      while (Offset < Text.size() && (Text[Offset] == ' ' || Text[Offset] == '\n'))
-        ++Offset;
-      Lines->push_back({1 + unsigned(Text.take_front(Offset).count('\n')),
-                        E.Key});
+      // A declaration's entry is the start of a line in the unformatted
+      // text: the first character that is not a space.
+      if (!E.Reference)
+        while (Offset < Text.size() &&
+               (Text[Offset] == ' ' || Text[Offset] == '\n'))
+          ++Offset;
+      StringRef Before = Text.take_front(Offset);
+      unsigned Line = 1 + unsigned(Before.count('\n'));
+      unsigned Column = E.Reference ? unsigned(Offset - Before.rfind('\n')) : 0;
+      Lines->push_back({Line, Column, E.Key});
     }
   }
   return std::move(*Formatted);
@@ -171,7 +175,7 @@ clang::generatedView(Sema &S, StringRef SourcePath, llvm::vfs::FileSystem &FS,
 
 void clang::writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
                                llvm::vfs::FileSystem &FS) {
-  std::vector<std::pair<unsigned, std::string>> Lines;
+  std::vector<GeneratedViewLine> Lines;
   std::string View = generatedView(S, SourcePath, FS, &Lines);
   if (Path == "-") {
     llvm::outs() << View;
@@ -179,8 +183,12 @@ void clang::writeGeneratedView(Sema &S, StringRef Path, StringRef SourcePath,
     return;
   }
   std::string Map;
-  for (const auto &[Line, Key] : Lines)
-    Map += (Twine(Line) + "\t" + Key + "\n").str();
+  for (const GeneratedViewLine &L : Lines) {
+    Map += Twine(L.Line).str() + "\t";
+    if (L.Column)
+      Map += Twine(L.Column).str() + "\t=";
+    Map += L.Key + "\n";
+  }
   StringRef Dir = llvm::sys::path::parent_path(Path);
   std::error_code EC;
   if (!Dir.empty())

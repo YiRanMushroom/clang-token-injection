@@ -67,6 +67,7 @@
 #include "llvm/Support/VirtualOutputBackends.h"
 #include "llvm/Support/VirtualOutputError.h"
 #include "llvm/Support/raw_ostream.h"
+#include "llvm/Support/xxhash.h"
 #include "llvm/TargetParser/Host.h"
 #include <optional>
 #include <time.h>
@@ -475,19 +476,35 @@ public:
   PreprocessorOptions::NativeModuleBuild Build;
   /// When the module file was written (for inputs stored without a time).
   llvm::sys::TimePoint<> FileTime;
+  /// The input visited last, if written since the module file was: changed
+  /// unless its content is the content it had then (a build or an editor
+  /// may write a file again unchanged).
+  std::string Rewritten;
   bool needsInputFileVisitation() override { return true; }
+  bool needsInputFileContentHashes() override { return true; }
   bool visitInputFileAsRequested(StringRef, StringRef Filename, bool IsSystem,
                                  bool IsOverridden, time_t StoredTime,
                                  bool) override {
     if (IsSystem || IsOverridden || !Build.ChangedInput.empty())
       return true;
     llvm::sys::fs::file_status St;
-    if (llvm::sys::fs::status(Filename, St) ||
-        (StoredTime
-             ? llvm::sys::toTimeT(St.getLastModificationTime()) != StoredTime
-             : St.getLastModificationTime() > FileTime))
+    if (llvm::sys::fs::status(Filename, St)) {
       Build.ChangedInput = Filename.str();
+      return true;
+    }
+    llvm::sys::TimePoint<> Written = St.getLastModificationTime();
+    if (StoredTime ? llvm::sys::toTimeT(Written) != StoredTime
+                   : Written > FileTime)
+      Rewritten = Filename.str();
     return true;
+  }
+  void visitInputFileContentHash(uint64_t Hash) override {
+    if (Rewritten.empty())
+      return;
+    auto Buf = llvm::MemoryBuffer::getFile(Rewritten);
+    if (!Hash || !Buf || llvm::xxh3_64bits((*Buf)->getBuffer()) != Hash)
+      Build.ChangedInput = Rewritten;
+    Rewritten.clear();
   }
   void ReadModuleName(StringRef ModuleName) override { Name = ModuleName; }
   void ReadNativeImplementations(StringRef Names) override {

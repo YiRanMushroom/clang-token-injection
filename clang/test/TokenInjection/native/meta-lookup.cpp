@@ -1,5 +1,5 @@
-// recon/spec/behavior.md 4.4: lookup, depends_on, error_in_file and
-// error_at(info) in std::meta.
+// recon/spec/behavior.md 4.4: lookup, depends_on, error_in_file,
+// error_at(info) and note_at(info) in std::meta.
 
 // REQUIRES: cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -66,6 +66,8 @@ consteval {
 
 struct Bad {}; // expected-error {{Bad is bad}}
 consteval { std::meta::error_at(^^Bad, "Bad is bad"); }
+struct Why {}; // expected-note {{Bad is declared without members}}
+consteval { std::meta::note_at(^^Why, "Bad is declared without members"); }
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

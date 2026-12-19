@@ -2893,6 +2893,26 @@ InputFileInfo ASTReader::getInputFileInfo(ModuleFile &F, unsigned ID) {
   return R;
 }
 
+/// The content hash of the record at \p Cursor, which follows an input file's
+/// record; 0 if there is none.
+static uint64_t readInputFileHash(llvm::BitstreamCursor &Cursor) {
+  Expected<llvm::BitstreamEntry> Entry = Cursor.advance();
+  if (!Entry) {
+    consumeError(Entry.takeError());
+    return 0;
+  }
+  ASTReader::RecordData Record;
+  Expected<unsigned> Kind = Cursor.readRecord(Entry->ID, Record);
+  if (!Kind) {
+    consumeError(Kind.takeError());
+    return 0;
+  }
+  if (*Kind != INPUT_FILE_HASH || Record.size() < 2)
+    return 0;
+  return (static_cast<uint64_t>(Record[1]) << 32) |
+         static_cast<uint64_t>(Record[0]);
+}
+
 static unsigned moduleKindForDiagnostic(ModuleKind Kind);
 InputFile ASTReader::getInputFile(ModuleFile &F, unsigned ID, bool Complain) {
   // If this ID is bogus, just return an empty input file.
@@ -6452,6 +6472,8 @@ bool ASTReader::readASTFileControlBlock(
           shouldContinue = Listener.visitInputFileAsRequested(
               *FilenameAsRequestedBuf, Filename, isSystemFile, Overridden,
               StoredTime, /*IsExplicitModule=*/false);
+          if (shouldContinue && Listener.needsInputFileContentHashes())
+            Listener.visitInputFileContentHash(readInputFileHash(Cursor));
           break;
         }
         if (!shouldContinue)

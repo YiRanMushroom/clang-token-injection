@@ -174,7 +174,12 @@ consteval void error_in_file(string_view __path, int __line, int __column,
 /// An error at the declaration \p __r reflects (at the call if it has no
 /// place): the program is ill-formed, the evaluation goes on.
 consteval void error_at(info __r, string_view __msg) {
-  (void)__builtin_ti_native(13, __r, __msg.data(), __msg.size());
+  (void)__builtin_ti_native(13, __r, 0, __msg.data(), __msg.size());
+}
+/// A note at the declaration \p __r reflects (at the call if it has no
+/// place), attached to the diagnostic reported before it.
+consteval void note_at(info __r, string_view __msg) {
+  (void)__builtin_ti_native(13, __r, 2, __msg.data(), __msg.size());
 }
 
 // ---- native side --------------------------------------------------------
