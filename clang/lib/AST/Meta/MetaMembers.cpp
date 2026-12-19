@@ -88,7 +88,7 @@ static bool declarationType(MetaContext &Ctx, ReflectionValue R,
   if (Declared->isDependentType()) {
     Ctx.failHard(diag::note_meta_not_implemented)
         << "type_of of a local declaration in a template body whose type "
-           "is not known yet (GAP-P-DECORATED-LOCAL-KNOWN-ARGS)";
+           "is not known yet";
     return false;
   }
   T = reportedType(Declared);

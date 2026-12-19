@@ -4,7 +4,7 @@
 // DECO-15, macro mode (the body is read for each specialization): a decorated
 // local class in a function template body. The decorator runs where the body
 // is read, once per specialization, on the class with the arguments known
-// (GAP-P-DECORATED-LOCAL-KNOWN-ARGS), and what it declares with
+// and what it declares with
 // define_outside is seen by the rest of the body.
 
 // expected-no-diagnostics
@@ -69,7 +69,7 @@ static_assert(e<int>() == 204);
 static_assert(e<char>() == 201);
 
 // A decorated local variable is passed as read, its type the one it has
-// with the arguments of the specialization (GAP-P-DECORATED-LOCAL-KNOWN-ARGS).
+// with the arguments of the specialization.
 consteval decorator_result tv(info c) {
   return define_outside(^^{
     constexpr bool \(id(identifier_of(c), "_int")) = \(reflect_constant(type_of(c) == ^^int));
