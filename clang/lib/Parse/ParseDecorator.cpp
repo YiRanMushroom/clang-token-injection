@@ -306,56 +306,116 @@ struct ArrayCursor {
 };
 } // namespace
 
-/// Takes the tokens of one declaration from \p C (spec 13.2): up to its ';'
-/// or to the '}' that ends a function body, a namespace or a linkage
-/// specification, found by pairing brackets; template-heads first.
-/// \p InStatement: of a statement place (spec 7.5), up to the ';', ')' or
-/// ':' that ends it there, which is not taken.
-template <class Cursor>
-static void scanDeclaration(Cursor &C, bool InStatement = false) {
-  auto Tok = [&]() -> const Token & { return C.tok(); };
-  // A bracketed group, from its opening bracket.
-  auto Group = [&] {
-    unsigned Depth = 0;
-    do {
-      if (Tok().is(tok::eof))
-        return;
-      if (Tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-        ++Depth;
-      else if (Tok().isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
-        --Depth;
-      C.take();
-    } while (Depth);
-  };
-  // template-heads: 'class' in them is not a class-key.
-  while (Tok().is(tok::kw_template) && C.next().is(tok::less)) {
+/// Takes the bracketed group that begins at the current token of \p C.
+template <class Cursor> static void takeGroup(Cursor &C) {
+  unsigned Depth = 0;
+  do {
+    if (C.tok().is(tok::eof))
+      return;
+    if (C.tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
+      ++Depth;
+    else if (C.tok().isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
+      --Depth;
+    C.take();
+  } while (Depth);
+}
+
+/// Takes the template-heads at the current token of \p C ('class' in them is
+/// not a class-key); false if the tokens end inside one.
+template <class Cursor> static bool takeTemplateHeads(Cursor &C) {
+  while (C.tok().is(tok::kw_template) && C.next().is(tok::less)) {
     C.take();
     unsigned Angle = 0;
     do {
-      if (Tok().is(tok::eof))
-        return;
-      if (Tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
-        Group();
+      if (C.tok().is(tok::eof))
+        return false;
+      if (C.tok().isOneOf(tok::l_paren, tok::l_square, tok::l_brace)) {
+        takeGroup(C);
         continue;
       }
-      if (Tok().is(tok::less))
+      if (C.tok().is(tok::less))
         ++Angle;
-      else if (Tok().is(tok::greater))
+      else if (C.tok().is(tok::greater))
         --Angle;
-      else if (Tok().is(tok::greatergreater))
+      else if (C.tok().is(tok::greatergreater))
         Angle = Angle >= 2 ? Angle - 2 : 0;
       C.take();
     } while (Angle);
   }
-  // SawParen: a parenthesized group of a declarator (not of an attribute,
-  // alignas, decltype or a base clause), so a '{' after it is a function
-  // body, also with a class-key before it (`struct S *f() { }`).
-  // MemInit: the ctor-initializer of a constructor, where a '{' after a
-  // name is the braced initializer of a member or base, not the body.
-  bool ClassLike = false, Namespace = false, SawParen = false, SawEqual = false,
-       BaseClause = false, MemInit = false;
+  return true;
+}
+
+namespace {
+/// What scanDeclaration has seen of a declaration so far.
+struct DeclarationShape {
+  bool ClassLike = false, Namespace = false, SawEqual = false,
+       BaseClause = false;
+  /// A parenthesized group of a declarator (not of an attribute, alignas,
+  /// decltype or a base clause), so a '{' after it is a function body, also
+  /// with a class-key before it (`struct S *f() { }`).
+  bool SawParen = false;
+  /// The ctor-initializer of a constructor, where a '{' after a name is the
+  /// braced initializer of a member or base, not the body.
+  bool MemInit = false;
+};
+} // namespace
+
+/// Takes the 'requires' at the current token of \p C; when a
+/// requires-expression starts there (after the 'requires' of a
+/// requires-clause, an operator or a '('), its parameters and its body too:
+/// they are not the function's.
+template <class Cursor> static void takeRequires(Cursor &C) {
+  const Token *Last = C.taken(0);
+  C.take();
+  if (!Last ||
+      !Last->isOneOf(tok::kw_requires, tok::ampamp, tok::pipepipe, tok::exclaim,
+                     tok::l_paren, tok::equal, tok::comma))
+    return;
+  if (C.tok().is(tok::l_paren))
+    takeGroup(C);
+  if (C.tok().is(tok::l_brace))
+    takeGroup(C);
+}
+
+/// Takes the braces at the current token of \p C; true if they end the
+/// declaration: the body of a namespace, a linkage specification or a
+/// function (with the handlers of a function-try-block).
+template <class Cursor>
+static bool takeBraces(Cursor &C, const DeclarationShape &Shape) {
+  const Token *Last = C.taken(0), *BeforeLast = C.taken(1);
+  bool Linkage = Last && BeforeLast && BeforeLast->is(tok::kw_extern) &&
+                 tok::isStringLiteral(Last->getKind());
+  bool Initializer =
+      Shape.MemInit && Last &&
+      Last->isOneOf(tok::identifier, tok::greater, tok::greatergreater);
+  takeGroup(C);
+  if (Initializer)
+    return false;
+  if (Shape.Namespace || Linkage)
+    return true;
+  if (!Shape.SawParen || Shape.SawEqual)
+    return false;
+  while (C.tok().is(tok::kw_catch)) {
+    C.take();
+    if (C.tok().is(tok::l_paren))
+      takeGroup(C);
+    if (C.tok().is(tok::l_brace))
+      takeGroup(C);
+  }
+  return true;
+}
+
+/// Takes the tokens of one declaration from \p C: up to its ';' or to the '}'
+/// that ends a function body, a namespace or a linkage specification, found
+/// by pairing brackets; template-heads first. \p InStatement: of a statement
+/// place, up to the ';', ')' or ':' that ends it there, which is not taken.
+template <class Cursor>
+static void scanDeclaration(Cursor &C, bool InStatement = false) {
+  if (!takeTemplateHeads(C))
+    return;
+  DeclarationShape Shape;
   for (;;) {
-    switch (Tok().getKind()) {
+    switch (C.tok().getKind()) {
     case tok::eof:
     case tok::r_paren:
     case tok::r_square:
@@ -370,82 +430,48 @@ static void scanDeclaration(Cursor &C, bool InStatement = false) {
     case tok::kw_struct:
     case tok::kw_union:
     case tok::kw_enum:
-      ClassLike = true;
+      Shape.ClassLike = true;
       C.take();
       break;
     case tok::kw_namespace:
-      Namespace = true;
+      Shape.Namespace = true;
       C.take();
       break;
     case tok::equal:
-      SawEqual = true;
+      Shape.SawEqual = true;
       C.take();
       break;
     case tok::l_paren: {
       const Token *Last = C.taken(0);
-      if (!BaseClause &&
+      if (!Shape.BaseClause &&
           !(Last && Last->isOneOf(tok::kw_alignas, tok::kw_decltype,
                                   tok::kw___attribute, tok::kw___declspec,
                                   tok::kw_noexcept, tok::kw_explicit,
                                   tok::kw_requires)))
-        SawParen = true;
-      Group();
+        Shape.SawParen = true;
+      takeGroup(C);
       break;
     }
     case tok::colon:
       // The range of a range-for.
-      if (InStatement && !ClassLike)
+      if (InStatement && !Shape.ClassLike)
         return;
       // The base clause of a class, or the underlying type of an enum; after
       // the parameters of a function, its ctor-initializer.
-      BaseClause |= ClassLike && !SawParen;
-      MemInit |= SawParen && !SawEqual && !BaseClause;
+      Shape.BaseClause |= Shape.ClassLike && !Shape.SawParen;
+      Shape.MemInit |= Shape.SawParen && !Shape.SawEqual && !Shape.BaseClause;
       C.take();
       break;
     case tok::l_square:
-      Group();
+      takeGroup(C);
       break;
-    case tok::kw_requires: {
-      // A requires-expression, where an expression starts (after the
-      // 'requires' of a requires-clause, an operator or a '('): its
-      // parameters and its body are not the function's.
-      const Token *Last = C.taken(0);
-      C.take();
-      if (!Last || !Last->isOneOf(tok::kw_requires, tok::ampamp,
-                                  tok::pipepipe, tok::exclaim, tok::l_paren,
-                                  tok::equal, tok::comma))
-        break;
-      if (Tok().is(tok::l_paren))
-        Group();
-      if (Tok().is(tok::l_brace))
-        Group();
+    case tok::kw_requires:
+      takeRequires(C);
       break;
-    }
-    case tok::l_brace: {
-      const Token *Last = C.taken(0), *BeforeLast = C.taken(1);
-      bool Linkage = Last && BeforeLast && BeforeLast->is(tok::kw_extern) &&
-                     tok::isStringLiteral(Last->getKind());
-      if (MemInit && Last &&
-          Last->isOneOf(tok::identifier, tok::greater, tok::greatergreater)) {
-        Group();
-        break;
-      }
-      Group();
-      if (Namespace || Linkage)
+    case tok::l_brace:
+      if (takeBraces(C, Shape))
         return;
-      if (SawParen && !SawEqual) {
-        // A function body, and the handlers of a function-try-block.
-        while (Tok().is(tok::kw_catch)) {
-          C.take();
-          if (Tok().is(tok::l_paren))
-            Group();
-          if (Tok().is(tok::l_brace))
-            Group();
-        }
-        return;
-      }
       break;
-    }
     default:
       C.take();
       break;
