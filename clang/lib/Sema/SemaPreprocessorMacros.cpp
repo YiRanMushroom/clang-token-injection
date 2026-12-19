@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 3.9: the point of current_preprocessor_context(),
+// The point of current_preprocessor_context(),
 // the macro definitions of a context (from the preprocessor's macro
 // directive history at its point, or read from an AST file as text), and
 // std::meta::preprocess, which has the preprocessor replace macros in tokens
