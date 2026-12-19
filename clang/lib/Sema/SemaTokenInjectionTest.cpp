@@ -83,6 +83,103 @@ bool SemaTokenInjection::lexTestTokens(const Expr *Arg, SourceLocation Loc,
   return true;
 }
 
+/// The position the parse test builtin \p BuiltinID parses at, and its
+/// number of arguments.
+static void testPosition(unsigned BuiltinID, InjectedPosition &Pos,
+                         unsigned &NumArgs) {
+  Pos = InjectedPosition::Expression;
+  NumArgs = 1;
+  switch (BuiltinID) {
+  case Builtin::BI__builtin_ti_test_parse_stmts:
+    Pos = InjectedPosition::StatementSeq;
+    return;
+  case Builtin::BI__builtin_ti_test_parse_members:
+    Pos = InjectedPosition::MemberSpecification;
+    NumArgs = 2;
+    return;
+  case Builtin::BI__builtin_ti_test_parse_decls:
+    Pos = InjectedPosition::DeclarationSeq;
+    return;
+  case Builtin::BI__builtin_ti_test_generic1:
+    Pos = InjectedPosition::DeclarationSeq;
+    NumArgs = 2;
+    return;
+  case Builtin::BI__builtin_ti_test_parse_expr:
+    return;
+  case Builtin::BI__builtin_ti_test_generic4:
+    NumArgs = 3;
+    return;
+  default:
+    llvm_unreachable("not a parse test builtin");
+  }
+}
+
+/// Whether \p Mode is a mode of __builtin_ti_test_generic1: -1, or an
+/// expansion kind, plus 16 to relocate twice.
+static bool isLocationMode(int64_t Mode) {
+  unsigned Kind = Mode & 15;
+  return Mode == -1 || (Mode >= 0 && Mode < 32 &&
+                        Kind <= unsigned(SrcMgr::ExpansionKind::LastKind));
+}
+
+/// Gives \p Toks the locations the mode \p Mode of __builtin_ti_test_generic1
+/// says, at \p Loc (and again at \p RParenLoc), or lowers the injection
+/// location limit to the space already used.
+static void applyLocationMode(Sema &S, SmallVectorImpl<Token> &Toks,
+                              int64_t Mode, SourceLocation Loc,
+                              SourceLocation RParenLoc) {
+  Preprocessor &PP = S.getPreprocessor();
+  if (Mode == -1) {
+    PP.setInjectionLocationLimit(S.getSourceManager().getNextLocalOffset());
+    return;
+  }
+  auto Kind = static_cast<SrcMgr::ExpansionKind>(Mode & 15);
+  PP.relocateInjectedTokens(Toks, Loc, Kind);
+  if (Mode & 16)
+    PP.relocateInjectedTokens(Toks, RParenLoc, Kind);
+}
+
+/// The function a FunctionBody target names: a function f or &C::f, or
+/// (C *)0 for the first constructor of C that is not defined.
+static FunctionDecl *targetFunction(const Expr *Target) {
+  const Expr *E = Target->IgnoreParenImpCasts();
+  if (const auto *UO = dyn_cast<UnaryOperator>(E);
+      UO && UO->getOpcode() == UO_AddrOf)
+    E = UO->getSubExpr()->IgnoreParens();
+  if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
+    return dyn_cast<FunctionDecl>(const_cast<ValueDecl *>(DRE->getDecl()));
+  if (const CXXRecordDecl *RD = Target->getType()->getPointeeCXXRecordDecl())
+    for (CXXConstructorDecl *Ctor : RD->ctors())
+      if (!Ctor->isImplicit() && !Ctor->isDefined())
+        return Ctor;
+  return nullptr;
+}
+
+/// Adds the member declarations \p Toks to the class the MemberSpecification
+/// target (C *)0 names, one being defined or a complete class members can be
+/// added to. No value if the target names neither.
+static std::optional<bool> addTestMembers(Sema &S, const Expr *Target,
+                                          ArrayRef<Token> Toks,
+                                          SourceLocation Loc) {
+  auto *RD =
+      const_cast<CXXRecordDecl *>(Target->getType()->getPointeeCXXRecordDecl());
+  if (RD)
+    RD = RD->getDefinition();
+  sema::OpenClass *OC = RD ? S.OpenEntity().getOpenClass(RD) : nullptr;
+  bool Complete = !OC && RD && SemaOpenEntity::canAddToCompleteClass(RD);
+  if (!OC && !Complete)
+    return std::nullopt;
+  // The scopes of the class come from its context, and the class is not a
+  // template: no frames.
+  InjectionSite ClassSite;
+  ClassSite.Context = RD;
+  ClassSite.Loc = Loc;
+  AccessSpecifier AS = RD->isClass() ? AS_private : AS_public;
+  if (Complete)
+    return S.OpenEntity().addMembersToCompleteClass(RD, Toks, ClassSite, AS);
+  return S.OpenEntity().addMembers(*OC, Toks, ClassSite, AS);
+}
+
 ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
                                                          CallExpr *TheCall) {
   ASTContext &Ctx = getASTContext();
@@ -100,40 +197,17 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
 
   // The position, and the argument naming what the tokens belong to or the
   // type built from what they produce.
-  InjectedPosition Pos = InjectedPosition::Expression;
-  unsigned NumArgs = 1;
-  const Expr *Target = nullptr;
-  switch (BuiltinID) {
-  case Builtin::BI__builtin_ti_test_parse_stmts:
-    Pos = InjectedPosition::StatementSeq;
-    break;
-  case Builtin::BI__builtin_ti_test_parse_members:
-    Pos = InjectedPosition::MemberSpecification;
-    NumArgs = 2;
-    break;
-  case Builtin::BI__builtin_ti_test_parse_decls:
-    Pos = InjectedPosition::DeclarationSeq;
-    break;
-  case Builtin::BI__builtin_ti_test_generic1:
-    Pos = InjectedPosition::DeclarationSeq;
-    NumArgs = 2;
-    break;
-  case Builtin::BI__builtin_ti_test_parse_expr:
-    Pos = InjectedPosition::Expression;
-    break;
-  case Builtin::BI__builtin_ti_test_generic4:
-    NumArgs = 3;
-    break;
-  default:
-    llvm_unreachable("not a parse test builtin");
-  }
+  InjectedPosition Pos;
+  unsigned NumArgs;
+  testPosition(BuiltinID, Pos, NumArgs);
   if (TheCall->getNumArgs() != NumArgs)
     return Fail("wrong number of arguments");
+  const Expr *Target = nullptr;
   if (BuiltinID == Builtin::BI__builtin_ti_test_parse_members)
     Target = TheCall->getArg(0);
 
-  // __builtin_ti_test_generic4(position, target, "tokens") (INJ-PARSE):
-  // position is an InjectedPosition.
+  // __builtin_ti_test_generic4(position, target, "tokens"): position is an
+  // InjectedPosition.
   if (BuiltinID == Builtin::BI__builtin_ti_test_generic4) {
     std::optional<llvm::APSInt> P =
         TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
@@ -144,14 +218,15 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     Target = TheCall->getArg(1);
   }
 
-  // __builtin_ti_test_generic1(mode, "declarations") (INF-LOC): gives the
-  // tokens expansion locations of the kind `mode` (SrcMgr::ExpansionKind)
-  // at the start of the call, then parses them as declarations of the
-  // enclosing namespace. (Not with the range of the call: the tokens are
-  // spelled in the call's string literal, and relocateInjectedTokens leaves
-  // tokens written inside the site where they are, like macro arguments.) 16 + kind relocates them twice (the second time at
-  // the closing parenthesis; they keep the first locations). -1 lowers the
-  // injection location limit to the space already used (the guard).
+  // __builtin_ti_test_generic1(mode, "declarations"): gives the tokens
+  // expansion locations of the kind `mode` (SrcMgr::ExpansionKind) at the
+  // start of the call, then parses them as declarations of the enclosing
+  // namespace. (Not with the range of the call: the tokens are spelled in the
+  // call's string literal, and relocateInjectedTokens leaves tokens written
+  // inside the site where they are, like macro arguments.) 16 + kind
+  // relocates them twice (the second time at the closing parenthesis; they
+  // keep the first locations). -1 lowers the injection location limit to the
+  // space already used (the guard).
   std::optional<int64_t> LocMode;
   if (BuiltinID == Builtin::BI__builtin_ti_test_generic1) {
     std::optional<llvm::APSInt> Mode =
@@ -159,29 +234,15 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     if (!Mode)
       return Fail("the mode must be an integer constant");
     LocMode = Mode->getExtValue();
-    unsigned Kind = *LocMode & 15;
-    bool Valid = *LocMode == -1 ||
-                 (*LocMode >= 0 && *LocMode < 32 &&
-                  Kind <= unsigned(SrcMgr::ExpansionKind::LastKind));
-    if (!Valid)
+    if (!isLocationMode(*LocMode))
       return Fail("unknown mode");
   }
 
   SmallVector<Token, 32> Toks;
   if (!lexTestTokens(TheCall->getArg(NumArgs - 1), Loc, Toks))
     return ExprError();
-  if (LocMode) {
-    Preprocessor &PP = SemaRef.getPreprocessor();
-    if (*LocMode == -1) {
-      PP.setInjectionLocationLimit(
-          SemaRef.getSourceManager().getNextLocalOffset());
-    } else {
-      auto Kind = static_cast<SrcMgr::ExpansionKind>(*LocMode & 15);
-      PP.relocateInjectedTokens(Toks, Loc, Kind);
-      if (*LocMode & 16)
-        PP.relocateInjectedTokens(Toks, TheCall->getRParenLoc(), Kind);
-    }
-  }
+  if (LocMode)
+    applyLocationMode(SemaRef, Toks, *LocMode, Loc, TheCall->getRParenLoc());
   sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
   if (!Handler)
     return ExprError();
@@ -217,27 +278,11 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     return new (Ctx)
         StmtExpr(Body, Ctx.VoidTy, Loc, RParenLoc, /*TemplateDepth=*/0);
   }
-  case InjectedPosition::MemberSpecification: {
-    auto *RD = const_cast<CXXRecordDecl *>(
-        Target->getType()->getPointeeCXXRecordDecl());
-    if (RD)
-      RD = RD->getDefinition();
-    sema::OpenClass *OC = RD ? SemaRef.OpenEntity().getOpenClass(RD) : nullptr;
-    bool Complete = !OC && RD && SemaOpenEntity::canAddToCompleteClass(RD);
-    if (!OC && !Complete)
-      return Fail("the target must be a pointer to a class that is being "
-                  "defined, or to a complete class members can be added to");
-    // The scopes of the class come from its context, and the class is not a
-    // template: no frames.
-    InjectionSite ClassSite;
-    ClassSite.Context = RD;
-    ClassSite.Loc = Loc;
-    AccessSpecifier AS = RD->isClass() ? AS_private : AS_public;
-    if (Complete)
-      return Succeeded(SemaRef.OpenEntity().addMembersToCompleteClass(
-          RD, Toks, ClassSite, AS));
-    return Succeeded(SemaRef.OpenEntity().addMembers(*OC, Toks, ClassSite, AS));
-  }
+  case InjectedPosition::MemberSpecification:
+    if (std::optional<bool> OK = addTestMembers(SemaRef, Target, Toks, Loc))
+      return Succeeded(*OK);
+    return Fail("the target must be a pointer to a class that is being "
+                "defined, or to a complete class members can be added to");
   case InjectedPosition::DeclarationSeq:
     IC.Owner = Decl::castFromDeclContext(
         SemaRef.CurContext->getEnclosingNamespaceContext());
@@ -246,22 +291,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     Parse();
     return Result.Expr;
   case InjectedPosition::FunctionBody: {
-    // A function f or &C::f, or (C *)0 for the first constructor of C that
-    // is not defined.
-    const Expr *E = Target->IgnoreParenImpCasts();
-    if (const auto *UO = dyn_cast<UnaryOperator>(E);
-        UO && UO->getOpcode() == UO_AddrOf)
-      E = UO->getSubExpr()->IgnoreParens();
-    FunctionDecl *FD = nullptr;
-    if (const auto *DRE = dyn_cast<DeclRefExpr>(E))
-      FD = dyn_cast<FunctionDecl>(const_cast<ValueDecl *>(DRE->getDecl()));
-    else if (const CXXRecordDecl *RD =
-                 Target->getType()->getPointeeCXXRecordDecl())
-      for (CXXConstructorDecl *Ctor : RD->ctors())
-        if (!Ctor->isImplicit() && !Ctor->isDefined()) {
-          FD = Ctor;
-          break;
-        }
+    FunctionDecl *FD = targetFunction(Target);
     if (!FD || FD->getDescribedFunctionTemplate() || FD->isDefined())
       return Fail("the target must name a function that is not defined and "
                   "not a template, or be (C *)0 for a class C with an "
@@ -299,6 +329,8 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
   case InjectedPosition::Decorators:
   case InjectedPosition::ClassHead:
   case InjectedPosition::TypeId:
+  case InjectedPosition::Enumerators:
+  case InjectedPosition::StatementVariable:
     // Not a test position (the positions above ExpressionList are refused).
     break;
   }
