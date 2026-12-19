@@ -68,7 +68,7 @@ private:
     P.PP.Lex(P.Tok);
   }
   void pushRaw() {
-    // A token of the parse cache: the tokens it stands for (GCC).
+    // A token of the parse cache: the tokens it stands for.
     if (P.Tok.is(tok::annot_ti_parsed_operand)) {
       ArrayRef<Token> PT = getParsedOperandTokens(P.Tok);
       Toks.append(PT.begin(), PT.end());
@@ -114,7 +114,7 @@ void TokenInjectionParser::LiteralParser::addSlot(SourceLocation Loc,
   Pieces.push_back(Piece.get());
 }
 
-/// Code completion in the tokens of a literal (spec 18): names of the scope
+/// Code completion in the tokens of a literal: names of the scope
 /// where the literal is written. The name being written is completed as an
 /// expression: the identifiers, '::' and member accesses right before the
 /// cursor are parsed again in front of the completion token. (clangd
@@ -163,7 +163,7 @@ TokenInjectionParser::LiteralParser::parseParenOperand(SourceLocation Loc) {
 ExprResult
 TokenInjectionParser::LiteralParser::parseValueOperand(SourceLocation Loc,
                                                        tok::TokenKind Close) {
-  // One expression (spec 1.3): a comma expression is parenthesized.
+  // One expression: a comma expression is parenthesized.
   ExprResult E = P.ParseAssignmentExpression();
   if (E.isInvalid())
     return skipOperand(Close);
@@ -263,7 +263,7 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
 
   // The tokens of the literal are data: 'import x;' at the start of a line in
   // it is three tokens, not a module directive of this translation unit
-  // (rejected if the tokens are ever injected, T1-MODDECL). The lexer knows
+  // (rejected if the tokens are ever injected). The lexer knows
   // it is in a literal (Preprocessor::noteLexedToken).
   SourceLocation LBraceLoc = P.ConsumeBrace();
   // The open braces of each literal level: this literal, then the nested
@@ -306,7 +306,7 @@ ExprResult TokenInjectionParser::LiteralParser::parse(SourceLocation OpLoc) {
       continue;
     }
     // A preprocessing token that is no token of C++ ('#', '@', an
-    // unterminated literal): an error, and dropped (as GCC), at any depth.
+    // unterminated literal): an error, and dropped, at any depth.
     if (std::optional<StrayToken> Stray =
             getStrayToken(P.Tok, P.PP.getSourceManager())) {
       P.Diag(P.Tok, diag::err_ti_stray_token)
