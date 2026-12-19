@@ -46,6 +46,25 @@ cmakeSourceDirectory(llvm::StringRef BuildDir) {
   return std::string();
 }
 
+/// The path of \p File from the directory \p Source, as CMake's
+/// file(RELATIVE_PATH) gives it, with "__" for each "..".
+static llvm::SmallString<256> relativeViewPath(llvm::StringRef File,
+                                               llvm::StringRef Source) {
+  namespace path = llvm::sys::path;
+  llvm::SmallString<256> Root(Source);
+  path::remove_dots(Root, /*remove_dot_dot=*/true);
+  auto F = path::begin(File), FE = path::end(File);
+  auto R = path::begin(Root), RE = path::end(Root);
+  for (; F != FE && R != RE && *F == *R; ++F, ++R)
+    ;
+  llvm::SmallString<256> Rel;
+  for (; R != RE; ++R)
+    path::append(Rel, "__");
+  for (; F != FE; ++F)
+    path::append(Rel, *F);
+  return Rel;
+}
+
 std::optional<std::string>
 generatedViewPath(const tooling::CompileCommand &Cmd) {
   namespace path = llvm::sys::path;
@@ -62,21 +81,9 @@ generatedViewPath(const tooling::CompileCommand &Cmd) {
       continue;
     if (Source->empty())
       return std::nullopt;
-    // The path from the source directory, as file(RELATIVE_PATH) gives it.
-    llvm::SmallString<256> Root(*Source);
-    path::remove_dots(Root, /*remove_dot_dot=*/true);
-    auto F = path::begin(File), FE = path::end(File);
-    auto R = path::begin(Root), RE = path::end(Root);
-    for (; F != FE && R != RE && *F == *R; ++F, ++R)
-      ;
-    llvm::SmallString<256> Rel;
-    for (; R != RE; ++R)
-      path::append(Rel, "__");
-    for (; F != FE; ++F)
-      path::append(Rel, *F);
     llvm::SmallString<256> View(Dir);
     path::append(View, "gcpp", "generated");
-    path::append(View, Rel);
+    path::append(View, relativeViewPath(File, *Source));
     View += ".gen.cpp";
     return std::string(View);
   }
@@ -135,8 +142,7 @@ void prepareGeneratedViewDirectory(llvm::StringRef ViewPath) {
 
 bool generatedViewIsStale(llvm::StringRef ViewPath, llvm::StringRef MainFile) {
   llvm::sys::fs::file_status View, Main;
-  if (llvm::sys::fs::status(ViewPath, View) ||
-      !llvm::sys::fs::exists(View))
+  if (llvm::sys::fs::status(ViewPath, View) || !llvm::sys::fs::exists(View))
     return true;
   return !llvm::sys::fs::status(MainFile, Main) &&
          View.getLastModificationTime() < Main.getLastModificationTime();
