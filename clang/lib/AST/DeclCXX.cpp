@@ -819,12 +819,12 @@ bool CXXRecordDecl::hasAnyDependentBases() const {
   // Token injection: a member consteval block of a template runs per
   // specialization and may add bases there (std::meta::add_base), so the
   // members of the template name their members as members of a dependent
-  // base (GCC: any_dependent_bases_p). So may a member list kept as its
-  // tokens (spec 3a.2, -fexperimental-macro-support: it uses a block, a
+  // base. So may a member list kept as its tokens (with
+  // -fexperimental-macro-support: it uses a block, a
   // macro or a decorator), whose blocks are read for each specialization,
   // also in the copy read for one (SemaTokenInjection::readClassMembersAt:
   // described by a template whose pattern is another class).
-  // Its decorators (spec 3a.3, 12.2: after the head they run for each
+  // Its decorators (after the head they run for each
   // specialization; before it they may attach on_instantiation), the
   // on_derived hooks of a base (Sema::ActOnBaseSpecifiers), or a decorator's
   // members read for each specialization (TIGainsMembersAttr), may add
