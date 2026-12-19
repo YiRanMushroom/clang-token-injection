@@ -37,6 +37,7 @@
 #include "clang/AST/RawCommentList.h"
 #include "clang/AST/Reflection.h"
 #include "clang/AST/TemplateName.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeLocVisitor.h"
@@ -72,13 +73,12 @@
 #include "clang/Sema/ObjCMethodList.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
-#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "clang/Sema/SemaDecorator.h"
-#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTReader.h"
@@ -1536,7 +1536,7 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot,
     Stream.EmitRecordWithBlob(AbbrevCode, Record, WritingModule->Name);
 
     // The names its native implementations are known under: read with the
-    // module's name by a compile that calls native code (4.3).
+    // module's name by a compile that calls native code.
     if (SemaPtr &&
         !SemaPtr->TokenInjection().native().OwnImplementations.empty()) {
       std::string Names;
@@ -1689,18 +1689,18 @@ void ASTWriter::WriteControlBlock(Preprocessor &PP, StringRef isysroot,
       bool IsCXX20ModuleOrPrebuiltHeaderUnit =
           M.StandardCXXModule || IsPrebuiltHeaderUnit;
       Record.push_back(IsCXX20ModuleOrPrebuiltHeaderUnit);
-      // Which version of the module (recon/spec/behavior.md 4.5): its file is
-      // found by name among the files of that version.
+      // Which version of the module, native or target: its file is found by
+      // name among the files of that version.
       Record.push_back(M.BuiltNative);
 
       if (IsCXX20ModuleOrPrebuiltHeaderUnit) {
         Record.push_back(0);
         Record.push_back(0);
         Record.push_back(0);
-        // With versions (recon/spec/behavior.md 4.5), the file the module was
-        // read from: the importers of this module are given only the modules
-        // they import themselves (CMake's gcc-format module map, clangd), and
-        // find the others here.
+        // With native and target versions, the file the module was read from:
+        // the importers of this module are given only the modules they import
+        // themselves (CMake's gcc-format module map, clangd), and find the
+        // others here.
         if (PP.getLangOpts().TokenInjection && M.StandardCXXModule) {
           SmallString<256> Path(M.FileName.str());
           PP.getFileManager().makeAbsolutePath(Path);
@@ -6098,8 +6098,8 @@ void ASTWriter::PrepareWritingSpecialDecls(Sema &SemaRef) {
   else
     PendingEmittingVTables.clear();
 
-  // What values of types structural by their interface stand for (chapter
-  // 16), for printing them. A value whose lvalue refers to an expression
+  // What values of types structural by their interface stand for, for
+  // printing them. A value whose lvalue refers to an expression
   // cannot be written here (no statements in this record); it is not a
   // template argument value anyway.
   {
@@ -6241,8 +6241,8 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   // Write the copy constructors of exception objects (Microsoft C++ ABI),
   // in the order of the classes' IDs.
   {
-    SmallVector<std::pair<uint64_t, std::pair<CXXRecordDecl *,
-                                              CXXConstructorDecl *>>>
+    SmallVector<
+        std::pair<uint64_t, std::pair<CXXRecordDecl *, CXXConstructorDecl *>>>
         Pairs;
     Context.forEachCopyConstructorForExceptionObject(
         [&](CXXRecordDecl *RD, CXXConstructorDecl *CD) {
@@ -6283,17 +6283,17 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
         Rec.push_back(getRawSourceLocationEncoding(T.getLocation()));
         AddIdentifierRef(T.getIdentifierInfo(), Rec);
       }
-      SmallVector<std::tuple<uint64_t, const Decl *, unsigned,
-                             TokenRecorder::Range>>
+      SmallVector<
+          std::tuple<uint64_t, const Decl *, unsigned, TokenRecorder::Range>>
           Parts;
-      TR->forEachPart([&](const Decl *D, TokenRecorder::Part P,
-                          TokenRecorder::Range Rg) {
-        if (D->isFromASTFile() || !DeclIDs.contains(D) ||
-            NewIndex[Rg.First] == ~0u || NewIndex[Rg.Last] == ~0u)
-          return;
-        Parts.push_back({GetDeclRef(D).getRawValue(), D,
-                         static_cast<unsigned>(P), Rg});
-      });
+      TR->forEachPart(
+          [&](const Decl *D, TokenRecorder::Part P, TokenRecorder::Range Rg) {
+            if (D->isFromASTFile() || !DeclIDs.contains(D) ||
+                NewIndex[Rg.First] == ~0u || NewIndex[Rg.Last] == ~0u)
+              return;
+            Parts.push_back(
+                {GetDeclRef(D).getRawValue(), D, static_cast<unsigned>(P), Rg});
+          });
       // In a deterministic order.
       llvm::sort(Parts, [](const auto &A, const auto &B) {
         return std::make_pair(std::get<0>(A), std::get<2>(A)) <
@@ -6314,7 +6314,7 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
   if (SemaRef.TokenInjection().mayHaveOperatorMacros())
     Stream.EmitRecord(OPERATOR_MACROS, RecordData());
 
-  // The enumerators of templates that keep values of native calls (4.3).
+  // The enumerators of templates that keep values of native calls.
   if (const auto &Own = SemaRef.TokenInjection().native().OwnKeptEnumerators;
       !Own.empty()) {
     RecordData Rec;
@@ -6325,7 +6325,7 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
     Stream.EmitRecord(NATIVE_TEMPLATE_ENUMERATORS, Rec);
   }
 
-  // Where this module interface asks its native calls to run (4.1).
+  // Where this module interface asks its native calls to run.
   if (const auto &R = SemaRef.TokenInjection().native().OwnPolicy) {
     RecordData Rec;
     Rec.push_back(R->Policy);
@@ -6611,7 +6611,7 @@ ASTFileSignature ASTWriter::WriteASTCore(Sema *SemaPtr, StringRef isysroot,
 
         endian::Writer LE(Out, llvm::endianness::little);
         // The high bit: the module file is of the native version of its
-        // module (recon/spec/behavior.md 4.5), for the lookup by name.
+        // module, for the lookup by name.
         LE.write<uint8_t>(static_cast<uint8_t>(M.Kind) |
                           (M.BuiltNative ? 0x80 : 0));
         // FIXME: Storing a PCH's name (M.FileName) as a string does not handle
@@ -7636,7 +7636,7 @@ void ASTWriter::associateDeclWithFile(const Decl *D, LocalDeclID ID) {
   SourceManager &SM = PP->getSourceManager();
   SourceLocation FileLoc = SM.getFileLoc(Loc);
   // Token injection: a declaration injected at a construct in an AST file
-  // this one builds on is located there (spec 0.3a); that file and its
+  // this one builds on is located there; that file and its
   // declarations belong to the other AST file.
   if (SM.isLoadedSourceLocation(FileLoc))
     return;
@@ -8024,23 +8024,10 @@ static bool refersToExpressionObject(const APValue &V) {
   }
 }
 
-/// Whether the evaluated value \p V of a variable of type \p T is stored in the
-/// AST file, so that a reader takes it instead of evaluating the initializer
-/// again: integer and floating-point values (as always), and consteval-only
-/// values (P4101: a reflection, or a pointer or reference to an immediate object
-/// or function, such as a span over the array of define_static_array of
-/// reflections): evaluating those again would run without Sema and at another
-/// point of the program, where a reflection query answers differently or
-/// cannot run at all. Not a value that refers to an
-/// expression's object (refersToExpressionObject) or that has a token sequence
-/// constituent, which the APValue serialization cannot represent yet (token
-/// injection, T6-SEQ). Other values are evaluated again by the reader, as
-/// upstream does; storing them too needs the bytecode interpreter to register a
-/// non-scalar stored value for an earlier declaration of the variable
-/// (Compiler::registerRedecl), see FIX-R13-STORED-VALUES.
-/// \p E calls a consteval function outside a constant expression whose
-/// value is kept (a ConstantExpr): its value is not computed again where the
-/// AST is read (std::define_static_array makes its array where it runs).
+/// Whether \p E calls a consteval function outside a constant expression
+/// whose value is kept (a ConstantExpr): its value is not computed again
+/// where the AST is read (std::define_static_array makes its array where it
+/// runs).
 static bool callsImmediateFunction(const Stmt *E) {
   if (!E || isa<ConstantExpr>(E))
     return false;
@@ -8054,6 +8041,21 @@ static bool callsImmediateFunction(const Stmt *E) {
   return false;
 }
 
+/// Whether the evaluated value \p V of the variable \p VD is stored in the
+/// AST file, so that a reader takes it instead of evaluating the initializer
+/// again: integer and floating-point values (as always), the value of an
+/// initializer that calls a consteval function (callsImmediateFunction), and
+/// consteval-only values (P4101: a reflection, or a pointer or reference to
+/// an immediate object or function, such as a span over the array of
+/// define_static_array of reflections): evaluating those again would run
+/// without Sema and at another point of the program, where a reflection query
+/// answers differently or cannot run at all. Not a value that refers to an
+/// expression's object (refersToExpressionObject), nor one with a reflection
+/// of a token sequence or of a module, which the APValue serialization cannot
+/// represent (a module's operand is no AST node). Other values are evaluated
+/// again by the reader, as upstream does; storing them too needs the bytecode
+/// interpreter to register a non-scalar stored value for an earlier
+/// declaration of the variable (Compiler::registerRedecl).
 static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
                                       const VarDecl *VD) {
   QualType T = VD->getType();
@@ -8063,20 +8065,18 @@ static bool shouldStoreEvaluatedValue(const ASTContext &Ctx, const APValue &V,
     return false;
   if (callsImmediateFunction(VD->getInit()))
     return true;
-  bool IsConstevalOnly = false, HasTokenSequence = false;
+  bool IsConstevalOnly = false, Unrepresentable = false;
   visitConstevalOnlyConstituents(
       Ctx, V, T, [&](const ConstevalOnlyConstituent &C) {
         IsConstevalOnly = true;
-        // A module reflection is not stored either (its operand is no AST
-        // node; behavior.md 5.2).
         if (C.Kind == ConstevalOnlyKind::Reflection &&
             (C.Value->getReflection().getKind() ==
                  ReflectionKind::TokenSequence ||
              C.Value->getReflection().getKind() == ReflectionKind::Module))
-          HasTokenSequence = true;
+          Unrepresentable = true;
         return true;
       });
-  return IsConstevalOnly && !HasTokenSequence;
+  return IsConstevalOnly && !Unrepresentable;
 }
 
 void ASTRecordWriter::AddVarDeclInit(const VarDecl *VD) {
