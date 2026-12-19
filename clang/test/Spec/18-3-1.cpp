@@ -77,6 +77,7 @@ int plain() { return 1; }   // nothing generated: not printed
 // CHECK-NEXT:int area() const {
 // CHECK-NEXT:    return 1;
 // CHECK-NEXT:}
+// CHECK-NEXT:// not instantiated
 // CHECK-NEXT:int unused() const { return 2; }
 // CHECK-NEXT:};
 // CHECK-EMPTY:
@@ -119,10 +120,10 @@ int plain() { return 1; }   // nothing generated: not printed
 // LINES-NEXT:14 box<double>::value
 // LINES-NEXT:17 ref<circle>
 // LINES-NEXT:19 ref<circle>::area int (void) const
-// LINES-NEXT:20 ref<circle>::unused int (void) const
-// LINES-NEXT:24 sq int (int)
-// LINES-NEXT:24 26 =x
-// LINES-NEXT:24 32 =x
-// LINES-NEXT:27 f1 int (void)
-// LINES-NEXT:31 ns::made
+// LINES-NEXT:21 ref<circle>::unused int (void) const
+// LINES-NEXT:25 sq int (int)
+// LINES-NEXT:25 26 =x
+// LINES-NEXT:25 32 =x
+// LINES-NEXT:28 f1 int (void)
+// LINES-NEXT:32 ns::made
 // LINES-EMPTY:

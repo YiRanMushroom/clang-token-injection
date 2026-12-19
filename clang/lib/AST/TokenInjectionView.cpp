@@ -27,6 +27,7 @@
 #include "clang/Basic/SourceManager.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/SmallString.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/Support/Path.h"
 #include "llvm/Support/raw_ostream.h"
 #include <algorithm>
@@ -236,26 +237,100 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
 
   // Printing.
 
+  /// The tokens of the body of \p X if it is printed from them: a body read
+  /// at the instantiation that was not instantiated (an unused member of a
+  /// specialization); null otherwise.
+  static const TokenSequence *uninstantiatedBody(const Decl *X,
+                                                 bool DeclarationOnly) {
+    const FunctionDecl *FD = X->getAsFunction();
+    const auto *Body = FD && !DeclarationOnly
+                           ? dyn_cast_or_null<CompoundStmt>(FD->getBody())
+                           : nullptr;
+    if (!Body || Body->size() != 1)
+      return nullptr;
+    const auto *K = dyn_cast<InjectedTokensStmt>(Body->body_front());
+    if (!K || K->getGenerator() || K->getTokens()->empty() ||
+        !K->getTokens()->tokens().front().is(tok::l_brace))
+      return nullptr;
+    return K->getTokens();
+  }
+
+  /// The comment above a member printed from its tokens.
+  void uninstantiatedComment(const Decl *X, bool DeclarationOnly) {
+    if (uninstantiatedBody(X, DeclarationOnly))
+      comment("not instantiated");
+  }
+
+  /// The template arguments of \p Spec by the names of the template
+  /// parameters they are for (those of the partial specialization it was
+  /// instantiated from, if any). A pack is left out: its name stays as
+  /// written.
+  static void argumentsByName(const ClassTemplateSpecializationDecl &Spec,
+                              llvm::StringMap<const TemplateArgument *> &Args) {
+    auto From = Spec.getSpecializedTemplateOrPartial();
+    const TemplateParameterList *Params =
+        isa<ClassTemplatePartialSpecializationDecl *>(From)
+            ? cast<ClassTemplatePartialSpecializationDecl *>(From)
+                  ->getTemplateParameters()
+            : cast<ClassTemplateDecl *>(From)->getTemplateParameters();
+    ArrayRef<TemplateArgument> A =
+        Spec.getTemplateInstantiationArgs().asArray();
+    for (unsigned I = 0; I != Params->size() && I != A.size(); ++I) {
+      const NamedDecl *Param = Params->getParam(I);
+      if (!Param->isTemplateParameterPack() && Param->getIdentifier())
+        Args[Param->getName()] = &A[I];
+    }
+  }
+
+  /// The tokens \p Toks of a body that was not instantiated, of a member of
+  /// \p DC: each identifier that names a template parameter of the
+  /// specialization \p DC (not a member name, after '.', '->' or '::') as
+  /// its argument in the one form; the rest as the library wrote it.
+  void printUninstantiated(const TokenSequence &Toks, const DeclContext *DC) {
+    llvm::StringMap<const TemplateArgument *> Args;
+    if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC))
+      argumentsByName(*Spec, Args);
+    ArrayRef<Token> T = Toks.tokens();
+    size_t Start = 0;
+    for (size_t I = 0; I != T.size(); ++I) {
+      if (!T[I].is(tok::identifier) ||
+          (I && T[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+        continue;
+      const TemplateArgument *A = Args.lookup(TokenSequence::spelling(T[I]));
+      if (!A)
+        continue;
+      printTokens(T.slice(Start, I - Start));
+      if (I && !TokenSequence::followsDirectly(D.Ctx, T[I - 1], T[I]))
+        Out << ' ';
+      A->print(Policy, Out, /*IncludeType=*/false);
+      if (I + 1 != T.size() &&
+          !TokenSequence::followsDirectly(D.Ctx, T[I], T[I + 1]))
+        Out << ' ';
+      Start = I + 1;
+    }
+    if (Start == 0)
+      Toks.print(Out);
+    else
+      printTokens(T.drop_front(Start));
+  }
+
+  void printTokens(ArrayRef<Token> T) {
+    if (!T.empty())
+      TokenSequence::create(D.Ctx, T, /*MarkJoints=*/false)->print(Out);
+  }
+
   /// \p X as a declaration, without its body if \p DeclarationOnly, with
   /// its terminator.
   void printDecl(const Decl *X, PrintingPolicy P, bool DeclarationOnly) {
     const FunctionDecl *FD = X->getAsFunction();
-    // A body read at the instantiation that was not instantiated (an unused
-    // member of a specialization): its tokens as injected.
-    if (const auto *Body =
-            FD && !DeclarationOnly ? dyn_cast_or_null<CompoundStmt>(FD->getBody())
-                                   : nullptr;
-        Body && Body->size() == 1)
-      if (const auto *K = dyn_cast<InjectedTokensStmt>(Body->body_front());
-          K && !K->getGenerator() && !K->getTokens()->empty() &&
-          K->getTokens()->tokens().front().is(tok::l_brace)) {
-        P.TerseOutput = true;
-        X->print(Out, P);
-        Out << ' ';
-        K->getTokens()->print(Out);
-        Out << '\n';
-        return;
-      }
+    if (const TokenSequence *Body = uninstantiatedBody(X, DeclarationOnly)) {
+      P.TerseOutput = true;
+      X->print(Out, P);
+      Out << ' ';
+      printUninstantiated(*Body, X->getDeclContext());
+      Out << '\n';
+      return;
+    }
     if (DeclarationOnly)
       P.TerseOutput = true;
     X->print(Out, P);
@@ -374,11 +449,12 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         Group.push_back(M);
         continue;
       }
+      // A member a block or decorator injected has its body, used or not.
+      bool DeclarationOnly = Note.empty() && declarationOnly(Class, M);
+      uninstantiatedComment(M, DeclarationOnly);
       if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
         entry(M);
-      // Spec 18.3: a member a block or decorator injected has its body, used
-      // or not.
-      printDecl(M, Policy, Note.empty() && declarationOnly(Class, M));
+      printDecl(M, Policy, DeclarationOnly);
     }
     Flush();
     Out << "};\n";
@@ -441,6 +517,7 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     replacedComment(X);
     for (const std::string &N : Notes)
       comment(N);
+    uninstantiatedComment(X, /*DeclarationOnly=*/false);
     entry(X);
     printDecl(X, P, /*DeclarationOnly=*/false);
   }
