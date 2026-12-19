@@ -8,8 +8,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The annotations (P3394) metafunction builtins (R7), for both constant evaluators.
-// Builtins: clang/include/clang/Basic/BuiltinsMetaAnnotations.td.
+// The annotations (P3394) metafunction builtins (R7), for both constant
+// evaluators. Builtins: clang/include/clang/Basic/BuiltinsMetaAnnotations.td.
 //
 // annotations_of and annotations_of_with_type are query 8 of the native gather
 // (meta::MemberQuery::Annotations, MetaMembers.cpp): gatherAnnotations below.
@@ -45,8 +45,7 @@ class AnnotationCollector {
   /// \p BaseIndex-th base-specifier).
   void add(const CXX26AnnotationAttr *A, const Decl *Owner, unsigned BaseIndex,
            unsigned Ordinal) {
-    if (A->isInherited() || A->isRemoved() ||
-        A->getArg()->isValueDependent())
+    if (A->isInherited() || A->isRemoved() || A->getArg()->isValueDependent())
       return;
     if (!Filter.isNull() &&
         !C.hasSameUnqualifiedType(A->getArg()->getType(), Filter))
@@ -113,25 +112,34 @@ static constexpr const char *AnnotatableEntity =
     "a type, type alias, variable, function, function parameter, namespace, "
     "enumerator, direct base class relationship, or non-static data member";
 
+/// The type annotations_of_with_type filters by (\p Type, null for
+/// annotations_of): a complete type, compared without cv (the type of an
+/// annotation is that of its value, without const).
+static bool annotationFilter(MetaContext &Ctx, ReflectionValue Type,
+                             QualType &Filter) {
+  if (Type.isNull())
+    return true;
+  if (!Type.isType())
+    return failExpectedReflection(Ctx, "a type or type alias", Type);
+  Filter = Type.castAsType();
+  MetaSema *Sema = Ctx.getMetaSema();
+  bool Complete = Sema ? Sema->requireCompleteType(Ctx.getLoc(), Filter)
+                       : !Filter->isIncompleteType();
+  if (!Complete)
+    return failExpectedReflection(Ctx, "a complete type", Type);
+  Filter = Ctx.getASTContext().getCanonicalType(Filter).getUnqualifiedType();
+  return true;
+}
+
 bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
                              ReflectionValue Type,
                              SmallVectorImpl<ReflectionValue> &Out) {
   ASTContext &C = Ctx.getASTContext();
   MetaSema *Sema = Ctx.getMetaSema();
 
-  // annotations_of_with_type: a complete type, compared without cv (the type
-  // of an annotation is that of its value, without const).
   QualType Filter;
-  if (!Type.isNull()) {
-    if (!Type.isType())
-      return failExpectedReflection(Ctx, "a type or type alias", Type);
-    Filter = Type.castAsType();
-    bool Complete = Sema ? Sema->requireCompleteType(Ctx.getLoc(), Filter)
-                         : !Filter->isIncompleteType();
-    if (!Complete)
-      return failExpectedReflection(Ctx, "a complete type", Type);
-    Filter = C.getCanonicalType(Filter).getUnqualifiedType();
-  }
+  if (!annotationFilter(Ctx, Type, Filter))
+    return false;
 
   AnnotationCollector Collect(C, Filter, Out);
   switch (R.getKind()) {
@@ -173,7 +181,7 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
     return true;
   case ReflectionKind::BaseSpecifier:
     // A direct base class relationship: the annotations of its
-    // base-specifier (R7-BASE).
+    // base-specifier.
     Collect.addBase(R.castAsBaseSpecifier()->getDerived(),
                     R.castAsBaseSpecifier()->getIndex());
     return true;
@@ -192,8 +200,8 @@ bool meta::gatherAnnotations(MetaContext &Ctx, ReflectionValue R,
     break;
   case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
-    // Spec 5.4a (P3294 e09d95e): members of a namespace or class that are
-    // not annotatable; none (a walk over members_of needs no filter).
+    // Members of a namespace or class that are not annotatable: none (a
+    // walk over members_of needs no filter).
     return true;
   }
   return failExpectedReflection(Ctx, AnnotatableEntity, R);
