@@ -57,7 +57,8 @@ void TokenInjectionParser::MemberDeclarationScope::finish(DeclGroupRef G) {
   SmallVector<Token, 32> Toks;
   if (!TIP.getWrittenTokens(First, TIP.P.PrevTokLocation, Toks))
     return;
-  // As the parser reads them: GCC hashes the splice an entity token is.
+  // As the parser reads them: an entity token as the splice it is, the form
+  // added members are hashed in.
   SmallVector<Token, 32> Shaped;
   TIP.shapeEntityTokens(Toks, Shaped);
   SmallVector<Decl *, 4> Decls(G.begin(), G.end());
