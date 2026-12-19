@@ -360,8 +360,8 @@ public:
   /// macro is replaced by the expansion of impl(receiver, args): the tokens
   /// from the first token of the expression to its last are replaced, and
   /// the parse goes on from the expansion as it would have from those tokens
-  /// (no parentheses are added; a decision already made, such as the
-  /// precedence of the operators around the expression, stays).
+  /// (the expansion is put in parentheses: a decision already made, such as
+  /// the precedence of the operators around the expression, stays).
   ///@{
 
   /// The first token of an operand, marked for the splice.
@@ -1029,6 +1029,32 @@ private:
   /// See onDeclSpecifiersStart() (ParseMacroCall.cpp).
   void rewriteMacroDeclaration(DeclSpec &DS, Parser::DeclSpecContext DSC);
   struct MacroDeclarationRewriter;
+
+  /// The operator macro selected for the operator expression \p Site, if
+  /// any; when it was not selected before, \p Build builds the expression
+  /// into \p Result to select it.
+  FunctionDecl *selectOperatorMacro(const OperatorSite &Site,
+                                    llvm::function_ref<ExprResult()> Build,
+                                    ExprResult &Result);
+  /// What an operator macro's expansion replaces: from Start (none if the
+  /// start is not known), with the receiver from ReceiverBegin to
+  /// ReceiverEnd; with ReplacesCurrent the current token too; Scope: the
+  /// postfix-expression parsed again.
+  struct OperatorReplacement {
+    std::optional<OperandStart> Start;
+    PostfixStartScope *Scope = nullptr;
+    SourceLocation ReceiverBegin, ReceiverEnd;
+    bool ReplacesCurrent = false;
+  };
+  OperatorReplacement operatorReplacement(const OperatorSite &Site);
+  /// The tokens that replace the operator expression \p Site: \p Seq, the
+  /// macro's result, in parentheses, relocated into \p Range, with the
+  /// operands \p Receiver and \p Args as parsed standing for themselves.
+  SmallVector<Token, 32> operatorExpansion(const TokenSequence *Seq,
+                                           const OperatorSite &Site,
+                                           ArrayRef<Token> Receiver,
+                                           ArrayRef<Token> Args,
+                                           SourceRange Range);
 
   /// The bracketed arguments of a macro call (also of a decorator macro),
   /// from the opening bracket, the current token, on: appends the tokens

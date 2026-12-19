@@ -451,6 +451,42 @@ private:
 
   /// Whether \p R is the result of this call.
   bool sameCall(const MacroCallResult &R) const;
+  /// The token sequences a run queued for the call's own place, with their
+  /// sites.
+  using QueuedList =
+      SmallVector<std::pair<const TokenSequence *, SourceRange>, 1>;
+  /// Appends to \p Expansion what the run \p Exp queued (or the reused run
+  /// queued) for the call's place, at \p Depth; those that are part of its
+  /// result also go into \p QueuedSeqs.
+  void appendQueued(const SemaTokenInjection::MacroExpansion &Exp,
+                    unsigned Depth, SmallVectorImpl<Token> &Expansion,
+                    QueuedList &QueuedSeqs);
+  /// Appends the expansion of the call's result \p Exp to \p Expansion:
+  /// what it queued, then its tokens, relocated to the call, their copies'
+  /// locations in \p CopyLocs.
+  void appendResult(const SemaTokenInjection::MacroExpansion &Exp,
+                    SmallVectorImpl<Token> &Expansion, QueuedList &QueuedSeqs,
+                    SmallVectorImpl<SourceLocation> &CopyLocs);
+  /// What an erroneous or waiting call (\p Value) leaves at \p Site, so that
+  /// the error does not cascade; none at a declaration's place.
+  std::optional<Token> errorPlaceholder(MacroCallSite Site,
+                                        ExprResult Value) const;
+  /// The result of an earlier run of this call, into \p Exp, with the
+  /// tokens that run skipped dropped here too; false if there is none.
+  bool reuseEarlierResult(SemaTokenInjection::MacroExpansion &Exp);
+  /// The argument parser ActOnMacroCall calls (MacroArgumentParser): parses
+  /// the first \p Limit arguments for their types into \p Out; \p More: some
+  /// are left; \p ImplArgs: the arguments the implementation receives.
+  bool parseArgumentsForTypes(unsigned Limit, SmallVectorImpl<Expr *> &Out,
+                              bool &More, SmallVectorImpl<Token> &ImplArgs);
+  /// The arguments parsed one by one, at the commas outside brackets, up to
+  /// \p Limit into \p Out (\p AllClean: none erroneous); where the rest
+  /// begins.
+  size_t parseArgumentPieces(unsigned Limit, SmallVectorImpl<Expr *> &Out,
+                             bool &AllClean);
+  /// Drops the \p Skip tokens of the call's input \p Input that
+  /// queue_resume_at removed.
+  void dropSkippedInput(unsigned Skip, const InputSession &Input);
   /// The template specialization being instantiated, if any.
   const Decl *instantiation() const {
     return P.Actions.CodeSynthesisContexts.empty()
@@ -946,165 +982,135 @@ bool TokenInjectionParser::MacroCallParser::dependentTemplateArgs() const {
          });
 }
 
-SemaTokenInjection::MacroExpansion
-TokenInjectionParser::MacroCallParser::evaluate(
-    const SemaTokenInjection::MacroReceiver *Receiver) {
-  // An invalid qualifier or template argument list has been diagnosed.
-  if (!Balanced || Unterminated || SS.isInvalid() || TemplateArgsInvalid ||
-      tooDeep())
-    return {};
-  // 3.4: the arguments, split at the commas outside of brackets, are parsed
-  // as expressions only to find their types, without diagnostics; one that
-  // is no expression is an invalid argument of type void, which only '...'
-  // accepts. (The whole is tried first as an expression-list, so that a
-  // comma in a template argument list stays inside its argument.)
-  // Spec 0.1: a call runs once; a later read, or a copy, uses its result.
-  // Only a call with brackets (2.9: not one whose current token follows it).
-  bool Plain = !Bracketless && !KeepCurrent && NameLoc.isValid() &&
-               CallRange.getEnd().isValid();
-  if (Plain) {
-    auto It = TIP.MacroCallResults.find(placeKey());
-    if (It != TIP.MacroCallResults.end())
-      for (const MacroCallResult &R : It->second)
-        if (sameCall(R)) {
-          Reused = &R;
-          break;
-        }
-    if (Reused) {
-      // What the run skipped, of the tokens after the call here.
-      if (unsigned Skip = Reused->Skip) {
-        TIP.beginInput(InputMode::AfterCurrent, NameLoc);
-        TokenInjectionParser::InputSession &S = TIP.InputSessions.back();
-        TIP.fillInput(S, Skip - 1);
-        Skip = std::min<unsigned>(Skip, S.End ? *S.End : S.Read.size());
-        auto [Unused, Input] = TIP.endInput(/*Block=*/nullptr);
-        P.PP.eraseUnreadCachedTokens(Skip);
-        TIP.expandPeekedPlainMacros(Input, Skip);
-      }
-      SemaTokenInjection::MacroExpansion Exp;
-      Exp.Tokens = Reused->Tokens;
-      Exp.IsExpression = Reused->IsExpression;
-      return Exp;
-    }
+bool TokenInjectionParser::MacroCallParser::reuseEarlierResult(
+    SemaTokenInjection::MacroExpansion &Exp) {
+  auto It = TIP.MacroCallResults.find(placeKey());
+  if (It == TIP.MacroCallResults.end())
+    return false;
+  auto R = llvm::find_if(It->second,
+                         [&](const MacroCallResult &R) { return sameCall(R); });
+  if (R == It->second.end())
+    return false;
+  Reused = &*R;
+  // What the run skipped, of the tokens after the call here.
+  if (unsigned Skip = Reused->Skip) {
+    TIP.beginInput(InputMode::AfterCurrent, NameLoc);
+    TokenInjectionParser::InputSession &S = TIP.InputSessions.back();
+    TIP.fillInput(S, Skip - 1);
+    Skip = std::min<unsigned>(Skip, S.End ? *S.End : S.Read.size());
+    auto [Unused, Input] = TIP.endInput(/*Block=*/nullptr);
+    P.PP.eraseUnreadCachedTokens(Skip);
+    TIP.expandPeekedPlainMacros(Input, Skip);
   }
-  auto ParseArguments = [&](unsigned Limit, SmallVectorImpl<Expr *> &Out,
-                            bool &More, SmallVectorImpl<Token> &ImplArgs) {
-    More = false;
-    ImplArgs.assign(Args.begin(), Args.end());
-    if (Args.empty())
-      return true;
-    // 3.4: no argument is looked at.
-    if (Limit == 0) {
-      More = true;
-      return true;
-    }
-    size_t RestBegin = Args.size();
-    bool AllClean = true;
-    {
-      // Only the types matter: an unevaluated operand, analysed tentatively
-      // (no diagnostics, no typo correction). The expressions are not reused
-      // for the expansion, which is parsed where it is put; the macro calls
-      // in them run here for good (0.1).
-      Sema::TentativeAnalysisScope Tentative(P.Actions);
-      EnterExpressionEvaluationContext Unevaluated(
-          P.Actions, Sema::ExpressionEvaluationContext::Unevaluated);
-      DiagnosticsEngine &Diags = P.PP.getDiagnostics();
-      bool Suppressed = Diags.getSuppressAllDiagnostics();
-      Diags.setSuppressAllDiagnostics(true);
-      llvm::scope_exit Restore(
-          [&] { Diags.setSuppressAllDiagnostics(Suppressed); });
-      if (!TIP.TypeReads++)
-        TIP.SuppressedBeforeTypeReads = Suppressed;
-      llvm::scope_exit EndRead([&] { --TIP.TypeReads; });
-      auto Clean = [](ArrayRef<Expr *> Es) {
-        return llvm::none_of(Es, [](const Expr *E) {
-          return !E || E->containsErrors();
-        });
-      };
-      // The first Limit arguments as an expression-list (so that a comma in
-      // a template argument list stays inside its argument), else piece by
-      // piece; an argument that is no expression is an invalid argument of
-      // type void, which nothing with a written type accepts.
-      SmallVector<Expr *, 4> List;
-      if (TIP.parseArgumentsInPlace(Args, NameLoc, Limit, List, RestBegin) &&
-          Clean(List)) {
-        Out.append(List.begin(), List.end());
-      } else {
-        RestBegin = Args.size();
-        ASTContext &Ctx = P.Actions.Context;
-        unsigned Begin = 0, Depth = 0;
-        for (unsigned I = 0, N = Args.size(); I <= N; ++I) {
-          if (I != N) {
-            const Token &T = Args[I];
-            if (T.isOneOf(tok::l_paren, tok::l_square, tok::l_brace))
-              ++Depth;
-            else if (T.isOneOf(tok::r_paren, tok::r_square, tok::r_brace))
-              Depth -= Depth != 0;
-            if (Depth || T.isNot(tok::comma))
-              continue;
-            if (Out.size() + 1 == Limit) {
-              RestBegin = I;
-              N = I;
-            }
-          }
-          ArrayRef<Token> Piece = ArrayRef<Token>(Args).slice(Begin, I - Begin);
-          SourceLocation Loc =
-              Piece.empty() ? (I != Args.size() ? Args[I].getLocation() : NameLoc)
-                            : Piece.front().getLocation();
-          SmallVector<Expr *, 1> One;
-          Expr *E = nullptr;
-          if (!Piece.empty() &&
-              TIP.parseInPlace(Piece, NameLoc, /*One=*/nullptr, &One,
-                               /*Runs=*/{}) &&
-              One.size() == 1 && Clean(One))
-            E = One.front();
-          else {
-            E = new (Ctx) OpaqueValueExpr(Loc, Ctx.VoidTy, VK_PRValue);
-            AllClean = false;
-          }
-          Out.push_back(E);
-          Begin = I + 1;
-          if (I == N)
-            break;
-        }
+  Exp.Tokens = Reused->Tokens;
+  Exp.IsExpression = Reused->IsExpression;
+  return true;
+}
+
+/// Whether each of \p Es was parsed without errors.
+static bool isClean(ArrayRef<Expr *> Es) {
+  return llvm::none_of(Es,
+                       [](const Expr *E) { return !E || E->containsErrors(); });
+}
+
+size_t TokenInjectionParser::MacroCallParser::parseArgumentPieces(
+    unsigned Limit, SmallVectorImpl<Expr *> &Out, bool &AllClean) {
+  size_t RestBegin = Args.size();
+  ASTContext &Ctx = P.Actions.Context;
+  unsigned Begin = 0, Depth = 0;
+  for (unsigned I = 0, N = Args.size(); I <= N; ++I) {
+    if (I != N) {
+      const Token &T = Args[I];
+      if (isOpenBracket(T))
+        ++Depth;
+      else if (isCloseBracket(T))
+        Depth -= Depth != 0;
+      if (Depth || T.isNot(tok::comma))
+        continue;
+      if (Out.size() + 1 == Limit) {
+        RestBegin = I;
+        N = I;
       }
-      Operands.append(Out.begin(), Out.end());
-      ArgsParsed = true;
     }
-    More = RestBegin < Args.size();
-    // 0.1: the implementation receives the analyzed arguments with their
-    // macro calls replaced by their results, and the rest as written.
-    if (AllClean) {
-      SmallVector<Token, 32> Analyzed(Args.begin(), Args.begin() + RestBegin);
-      TIP.expandCallsIn(Analyzed, NameLoc);
-      ImplArgs.assign(Analyzed.begin(), Analyzed.end());
-      ImplArgs.append(Args.begin() + RestBegin, Args.end());
+    ArrayRef<Token> Piece = ArrayRef<Token>(Args).slice(Begin, I - Begin);
+    SourceLocation Loc =
+        Piece.empty() ? (I != Args.size() ? Args[I].getLocation() : NameLoc)
+                      : Piece.front().getLocation();
+    SmallVector<Expr *, 1> One;
+    Expr *E = nullptr;
+    if (!Piece.empty() &&
+        TIP.parseInPlace(Piece, NameLoc, /*One=*/nullptr, &One, /*Runs=*/{}) &&
+        One.size() == 1 && isClean(One)) {
+      E = One.front();
+    } else {
+      E = new (Ctx) OpaqueValueExpr(Loc, Ctx.VoidTy, VK_PRValue);
+      AllClean = false;
     }
+    Out.push_back(E);
+    Begin = I + 1;
+    if (I == N)
+      break;
+  }
+  return RestBegin;
+}
+
+bool TokenInjectionParser::MacroCallParser::parseArgumentsForTypes(
+    unsigned Limit, SmallVectorImpl<Expr *> &Out, bool &More,
+    SmallVectorImpl<Token> &ImplArgs) {
+  More = false;
+  ImplArgs.assign(Args.begin(), Args.end());
+  if (Args.empty())
     return true;
-  };
-  // 2.9: the tokens after the call are its input; what queue_resume_at
-  // removes is not read again.
-  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
-                 NameLoc);
-  // In a read for types the call runs for good (spec 0.1): its diagnostics
-  // are reported.
-  std::optional<Sema::NonSFINAEContext> Reported;
-  DiagnosticsEngine &Diags = P.PP.getDiagnostics();
-  bool WasSuppressed = Diags.getSuppressAllDiagnostics();
-  if (TIP.TypeReads) {
-    Reported.emplace(P.Actions);
-    Diags.setSuppressAllDiagnostics(TIP.SuppressedBeforeTypeReads);
+  // No argument is looked at.
+  if (Limit == 0) {
+    More = true;
+    return true;
   }
-  llvm::scope_exit Unreported(
-      [&] { Diags.setSuppressAllDiagnostics(WasSuppressed); });
-  SemaTokenInjection::MacroExpansion Exp =
-      P.Actions.TokenInjection().ActOnMacroCall(
-          P.getCurScope(), SS, Name, NameLoc,
-          HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args,
-          Bracketless, CallRange, ParseArguments);
-  auto [Skip, Input] = TIP.endInput(Exp.Block);
-  KeepResult = Plain && !Exp.Dependent;
-  ResultSkip = Skip;
+  size_t RestBegin = Args.size();
+  bool AllClean = true;
+  {
+    // Only the types matter: an unevaluated operand, analysed tentatively
+    // (no diagnostics, no typo correction). The expressions are not reused
+    // for the expansion, which is parsed where it is put; the macro calls in
+    // them run here for good.
+    Sema::TentativeAnalysisScope Tentative(P.Actions);
+    EnterExpressionEvaluationContext Unevaluated(
+        P.Actions, Sema::ExpressionEvaluationContext::Unevaluated);
+    DiagnosticsEngine &Diags = P.PP.getDiagnostics();
+    bool Suppressed = Diags.getSuppressAllDiagnostics();
+    Diags.setSuppressAllDiagnostics(true);
+    llvm::scope_exit Restore(
+        [&] { Diags.setSuppressAllDiagnostics(Suppressed); });
+    if (!TIP.TypeReads++)
+      TIP.SuppressedBeforeTypeReads = Suppressed;
+    llvm::scope_exit EndRead([&] { --TIP.TypeReads; });
+    // The first Limit arguments as an expression-list (so that a comma in a
+    // template argument list stays inside its argument), else piece by
+    // piece; an argument that is no expression is an invalid argument of
+    // type void, which nothing with a written type accepts.
+    SmallVector<Expr *, 4> List;
+    if (TIP.parseArgumentsInPlace(Args, NameLoc, Limit, List, RestBegin) &&
+        isClean(List))
+      Out.append(List.begin(), List.end());
+    else
+      RestBegin = parseArgumentPieces(Limit, Out, AllClean);
+    Operands.append(Out.begin(), Out.end());
+    ArgsParsed = true;
+  }
+  More = RestBegin < Args.size();
+  // The implementation receives the analyzed arguments with their macro
+  // calls replaced by their results, and the rest as written.
+  if (AllClean) {
+    SmallVector<Token, 32> Analyzed(Args.begin(), Args.begin() + RestBegin);
+    TIP.expandCallsIn(Analyzed, NameLoc);
+    ImplArgs.assign(Analyzed.begin(), Analyzed.end());
+    ImplArgs.append(Args.begin() + RestBegin, Args.end());
+  }
+  return true;
+}
+
+void TokenInjectionParser::MacroCallParser::dropSkippedInput(
+    unsigned Skip, const InputSession &Input) {
   // The current token is the first of the input after a call without
   // brackets: the splice leaves it out.
   if (Skip && KeepCurrent) {
@@ -1114,6 +1120,53 @@ TokenInjectionParser::MacroCallParser::evaluate(
     P.PP.eraseUnreadCachedTokens(Skip);
   }
   TIP.expandPeekedPlainMacros(Input, Skip);
+}
+
+SemaTokenInjection::MacroExpansion
+TokenInjectionParser::MacroCallParser::evaluate(
+    const SemaTokenInjection::MacroReceiver *Receiver) {
+  // An invalid qualifier or template argument list has been diagnosed.
+  if (!Balanced || Unterminated || SS.isInvalid() || TemplateArgsInvalid ||
+      tooDeep())
+    return {};
+  // A call runs once; a later read, or a copy, uses its result. Only a call
+  // with brackets (not one whose current token follows it).
+  bool Plain = !Bracketless && !KeepCurrent && NameLoc.isValid() &&
+               CallRange.getEnd().isValid();
+  SemaTokenInjection::MacroExpansion Exp;
+  if (Plain && reuseEarlierResult(Exp))
+    return Exp;
+  // The tokens after the call are its input; what queue_resume_at removes is
+  // not read again.
+  TIP.beginInput(KeepCurrent ? InputMode::AtCurrent : InputMode::AfterCurrent,
+                 NameLoc);
+  // In a read for types the call runs for good: its diagnostics are
+  // reported.
+  std::optional<Sema::NonSFINAEContext> Reported;
+  DiagnosticsEngine &Diags = P.PP.getDiagnostics();
+  bool WasSuppressed = Diags.getSuppressAllDiagnostics();
+  if (TIP.TypeReads) {
+    Reported.emplace(P.Actions);
+    Diags.setSuppressAllDiagnostics(TIP.SuppressedBeforeTypeReads);
+  }
+  llvm::scope_exit Unreported(
+      [&] { Diags.setSuppressAllDiagnostics(WasSuppressed); });
+  // The arguments, split at the commas outside of brackets, are parsed as
+  // expressions only to find their types, without diagnostics; one that is
+  // no expression is an invalid argument of type void, which only '...'
+  // accepts.
+  Exp = P.Actions.TokenInjection().ActOnMacroCall(
+      P.getCurScope(), SS, Name, NameLoc,
+      HasTemplateArgs ? &TemplateArgs : nullptr, Receiver, Args, Bracketless,
+      CallRange,
+      [&](unsigned Limit, SmallVectorImpl<Expr *> &Out, bool &More,
+          SmallVectorImpl<Token> &ImplArgs) {
+        return parseArgumentsForTypes(Limit, Out, More, ImplArgs);
+      });
+  auto [Skip, Input] = TIP.endInput(Exp.Block);
+  KeepResult = Plain && !Exp.Dependent;
+  ResultSkip = Skip;
+  dropSkippedInput(Skip, Input);
   return Exp;
 }
 
@@ -1183,93 +1236,107 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   return true;
 }
 
+void TokenInjectionParser::MacroCallParser::appendQueued(
+    const SemaTokenInjection::MacroExpansion &Exp, unsigned Depth,
+    SmallVectorImpl<Token> &Expansion, QueuedList &QueuedSeqs) {
+  if (Exp.Block) {
+    sema::EffectJournal &J = P.Actions.TokenInjection().getEffectJournal();
+    for (const sema::PendingInjection &E : J.takePendingInjections(Exp.Block)) {
+      // Into another scope: an effect of the run, which happens once, not
+      // part of its result.
+      if (!E.Target)
+        QueuedSeqs.push_back({E.Seq, E.Site});
+      SmallVector<Token, 32> Toks;
+      if (TIP.beginInjection(E.Target, E.Seq, E.Site, Toks,
+                             SrcMgr::ExpansionKind::Injection, Depth,
+                             E.Call.getBegin()))
+        Expansion.append(Toks.begin(), Toks.end());
+    }
+  }
+  if (!Reused)
+    return;
+  for (const auto &[QSeq, QSite] : Reused->Queued) {
+    SmallVector<Token, 32> Toks;
+    if (TIP.beginInjection(/*Target=*/nullptr, QSeq, QSite, Toks,
+                           SrcMgr::ExpansionKind::Injection, Depth))
+      Expansion.append(Toks.begin(), Toks.end());
+  }
+}
+
+void TokenInjectionParser::MacroCallParser::appendResult(
+    const SemaTokenInjection::MacroExpansion &Exp,
+    SmallVectorImpl<Token> &Expansion, QueuedList &QueuedSeqs,
+    SmallVectorImpl<SourceLocation> &CopyLocs) {
+  // What the implementation queued is one level deeper than the call
+  // (-fexpansion-depth), and what it queued itself comes first.
+  appendQueued(Exp, TIP.nestingDepth(NameLoc) + 1, Expansion, QueuedSeqs);
+  size_t Queued = Expansion.size();
+  Expansion.append(Exp.Tokens->tokens().begin(), Exp.Tokens->tokens().end());
+  SmallVector<ParsedRun, 4> Runs;
+  findParsedRuns(Expansion, Queued, Pieces, Runs);
+  MutableArrayRef<Token> Own =
+      MutableArrayRef<Token>(Expansion).drop_front(Queued);
+  P.PP.relocateInjectedTokens(Own, CallRange, SrcMgr::ExpansionKind::MacroCall);
+  TIP.separateCopies(Own, CallRange,
+                     Reused ? ArrayRef<SourceLocation>(Reused->CopyLocs)
+                            : ArrayRef<SourceLocation>(),
+                     CopyLocs);
+  TIP.prepareInjectedTokens(Expansion, Runs);
+  // The stream goes on after the last replaced token (receiver tokens).
+  if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
+    TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
+}
+
+std::optional<Token> TokenInjectionParser::MacroCallParser::errorPlaceholder(
+    MacroCallSite Site, ExprResult Value) const {
+  // An annotation token over the call.
+  auto Annotation = [&](tok::TokenKind K) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(NameLoc);
+    T.setAnnotationEndLoc(CallRange.getEnd());
+    return T;
+  };
+  // Where a type is read, an erroneous call is 'int', as for an invalid type
+  // specifier, so that the error does not cascade (an expression there would
+  // make a declarator of a function a variable). Where the parser only tries
+  // whether a declaration starts, only before a name and ')' or ',', as in a
+  // parameter.
+  if (Value.isInvalid() &&
+      (Site == MacroCallSite::DeclSpecifier ||
+       (Site == MacroCallSite::DeclSpecifierScan && namesParameter()))) {
+    Token Placeholder = Annotation(tok::annot_typename);
+    Parser::setTypeAnnotation(Placeholder,
+                              ParsedType::make(P.Actions.Context.IntTy));
+    return Placeholder;
+  }
+  // Where an expression can stand, an erroneous call is an invalid one, so
+  // that the error does not cascade.
+  if (Site == MacroCallSite::Declaration ||
+      Site == MacroCallSite::MemberDeclaration ||
+      Site == MacroCallSite::Enumerator)
+    return std::nullopt;
+  Token Placeholder = Annotation(tok::annot_primary_expr);
+  Parser::setExprAnnotation(Placeholder, Value);
+  return Placeholder;
+}
+
 void TokenInjectionParser::MacroCallParser::splice(
     Preprocessor::CurrentTokenMark Begin, MacroCallSite Site,
     const SemaTokenInjection::MacroExpansion &Exp) {
   SmallVector<Token, 32> Expansion;
-  SmallVector<std::pair<const TokenSequence *, SourceRange>, 1> QueuedSeqs;
+  QueuedList QueuedSeqs;
   SmallVector<SourceLocation, 0> CopyLocs;
   // A call that waits for the instantiation stands where it is written as
   // one expression, like an erroneous one.
   ExprResult Value = ExprError();
   if (Exp.Dependent)
     Value = waitingCall(Site);
-  if (const TokenSequence *Seq = Exp.Tokens) {
-    // What the implementation queued is one level deeper than the call
-    // (spec 0.1, -fexpansion-depth).
-    unsigned Depth = TIP.nestingDepth(NameLoc) + 1;
-    // 3.1: what the implementation queued itself comes first.
-    if (Exp.Block) {
-      sema::EffectJournal &J =
-          P.Actions.TokenInjection().getEffectJournal();
-      for (const sema::PendingInjection &E :
-           J.takePendingInjections(Exp.Block)) {
-        // Into another scope: an effect of the run, which happens once, not
-        // part of its result.
-        if (!E.Target)
-          QueuedSeqs.push_back({E.Seq, E.Site});
-        SmallVector<Token, 32> Toks;
-        if (TIP.beginInjection(E.Target, E.Seq, E.Site, Toks,
-                               SrcMgr::ExpansionKind::Injection, Depth,
-                               E.Call.getBegin()))
-          Expansion.append(Toks.begin(), Toks.end());
-      }
-    }
-    if (Reused) {
-      for (const auto &[QSeq, QSite] : Reused->Queued) {
-        SmallVector<Token, 32> Toks;
-        if (TIP.beginInjection(/*Target=*/nullptr, QSeq, QSite, Toks,
-                               SrcMgr::ExpansionKind::Injection, Depth))
-          Expansion.append(Toks.begin(), Toks.end());
-      }
-    }
-    size_t Queued = Expansion.size();
-    Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
-    SmallVector<ParsedRun, 4> Runs;
-    findParsedRuns(Expansion, Queued, Pieces, Runs);
-    P.PP.relocateInjectedTokens(
-        MutableArrayRef<Token>(Expansion).drop_front(Queued), CallRange,
-        SrcMgr::ExpansionKind::MacroCall);
-    TIP.separateCopies(MutableArrayRef<Token>(Expansion).drop_front(Queued),
-                       CallRange,
-                       Reused ? ArrayRef<SourceLocation>(Reused->CopyLocs)
-                              : ArrayRef<SourceLocation>(),
-                       CopyLocs);
-    TIP.prepareInjectedTokens(Expansion, Runs);
-    // The stream goes on after the last replaced token (receiver tokens).
-    if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
-      TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
-  } else if (Value.isInvalid() &&
-             (Site == MacroCallSite::DeclSpecifier ||
-              (Site == MacroCallSite::DeclSpecifierScan &&
-               namesParameter()))) {
-    // Where a type is read, an erroneous call is 'int', as for an invalid
-    // type specifier, so that the error does not cascade (an expression
-    // there would make a declarator of a function a variable). Where the
-    // parser only tries whether a declaration starts, only before a name and
-    // ')' or ',', as in a parameter.
-    Token Placeholder;
-    Placeholder.startToken();
-    Placeholder.setKind(tok::annot_typename);
-    Placeholder.setLocation(NameLoc);
-    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
-    Parser::setTypeAnnotation(Placeholder,
-                              ParsedType::make(P.Actions.Context.IntTy));
-    Expansion.push_back(Placeholder);
-  } else if (Site != MacroCallSite::Declaration &&
-             Site != MacroCallSite::MemberDeclaration &&
-             Site != MacroCallSite::Enumerator) {
-    // Where an expression can stand, an erroneous call is an invalid one, so
-    // that the error does not cascade.
-    Token Placeholder;
-    Placeholder.startToken();
-    Placeholder.setKind(tok::annot_primary_expr);
-    Placeholder.setLocation(NameLoc);
-    Placeholder.setAnnotationEndLoc(CallRange.getEnd());
-    Parser::setExprAnnotation(Placeholder, Value);
-
-    Expansion.push_back(Placeholder);
-  }
+  if (Exp.Tokens)
+    appendResult(Exp, Expansion, QueuedSeqs, CopyLocs);
+  else if (std::optional<Token> Placeholder = errorPlaceholder(Site, Value))
+    Expansion.push_back(*Placeholder);
   // The end of the file is not part of the call: it follows the expansion.
   if (Unterminated || (KeepCurrent && !DropCurrent))
     Expansion.push_back(P.Tok);
@@ -1601,103 +1668,64 @@ std::optional<ExprResult> TokenInjectionParser::parseRawBracketOperator(
   return Result;
 }
 
-bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
-                                         llvm::function_ref<ExprResult()> Build,
-                                         ExprResult &Result) {
-  if (!ReceiverSitesActive ||
-      (!Site.Selected && !P.Actions.TokenInjection().mayHaveOperatorMacros())) {
-    Result = Build();
-    return false;
-  }
-  FunctionDecl *Macro = Site.Selected;
-  if (!Macro) {
-    SemaTokenInjection::OperatorMacroScope Scope(P.Actions.TokenInjection(),
-                                                 Site.OpLoc);
-    Result = Build();
-    // Template code at an instantiation (T3-DEPMAC, T2-OPER-TMPL): the
-    // operands are known, so the operator macro is selected now.
-    if (!Scope.getSelected() && Result.isUsable() &&
-        Result.get()->isTypeDependent() &&
-        P.Actions.TokenInjection().isParsingTemplateCode())
-      P.Actions.TokenInjection().selectKnownOperator(Result.get());
-    Macro = Scope.getSelected();
-  }
-  if (!Macro)
-    return false;
-  Result = ExprError();
+FunctionDecl *TokenInjectionParser::selectOperatorMacro(
+    const OperatorSite &Site, llvm::function_ref<ExprResult()> Build,
+    ExprResult &Result) {
+  if (Site.Selected)
+    return Site.Selected;
+  SemaTokenInjection::OperatorMacroScope Scope(P.Actions.TokenInjection(),
+                                               Site.OpLoc);
+  Result = Build();
+  // Template code at an instantiation: the operands are known, so the
+  // operator macro is selected now.
+  if (!Scope.getSelected() && Result.isUsable() &&
+      Result.get()->isTypeDependent() &&
+      P.Actions.TokenInjection().isParsingTemplateCode())
+    P.Actions.TokenInjection().selectKnownOperator(Result.get());
+  return Scope.getSelected();
+}
 
+TokenInjectionParser::OperatorReplacement
+TokenInjectionParser::operatorReplacement(const OperatorSite &Site) {
   // The replaced tokens start at Start; the closing bracket of a[...] and
   // a(...), and the '++' or '--' of a postfix operator, are the current
   // token, which is replaced too; otherwise the current token follows the
   // expression.
-  std::optional<OperandStart> Start;
-  PostfixStartScope *Scope = nullptr;
-  SourceLocation ReceiverBegin, ReceiverEnd = Site.OpLoc;
-  bool ReplacesCurrent = false;
-  switch (Site.Form) {
-  case OperatorForm::Binary:
-    Start = Site.LeftStart;
-    if (Start)
-      ReceiverBegin = Start->Loc;
-    break;
-  case OperatorForm::Prefix:
-  case OperatorForm::Postfix:
-  case OperatorForm::Bracket: {
-    SourceLocation First =
-        Site.Form == OperatorForm::Prefix ? Site.OpLoc : Site.OperandBegin;
-    Scope = InnermostPostfixStart;
-    if (Scope && beginsAt(First, Scope->Start))
-      Start = OperandStart{Scope->Start, Scope->Mark};
-    if (Site.Form == OperatorForm::Prefix) {
-      ReceiverBegin = Site.OperandBegin;
-      ReceiverEnd = P.Tok.getLocation();
-    } else {
-      // The operand starts where the postfix-expression does (a token of
-      // the parse cache there stands for it).
-      ReceiverBegin = Start ? Start->Loc : Site.OperandBegin;
-      ReplacesCurrent = true;
-    }
-    break;
+  OperatorReplacement R;
+  R.ReceiverEnd = Site.OpLoc;
+  if (Site.Form == OperatorForm::Binary) {
+    R.Start = Site.LeftStart;
+    if (R.Start)
+      R.ReceiverBegin = R.Start->Loc;
+    return R;
   }
+  SourceLocation First =
+      Site.Form == OperatorForm::Prefix ? Site.OpLoc : Site.OperandBegin;
+  R.Scope = InnermostPostfixStart;
+  if (R.Scope && beginsAt(First, R.Scope->Start))
+    R.Start = OperandStart{R.Scope->Start, R.Scope->Mark};
+  if (Site.Form == OperatorForm::Prefix) {
+    R.ReceiverBegin = Site.OperandBegin;
+    R.ReceiverEnd = P.Tok.getLocation();
+  } else {
+    // The operand starts where the postfix-expression does (a token of the
+    // parse cache there stands for it).
+    R.ReceiverBegin = R.Start ? R.Start->Loc : Site.OperandBegin;
+    R.ReplacesCurrent = true;
   }
-  SmallVector<Token, 16> Receiver, Args;
-  bool HasArgs =
-      Site.Form == OperatorForm::Bracket || Site.Form == OperatorForm::Binary;
-  if (!Start || !getReceiverTokens(ReceiverBegin, ReceiverEnd, Receiver) ||
-      (HasArgs &&
-       !getReceiverTokens(Site.ArgsBegin, P.Tok.getLocation(), Args))) {
-    P.Diag(Site.OpLoc, diag::err_ti_macro_receiver_unavailable) << Macro;
-    return false;
-  }
-  if (unsigned Max = P.getLangOpts().ExpansionDepth;
-      Max && nestingDepth(Site.OpLoc) >= Max) {
-    P.Diag(Site.OpLoc, diag::err_ti_expansion_depth) << Max;
-    return false;
-  }
-  // 0.1, 3.3: the macro receives its operands with the calls in them
-  // replaced by their expansions (the parse of the operands ran them).
-  expandCallsIn(Receiver, Site.OpLoc);
-  if (HasArgs)
-    expandCallsIn(Args, Site.OpLoc);
-  // The operator begins the range of the expansion, so that an operator in
-  // it is one expansion deeper (expansionDepth).
-  SourceLocation Last =
-      ReplacesCurrent ? P.Tok.getLocation() : P.PrevTokLocation;
-  SourceRange Range(Site.OpLoc, Last);
-  const TokenSequence *Seq = P.Actions.TokenInjection().ActOnOperatorMacro(
-      P.getCurScope(), Macro, Receiver, Args, Site.OpLoc,
-      SourceRange(Start->Loc, Last));
-  if (!Seq)
-    return false;
+  return R;
+}
 
+SmallVector<Token, 32> TokenInjectionParser::operatorExpansion(
+    const TokenSequence *Seq, const OperatorSite &Site,
+    ArrayRef<Token> Receiver, ArrayRef<Token> Args, SourceRange Range) {
   // The parse cache: the operands as parsed.
   ParsedPieces Pieces;
   noteParsedPiece(Pieces, Receiver, Site.ReceiverExpr);
   noteParsedPiece(Pieces, Args, Site.ArgsExpr);
-  // Spec 3.6: the tokens stand for the operator expression as one operand,
-  // as if in parentheses; the operators around it apply to the whole of it.
-  // The parentheses are introduced by the macro, as its tokens are.
-  SmallVector<Token, 32> Expansion;
+  // The tokens stand for the operator expression as one operand, as if in
+  // parentheses; the operators around it apply to the whole of it. The
+  // parentheses are introduced by the macro, as its tokens are.
   auto Paren = [&](tok::TokenKind K) {
     Token T;
     T.startToken();
@@ -1705,6 +1733,7 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
     P.PP.CreateString(tok::getPunctuatorSpelling(K), T);
     return T;
   };
+  SmallVector<Token, 32> Expansion;
   Expansion.push_back(Paren(tok::l_paren));
   Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
   Expansion.push_back(Paren(tok::r_paren));
@@ -1715,16 +1744,63 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
   SmallVector<SourceLocation, 4> CopyLocs;
   separateCopies(Expansion, Range, {}, CopyLocs);
   prepareInjectedTokens(Expansion, Runs);
+  return Expansion;
+}
+
+bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
+                                         llvm::function_ref<ExprResult()> Build,
+                                         ExprResult &Result) {
+  if (!ReceiverSitesActive ||
+      (!Site.Selected && !P.Actions.TokenInjection().mayHaveOperatorMacros())) {
+    Result = Build();
+    return false;
+  }
+  FunctionDecl *Macro = selectOperatorMacro(Site, Build, Result);
+  if (!Macro)
+    return false;
+  Result = ExprError();
+  OperatorReplacement R = operatorReplacement(Site);
+  SmallVector<Token, 16> Receiver, Args;
+  bool HasArgs =
+      Site.Form == OperatorForm::Bracket || Site.Form == OperatorForm::Binary;
+  if (!R.Start ||
+      !getReceiverTokens(R.ReceiverBegin, R.ReceiverEnd, Receiver) ||
+      (HasArgs &&
+       !getReceiverTokens(Site.ArgsBegin, P.Tok.getLocation(), Args))) {
+    P.Diag(Site.OpLoc, diag::err_ti_macro_receiver_unavailable) << Macro;
+    return false;
+  }
+  if (unsigned Max = P.getLangOpts().ExpansionDepth;
+      Max && nestingDepth(Site.OpLoc) >= Max) {
+    P.Diag(Site.OpLoc, diag::err_ti_expansion_depth) << Max;
+    return false;
+  }
+  // The macro receives its operands with the calls in them replaced by
+  // their expansions (the parse of the operands ran them).
+  expandCallsIn(Receiver, Site.OpLoc);
+  if (HasArgs)
+    expandCallsIn(Args, Site.OpLoc);
+  // The operator begins the range of the expansion, so that an operator in
+  // it is one expansion deeper (expansionDepth).
+  SourceLocation Last =
+      R.ReplacesCurrent ? P.Tok.getLocation() : P.PrevTokLocation;
+  const TokenSequence *Seq = P.Actions.TokenInjection().ActOnOperatorMacro(
+      P.getCurScope(), Macro, Receiver, Args, Site.OpLoc,
+      SourceRange(R.Start->Loc, Last));
+  if (!Seq)
+    return false;
+  SmallVector<Token, 32> Expansion = operatorExpansion(
+      Seq, Site, Receiver, Args, SourceRange(Site.OpLoc, Last));
   // The stream goes on after the last replaced token.
   if (!InjectedLog.empty())
     InjectedLog.back().ReplacedEnd = Last;
   // The current token follows the expression: it stays after the expansion.
-  if (!ReplacesCurrent)
+  if (!R.ReplacesCurrent)
     Expansion.push_back(P.Tok);
-  spliceTokens(Start->Mark, Expansion);
-  if (Scope) {
-    Scope->Restarted = true;
-    Result = Scope->Restart();
+  spliceTokens(R.Start->Mark, Expansion);
+  if (R.Scope) {
+    R.Scope->Restarted = true;
+    Result = R.Scope->Restart();
   } else {
     Result = P.ParseCastExpression(CastParseKind::AnyCastExpr);
   }
