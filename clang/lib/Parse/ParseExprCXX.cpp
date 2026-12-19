@@ -598,8 +598,8 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
         continue;
       }
 
-      // Spec 3a.6 (-fexperimental-macro-support): in template code read with
-      // the arguments known, the name is a template or not as the known
+      // With -fexperimental-macro-support, in template code read with the
+      // arguments known, the name is a template or not as the known
       // scope says; 'template' may be left out, after 'typename' too.
       bool KnownTemplate = false;
       if (MemberOfUnknownSpecialization && !Disambiguation) {
@@ -619,7 +619,7 @@ bool Parser::ParseOptionalCXXScopeSpecifier(
           (ObjectType || SS.isSet()) &&
           (IsTypename || KnownTemplate ||
            isTemplateArgumentList(1) == TPResult::True)) {
-        // Spec 3a.6: in a body read as if at the instantiation, the read is
+        // In a body read as if at the instantiation, the read is
         // dropped (the body is read at each instantiation).
         if (!KnownTemplate)
           TokenInjection->DropAsIfBody();
@@ -1587,7 +1587,7 @@ ExprResult Parser::ParseLambdaExpressionAfterIntroducer(
     return ExprError();
   }
 
-  // Spec 3a.2: a generic lambda's body that is kept is read for each
+  // A generic lambda's body that is kept is read for each
   // specialization of its call operator.
   StmtResult Stmt(TokenInjection->parseLambdaBody());
   BodyScope.Exit();
@@ -2071,7 +2071,7 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     }
   }
 
-  // Token injection (spec 7.5): a decorated declaration here. Replaced, the
+  // Token injection: a decorated declaration here. Replaced, the
   // condition is parsed again from the replacing tokens.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
   if (TokenInjection->atDecorator())
@@ -2226,7 +2226,7 @@ Sema::ConditionResult Parser::ParseCondition(StmtResult *InitStmt,
     return Sema::ConditionError();
   Decl *DeclOut = Dcl.get();
 
-  // Token injection (spec 7.5): the decorators of the variable run before its
+  // Token injection: the decorators of the variable run before its
   // initializer; replaced, the condition is parsed again from the replacing
   // tokens.
   SourceLocation InitStart = Tok.getLocation();
@@ -2472,8 +2472,8 @@ bool Parser::ParseUnqualifiedIdTemplateId(
           isTemplateArgumentList(0) == TPResult::False)
         return false;
 
-      // Spec 3a.6 (-fexperimental-macro-support): in template code read with
-      // the arguments known, a member of the object's type is a template or
+      // With -fexperimental-macro-support, in template code read with the
+      // arguments known, a member of the object's type is a template or
       // not as that type says; 'template' may be left out.
       if (TNK == TNK_Non_template && MemberOfUnknownSpecialization &&
           ObjectType && TemplateKWLoc.isInvalid()) {
@@ -2638,7 +2638,7 @@ bool Parser::ParseUnqualifiedIdOperator(CXXScopeSpec &SS, bool EnteringContext,
   unsigned SymbolIdx = 0;
   SourceLocation SymbolLocations[3];
   OverloadedOperatorKind Op = OO_None;
-  // -ftoken-injection (spec 16c): operator return void.
+  // -ftoken-injection: operator return void.
   if (getLangOpts().TokenInjection && Tok.is(tok::kw_return) &&
       NextToken().is(tok::kw_void)) {
     SymbolLocations[SymbolIdx++] = ConsumeToken();
@@ -3168,9 +3168,9 @@ Parser::ParseCXXNewExpression(bool UseGlobal, SourceLocation Start) {
   Declarator DeclaratorInfo(DS, ParsedAttributesView::none(),
                             DeclaratorContext::CXXNew);
 
-  // X5 (-fsplice-ctor-dtor): 'new [: c :](args)', 'new [: c :]{args}' and
-  // 'new [: c :][n]' where the splice designates a constructor (as GCC, only
-  // a non-dependent one; a dependent splice is parsed as a type, and
+  // -fsplice-ctor-dtor: 'new [: c :](args)', 'new [: c :]{args}' and
+  // 'new [: c :][n]' where the splice designates a constructor (only a
+  // non-dependent one; a dependent splice is parsed as a type, and
   // instantiation comes back to the constructor). Otherwise the splice stays
   // annotated for the new-type-id. Returns true on error.
   SpliceSpecifier *CtorSplice = nullptr;
