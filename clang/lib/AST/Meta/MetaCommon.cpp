@@ -11,30 +11,25 @@
 //
 // Helpers shared by the metafunction groups, declared in MetaEval.h.
 //
-// The R0 section is adapted from bloomberg/clang-p2996, branch p2996, commit
-// 562409c7942, clang/lib/AST/ExprConstantMeta.cpp lines 1011-1960 ("Metafunction
-// helper functions" and "Diagnostic helper function"), with the changes for
-// the current type AST (no ElaboratedType; TagType, TypedefType, UsingType and
-// TemplateSpecializationType carry their own qualifier) taken from
-// brevzin/llvm-project, branch compiler-explorer/barry, commit 954c3daea842,
-// same file. Each helper names its origin. They are rewritten onto
-// ReflectionValue (clang/AST/Reflection.h) and MetaContext: results are
+// Most of them are adapted from bloomberg/clang-p2996, branch p2996, commit
+// 562409c7942, clang/lib/AST/ExprConstantMeta.cpp lines 1011-1960
+// ("Metafunction helper functions" and "Diagnostic helper function"), with the
+// changes for the current type AST (no ElaboratedType; TagType, TypedefType,
+// UsingType and TemplateSpecializationType carry their own qualifier) taken
+// from brevzin/llvm-project, branch compiler-explorer/barry, commit
+// 954c3daea842, same file. Each helper names its origin. They are rewritten
+// onto ReflectionValue (clang/AST/Reflection.h) and MetaContext: results are
 // ReflectionValues, errors go through MetaContext::fail, Sema services through
 // MetaSema. Not ported: the APValue reflection constructors (makeReflection,
 // SetAndSucceed*: ReflectionValue::make*), makeStrLiteral
-// (MetaContext::makeStaticString), the source location finders (find*Loc,
-// G1), ensureDeclared (it creates specializations: substitution is a MetaSema
+// (MetaContext::makeStaticString), the source location finders (find*Loc),
+// ensureDeclared (it creates specializations: substitution is a MetaSema
 // service), ComputeResultType (a ReflectedConstant carries its type),
 // MaybeUnproxy (no entity proxies) and the P3385 attribute helpers.
-//
-// Append-only: each group appends its helpers in its own marked section. A
-// helper that exists in another group's file is moved here by whoever needs
-// it second.
 //
 //===----------------------------------------------------------------------===//
 
 #include "MetaEval.h"
-#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/Attr.h"
 #include "clang/AST/Decl.h"
@@ -45,16 +40,13 @@
 #include "clang/AST/MetaSema.h"
 #include "clang/AST/PrettyPrinter.h"
 #include "clang/AST/RecordLayout.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/Type.h"
 #include "llvm/Support/raw_ostream.h"
 
 using namespace clang;
 using namespace clang::meta;
-
-//===----------------------------------------------------------------------===//
-// R0: shared helpers
-//===----------------------------------------------------------------------===//
 
 // Templates and template arguments.
 
@@ -82,7 +74,7 @@ static TemplateName getUnqualifiedTemplateName(TemplateName Name) {
   return Name;
 }
 
-// Adapted from clang-p2996 findTemplateOfType (Revzin: no ElaboratedType).
+// Adapted from clang-p2996 findTemplateOfType (no ElaboratedType).
 TemplateName meta::findTemplateOfType(QualType T) {
   if (const auto *TST = dyn_cast<TemplateSpecializationType>(T))
     return getUnqualifiedTemplateName(TST->getTemplateName());
@@ -140,7 +132,8 @@ bool meta::getTemplateArgumentsFromType(
 bool meta::getTemplateArgumentsFromDecl(
     const Decl *D, SmallVectorImpl<TemplateArgument> &Out) {
   if (const auto *FD = dyn_cast<FunctionDecl>(D)) {
-    if (const TemplateArgumentList *Args = FD->getTemplateSpecializationArgs()) {
+    if (const TemplateArgumentList *Args =
+            FD->getTemplateSpecializationArgs()) {
       expandTemplateArgPacks(Args->asArray(), Out);
       return true;
     }
@@ -190,9 +183,7 @@ static ReflectionValue reflectConstantArgument(const ASTContext &C,
 // reflected without its aliases and an argument for a reference or class-type
 // parameter as an object or function, as [meta.reflection.queries] specifies
 // for template_arguments_of (the fork reflects the declaration); a
-// value-dependent argument, or one written as an expression in the bytecode
-// evaluator, fails instead of asserting (nested evaluation inside a running
-// bytecode evaluation is G6's).
+// value-dependent argument fails instead of asserting.
 bool meta::reflectTemplateArgument(MetaContext &Ctx,
                                    const TemplateArgument &Arg,
                                    ReflectionValue &Result) {
@@ -211,15 +202,38 @@ bool meta::reflectTemplateArgument(MetaContext &Ctx,
                             Value))
       return false;
     Result = reflectConstantArgument(
-        Ctx.getASTContext(), E->isGLValue()
-                                 ? Ctx.getASTContext().getLValueReferenceType(T)
-                                 : T,
+        Ctx.getASTContext(),
+        E->isGLValue() ? Ctx.getASTContext().getLValueReferenceType(T) : T,
         Value);
     return true;
   }
   if (Arg.getKind() == TemplateArgument::TemplateExpansion)
     return Ctx.failUnsupported();
   return reflectTemplateArgument(Ctx.getASTContext(), Arg, Result);
+}
+
+/// The reflection of the declaration template argument \p Arg.
+static ReflectionValue reflectDeclarationArgument(const ASTContext &C,
+                                                  const TemplateArgument &Arg) {
+  QualType ParamType = Arg.getParamTypeForDecl();
+  const ValueDecl *D = Arg.getAsDecl();
+  if (ParamType->isMemberPointerType())
+    return ReflectionValue::makeValue(
+        C, ParamType, APValue(D, /*IsDerivedMember=*/false, /*Path=*/{}));
+  // A class-type argument is the template parameter object itself.
+  if (ParamType->isRecordType())
+    return ReflectionValue::makeObject(C, D->getType(), makeDeclLValue(D));
+  return reflectConstantArgument(C, ParamType, makeDeclLValue(D));
+}
+
+/// The null pointer (or null member pointer) of type \p T.
+static APValue nullPointerValue(const ASTContext &C, QualType T) {
+  if (T->isMemberPointerType())
+    return APValue(static_cast<const ValueDecl *>(nullptr),
+                   /*IsDerivedMember=*/false, /*Path=*/{});
+  return APValue(APValue::LValueBase(),
+                 CharUnits::fromQuantity(C.getTargetNullPointerValue(T)),
+                 APValue::NoLValuePath(), /*IsNullPtr=*/true);
 }
 
 bool meta::reflectTemplateArgument(const ASTContext &C,
@@ -235,31 +249,13 @@ bool meta::reflectTemplateArgument(const ASTContext &C,
     Result = ReflectionValue::makeTemplate(
         getUnqualifiedTemplateName(Arg.getAsTemplate()));
     return true;
-  case TemplateArgument::Declaration: {
-    QualType ParamType = Arg.getParamTypeForDecl();
-    const ValueDecl *D = Arg.getAsDecl();
-    if (ParamType->isMemberPointerType())
-      Result = ReflectionValue::makeValue(
-          C, ParamType, APValue(D, /*IsDerivedMember=*/false, /*Path=*/{}));
-    else if (ParamType->isRecordType())
-      // The argument is the template parameter object itself.
-      Result = ReflectionValue::makeObject(C, D->getType(), makeDeclLValue(D));
-    else
-      Result = reflectConstantArgument(C, ParamType, makeDeclLValue(D));
+  case TemplateArgument::Declaration:
+    Result = reflectDeclarationArgument(C, Arg);
     return true;
-  }
-  case TemplateArgument::NullPtr: {
-    QualType T = Arg.getNullPtrType();
-    APValue V =
-        T->isMemberPointerType()
-            ? APValue(static_cast<const ValueDecl *>(nullptr),
-                      /*IsDerivedMember=*/false, /*Path=*/{})
-            : APValue(APValue::LValueBase(),
-                      CharUnits::fromQuantity(C.getTargetNullPointerValue(T)),
-                      APValue::NoLValuePath(), /*IsNullPtr=*/true);
-    Result = ReflectionValue::makeValue(C, T, V);
+  case TemplateArgument::NullPtr:
+    Result = ReflectionValue::makeValue(
+        C, Arg.getNullPtrType(), nullPointerValue(C, Arg.getNullPtrType()));
     return true;
-  }
   case TemplateArgument::Integral:
     Result = ReflectionValue::makeValue(C, Arg.getIntegralType(),
                                         APValue(Arg.getAsIntegral()));
@@ -280,7 +276,7 @@ bool meta::reflectTemplateArgument(const ASTContext &C,
 
 // Types.
 
-// Adapted from clang-p2996 findTypeDecl (Revzin: no ElaboratedType,
+// Adapted from clang-p2996 findTypeDecl (no ElaboratedType,
 // UsingType::getDecl).
 NamedDecl *meta::findTypeDecl(QualType T) {
   if (const auto *TDT = dyn_cast<TypedefType>(T))
@@ -310,13 +306,6 @@ NamedDecl *meta::findTypeDecl(QualType T) {
   return nullptr;
 }
 
-// Adapted from clang-p2996 desugarType (Revzin: no ElaboratedType, the
-// UsingType condition, stop at an undeduced 'auto'). Differences: cv-
-// qualifiers inside removed sugar (an alias of 'const int') are kept unless
-// DropCV, and a dropped reference contributes the referenced type's
-// qualifiers; a class or enumeration type named with a keyword or qualifier
-// becomes the canonical tag type (what the fork's ElaboratedType removal
-// did). R2b adds splice types here.
 QualType meta::writtenAlias(QualType Written) {
   if (Written.hasLocalQualifiers())
     return QualType();
@@ -327,6 +316,12 @@ QualType meta::writtenAlias(QualType Written) {
              : QualType();
 }
 
+// Adapted from clang-p2996 desugarType (no ElaboratedType, the UsingType
+// condition, stop at an undeduced 'auto'). Differences: cv-qualifiers inside
+// removed sugar (an alias of 'const int') are kept unless DropCV, and a
+// dropped reference contributes the referenced type's qualifiers; a class or
+// enumeration type named with a keyword or qualifier becomes the canonical
+// tag type.
 QualType meta::desugarType(QualType T, bool UnwrapAliases, bool DropCV,
                            bool DropRefs) {
   bool IsConst = false, IsVolatile = false;
@@ -489,8 +484,7 @@ bool meta::declarationHasType(MetaContext &Ctx, const ValueDecl *VD) {
   // needed, as a use of the function would ([dcl.spec.auto.general]/12).
   // Not deduced yet (no definition, or
   // inside it before its first return), the type is the declared one, with
-  // its placeholder (recon/spec/behavior.md 3.3a); so for a variable in its
-  // own initializer.
+  // its placeholder; so for a variable in its own initializer.
   if (const auto *FD = dyn_cast<FunctionDecl>(VD);
       FD && FD->getReturnType()->isUndeducedType())
     if (MetaSema *Sema = Ctx.getMetaSema())
@@ -505,20 +499,48 @@ const DeducedType *meta::getPlaceholderType(QualType T) {
   return DT && !DT->isDeduced() ? DT : nullptr;
 }
 
+/// Whether \p D is the first declaration of its entity in its lexical scope.
+static bool isFirstInLexicalScope(const Decl *D) {
+  if (D == D->getCanonicalDecl())
+    return true;
+  const Decl *First = nullptr;
+  for (const Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
+    if (I->getLexicalDeclContext() == D->getLexicalDeclContext())
+      First = I;
+  return D == First;
+}
+
+/// Whether \p D is the declaration that stands for its entity: the first
+/// one. When that one is a friend declaration in a class (std::thread in
+/// libc++, std::call_once in libstdc++), the first declaration in the
+/// entity's own scope does.
+static bool standsForEntity(const Decl *D) {
+  const Decl *Canon = D->getCanonicalDecl();
+  if (D == Canon)
+    return true;
+  auto InOwnScope = [](const Decl *I) {
+    return I->getLexicalDeclContext()
+               ->getRedeclContext()
+               ->getPrimaryContext() ==
+           I->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  };
+  if (InOwnScope(Canon))
+    return false;
+  const Decl *FirstOwn = nullptr;
+  for (const Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
+    if (InOwnScope(I))
+      FirstOwn = I;
+  return D == FirstOwn;
+}
+
 // Adapted from clang-p2996 isReflectableDecl (no entity proxies:
 // using-declarations are not visited).
 bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   assert(D && "null declaration");
 
   // Only the first declaration of an entity in a lexical scope is visited.
-  if (D != D->getCanonicalDecl()) {
-    Decl *First = nullptr;
-    for (Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
-      if (I->getLexicalDeclContext() == D->getLexicalDeclContext())
-        First = I;
-    if (D != First)
-      return false;
-  }
+  if (!isFirstInLexicalScope(D))
+    return false;
 
   if (D->isLocalExternDecl())
     return false;
@@ -527,14 +549,14 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
   // a static block), or the static member function of a static block.
   if (isa<VarDecl>(D) && D->isImplicit())
     return false;
-  if (auto *MD = dyn_cast<CXXMethodDecl>(D); MD && MD->isImplicit() &&
-                                             MD->isStatic())
+  if (auto *MD = dyn_cast<CXXMethodDecl>(D);
+      MD && MD->isImplicit() && MD->isStatic())
     return false;
 
   if (isa<NamespaceAliasDecl>(D))
     return true;
 
-  // A using-declaration of a namespace, a using enum too (behavior.md 5.4a).
+  // A using-declaration of a namespace, a using enum too.
   if (isa<UsingDecl, UsingEnumDecl>(D))
     return D->getDeclContext()->getRedeclContext()->isFileContext();
 
@@ -559,24 +581,7 @@ bool meta::isReflectableDecl(MetaSema &Sema, Decl *D) {
 
   if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(D))
     return false;
-
-  // One declaration stands for the entity: the first one. When that one is a
-  // friend declaration in a class (std::thread in libc++, std::call_once in
-  // libstdc++), the first declaration in the entity's own scope does.
-  Decl *Canon = D->getCanonicalDecl();
-  if (D == Canon)
-    return true;
-  auto InOwnScope = [](const Decl *I) {
-    return I->getLexicalDeclContext()->getRedeclContext()->getPrimaryContext() ==
-           I->getDeclContext()->getRedeclContext()->getPrimaryContext();
-  };
-  if (InOwnScope(Canon))
-    return false;
-  Decl *FirstOwn = nullptr;
-  for (Decl *I = D->getMostRecentDecl(); I; I = I->getPreviousDecl())
-    if (InOwnScope(I))
-      FirstOwn = I;
-  return D == FirstOwn;
+  return standsForEntity(D);
 }
 
 // The declaration after D in its lexical context that also belongs there
@@ -724,6 +729,91 @@ CharUnits meta::getOffsetOfBase(const ASTContext &C,
 
 // Diagnostics.
 
+/// What the declaration \p D is, for a diagnostic.
+static StringRef describeDeclaration(const ValueDecl *D) {
+  switch (D->getDeclName().getNameKind()) {
+  case DeclarationName::CXXConstructorName:
+    return "a constructor";
+  case DeclarationName::CXXDestructorName:
+    return "a destructor";
+  case DeclarationName::CXXConversionFunctionName:
+    return "a conversion function";
+  case DeclarationName::CXXOperatorName:
+    return "an operator function";
+  case DeclarationName::CXXLiteralOperatorName:
+    return "a literal operator";
+  default:
+    break;
+  }
+  if (const auto *FD = dyn_cast<FieldDecl>(D)) {
+    if (FD->isUnnamedBitField())
+      return "an unnamed bit-field";
+    if (FD->isBitField())
+      return "a bit-field";
+    return "a non-static data member";
+  }
+  if (isa<ParmVarDecl>(D))
+    return "a function parameter";
+  if (isa<VarDecl>(D))
+    return "a variable";
+  if (isa<BindingDecl>(D))
+    return "a structured binding";
+  if (isa<FunctionDecl>(D))
+    return "a function";
+  if (isa<EnumConstantDecl>(D))
+    return "an enumerator";
+  return "a declaration";
+}
+
+/// What the template \p TD is, for a diagnostic.
+static StringRef describeTemplate(const TemplateDecl *TD) {
+  if (!TD)
+    return "a template";
+  switch (TD->getDeclName().getNameKind()) {
+  case DeclarationName::CXXConstructorName:
+    return "a constructor template";
+  case DeclarationName::CXXDestructorName:
+    return "a destructor template";
+  case DeclarationName::CXXConversionFunctionName:
+    return "a conversion function template";
+  case DeclarationName::CXXOperatorName:
+    return "an operator function template";
+  case DeclarationName::CXXLiteralOperatorName:
+    return "a literal operator template";
+  default:
+    break;
+  }
+  if (isa<FunctionTemplateDecl>(TD))
+    return "a function template";
+  if (isa<ClassTemplateDecl>(TD))
+    return "a class template";
+  if (isa<TypeAliasTemplateDecl>(TD))
+    return "an alias template";
+  if (isa<VarTemplateDecl>(TD))
+    return "a variable template";
+  if (isa<ConceptDecl>(TD))
+    return "a concept";
+  return "a template";
+}
+
+/// What the reflected part of the preprocessor \p Part is, for a diagnostic.
+static StringRef
+describePreprocessor(ReflectedPreprocessorPart::PartKind Part) {
+  switch (Part) {
+  case ReflectedPreprocessorPart::Context:
+    return "a preprocessor context";
+  case ReflectedPreprocessorPart::MacroDefinitions:
+    return "macro definitions";
+  case ReflectedPreprocessorPart::TranslationUnit:
+    return "a translation unit";
+  case ReflectedPreprocessorPart::EvaluationPlace:
+    return "an evaluation place";
+  case ReflectedPreprocessorPart::InputPlace:
+    return "an input place";
+  }
+  llvm_unreachable("unknown preprocessor part");
+}
+
 // Adapted from clang-p2996 DescriptionOf, for the kinds of ReflectionKind
 // (articles added where the fork lacks them: "a type alias", "a function
 // parameter", "an enumerator").
@@ -739,71 +829,10 @@ StringRef meta::describeReflection(ReflectionValue R) {
     return "an object";
   case ReflectionKind::Value:
     return "a value";
-  case ReflectionKind::Declaration: {
-    const ValueDecl *D = R.castAsDeclaration();
-    switch (D->getDeclName().getNameKind()) {
-    case DeclarationName::CXXConstructorName:
-      return "a constructor";
-    case DeclarationName::CXXDestructorName:
-      return "a destructor";
-    case DeclarationName::CXXConversionFunctionName:
-      return "a conversion function";
-    case DeclarationName::CXXOperatorName:
-      return "an operator function";
-    case DeclarationName::CXXLiteralOperatorName:
-      return "a literal operator";
-    default:
-      break;
-    }
-    if (const auto *FD = dyn_cast<FieldDecl>(D)) {
-      if (FD->isUnnamedBitField())
-        return "an unnamed bit-field";
-      if (FD->isBitField())
-        return "a bit-field";
-      return "a non-static data member";
-    }
-    if (isa<ParmVarDecl>(D))
-      return "a function parameter";
-    if (isa<VarDecl>(D))
-      return "a variable";
-    if (isa<BindingDecl>(D))
-      return "a structured binding";
-    if (isa<FunctionDecl>(D))
-      return "a function";
-    if (isa<EnumConstantDecl>(D))
-      return "an enumerator";
-    return "a declaration";
-  }
-  case ReflectionKind::Template: {
-    const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
-    if (!TD)
-      return "a template";
-    switch (TD->getDeclName().getNameKind()) {
-    case DeclarationName::CXXConstructorName:
-      return "a constructor template";
-    case DeclarationName::CXXDestructorName:
-      return "a destructor template";
-    case DeclarationName::CXXConversionFunctionName:
-      return "a conversion function template";
-    case DeclarationName::CXXOperatorName:
-      return "an operator function template";
-    case DeclarationName::CXXLiteralOperatorName:
-      return "a literal operator template";
-    default:
-      break;
-    }
-    if (isa<FunctionTemplateDecl>(TD))
-      return "a function template";
-    if (isa<ClassTemplateDecl>(TD))
-      return "a class template";
-    if (isa<TypeAliasTemplateDecl>(TD))
-      return "an alias template";
-    if (isa<VarTemplateDecl>(TD))
-      return "a variable template";
-    if (isa<ConceptDecl>(TD))
-      return "a concept";
-    return "a template";
-  }
+  case ReflectionKind::Declaration:
+    return describeDeclaration(R.castAsDeclaration());
+  case ReflectionKind::Template:
+    return describeTemplate(R.castAsTemplate().getAsTemplateDecl());
   case ReflectionKind::Namespace: {
     const Decl *D = R.castAsNamespace();
     if (isa<TranslationUnitDecl>(D))
@@ -835,19 +864,7 @@ StringRef meta::describeReflection(ReflectionValue R) {
   case ReflectionKind::UsingDeclaration:
     return "a using-declaration";
   case ReflectionKind::Preprocessor:
-    switch (R.castAsPreprocessor()->getPart()) {
-    case ReflectedPreprocessorPart::Context:
-      return "a preprocessor context";
-    case ReflectedPreprocessorPart::MacroDefinitions:
-      return "macro definitions";
-    case ReflectedPreprocessorPart::TranslationUnit:
-      return "a translation unit";
-    case ReflectedPreprocessorPart::EvaluationPlace:
-      return "an evaluation place";
-    case ReflectedPreprocessorPart::InputPlace:
-      return "an input place";
-    }
-    llvm_unreachable("unknown preprocessor part");
+    return describePreprocessor(R.castAsPreprocessor()->getPart());
   }
   llvm_unreachable("unknown reflection kind");
 }
@@ -867,8 +884,8 @@ bool meta::failExpectedReflection(MetaContext &Ctx, StringRef Expected) {
 }
 
 namespace {
-/// A what() text for the errors of one
-/// metafunction, or of every metafunction when Metafunction is empty. DiagID
+/// A what() text for the errors of one metafunction, or of every
+/// metafunction when Metafunction is empty. DiagID
 /// 0 matches every error of the metafunction; Arg (with HasArg) restricts the
 /// first argument of the note: a string, or a %select value.
 struct MetaExceptionText {
@@ -885,15 +902,15 @@ static constexpr MetaExceptionText forFunction(StringRef F, StringRef Text) {
   return {F, 0, false, {}, 0, Text};
 }
 static constexpr MetaExceptionText forError(StringRef F, unsigned DiagID,
-                                  StringRef Text) {
+                                            StringRef Text) {
   return {F, DiagID, false, {}, 0, Text};
 }
 static constexpr MetaExceptionText forErrorArg(StringRef F, unsigned DiagID,
-                                     StringRef Arg, StringRef Text) {
+                                               StringRef Arg, StringRef Text) {
   return {F, DiagID, true, Arg, 0, Text};
 }
-static constexpr MetaExceptionText forErrorSelect(StringRef F, unsigned DiagID,
-                                        uint64_t Select, StringRef Text) {
+static constexpr MetaExceptionText
+forErrorSelect(StringRef F, unsigned DiagID, uint64_t Select, StringRef Text) {
   return {F, DiagID, true, {}, Select, Text};
 }
 
