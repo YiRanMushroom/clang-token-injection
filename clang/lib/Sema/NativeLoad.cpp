@@ -88,43 +88,51 @@ void clang::unloadNativeLibrary(llvm::sys::DynamicLibrary &Lib) {
   llvm::sys::DynamicLibrary::closeLibrary(Lib);
 }
 
-clang::native_host::Table *clang::native_host::find() {
-  // The order of NativeHost.h, which native_query.h's __find_host follows.
-  static constexpr const char *Name = "__gcpp_native_host";
+/// The symbol \p Name of the executable (elsewhere than on Windows, of any
+/// library loaded globally too).
+static void *executableSymbol(const char *Name) {
+#ifdef _WIN32
+  return reinterpret_cast<void *>(
+      ::GetProcAddress(::GetModuleHandleW(nullptr), Name));
+#else
+  return ::dlsym(RTLD_DEFAULT, Name);
+#endif
+}
+
+/// The symbol \p Name of the first other loaded module that has it.
+static void *loadedModuleSymbol(const char *Name) {
   void *Sym = nullptr;
 #ifdef _WIN32
-  Sym = reinterpret_cast<void *>(
-      ::GetProcAddress(::GetModuleHandleW(nullptr), Name));
-  if (!Sym) {
-    // The loaded modules, the executable first.
-    std::vector<HMODULE> M(64);
-    DWORD Need = 0;
-    while (::K32EnumProcessModules(::GetCurrentProcess(), M.data(),
-                                   DWORD(M.size() * sizeof(HMODULE)), &Need) &&
-           Need > M.size() * sizeof(HMODULE))
-      M.resize(Need / sizeof(HMODULE));
-    for (size_t I = 1, N = Need / sizeof(HMODULE);
-         I < N && I < M.size() && !Sym; ++I)
-      Sym = reinterpret_cast<void *>(::GetProcAddress(M[I], Name));
-  }
-#else
-  Sym = ::dlsym(RTLD_DEFAULT, Name);
-#if defined(__linux__)
-  if (!Sym)
-    ::dl_iterate_phdr(
-        [](dl_phdr_info *Info, size_t, void *Data) {
-          // The executable has no name; its table was looked for above.
-          if (!*Info->dlpi_name)
-            return 0;
-          void *H = ::dlopen(Info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD);
-          if (!H)
-            return 0;
-          void *S = ::dlsym(H, Name);
-          ::dlclose(H);
-          *static_cast<void **>(Data) = S;
-          return S ? 1 : 0;
-        },
-        &Sym);
+  // The loaded modules, the executable first.
+  std::vector<HMODULE> M(64);
+  DWORD Need = 0;
+  while (::K32EnumProcessModules(::GetCurrentProcess(), M.data(),
+                                 DWORD(M.size() * sizeof(HMODULE)), &Need) &&
+         Need > M.size() * sizeof(HMODULE))
+    M.resize(Need / sizeof(HMODULE));
+  for (size_t I = 1, N = Need / sizeof(HMODULE); I < N && I < M.size() && !Sym;
+       ++I)
+    Sym = reinterpret_cast<void *>(::GetProcAddress(M[I], Name));
+#elif defined(__linux__)
+  struct Search {
+    const char *Name;
+    void *Sym;
+  } S{Name, nullptr};
+  ::dl_iterate_phdr(
+      [](dl_phdr_info *Info, size_t, void *Data) {
+        // The executable has no name; its table was looked for before.
+        if (!*Info->dlpi_name)
+          return 0;
+        void *H = ::dlopen(Info->dlpi_name, RTLD_LAZY | RTLD_NOLOAD);
+        if (!H)
+          return 0;
+        auto *S = static_cast<Search *>(Data);
+        S->Sym = ::dlsym(H, S->Name);
+        ::dlclose(H);
+        return S->Sym ? 1 : 0;
+      },
+      &S);
+  Sym = S.Sym;
 #elif defined(__APPLE__)
   for (uint32_t I = 1, N = ::_dyld_image_count(); I < N && !Sym; ++I)
     if (void *H =
@@ -133,7 +141,15 @@ clang::native_host::Table *clang::native_host::find() {
       ::dlclose(H);
     }
 #endif
-#endif
+  return Sym;
+}
+
+clang::native_host::Table *clang::native_host::find() {
+  // The order of NativeHost.h, which native_query.h's __find_host follows.
+  static constexpr const char *Name = "__gcpp_native_host";
+  void *Sym = executableSymbol(Name);
+  if (!Sym)
+    Sym = loadedModuleSymbol(Name);
   using GetFn = Table *(*)();
   return Sym ? reinterpret_cast<GetFn>(Sym)() : nullptr;
 }
