@@ -265,11 +265,13 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       Out << ";\n";
   }
 
-  /// Whether \p X, a member of the specialization of a class template, is
-  /// printed as a declaration: a member function the translation unit did
-  /// not use.
+  /// Whether \p X, a member of an instantiated specialization of a class
+  /// template, is printed as a declaration: a member function the
+  /// translation unit did not use. The members of an explicit specialization
+  /// have their bodies.
   static bool declarationOnly(const CXXRecordDecl *Class, const Decl *X) {
-    if (!isa<ClassTemplateSpecializationDecl>(Class))
+    const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(Class);
+    if (!Spec || Spec->getSpecializationKind() == TSK_ExplicitSpecialization)
       return false;
     const auto *FD = dyn_cast<FunctionDecl>(X);
     return FD && !FD->isUsed(/*CheckUsedAttr=*/false) && !FD->isReferenced();
