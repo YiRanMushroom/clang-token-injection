@@ -39,6 +39,7 @@
 #include "clang/AST/RawCommentList.h"
 #include "clang/AST/TemplateBase.h"
 #include "clang/AST/TemplateName.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeLocVisitor.h"
@@ -49,6 +50,7 @@
 #include "clang/Basic/DiagnosticIDs.h"
 #include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/DiagnosticSema.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/FileSystemOptions.h"
 #include "clang/Basic/IdentifierTable.h"
@@ -81,13 +83,12 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaCUDA.h"
+#include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaRISCV.h"
-#include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "clang/Sema/SemaDecorator.h"
-#include "clang/AST/TokenRecorder.h"
 #include "clang/Sema/Weak.h"
 #include "clang/Serialization/ASTBitCodes.h"
 #include "clang/Serialization/ASTDeserializationListener.h"
@@ -101,7 +102,6 @@
 #include "clang/Serialization/ModuleManager.h"
 #include "clang/Serialization/PCHContainerOperations.h"
 #include "clang/Serialization/SerializationDiagnostic.h"
-#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "llvm/ADT/APFloat.h"
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/ArrayRef.h"
@@ -319,8 +319,8 @@ static bool checkLanguageOptions(const LangOptions &LangOpts,
   // FIXME: Replace with C++20 `using enum LangOptions::CompatibilityKind`.
   using CK = LangOptions::CompatibilityKind;
 
-  // The permissive and the restrictive version of the language (spec 3a,
-  // -fexperimental-macro-support) are two languages: named both.
+  // The permissive and the restrictive version of the language
+  // (-fexperimental-macro-support) are two languages: named both.
   if (LangOpts.ExperimentalMacroSupport !=
       ExistingLangOpts.ExperimentalMacroSupport) {
     if (Diags)
@@ -3601,8 +3601,8 @@ ASTReader::ReadControlBlock(ModuleFile &F,
       // explicit name to file mappings. Also, we will still verify the
       // size/signature making sure it is essentially the same file but
       // perhaps in a different location.
-      // The version of a module that this build does not compile
-      // (recon/spec/behavior.md 4.5) has files of its own.
+      // The version of a module, native or target, that this build does not
+      // compile has files of its own.
       bool OtherVersion = IsImportingStdCXXModule &&
                           ImportedNative != PP.getLangOpts().GcppNativeBuild;
       bool Diagnosed = false;
@@ -4605,9 +4605,8 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       if (Record.size() < 2)
         return llvm::createStringError(std::errc::illegal_byte_sequence,
                                        "invalid native execution policy");
-      PendingNativePolicies.push_back(
-          {F.ModuleName, unsigned(Record[0]),
-           ReadSourceLocation(F, Record, Idx)});
+      PendingNativePolicies.push_back({F.ModuleName, unsigned(Record[0]),
+                                       ReadSourceLocation(F, Record, Idx)});
       break;
     }
 
@@ -4863,7 +4862,7 @@ void ASTReader::ReadModuleOffsetMap(ModuleFile &F) const {
     using namespace llvm::support;
     uint8_t KindByte =
         endian::readNext<uint8_t, llvm::endianness::little>(Data);
-    // The high bit: the native version (recon/spec/behavior.md 4.5).
+    // The high bit: the native version.
     bool Native = KindByte & 0x80;
     ModuleKind Kind = static_cast<ModuleKind>(KindByte & 0x7f);
     uint16_t Len = endian::readNext<uint16_t, llvm::endianness::little>(Data);
@@ -5580,7 +5579,8 @@ ASTReader::ASTReadResult ASTReader::ReadASTCore(
   Stream = BitstreamCursor(PCHContainerRdr.ExtractPCH(*F.Buffer));
   F.SizeInBits = F.Buffer->getBufferSize() * 8;
 
-  // The marker of an empty compile (recon/spec/behavior.md 4.5, 4.6).
+  // The marker of an empty compile: a unit of the version this build does
+  // not compile, or one the build does not need. Importing it is an error.
   if (StringRef Text = F.Buffer->getBuffer();
       Text.consume_front("gcpp empty module\n")) {
     StringRef Module, Versions, Provides;
@@ -5595,8 +5595,9 @@ ASTReader::ASTReadResult ASTReader::ReadASTCore(
       else if (Key == "provides")
         Provides = Value;
     }
-    unsigned Index =
-        Versions == "native target" ? 2 : Versions == "native" ? 1 : 0;
+    unsigned Index = Versions == "native target" ? 2
+                     : Versions == "native"      ? 1
+                                                 : 0;
     if (!Provides.empty())
       Diag(diag::err_ti_module_file_empty)
           << FileName << Provides << Module << Index;
@@ -6725,8 +6726,7 @@ Module *ASTReader::getSubmodule(uint32_t GlobalID) {
 
       {
         // The version of a module that this build does not compile is kept
-        // apart from this build's version of the same name
-        // (recon/spec/behavior.md 4.5).
+        // apart from this build's version of the same name.
         bool Named = Kind == Module::ModuleInterfaceUnit ||
                      Kind == Module::ModulePartitionInterface ||
                      Kind == Module::ModulePartitionImplementation;
@@ -9636,7 +9636,8 @@ void ASTReader::UpdateSema() {
   // the throw information (Microsoft C++ ABI).
   for (unsigned I = 0; I + 1 < ExceptionCopyConstructors.size(); I += 2) {
     auto *RD = cast<CXXRecordDecl>(GetDecl(ExceptionCopyConstructors[I]));
-    auto *CD = cast<CXXConstructorDecl>(GetDecl(ExceptionCopyConstructors[I + 1]));
+    auto *CD =
+        cast<CXXConstructorDecl>(GetDecl(ExceptionCopyConstructors[I + 1]));
     if (CXXRecordDecl *Def = RD->getDefinition())
       RD = Def;
     if (!getContext().getCopyConstructorForExceptionObject(RD))
@@ -9687,13 +9688,12 @@ void ASTReader::UpdateSema() {
     SemaObj->TokenInjection().noteOperatorMacro();
   PendingOperatorMacros = false;
 
-  // Where the native calls of the modules read run, as they ask (4.1).
+  // Where the native calls of the modules read run, as they ask.
   auto Policies = std::move(PendingNativePolicies);
   PendingNativePolicies.clear();
   for (const PendingNativePolicy &P : Policies)
-    SemaObj->TokenInjection().native().importPolicy(P.Module, P.Policy,
-                                                    P.Loc);
-  // The values of enumerators of templates that ran native calls (4.3).
+    SemaObj->TokenInjection().native().importPolicy(P.Module, P.Policy, P.Loc);
+  // The values of enumerators of templates that ran native calls.
   auto Enumerators = std::move(PendingNativeTemplateEnumerators);
   PendingNativeTemplateEnumerators.clear();
   for (auto [Pattern, Inst] : Enumerators)
@@ -9728,7 +9728,8 @@ void ASTReader::UpdateSema() {
       ASTRecordReader R(*this, *MF);
       R.setRecord(Rec);
       while (R.getIdx() < R.size()) {
-        SemaDecorator::Saved E{static_cast<SemaDecorator::SavedKind>(R.readInt())};
+        SemaDecorator::Saved E{
+            static_cast<SemaDecorator::SavedKind>(R.readInt())};
         // A class with bases is read only when needed (an empty importer
         // reads none of them).
         bool Lazy = E.Kind == SemaDecorator::SavedKind::ClassWithBases;
@@ -14101,7 +14102,7 @@ UnsignedOrNone clang::getPrimaryModuleHash(const Module *M) {
   if (M->isGlobalModule())
     return std::nullopt;
 
-  // The native version of a module is another module (spec 4.5).
+  // The native version of a module is another module.
   std::string PrimaryModuleName = M->getPrimaryModuleInterfaceName().str();
   if (M->isNativeVersion())
     PrimaryModuleName += "\x01native";
