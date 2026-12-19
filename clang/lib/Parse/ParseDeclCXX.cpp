@@ -214,7 +214,7 @@ Parser::DeclGroupPtrTy Parser::ParseNamespace(DeclaratorContext Context,
 
   // Parse the contents of the namespace.  This includes parsing recovery on
   // any improperly nested namespaces. The decorators of a namespace are not
-  // taken by the declarations in its body (T4-DEC).
+  // taken by the declarations in its body.
   {
     TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
     ParseInnerNamespace(ExtraNSs, 0, InlineLoc, attrs, T);
@@ -372,8 +372,7 @@ Decl *Parser::ParseLinkage(ParsingDeclSpec &DS, DeclaratorContext Context) {
   BalancedDelimiterTracker T(*this, tok::l_brace);
   T.consumeOpen();
   // The declarations in the braces are not the decorated declaration; the
-  // linkage specification stands for the one it contains, at its end
-  // (T4-DEC).
+  // linkage specification stands for the one it contains, at its end.
   TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
 
   unsigned NestedModules = 0;
@@ -440,11 +439,11 @@ Decl *Parser::ParseExportDeclaration() {
       Tok.is(tok::l_brace) ? Tok.getLocation() : SourceLocation());
 
   if (Tok.isNot(tok::l_brace)) {
-    // Decorators stand before 'export' (spec 7.3); they are parsed anyway.
+    // Decorators stand before 'export'; they are parsed anyway.
     if (getLangOpts().Decorators && Tok.is(tok::at))
       Diag(Tok, diag::err_ti_decorator_after_export)
           << SourceRange(ExportLoc, ExportLoc);
-    // Spec 16d: a block declares no name; it is parsed anyway.
+    // A block declares no name; it is parsed anyway.
     if (getLangOpts().TokenInjection && Tok.is(tok::kw_static) &&
         NextToken().is(tok::l_brace))
       Diag(ExportLoc, diag::err_ti_static_block_exported);
@@ -750,7 +749,7 @@ Parser::DeclGroupPtrTy Parser::ParseUsingDeclaration(
                             tok::annot_typename) ||
                 (Tok.is(tok::kw_typename) &&
                  NextToken().isOneOf(tok::l_splice, tok::annot_splice)))) {
-      // C++26: 'using enum [: r :];' (a splice-type-specifier), as GCC, or a
+      // C++26: 'using enum [: r :];' (a splice-type-specifier), or a
       // type given as an annotation token (an entity token of token
       // injection).
       TryConsumeToken(tok::kw_typename);
@@ -1050,7 +1049,7 @@ Decl *Parser::ParseStaticAssertDeclaration(SourceLocation &DeclEnd) {
         const Token &T = GetLookAheadToken(I);
         if (T.is(tok::r_paren))
           break;
-        // Spec 0: a macro call or a block after a string literal may insert
+        // A macro call or a block after a string literal may insert
         // more of them, joined with it ("a" bstr!()): skip it.
         if (I && getLangOpts().TokenInjection)
           if (unsigned End = TokenInjection->callEndAt(I)) {
@@ -1122,7 +1121,7 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
   if (Lambda.isInvalid())
     return nullptr;
 
-  // Token injection: the tokens after the block are its input (spec 2.9),
+  // Token injection: the tokens after the block are its input,
   // read while it is evaluated; the session ends after onAfterConstevalBlock
   // has removed what queue_resume_at asked for.
   struct InputGuard {
@@ -1509,7 +1508,7 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
                                           SourceLocation &EndLocation) {
   // Ignore attempts to use typename. A C++26 splice-type-specifier may be
   // written with it ('typename [: r :]'), but not a name qualified by a
-  // splice ('typename [: r :]::A'), as GCC: decided after the scope.
+  // splice ('typename [: r :]::A'): decided after the scope.
   SourceLocation SpliceTypenameLoc;
   if (Tok.is(tok::kw_typename)) {
     if (NextToken().isOneOf(tok::l_splice, tok::annot_splice))
@@ -1533,7 +1532,7 @@ TypeResult Parser::ParseBaseTypeSpecifier(SourceLocation &BaseLoc,
 
   BaseLoc = Tok.getLocation();
 
-  // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), as GCC, or a
+  // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), or a
   // type given as an annotation token (an entity token of token injection).
   if (SS.isEmpty() &&
       Tok.isOneOf(tok::l_splice, tok::annot_splice, tok::annot_typename)) {
@@ -2127,7 +2126,7 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
     } else {
       // Okay, this is a class definition.
       TUK = TagUseKind::Definition;
-      // Spec 3a.2: an out-of-class definition of a member class of a class
+      // An out-of-class definition of a member class of a class
       // template whose member list is read late is read with it.
       if (getLangOpts().ExperimentalMacroSupport &&
           TokenInjection->keepOutOfClassClass(SS, TemplateInfo)) {
@@ -2924,7 +2923,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     ParsedTemplateInfo &TemplateInfo, ParsingDeclRAIIObject *TemplateDiags) {
   assert(getLangOpts().CPlusPlus &&
          "ParseCXXClassMemberDeclaration should only be called in C++ mode");
-  // A static block (spec 16d): the declarations of its function and its
+  // A static block: the declarations of its function and its
   // variable.
   TokenInjectionParser::StaticBlock Static =
       TemplateInfo.Kind == ParsedTemplateKind::NonTemplate
@@ -2942,7 +2941,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
       TokenInjection->finishStaticBlock(G.get().getSingleDecl());
     return G;
   }
-  // Decorators '@d member-declaration' (T4-DEC); attributes may come before
+  // Decorators '@d member-declaration'; attributes may come before
   // or after them.
   ParsedAttributes DecoratorAttrs(AttrFactory);
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
@@ -2955,7 +2954,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
                         Attrs);
   };
   StartDecorators(DecoratorAttrs);
-  // A member that a decorator taking its tokens discarded (spec 13.2): what
+  // A member that a decorator taking its tokens discarded: what
   // is left is the ';' put in its place.
   if (Decorated && !Decorated->hasWork() && Tok.is(tok::semi) &&
       Tok.getLength() == 0) {
@@ -3390,7 +3389,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
   //   member-declarator-list ',' member-declarator
 
   while (true) {
-    // is_well_formed (spec 2.7): at the cut-off, a member that is not a
+    // is_well_formed: at the cut-off, a member that is not a
     // function may still become one, or get an initializer or a bit-field
     // width; the member declarator is not finished.
     if (TokenInjection && !DeclaratorInfo.isFunctionDeclarator() &&
@@ -3481,7 +3480,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
       Actions.ActOnPureSpecifier(ThisDecl, VS.getAbstractLoc());
 
     // The decorators of a static data member run before its initializer, as
-    // for a variable (T4-DEC); they may replace it (set_initializer).
+    // for a variable; they may replace it (set_initializer).
     bool DecoratedInit = false;
     bool ReplacedMember = false;
     SourceLocation InitStart = Tok.getLocation();
@@ -3570,7 +3569,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclaration(
     DeclaratorInfo.complete(ThisDecl);
 
     // The decorators of a member function or static data member that no
-    // earlier hook took run at the end of its declarator (T7-DECLTOKENS).
+    // earlier hook took run at the end of its declarator.
     if (getLangOpts().Decorators)
       TokenInjection->onInitDeclaratorEnd(ThisDecl);
 
@@ -3876,7 +3875,7 @@ Parser::DeclGroupPtrTy Parser::ParseCXXClassMemberDeclarationWithPragmas(
       return nullptr;
     }
     ParsedTemplateInfo TemplateInfo;
-    // Symbol names of added members (T4-HASH).
+    // Symbol names of added members.
     TokenInjectionParser::MemberDeclarationScope Member(*TokenInjection,
                                                         TagDecl);
     DeclGroupPtrTy G =
@@ -4009,7 +4008,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
     }
   }
 
-  // Spec 3a.2 (-fexperimental-macro-support): a class template's base clause
+  // With -fexperimental-macro-support, a class template's base clause
   // that uses macros is kept with its member list.
   if (Tok.is(tok::colon) && TagDecl &&
       getLangOpts().ExperimentalMacroSupport &&
@@ -4070,7 +4069,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
                                             T.getOpenLocation());
 
   // The class-specifier of a decorated declaration takes its decorators;
-  // they run at the '}' (T4-DEC).
+  // they run at the '}'.
   std::optional<TokenInjectionParser::ClassBody> DecoratedBody;
   if (TagDecl && getLangOpts().Decorators)
     DecoratedBody.emplace(*TokenInjection, TagDecl);
@@ -4087,7 +4086,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   ParsedAttributes AccessAttrs(AttrFactory);
 
   if (TagDecl) {
-    // Spec 3a.2 (-fexperimental-macro-support): a class template's member
+    // With -fexperimental-macro-support, a class template's member
     // list that uses macros is kept and read for each specialization.
     bool Kept = getLangOpts().ExperimentalMacroSupport &&
                 TokenInjection->keepClassMembers(TagDecl);
@@ -4098,7 +4097,7 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
       ParseCXXClassMemberDeclarationWithPragmas(
           CurAS, AccessAttrs, static_cast<DeclSpec::TST>(TagType), TagDecl);
       MaybeDestroyTemplateIds();
-      // Spec 15.1: what code outside the class injected into it while the
+      // What code outside the class injected into it while the
       // member was read, right after it.
       if (getLangOpts().TokenInjection)
         if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
@@ -4164,14 +4163,14 @@ void Parser::ParseCXXMemberSpecification(SourceLocation RecordLoc,
   ParsingDef.Pop();
   ClassScope.Exit();
 
-  // A decorated local class read with the arguments known (DECO-15).
+  // A decorated local class read with the arguments known.
   if (NonNestedClass && getLangOpts().Decorators &&
       Actions.TokenInjection().isParsingTemplateCode())
     if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl))
       Actions.TokenInjection().instantiateDecoratedLocalInRead(RD);
 
   // What the decorators of members define outside waits for the outermost
-  // class (T4-DEC).
+  // class.
   if (NonNestedClass && getLangOpts().Decorators)
     Actions.TokenInjection().decorators().flushFinal();
 }
@@ -4427,7 +4426,7 @@ ExceptionSpecificationType Parser::tryParseExceptionSpecification(
 
     EnterExpressionEvaluationContext ConstantEvaluated(
         Actions, Sema::ExpressionEvaluationContext::ConstantEvaluated);
-    // Spec 3a.2: the operand of a template's 'noexcept' that uses macros
+    // The operand of a template's 'noexcept' that uses macros
     // is read at the instantiation.
     if (getLangOpts().ExperimentalMacroSupport && TemplateParameterDepth)
       NoexceptExpr = TokenInjection->keepTemplateExpression(
