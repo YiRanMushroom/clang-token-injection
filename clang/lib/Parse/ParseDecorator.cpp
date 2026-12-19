@@ -680,116 +680,145 @@ static SmallVector<Decl *, 4> declarationsAfter(DeclContext *DC, Decl *After) {
   return Result;
 }
 
-Decl *
-TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
-  // What the declaration added to its scope: a template (a concept too), a
-  // class, an enumeration, a function, an alias or a variable, in this order
-  // of preference (GCC cp_decorated_new_entity); a namespace (its definition
-  // has been parsed). A linkage specification or export declaration stands
-  // for what it contains.
-  bool HasWork = !D.Decorators.empty() || !D.PreOps.empty();
-  SmallVector<Decl *, 4> New = declarationsAfter(D.Context, D.LastBefore);
-  for (unsigned I = 0; I != New.size(); ++I) {
-    if (isa<LinkageSpecDecl, ExportDecl>(New[I])) {
-      SmallVector<Decl *, 4> Inner =
-          declarationsAfter(cast<DeclContext>(New[I]), nullptr);
-      // Spec 7.3: one declaration, one declarator; a braced block of
-      // several declarations is not one.
-      if (HasWork && !D.DiagnosedSecondDeclarator &&
-          llvm::count_if(Inner, [](Decl *N) {
-            return !N->isImplicit() && N->getLocation().isFileID();
-          }) > 1) {
-        P.Diag(D.AtLoc, diag::err_ti_decorated_multiple_declarators);
-        return nullptr;
-      }
-      New.append(Inner.begin(), Inner.end());
-    }
-  }
+namespace {
+/// The entities a decorated declaration added to its scope, the first of
+/// each kind; or why it declared none.
+struct EntityCandidates {
   Decl *Template = nullptr, *Class = nullptr, *Enum = nullptr, *Fn = nullptr,
        *Alias = nullptr, *Var = nullptr, *Namespace = nullptr;
+  /// The kind of declaration that declares no entity, for
+  /// err_ti_decorator_no_entity; -1 for none.
   int NoEntity = -1;
-  for (Decl *N : New) {
-    if (N->isImplicit())
-      continue;
-    // Spec 7.5: a deduction guide is not in the list.
-    if (isa<CXXDeductionGuideDecl>(N) ||
-        (isa<FunctionTemplateDecl>(N) &&
-         isa<CXXDeductionGuideDecl>(
-             cast<FunctionTemplateDecl>(N)->getTemplatedDecl()))) {
-      NoEntity = 6;
-    } else if (isa<TemplateDecl>(N)) {
-      if (!Template)
-        Template = N;
-    } else if (auto *ED = dyn_cast<EnumDecl>(N)) {
-      if (!Enum)
-        Enum = ED;
-    } else if (auto *RD = dyn_cast<RecordDecl>(N)) {
-      if (auto *CRD = dyn_cast<CXXRecordDecl>(RD);
-          CRD && CRD->isInjectedClassName())
-        continue;
-      if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(RD))
-        if (Spec->getSpecializationKind() ==
-                TSK_ExplicitInstantiationDeclaration ||
-            Spec->getSpecializationKind() ==
-                TSK_ExplicitInstantiationDefinition) {
-          NoEntity = 3;
-          continue;
-        }
-      if (!Class)
-        Class = RD;
-    } else if (isa<FunctionDecl>(N)) {
-      if (!Fn)
-        Fn = N;
-    } else if (isa<TypedefNameDecl>(N)) {
-      if (!Alias)
-        Alias = N;
-    } else if (isa<VarDecl, FieldDecl, EnumConstantDecl>(N)) {
-      if (!Var)
-        Var = N;
-    } else if (isa<NamespaceDecl, NamespaceAliasDecl>(N)) {
-      if (!Namespace)
-        Namespace = N;
-    } else if (isa<UsingDecl, UsingPackDecl>(N)) {
-      NoEntity = 0;
-    } else if (isa<UsingDirectiveDecl>(N)) {
-      NoEntity = 1;
-    } else if (isa<UsingEnumDecl>(N)) {
-      NoEntity = 2;
-    } else if (isa<StaticAssertDecl>(N)) {
-      NoEntity = 4;
-    } else if (auto *FrD = dyn_cast<FriendDecl>(N)) {
-      // Spec 7.5: the entity the friend declaration declares, the
-      // namespace-scope function or the class; `friend X;` declares nothing.
-      if (NamedDecl *F = FrD->getFriendDecl()) {
-        if (isa<TemplateDecl>(F)) {
-          if (!Template)
-            Template = F;
-        } else if (isa<FunctionDecl>(F)) {
-          if (!Fn)
-            Fn = F;
-        }
-      } else if (TypeSourceInfo *TSI = FrD->getFriendType()) {
-        const auto *TT = TSI->getType()->getAs<TagType>();
-        if (TT && TT->getKeyword() != ElaboratedTypeKeyword::None) {
-          if (!Class)
-            Class = TSI->getType()->getAsTagDecl();
-        } else {
-          NoEntity = 5;
-        }
-      }
-    }
+
+  static void keepFirst(Decl *&Slot, Decl *N) {
+    if (!Slot)
+      Slot = N;
   }
+
+  void add(Decl *N);
+  void addFriend(FriendDecl *FrD);
+  /// A template (a concept too), a class, an enumeration, a function, an
+  /// alias, a variable or a namespace, in this order of preference.
+  Decl *preferred() const {
+    for (Decl *Found : {Template, Class, Enum, Fn, Alias, Var, Namespace})
+      if (Found)
+        return Found;
+    return nullptr;
+  }
+};
+} // namespace
+
+void EntityCandidates::add(Decl *N) {
+  if (N->isImplicit())
+    return;
+  // A deduction guide is not in the list.
+  if (isa<CXXDeductionGuideDecl>(N) ||
+      (isa<FunctionTemplateDecl>(N) &&
+       isa<CXXDeductionGuideDecl>(
+           cast<FunctionTemplateDecl>(N)->getTemplatedDecl()))) {
+    NoEntity = 6;
+  } else if (isa<TemplateDecl>(N)) {
+    keepFirst(Template, N);
+  } else if (isa<EnumDecl>(N)) {
+    keepFirst(Enum, N);
+  } else if (auto *RD = dyn_cast<RecordDecl>(N)) {
+    if (auto *CRD = dyn_cast<CXXRecordDecl>(RD);
+        CRD && CRD->isInjectedClassName())
+      return;
+    if (auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(RD))
+      if (Spec->getSpecializationKind() ==
+              TSK_ExplicitInstantiationDeclaration ||
+          Spec->getSpecializationKind() ==
+              TSK_ExplicitInstantiationDefinition) {
+        NoEntity = 3;
+        return;
+      }
+    keepFirst(Class, RD);
+  } else if (isa<FunctionDecl>(N)) {
+    keepFirst(Fn, N);
+  } else if (isa<TypedefNameDecl>(N)) {
+    keepFirst(Alias, N);
+  } else if (isa<VarDecl, FieldDecl, EnumConstantDecl>(N)) {
+    keepFirst(Var, N);
+  } else if (isa<NamespaceDecl, NamespaceAliasDecl>(N)) {
+    keepFirst(Namespace, N);
+  } else if (isa<UsingDecl, UsingPackDecl>(N)) {
+    NoEntity = 0;
+  } else if (isa<UsingDirectiveDecl>(N)) {
+    NoEntity = 1;
+  } else if (isa<UsingEnumDecl>(N)) {
+    NoEntity = 2;
+  } else if (isa<StaticAssertDecl>(N)) {
+    NoEntity = 4;
+  } else if (auto *FrD = dyn_cast<FriendDecl>(N)) {
+    addFriend(FrD);
+  }
+}
+
+void EntityCandidates::addFriend(FriendDecl *FrD) {
+  // The entity the friend declaration declares, the namespace-scope function
+  // or the class; `friend X;` declares nothing.
+  if (NamedDecl *F = FrD->getFriendDecl()) {
+    if (isa<TemplateDecl>(F))
+      keepFirst(Template, F);
+    else if (isa<FunctionDecl>(F))
+      keepFirst(Fn, F);
+    return;
+  }
+  TypeSourceInfo *TSI = FrD->getFriendType();
+  if (!TSI)
+    return;
+  const auto *TT = TSI->getType()->getAs<TagType>();
+  if (TT && TT->getKeyword() != ElaboratedTypeKeyword::None)
+    keepFirst(Class, TSI->getType()->getAsTagDecl());
+  else
+    NoEntity = 5;
+}
+
+/// Appends to \p New what the linkage specifications and export
+/// declarations among them contain: they stand for it. With \p Check, a
+/// braced block of several declarations is an error at \p AtLoc (one
+/// declaration, one declarator); false then.
+static bool expandLinkageBlocks(Parser &P, SmallVectorImpl<Decl *> &New,
+                                bool Check, SourceLocation AtLoc) {
+  for (unsigned I = 0; I != New.size(); ++I) {
+    if (!isa<LinkageSpecDecl, ExportDecl>(New[I]))
+      continue;
+    SmallVector<Decl *, 4> Inner =
+        declarationsAfter(cast<DeclContext>(New[I]), nullptr);
+    if (Check && llvm::count_if(Inner, [](Decl *N) {
+                   return !N->isImplicit() && N->getLocation().isFileID();
+                 }) > 1) {
+      P.Diag(AtLoc, diag::err_ti_decorated_multiple_declarators);
+      return false;
+    }
+    New.append(Inner.begin(), Inner.end());
+  }
+  return true;
+}
+
+Decl *
+TokenInjectionParser::findDecoratedEntity(const DecoratedDeclaration &D) const {
+  // What the declaration added to its scope (a namespace: its definition has
+  // been parsed).
+  bool HasWork = !D.Decorators.empty() || !D.PreOps.empty();
+  SmallVector<Decl *, 4> New = declarationsAfter(D.Context, D.LastBefore);
+  if (!expandLinkageBlocks(P, New, HasWork && !D.DiagnosedSecondDeclarator,
+                           D.AtLoc))
+    return nullptr;
+  EntityCandidates Found;
+  for (Decl *N : New)
+    Found.add(N);
   // A using-directive at block scope is only in the scope.
   if (llvm::size(P.getCurScope()->using_directives()) !=
       D.UsingDirectivesBefore)
-    NoEntity = 1;
-  for (Decl *Found : {Template, Class, Enum, Fn, Alias, Var, Namespace})
-    if (Found)
-      return Found;
-  if (D.Decorators.empty() && D.PreOps.empty())
+    Found.NoEntity = 1;
+  if (Decl *Entity = Found.preferred())
+    return Entity;
+  if (!HasWork)
     return nullptr;
-  if (NoEntity >= 0)
-    P.Diag(D.AtLoc, diag::err_ti_decorator_no_entity) << NoEntity;
+  if (Found.NoEntity >= 0)
+    P.Diag(D.AtLoc, diag::err_ti_decorator_no_entity) << Found.NoEntity;
   else if (P.Diags.getNumErrors() == D.ErrorsBefore)
     P.Diag(D.AtLoc, diag::err_ti_decorator_no_declaration);
   return nullptr;
