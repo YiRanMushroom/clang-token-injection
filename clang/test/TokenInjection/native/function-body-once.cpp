@@ -4,6 +4,8 @@
 // g<int>() and g<long>() are 1 1 1. A constexpr function template escalates
 // to consteval (P2564; the check at the definition is a tried evaluation,
 // which runs no native call), so each evaluation of f runs its body: 2 3.
+// A constexpr function that is not a template escalates the same way (6a): k
+// gives 4 5.
 // ct::next() counts its calls.
 
 // REQUIRES: cxx-stdlib, plugins
@@ -62,3 +64,6 @@ template <class T> constexpr int f() { return ct::next(); }
 int x1 = g<int>(), x2 = g<int>(), x3 = g<long>();
 constexpr int y1 = f<int>(), y2 = f<int>();
 static_assert(y1 == 2 && y2 == 3);
+constexpr int k() { return ct::next(); }
+constexpr int z1 = k(), z2 = k();
+static_assert(z1 == 4 && z2 == 5);
