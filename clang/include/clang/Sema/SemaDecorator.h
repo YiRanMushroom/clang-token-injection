@@ -44,6 +44,7 @@ class VarTemplatePartialSpecializationDecl;
 class RedeclarableTemplateDecl;
 class VarTemplateSpecializationDecl;
 class ClassTemplateSpecializationDecl;
+class CXXMethodDecl;
 class CXXRecordDecl;
 class Decl;
 class EnumConstantDecl;
@@ -284,6 +285,10 @@ public:
   /// that is not itself a template, and of a member template decorated
   /// before its template-head. Null if there are none.
   static const TIDecoratorsAttr *atClassInstantiation(const Decl *Member);
+  /// Whether the instantiation of the member \p Member of a class template
+  /// runs decorators: its own (atClassInstantiation), or those of the
+  /// parameters of a member function.
+  static bool decoratedAtClassInstantiation(const Decl *Member);
   /// While a class template specialization (or member class) is
   /// instantiated with \p Args: runs the decorators of its member
   /// \p NewMember, the instantiation of \p Member (a member with
@@ -558,8 +563,13 @@ public:
   /// parameters, in the order of the parameters, each on the reflection
   /// std::meta::parameters_of gives for its parameter; then has the default
   /// arguments that waited for them parsed. Those of a templated function
-  /// do not run.
+  /// run on its instantiations.
   void runParameterDecorators(FunctionDecl *FD);
+  /// The call operator \p CallOp of a lambda in template code has been
+  /// instantiated from \p Pattern: runs the decorators of the parameters of
+  /// \p Pattern on those of \p CallOp. Those of a generic lambda run on each
+  /// specialization of its call operator (specializationUsed).
+  void lambdaInstantiated(const CXXMethodDecl *Pattern, CXXMethodDecl *CallOp);
   /// Whether a decorator of the parameter \p Param is running, on any
   /// declaration of its function.
   bool isDecoratingParameter(const ParmVarDecl *Param) const;
@@ -612,6 +622,12 @@ private:
   void runMemberDecorators(ArrayRef<std::pair<Decl *, Decl *>> Members,
                            const MultiLevelTemplateArgumentList &Args,
                            RunContext &Ctx, bool SkipExplicit);
+  /// Runs the decorators of the parameters of \p Pattern on the
+  /// corresponding parameters of \p FD, its instantiation with \p Args, in
+  /// the order of the parameters; each on one parameter once.
+  void runInstantiatedParameterDecorators(
+      const FunctionDecl *Pattern, FunctionDecl *FD,
+      const MultiLevelTemplateArgumentList &Args, RunContext &Ctx);
   /// The on_substitution metafunctions of each template (canonical), in the
   /// order they were attached.
   llvm::DenseMap<const Decl *,

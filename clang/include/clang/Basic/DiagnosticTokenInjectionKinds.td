@@ -509,9 +509,10 @@ def err_ti_decorator_no_declaration : Error<
 def err_ti_decorator_on_parameter : Error<
   "a decorator %select{that takes the tokens of the declaration|macro}0 is "
   "not supported on a parameter">;
-def err_ti_decorator_not_function_parameter : Error<
-  "a decorator applies to a parameter of a function or of a lambda, not of a "
-  "function type">;
+def err_ti_decorator_function_type_parameter : Error<
+  "cannot decorate a parameter of a function type">;
+def note_ti_decorator_function_type_parameter : Note<
+  "the decorator receives the reflection of a function's parameter">;
 def err_ti_decorator_no_entity : Error<
   "%select{a using-declaration|a using-directive|a using-enum-declaration|an "
   "explicit instantiation|a static_assert-declaration|a friend declaration "

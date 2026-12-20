@@ -75,5 +75,49 @@ consteval seq mac_impl(seq, seq) { return ^^{}; }
 consteval mac!(...) = mac_impl;
 void u2(@mac! int x); // expected-error {{a decorator macro is not supported on a parameter}}
 
-// A parameter of a function type is not a function's.
-void (*fp)(@same int x); // expected-error {{a decorator applies to a parameter of a function or of a lambda, not of a function type}}
+// Not supported: a parameter of a function type, which has no function
+// whose parameter the decorator could receive.
+void (*fp)(@same int x); // expected-error {{cannot decorate a parameter of a function type}} \
+                         // expected-note {{the decorator receives the reflection of a function's parameter}}
+
+// In template code, the parameters' decorators run on each instantiation:
+// a function template's and a generic lambda's when a specialization is
+// used, a member function's with its class, a lambda's with the template
+// code around it.
+struct TLog {};
+consteval decorator_result count(info p) {
+  annotate(^^TLog, reflect_constant(p));
+  return keep();
+}
+consteval std::size_t counted() { return annotations_of(^^TLog).size(); }
+template <class T> constexpr T ft(@count T x) { return x; }
+static_assert(ft<int>(1) + ft<long>(2) + ft<int>(3) == 6);
+static_assert(counted() == 2);
+template <class T> struct CT {
+  constexpr T m(@count T x, @count int y) const { return x + y; }
+};
+static_assert(CT<char>().m(1, 2) == 3);
+static_assert(counted() == 4);
+constexpr auto glam = [](@count auto x) { return x; };
+static_assert(glam(1) + glam(2.0) == 3);
+static_assert(counted() == 6);
+template <class T> constexpr int body(T t) {
+  auto l = [](@count T x) { return x; };
+  return l(t);
+}
+static_assert(body(1) + body(2u) == 3);
+static_assert(counted() == 8);
+template <class... Ts> constexpr int pack(@count Ts... xs) {
+  return (0 + ... + xs);
+}
+static_assert(pack(1, 2L, 3u) == 6);
+static_assert(counted() == 11);
+// A specialization's default arguments are those of its template.
+consteval decorator_result late_dflt(info p) {
+  set_initializer(p, ^^{ = 5 }); // expected-note {{in call to}}
+  return keep();
+}
+template <class T> constexpr T fd(@late_dflt T x) { return x; } // expected-error {{the call of the decorator is not a constant expression}} \
+  // expected-note {{in call to 'late_dflt(^^x)'}} expected-note {{declared here}}
+// expected-note@*:* {{the default arguments of the specialization 'fd<int>' are those of its template}}
+static_assert(fd<int>(1) == 1);

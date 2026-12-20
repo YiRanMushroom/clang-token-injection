@@ -1744,6 +1744,26 @@ SemaDecorator::atClassInstantiation(const Decl *Member) {
   return A;
 }
 
+/// The declaration of the function \p FD whose parameters have decorators,
+/// if any.
+static const FunctionDecl *withDecoratedParameters(const FunctionDecl *FD) {
+  for (const FunctionDecl *R : FD->redecls())
+    if (llvm::any_of(R->parameters(), [](const ParmVarDecl *Param) {
+          return Param->hasAttr<TIDecoratorsAttr>();
+        }))
+      return R;
+  return nullptr;
+}
+
+bool SemaDecorator::decoratedAtClassInstantiation(const Decl *Member) {
+  if (atClassInstantiation(Member))
+    return true;
+  // A member function template's parameters are decorated on each of its
+  // specializations.
+  const auto *FD = dyn_cast_or_null<FunctionDecl>(friendEntity(Member));
+  return FD && withDecoratedParameters(FD);
+}
+
 bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
                                const MultiLevelTemplateArgumentList &Args,
                                SmallVectorImpl<Expr *> &Out) {
@@ -1809,9 +1829,60 @@ void SemaDecorator::runMemberDecorators(
       if (TSK == TSK_ExplicitSpecialization || MemberTemplateSpecialized)
         continue;
     }
+    if (auto *FD = dyn_cast<FunctionDecl>(Spec);
+        FD && !isa<TemplateDecl>(NewMember))
+      if (const auto *Pattern =
+              dyn_cast_or_null<FunctionDecl>(friendEntity(Member)))
+        runInstantiatedParameterDecorators(Pattern, FD, Args, Ctx);
     if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
       runOnSpecialization(A, Spec, Args, Ctx, Key);
   }
+}
+
+void SemaDecorator::runInstantiatedParameterDecorators(
+    const FunctionDecl *Pattern, FunctionDecl *FD,
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx) {
+  Pattern = withDecoratedParameters(Pattern);
+  if (!Pattern || FD->isInvalidDecl())
+    return;
+  llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+  // The parameters of FD in the order of those of Pattern; a pack stands
+  // for the parameters it expands to (as Sema::addInstantiatedParametersToScope
+  // reads them).
+  unsigned Index = 0;
+  for (const ParmVarDecl *PatternParam : Pattern->parameters()) {
+    unsigned Count = 1;
+    if (PatternParam->isParameterPack()) {
+      UnsignedOrNone N =
+          S.getNumArgumentsInExpansion(PatternParam->getType(), Args);
+      if (!N)
+        return;
+      Count = *N;
+    }
+    const auto *A = PatternParam->getAttr<TIDecoratorsAttr>();
+    for (unsigned I = 0; I != Count && Index < FD->getNumParams();
+         ++I, ++Index) {
+      ParmVarDecl *Param = FD->getParamDecl(Index);
+      if (!A || !markRun(Param))
+        continue;
+      std::optional<Sema::ArgPackSubstIndexRAII> PackIndex;
+      if (PatternParam->isParameterPack())
+        PackIndex.emplace(S, I);
+      SmallVector<Expr *, 4> Decorators;
+      if (substitute(A, Param, Args, Decorators))
+        runDecorators(Param, Param, Decorators, Ctx);
+    }
+  }
+}
+
+void SemaDecorator::lambdaInstantiated(const CXXMethodDecl *Pattern,
+                                       CXXMethodDecl *CallOp) {
+  if (CallOp->getDescribedFunctionTemplate() ||
+      CallOp->getDeclContext()->isDependentContext())
+    return;
+  RunContext Ctx;
+  runInstantiatedParameterDecorators(
+      Pattern, CallOp, S.getTemplateInstantiationArgs(CallOp), Ctx);
 }
 
 bool SemaDecorator::runMemberAtClassInstantiation(
@@ -2185,24 +2256,28 @@ void SemaDecorator::specializationUsed(Decl *D) {
     HookKey = VT->getTemplatedDecl()->getCanonicalDecl();
   }
   bool Hooked = InstantiationHooks.count(HookKey);
-  if ((!A && !Hooked) ||
+  auto *FD = dyn_cast<FunctionDecl>(D);
+  bool ParametersDecorated =
+      FD && withDecoratedParameters(cast<FunctionDecl>(Pattern));
+  if ((!A && !Hooked && !ParametersDecorated) ||
       !markRun(D->getCanonicalDecl()))
     return;
-  SmallVector<Expr *, 4> Decorators;
-  auto *FD = dyn_cast<FunctionDecl>(D);
-  if (A) {
   MultiLevelTemplateArgumentList Args =
       FD ? S.getTemplateInstantiationArgs(
                FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
                /*RelativeToPrimary=*/false, cast<FunctionDecl>(Pattern))
          : S.getTemplateInstantiationArgs(cast<NamedDecl>(D));
-  if (!substitute(A, D, Args, Decorators))
+  RunContext Ctx;
+  // The parameters' decorators run before the function's.
+  if (ParametersDecorated)
+    runInstantiatedParameterDecorators(cast<FunctionDecl>(Pattern), FD, Args,
+                                       Ctx);
+  SmallVector<Expr *, 4> Decorators;
+  if (A && !substitute(A, D, Args, Decorators))
     return;
-  }
   instantiationHookCallees(HookKey, D, Decorators);
   if (Decorators.empty())
     return;
-  RunContext Ctx;
   // A variable's initializer is instantiated after its decorators.
   Ctx.InitializerPending = isa<VarDecl>(D);
   Ctx.Specialization = true;

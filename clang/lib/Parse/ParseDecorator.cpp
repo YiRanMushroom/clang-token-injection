@@ -214,7 +214,8 @@ void TokenInjectionParser::parseParameterDecorators(ParameterDecorators &Out,
       break;
   if (OfFunction)
     return;
-  P.Diag(AtLoc, diag::err_ti_decorator_not_function_parameter);
+  P.Diag(AtLoc, diag::err_ti_decorator_function_type_parameter);
+  P.Diag(AtLoc, diag::note_ti_decorator_function_type_parameter);
   Out.Callables.clear();
 }
 
