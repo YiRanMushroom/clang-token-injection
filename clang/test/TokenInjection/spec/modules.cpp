@@ -96,7 +96,7 @@ consteval { add_module_export(^^S::f); }            // expected-error {{cannot e
 consteval { add_module_export(^^std::vector); }     // expected-error {{cannot export 'std::vector': it is not a namespace-scope entity of this module}}
 consteval { add_module_export(^^from_other); }      // expected-error {{cannot export 'from_other': it is not a namespace-scope entity of this module}}
 consteval { add_module_export(current_module()); }  // expected-error {{cannot export module 'errors': this translation unit does not import it}}
-constexpr bool e1 = is_exported(^^ns);       // expected-error {{is_exported: a namespace or namespace alias cannot be asked}}
+constexpr bool e1 = is_exported(^^ns);       // expected-error {{cannot ask whether a namespace is exported}}
 constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
 
 //--- user.cpp

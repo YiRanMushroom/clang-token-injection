@@ -148,7 +148,7 @@ constexpr int in_function() {
 static_assert(in_function() == 46);
 
 // Errors.
-IF!(true) constexpr int bad = 1; // expected-error {{gtl::IF!: a block must follow}}
+IF!(true) constexpr int bad = 1; // expected-error {{expected a block after 'IF!'}}
 consteval { // expected-error {{could not evaluate consteval block}}
   queue_resume_at(next_input(next_input(next_input(current_input()))));
 }

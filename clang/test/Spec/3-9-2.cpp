@@ -8,7 +8,7 @@
 using seq = std::meta::token_sequence;
 using namespace std::meta;
 
-constexpr auto bad1 = std::meta::macro_definitions_of(^^int);                    // expected-error {{macro_definitions_of: expected a preprocessor context or std::meta::info{}, not a type}}
-constexpr auto bad2 = std::meta::preprocessor_definitions(                       // expected-error {{preprocessor_definitions: expected macro definitions or std::meta::info{}, not a preprocessor context}}
+constexpr auto bad1 = std::meta::macro_definitions_of(^^int);                    // expected-error {{cannot pass a type to 'macro_definitions_of': it takes a preprocessor context or 'std::meta::info{}'}}
+constexpr auto bad2 = std::meta::preprocessor_definitions(                       // expected-error {{cannot pass a preprocessor context to 'preprocessor_definitions': it takes macro definitions or 'std::meta::info{}'}}
                         std::meta::current_preprocessor_context());             // error (exception): a context,
                                                                                  // not its macro definitions

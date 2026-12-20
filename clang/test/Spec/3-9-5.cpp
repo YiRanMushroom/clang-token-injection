@@ -30,6 +30,6 @@ constexpr auto c = preprocess(defs, tu, pl, tokenize("FIELD(count)"));     // ==
 static_assert(c == ^^{ m_count });
 constexpr auto d = preprocess(defs, tu, pl, tokenize("OTHER(1)"));         // == ^^{ OTHER(1) }: not a macro of defs
 static_assert(d == ^^{ OTHER(1) });
-constexpr auto e = preprocess(defs, tu, pl, tokenize("SQUARE(1"));         // expected-error {{preprocess: unterminated function-like macro invocation}}
+constexpr auto e = preprocess(defs, tu, pl, tokenize("SQUARE(1"));         // expected-error {{cannot preprocess the tokens: unterminated function-like macro invocation}}
 constexpr auto f = preprocess({}, tu, pl, tokenize("SQUARE(2)"));          // == ^^{ SQUARE(2) }: no macros
 static_assert(f == ^^{ SQUARE(2) });

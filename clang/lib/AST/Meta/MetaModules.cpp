@@ -29,7 +29,6 @@ using namespace clang::meta;
 /// (after an error, which is an exception) for a namespace, a namespace
 /// alias and what is not an entity.
 static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
-                                       StringRef Name,
                                        bool AllowNamespace = false) {
   // add_module_export of a namespace: as if export were written on it.
   if (AllowNamespace && R.isNamespace())
@@ -37,7 +36,9 @@ static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
       return NS;
   if (R.isNamespace()) {
     Ctx.fail(diag::note_meta_library_error)
-        << (Name + ": a namespace or namespace alias cannot be asked").str();
+        << (AllowNamespace
+                ? "cannot export a namespace alias or the global namespace"
+                : "cannot ask whether a namespace is exported");
     return nullptr;
   }
   const Decl *D = nullptr;
@@ -96,14 +97,12 @@ static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
     else if (T.isOneOf(tok::period, tok::colon))
       Name += tok::getPunctuatorSpelling(T.getKind());
     else {
-      Ctx.failHard(diag::note_meta_library_error)
-          << "reflect_module!: the argument is not a module name";
+      Ctx.failHard(diag::note_meta_library_error) << "expected a module name";
       return false;
     }
   }
   if (Name.empty()) {
-    Ctx.failHard(diag::note_meta_library_error)
-        << "reflect_module!: the argument is not a module name";
+    Ctx.failHard(diag::note_meta_library_error) << "expected a module name";
     return false;
   }
   return true;
@@ -151,8 +150,7 @@ static bool addModuleExport(MetaContext &Ctx, TokenInjectionSema &TIS,
         Result);
   const Decl *D = R.isUsingDeclaration()
                       ? R.castAsUsingDeclaration()
-                      : getExportableEntity(Ctx, R, "add_module_export",
-                                            /*AllowNamespace=*/true);
+                      : getExportableEntity(Ctx, R, /*AllowNamespace=*/true);
   if (!D)
     return false;
   return moduleExportResult(
@@ -213,9 +211,8 @@ bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   // A using-declaration: whether it is exported (written with export, or
   // after add_module_export), as an entity is.
   const ReflectionValue &R = Args[1].getReflection();
-  const Decl *D = R.isUsingDeclaration()
-                      ? R.castAsUsingDeclaration()
-                      : getExportableEntity(Ctx, R, "is_exported");
+  const Decl *D = R.isUsingDeclaration() ? R.castAsUsingDeclaration()
+                                         : getExportableEntity(Ctx, R);
   if (!D)
     return false;
   Result = Ctx.makeInt(isExportedEntity(D) ? 1 : 0);

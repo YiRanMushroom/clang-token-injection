@@ -174,21 +174,23 @@ consteval token_sequence __if(token_sequence, token_sequence __c) {
   info __p = current_input();
   token_sequence __chain =
       ^^{ if (static_cast<bool>(\(__c))) } +
-      __queue(__take_group(__p, "{", "gtl::IF!: a block must follow"));
+      __queue(__take_group(__p, "{", "expected a block after 'IF!'"));
   while (__word_bang(__p, "ELIF")) {
     __p = next_input(next_input(__p));
-    token_sequence __cond = __take_group(
-        __p, "(", "gtl::ELIF!: expected '(' and a condition");
-    __chain += ^^{ else if (static_cast<bool>(\(__cond))) } +
-               __queue(__take_group(__p, "{", "gtl::ELIF!: a block must follow"));
+    token_sequence __cond =
+        __take_group(__p, "(", "expected '(' and a condition after 'ELIF!'");
+    __chain +=
+        ^^{ else if (static_cast<bool>(\(__cond))) } +
+        __queue(__take_group(__p, "{", "expected a block after 'ELIF!'"));
   }
   if (__word_bang(__p, "ELSE")) {
     __p = next_input(next_input(__p));
     if (token_at(__p).is("(") &&
         !__take_group(__p, "(", "").empty())
-      __token_error("gtl::ELSE!: takes no condition");
-    __chain += ^^{ else } +
-               __queue(__take_group(__p, "{", "gtl::ELSE!: a block must follow"));
+      __token_error("cannot give 'ELSE!' a condition");
+    __chain +=
+        ^^{ else } +
+        __queue(__take_group(__p, "{", "expected a block after 'ELSE!'"));
   }
   queue_resume_at(__p);
   return ^^{ (consteval { \(__chain) }) };
