@@ -238,6 +238,84 @@ static const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
   return nullptr;
 }
 
+/// Reports argument \p I of the __builtin_constexpr_diag call \p TheCall as
+/// not of the type \p Kind selects in err_builtin_constexpr_diag_arg; true.
+static bool failConstexprDiagArg(Sema &S, CallExpr *TheCall, unsigned I,
+                                 unsigned Kind) {
+  Expr *Arg = TheCall->getArg(I);
+  S.Diag(Arg->getBeginLoc(), diag::err_builtin_constexpr_diag_arg)
+      << (I + 1) << Kind << Arg->getSourceRange();
+  return true;
+}
+
+/// Applies the usual conversions to argument \p I, which custom type checking
+/// skips (a string literal decays); false if they fail.
+static bool convertConstexprDiagArg(Sema &S, CallExpr *TheCall, unsigned I) {
+  ExprResult Conv = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
+  if (Conv.isInvalid())
+    return false;
+  TheCall->setArg(I, Conv.get());
+  return true;
+}
+
+/// Whether \p T points to char, or to char8_t when \p AllowChar8.
+static bool isCharPointer(QualType T, bool AllowChar8) {
+  const auto *PT = T->getAs<PointerType>();
+  if (!PT)
+    return false;
+  QualType Elt = PT->getPointeeType();
+  return Elt->isCharType() || (AllowChar8 && Elt->isChar8Type());
+}
+
+/// Checks that argument \p I is an integer; true after an error.
+static bool checkConstexprDiagInt(Sema &S, CallExpr *TheCall, unsigned I) {
+  if (!convertConstexprDiagArg(S, TheCall, I))
+    return true;
+  QualType T = TheCall->getArg(I)->getType();
+  if (T->isDependentType() || T->isIntegralOrUnscopedEnumerationType())
+    return false;
+  return failConstexprDiagArg(S, TheCall, I, 0);
+}
+
+/// Checks that argument \p I is a pointer to the characters; true after an
+/// error.
+static bool checkConstexprDiagPointer(Sema &S, CallExpr *TheCall, unsigned I,
+                                      bool AllowChar8) {
+  if (!convertConstexprDiagArg(S, TheCall, I))
+    return true;
+  QualType T = TheCall->getArg(I)->getType();
+  if (T->isDependentType() || isCharPointer(T, AllowChar8))
+    return false;
+  return failConstexprDiagArg(S, TheCall, I, AllowChar8 ? 2 : 1);
+}
+
+/// Checks that argument \p I of the three-argument form is a string literal,
+/// or an object with data() and size(); true after an error.
+static bool checkConstexprDiagString(Sema &S, CallExpr *TheCall, unsigned I,
+                                     bool AllowChar8) {
+  Expr *Arg = TheCall->getArg(I);
+  if (Arg->isTypeDependent())
+    return false;
+  unsigned Kind = AllowChar8 ? 4 : 3;
+  if (isa<StringLiteral>(Arg->IgnoreParens())) {
+    if (!convertConstexprDiagArg(S, TheCall, I))
+      return true;
+    if (isCharPointer(TheCall->getArg(I)->getType(), AllowChar8))
+      return false;
+    return failConstexprDiagArg(S, TheCall, I, Kind);
+  }
+  QualType T = Arg->getType();
+  if (T->isRecordType() && S.isCompleteType(Arg->getExprLoc(), T)) {
+    const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
+    const CXXMethodDecl *Data = findNullaryMember(RD, "data");
+    const CXXMethodDecl *Size = findNullaryMember(RD, "size");
+    if (Data && Size && isCharPointer(Data->getReturnType(), AllowChar8) &&
+        Size->getReturnType()->isIntegerType())
+      return false;
+  }
+  return failConstexprDiagArg(S, TheCall, I, Kind);
+}
+
 /// __builtin_constexpr_diag (P2758), the engine of
 /// std::constexpr_print_str, constexpr_warning_str and consteval_error_str, in
 /// two forms:
@@ -254,76 +332,16 @@ static bool BuiltinConstexprDiag(Sema &S, CallExpr *TheCall) {
         << NumArgs << TheCall->getSourceRange();
     return true;
   }
-  auto Fail = [&](unsigned I, unsigned Kind) {
-    Expr *Arg = TheCall->getArg(I);
-    S.Diag(Arg->getBeginLoc(), diag::err_builtin_constexpr_diag_arg)
-        << (I + 1) << Kind << Arg->getSourceRange();
-    return true;
-  };
-  // Custom type checking skips the usual conversions: string literals decay.
-  auto Convert = [&](unsigned I) {
-    ExprResult Conv = S.DefaultFunctionArrayLvalueConversion(TheCall->getArg(I));
-    if (Conv.isInvalid())
-      return false;
-    TheCall->setArg(I, Conv.get());
-    return true;
-  };
-  auto IsCharPointer = [](QualType T, bool AllowChar8) {
-    const auto *PT = T->getAs<PointerType>();
-    if (!PT)
-      return false;
-    QualType Elt = PT->getPointeeType();
-    return Elt->isCharType() || (AllowChar8 && Elt->isChar8Type());
-  };
-  auto CheckInt = [&](unsigned I) {
-    if (!Convert(I))
-      return true;
-    QualType T = TheCall->getArg(I)->getType();
-    if (T->isDependentType() || T->isIntegralOrUnscopedEnumerationType())
-      return false;
-    return Fail(I, 0);
-  };
-  auto CheckPointer = [&](unsigned I, bool AllowChar8) {
-    if (!Convert(I))
-      return true;
-    QualType T = TheCall->getArg(I)->getType();
-    if (T->isDependentType() || IsCharPointer(T, AllowChar8))
-      return false;
-    return Fail(I, AllowChar8 ? 2 : 1);
-  };
-  // The three-argument form: a string literal, or an object with data() and
-  // size().
-  auto CheckString = [&](unsigned I, bool AllowChar8) {
-    Expr *Arg = TheCall->getArg(I);
-    if (Arg->isTypeDependent())
-      return false;
-    if (isa<StringLiteral>(Arg->IgnoreParens())) {
-      if (!Convert(I))
-        return true;
-      if (IsCharPointer(TheCall->getArg(I)->getType(), AllowChar8))
-        return false;
-      return Fail(I, AllowChar8 ? 4 : 3);
-    }
-    QualType T = Arg->getType();
-    if (T->isRecordType() && S.isCompleteType(Arg->getExprLoc(), T)) {
-      const CXXRecordDecl *RD = T->getAsCXXRecordDecl();
-      const CXXMethodDecl *Data = findNullaryMember(RD, "data");
-      const CXXMethodDecl *Size = findNullaryMember(RD, "size");
-      if (Data && Size && IsCharPointer(Data->getReturnType(), AllowChar8) &&
-          Size->getReturnType()->isIntegerType())
-        return false;
-    }
-    return Fail(I, AllowChar8 ? 4 : 3);
-  };
-
-  if (CheckInt(0))
+  if (checkConstexprDiagInt(S, TheCall, 0))
     return true;
   if (NumArgs == 5) {
-    if (CheckPointer(1, /*AllowChar8=*/false) || CheckInt(2) ||
-        CheckPointer(3, /*AllowChar8=*/true) || CheckInt(4))
+    if (checkConstexprDiagPointer(S, TheCall, 1, /*AllowChar8=*/false) ||
+        checkConstexprDiagInt(S, TheCall, 2) ||
+        checkConstexprDiagPointer(S, TheCall, 3, /*AllowChar8=*/true) ||
+        checkConstexprDiagInt(S, TheCall, 4))
       return true;
-  } else if (CheckString(1, /*AllowChar8=*/false) ||
-             CheckString(2, /*AllowChar8=*/true)) {
+  } else if (checkConstexprDiagString(S, TheCall, 1, /*AllowChar8=*/false) ||
+             checkConstexprDiagString(S, TheCall, 2, /*AllowChar8=*/true)) {
     return true;
   }
   TheCall->setType(S.Context.VoidTy);
