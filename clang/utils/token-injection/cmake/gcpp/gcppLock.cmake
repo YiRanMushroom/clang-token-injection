@@ -1,5 +1,5 @@
-# gcppLock.cmake: runs the native step of the gcpp CMake package
-# (recon/spec/behavior.md 18.3) holding the build directory's lock, which
+# gcppLock.cmake: runs the native step of the gcpp CMake package holding the
+# build directory's lock, which
 # clangd takes too when it builds native code after a save
 # (clang-tools-extra/clangd/NativeBuild.cpp): the two never write the build
 # directory at once, each waits for the other.
