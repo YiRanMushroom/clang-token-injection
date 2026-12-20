@@ -2766,6 +2766,14 @@ CGDebugInfo::CollectTemplateParams(std::optional<TemplateArgs> OArgs,
       QualType T = TA.getParamTypeForDecl().getDesugaredType(CGM.getContext());
       llvm::DIType *TTy = getOrCreateType(T, Unit);
       llvm::Constant *V = nullptr;
+      // An immediate function exists only at compile time: the parameter has
+      // no value at run time.
+      if (const auto *FD = dyn_cast<FunctionDecl>(D);
+          FD && FD->isImmediateFunction()) {
+        TemplateParams.push_back(DBuilder.createTemplateValueParameter(
+            TheCU, Name, TTy, defaultParameter, nullptr));
+        break;
+      }
       // Skip retrieve the value if that template parameter has cuda device
       // attribute, i.e. that value is not available at the host side.
       if (!CGM.getLangOpts().CUDA || CGM.getLangOpts().CUDAIsDevice ||
