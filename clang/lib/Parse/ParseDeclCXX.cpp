@@ -2651,7 +2651,10 @@ void Parser::HandleMemberFunctionDeclDelays(Declarator &DeclaratorInfo,
     // Look ahead to see if there are any default args
     for (unsigned ParamIdx = 0; ParamIdx < FTI.NumParams; ++ParamIdx) {
       const auto *Param = cast<ParmVarDecl>(FTI.Params[ParamIdx].Param);
-      if (Param->hasUnparsedDefaultArg()) {
+      // A decorator of the parameter may give it one
+      // (std::meta::set_initializer).
+      if (Param->hasUnparsedDefaultArg() ||
+          Param->hasAttr<TIDecoratorsAttr>()) {
         NeedLateParse = true;
         break;
       }

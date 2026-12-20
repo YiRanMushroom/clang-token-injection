@@ -1401,10 +1401,25 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   return true;
 }
 
+bool TokenInjectionParser::decoratorMacroAhead() {
+  return macroCallName(P, 0, /*Bracketless=*/true) || namesDecoratorMacro();
+}
+
 bool TokenInjectionParser::spliceDecoratorMacro() {
   // Written with '!': an ordinary macro call.
   if (macroCallName(P, 0, /*Bracketless=*/true))
     return spliceRawMacroCall(MacroCallSite::Declaration);
+  if (!namesDecoratorMacro())
+    return false;
+  MacroCallParser Call(*this);
+  Call.setImplicitBang();
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  Call.parseFromName();
+  Call.splice(Begin, MacroCallSite::Declaration, Call.evaluate(nullptr));
+  return true;
+}
+
+bool TokenInjectionParser::namesDecoratorMacro() {
   // [::] (identifier ::)* identifier [template-argument-list], then a
   // bracket or not: a call if the name denotes macros.
   if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope))
@@ -1443,16 +1458,9 @@ bool TokenInjectionParser::spliceDecoratorMacro() {
   }
   if (!NameII)
     return false;
-  if (P.Actions.TokenInjection().classifyMacroName(
-          P.getCurScope(), Qual, const_cast<IdentifierInfo *>(NameII),
-          NameLoc) != SemaTokenInjection::MacroNameKind::ExpressionMacro)
-    return false;
-  MacroCallParser Call(*this);
-  Call.setImplicitBang();
-  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
-  Call.parseFromName();
-  Call.splice(Begin, MacroCallSite::Declaration, Call.evaluate(nullptr));
-  return true;
+  return P.Actions.TokenInjection().classifyMacroName(
+             P.getCurScope(), Qual, const_cast<IdentifierInfo *>(NameII),
+             NameLoc) == SemaTokenInjection::MacroNameKind::ExpressionMacro;
 }
 
 //===----------------------------------------------------------------------===//

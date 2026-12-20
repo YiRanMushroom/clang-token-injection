@@ -141,12 +141,18 @@ ExprResult TokenInjectionParser::parseNamedDecorator(bool &Stop) {
   return E;
 }
 
-bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
+bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
+                                          bool OnParameter) {
   Token &Tok = P.Tok;
   P.ConsumeToken(); // '@'
   // A macro of the name after '@' is looked for first; its call is
   // expanded in front of the declaration and adds no decorator itself.
-  if (spliceDecoratorMacro())
+  if (OnParameter && decoratorMacroAhead()) {
+    P.Diag(Tok, diag::err_ti_decorator_on_parameter) << /*macro=*/1;
+    skipBadDecorator(P, Tok);
+    return false;
+  }
+  if (!OnParameter && spliceDecoratorMacro())
     return true;
   SourceLocation Start = Tok.getLocation();
   // The decorator is called in a constant evaluation (SemaDecorator::call):
@@ -186,8 +192,37 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
     skipBadDecorator(P, Tok);
     return false;
   }
+  if (OnParameter &&
+      P.Actions.TokenInjection().decorators().takesTokens(E.get())) {
+    P.Diag(Start, diag::err_ti_decorator_on_parameter)
+        << /*takes tokens=*/0 << E.get()->getSourceRange();
+    return true;
+  }
   Out.push_back(E.get());
   return true;
+}
+
+void TokenInjectionParser::parseParameterDecorators(ParameterDecorators &Out,
+                                                    bool OfFunction) {
+  if (P.Tok.isNot(tok::at))
+    return;
+  SourceLocation AtLoc = P.Tok.getLocation();
+  if (Out.AtLoc.isInvalid())
+    Out.AtLoc = AtLoc;
+  while (P.Tok.is(tok::at))
+    if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
+      break;
+  if (OfFunction)
+    return;
+  P.Diag(AtLoc, diag::err_ti_decorator_not_function_parameter);
+  Out.Callables.clear();
+}
+
+void TokenInjectionParser::attachParameterDecorators(
+    Decl *Param, const ParameterDecorators &D) {
+  P.Actions.TokenInjection().decorators().attach(Param, D.Callables, D.AtLoc,
+                                                 /*PerSpecialization=*/false,
+                                                 /*AfterTemplateHead=*/false);
 }
 
 //===----------------------------------------------------------------------===//
@@ -1161,7 +1196,33 @@ void TokenInjectionParser::parseDeferredDefaultArguments(
   if (!D.DefaultArgumentsDeferred)
     return;
   D.DefaultArgumentsDeferred = false;
-  auto Deferred = std::move(D.DeferredDefaultArgs);
+  DeferredDefaultArguments Deferred = std::move(D.DeferredDefaultArgs);
+  parseDefaultArguments(Entity, Deferred);
+}
+
+void TokenInjectionParser::deferParameterDefaultArgument(
+    Decl *Param, std::unique_ptr<CachedTokens> Toks) {
+  ParameterDefaultArgs.emplace_back(Param, std::move(Toks));
+}
+
+void TokenInjectionParser::parseParameterDefaultArguments(FunctionDecl *FD) {
+  DeferredDefaultArguments Deferred;
+  llvm::erase_if(ParameterDefaultArgs, [&](auto &Waiting) {
+    if (!llvm::is_contained(FD->parameters(), Waiting.first))
+      return false;
+    Deferred.push_back(std::move(Waiting));
+    return true;
+  });
+  if (Deferred.empty())
+    return;
+  Decl *Entity = FD;
+  if (FunctionTemplateDecl *FT = FD->getDescribedFunctionTemplate())
+    Entity = FT;
+  parseDefaultArguments(Entity, Deferred);
+}
+
+void TokenInjectionParser::parseDefaultArguments(
+    Decl *Entity, DeferredDefaultArguments &Deferred) {
   FunctionDecl *FD = Entity ? Entity->getAsFunction() : nullptr;
   if (!FD || FD->isInvalidDecl())
     return;
