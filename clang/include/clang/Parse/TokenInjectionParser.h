@@ -997,14 +997,18 @@ public:
   bool trySpliceMacroCall(MacroCallSite Site) {
     if (!SpliceSitesActive || NoSplice)
       return false;
-    if (!P.Tok.isAnnotation() && P.Tok.isNot(tok::identifier))
-      if (const IdentifierInfo *II = P.Tok.getIdentifierInfo();
-          II && II->isTIKeywordMacroName())
-        convertKeywordMacroName();
-    return P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
-                         tok::coloncolon, tok::annot_template_id,
-                         tok::l_splice, tok::annot_splice, tok::l_paren) &&
-           spliceMacroCall(Site);
+    switch (P.Tok.getKind()) {
+    case tok::identifier:
+    case tok::annot_cxxscope:
+    case tok::coloncolon:
+    case tok::annot_template_id:
+    case tok::l_splice:
+    case tok::annot_splice:
+    case tok::l_paren:
+      return spliceMacroCall(Site);
+    default:
+      return spliceKeywordMacroCall(Site);
+    }
   }
 
   /// Expands the macro calls at the current token, and those their
@@ -1376,6 +1380,11 @@ private:
   /// tokens come from (the lexer decides it only for the characters of a
   /// file and the tokens of a macro or a token stream).
   void convertKeywordMacroName();
+  /// trySpliceMacroCall at a token that is not a name: a keyword that names
+  /// a macro (the preprocessor makes the keyword of a call written in a file
+  /// an identifier; until such a macro is declared, the call of one in other
+  /// tokens is no valid call).
+  bool spliceKeywordMacroCall(MacroCallSite Site);
 
   /// '( consteval { ... } )' at the current token. The block runs
   /// now, and the whole construct, brackets included, is replaced by the

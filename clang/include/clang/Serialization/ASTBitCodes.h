@@ -774,10 +774,11 @@ enum ASTRecordTypes {
   /// printing them.
   STRUCTURAL_INTERFACE_VALUES = 84,
 
-  /// Record code (empty) for an AST file in which an operator macro is
-  /// declared (-ftoken-injection): its importers probe operators for
-  /// operator macros (SemaTokenInjection::mayHaveOperatorMacros).
-  OPERATOR_MACROS = 85,
+  /// Record code for the kinds of macros an AST file declares
+  /// (-ftoken-injection): [operator macros (0 or 1), the other kinds
+  /// (SemaTokenInjection::MacroKind)]. Its importers look for their calls
+  /// (SemaTokenInjection::mayHaveOperatorMacros, mayHaveMacros).
+  MACRO_KINDS = 85,
 
   /// The preprocessor contexts and parts that reflections in this file
   /// refer to, each once: [N, the start of each, then their fields]

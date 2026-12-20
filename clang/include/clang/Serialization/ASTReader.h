@@ -1076,8 +1076,11 @@ private:
   /// recorder.
   SmallVector<std::pair<ModuleFile *, RecordData>, 1> PendingTokenReflections;
 
-  /// An OPERATOR_MACROS record was read and not yet given to Sema.
+  /// Whether an AST file read declares operator macros (a MACRO_KINDS record),
+  /// not yet given to Sema.
   bool PendingOperatorMacros = false;
+  /// The other kinds of macros they declare (SemaTokenInjection::MacroKind).
+  unsigned PendingMacroKinds = 0;
   /// The NATIVE_EXECUTION_POLICY records read, for UpdateSema: the module,
   /// the policy, where it was asked for.
   struct PendingNativePolicy {

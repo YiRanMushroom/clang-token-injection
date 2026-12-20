@@ -264,12 +264,15 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
       I += 2;
       continue;
     }
-    // A qualifier with template arguments names a template, not a variable.
+    // A qualifier with template arguments names a template, not a variable;
+    // the macro is a member of a class.
     const Token &Q = peekToken(P, I);
+    SemaTokenInjection &TI = P.getActions().TokenInjection();
     unsigned After =
         peekToken(P, I + 1).is(tok::less) &&
-                P.getActions().TokenInjection().mayNameTemplate(
-                    P.getCurScope(), Q.getIdentifierInfo(), Q.getLocation())
+                TI.mayHaveMacros(SemaTokenInjection::MemberMacros) &&
+                TI.mayNameTemplate(P.getCurScope(), Q.getIdentifierInfo(),
+                                   Q.getLocation())
             ? afterTemplateArguments(P, I + 1)
             : 0;
     if (!After || !peekToken(P, After).is(tok::coloncolon))
@@ -2063,7 +2066,9 @@ TokenInjectionParser::ExprStmtHookResult
 TokenInjectionParser::onExpressionStatement(Parser::ParsedStmtContext StmtCtx,
                                             StmtResult &Result,
                                             ExprResult &Expr) {
-  if (!ReceiverSitesActive)
+  // A statement macro has a receiver.
+  if (!ReceiverSitesActive || !P.Actions.TokenInjection().mayHaveMacros(
+                                  SemaTokenInjection::ReceiverMacros))
     return ExprStmtHookResult::None;
   StatementCall SC;
   if (!MacroCallParser::findStatementCall(*this, SC))
@@ -2561,7 +2566,9 @@ void TokenInjectionParser::expandPeekedPlainMacros(const InputSession &S,
 bool TokenInjectionParser::qualifiedPlainMacroAhead() {
   // [::] (identifier ::)* name, the qualifier possibly annotated already,
   // name naming macros declared without '!'.
-  if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope))
+  if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope) ||
+      !P.Actions.TokenInjection().mayHaveMacros(
+          SemaTokenInjection::PlainMacros))
     return false;
   unsigned I = 0;
   if (P.Tok.is(tok::annot_cxxscope)) {
@@ -2640,6 +2647,18 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   return true;
 }
 
+bool TokenInjectionParser::spliceKeywordMacroCall(MacroCallSite Site) {
+  if (!P.Actions.TokenInjection().mayHaveMacros(
+          SemaTokenInjection::KeywordMacros) ||
+      P.Tok.isAnnotation())
+    return false;
+  const IdentifierInfo *II = P.Tok.getIdentifierInfo();
+  if (!II || !II->isTIKeywordMacroName())
+    return false;
+  convertKeywordMacroName();
+  return P.Tok.is(tok::identifier) && spliceMacroCall(Site);
+}
+
 void TokenInjectionParser::convertKeywordMacroName() {
   if (P.NextToken().is(tok::exclaim) &&
       P.GetLookAheadToken(2).isOneOf(tok::l_paren, tok::l_square,
@@ -2662,6 +2681,8 @@ bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   if (LangOpts.ProcMacro &&
       (splicePlainMacroCall(Site) || spliceRawMacroCall(Site) ||
        (ReceiverSitesActive &&
+        P.Actions.TokenInjection().mayHaveMacros(
+            SemaTokenInjection::ReceiverMacros) &&
         MacroCallParser::spliceLeadingReceiverCall(*this, Site))))
     return true;
   if (LangOpts.TokenSpliceStress)
