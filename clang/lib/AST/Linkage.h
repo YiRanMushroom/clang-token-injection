@@ -144,6 +144,8 @@ class LinkageComputer {
                                             LVComputationKind computation);
 
   LinkageInfo getLVForValue(const APValue &V, LVComputationKind computation);
+  void mergeLVForReflection(const ReflectionValue &R,
+                            LVComputationKind computation, LinkageInfo &LV);
 
 public:
   LinkageInfo computeLVForDecl(const NamedDecl *D,
