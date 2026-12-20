@@ -2998,6 +2998,12 @@ public:
   void setParams(ArrayRef<ParmVarDecl *> NewParamInfo) {
     setParams(getASTContext(), NewParamInfo);
   }
+  /// Token injection: gives the function \p NewParamInfo in place of its
+  /// parameters, which a decorator rewrote; its type, set first, has them.
+  void replaceParams(ArrayRef<ParmVarDecl *> NewParamInfo) {
+    ParamInfo = nullptr;
+    setParams(NewParamInfo);
+  }
 
   /// Returns the minimum number of arguments needed to call this function. This
   /// may be fewer than the number of function parameters, if some of the

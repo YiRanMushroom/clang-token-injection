@@ -347,6 +347,7 @@ static ExprResult parseAtTestPosition(Sema &S,
   case InjectedPosition::TypeId:
   case InjectedPosition::Enumerators:
   case InjectedPosition::StatementVariable:
+  case InjectedPosition::Parameters:
     // Not a test position (the positions above ExpressionList are refused).
     break;
   }

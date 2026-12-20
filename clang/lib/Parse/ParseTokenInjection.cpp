@@ -3026,6 +3026,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
   case InjectedPosition::StatementVariable:
     parseStatementVariable(IPS, Toks, Ctx, Result);
     break;
+  case InjectedPosition::Parameters:
+    parseParameters(IPS, Toks, Ctx, Result);
+    break;
   }
   return IPS.succeeded();
 }
@@ -3074,6 +3077,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::TypeId:
   case InjectedPosition::Enumerators:
   case InjectedPosition::StatementVariable:
+  case InjectedPosition::Parameters:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -3699,6 +3703,44 @@ void TokenInjectionParser::parseTypeId(InjectedParseScope &IPS,
   }
   Result.Type =
       TSI ? TSI : P.Actions.Context.getTrivialTypeSourceInfo(Ty, Toks[0].getLocation());
+}
+
+void TokenInjectionParser::parseParameters(InjectedParseScope &IPS,
+                                           ArrayRef<Token> Toks,
+                                           const InjectionContext &Ctx,
+                                           InjectedResult &Result) {
+  // As the parameter-declaration-clause of a member function declared in
+  // the class: its decorators run on the parameters once they are the
+  // function's (SemaDecorator::rewriteInstantiatedParameters).
+  Sema::ContextRAII SavedContext(P.Actions, Ctx.Context);
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/false);
+  IPS.enterScope(Scope::FunctionPrototypeScope | Scope::DeclScope |
+                     Scope::FunctionDeclarationScope,
+                 nullptr, nullptr);
+  IPS.enterTokens(Toks);
+  DeclSpec DS(P.AttrFactory);
+  Declarator Function(DS, ParsedAttributesView::none(),
+                      DeclaratorContext::Member);
+  P.Actions.ActOnStartFunctionDeclarationDeclarator(Function,
+                                                    P.TemplateParameterDepth);
+  ParsedAttributes FirstArgAttrs(P.AttrFactory);
+  SmallVector<DeclaratorChunk::ParamInfo, 8> ParamInfo;
+  SourceLocation EllipsisLoc;
+  if (!IPS.atEnd())
+    P.ParseParameterDeclarationClause(
+        DeclaratorContext::Prototype, FirstArgAttrs, ParamInfo, EllipsisLoc,
+        /*IsACXXFunctionDeclaration=*/false, /*OuterLateParamAttrs=*/nullptr,
+        /*DeferDefaultArgs=*/false, &Function);
+  P.Actions.ActOnFinishFunctionDeclarationDeclarator(Function);
+  if (EllipsisLoc.isValid())
+    P.Diag(EllipsisLoc, diag::err_ti_unexpected_injected_token);
+  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token) ||
+      EllipsisLoc.isValid()) {
+    IPS.setFailed();
+    return;
+  }
+  for (const DeclaratorChunk::ParamInfo &PI : ParamInfo)
+    Result.Decls.push_back(PI.Param);
 }
 
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,

@@ -570,6 +570,10 @@ public:
     SourceLocation AtLoc;
     /// A decorator that takes tokens rewrote the parameter into none.
     bool Discarded = false;
+    /// In a class template: the decorators that take tokens, and the tokens
+    /// of the parameter-declaration they rewrite for each specialization.
+    SmallVector<Expr *, 1> PerSpecialization;
+    const TokenSequence *Tokens = nullptr;
     bool empty() const { return Callables.empty(); }
   };
   /// The first parameter of a parameter-declaration-clause that a decorator
@@ -591,8 +595,14 @@ public:
   void checkParameterRewrites(Declarator &Function,
                               const ParameterRewrites &Rewrites);
   /// Gives the parameter \p Param its decorators \p D; they run once its
-  /// function is declared (SemaDecorator::runParameterDecorators).
+  /// function is declared (SemaDecorator::runParameterDecorators), or on
+  /// each specialization of its class.
   void attachParameterDecorators(Decl *Param, const ParameterDecorators &D);
+  /// The cached body \p Body of the member function \p FD defined in its
+  /// class: if decorators rewrite its parameters for each specialization,
+  /// kept for them (TIWrittenBody), and the template's own body becomes
+  /// empty.
+  void keepWrittenBody(FunctionDecl *FD, CachedTokens &Body);
   /// The cached default argument \p Toks (null: none written) of the
   /// decorated parameter \p Param of a function that makes no default
   /// argument wait: read after the decorators of its parameters
@@ -1322,6 +1332,8 @@ private:
   void parseStatementVariable(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                               const InjectionContext &Ctx,
                               InjectedResult &Result);
+  void parseParameters(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                       const InjectionContext &Ctx, InjectedResult &Result);
 
   /// Exports the namespaces from \p Target outward that an injected
   /// exported declaration made exported (M1).
@@ -1817,12 +1829,20 @@ private:
   bool canRewriteParameter(SourceLocation At, bool ByMacro);
   void diagnoseParameterRewriteOfTemplate(Declarator &Function,
                                           SourceLocation At, bool ByMacro);
+  /// Consumes the tokens of the parameter-declaration at the current token,
+  /// up to the ',' or ')' that ends it (the extent Clang finds for a
+  /// default argument).
+  void collectParameterTokens(SmallVectorImpl<Token> &Out);
   /// Runs the decorators \p Work, which take tokens, on the tokens of the
-  /// parameter-declaration at the current token, up to the ',' or ')' that
-  /// ends it, and puts what they give in its place. A decorator that takes a
-  /// reflection, brought in by then(), joins \p Out.
+  /// parameter-declaration at the current token and puts what they give in
+  /// its place. A decorator that takes a reflection, brought in by then(),
+  /// joins \p Out.
   void rewriteParameter(SmallVectorImpl<Expr *> &Work,
                         ParameterDecorators &Out);
+  /// In a class template: keeps \p Work and the tokens of the
+  /// parameter-declaration at the current token in \p Out, for each
+  /// specialization, and leaves the tokens to be parsed as written.
+  void keepParameterTokens(ArrayRef<Expr *> Work, ParameterDecorators &Out);
   /// A decorator after '@' that is not parenthesized: \p Stop is set after
   /// an error that has been dealt with.
   ExprResult parseNamedDecorator(bool &Stop);

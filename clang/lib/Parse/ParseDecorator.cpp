@@ -238,8 +238,12 @@ void TokenInjectionParser::parseParameterDecorators(
     Work.push_back(E);
     return true;
   });
-  if (!Work.empty())
+  if (Work.empty())
+    return;
+  if (Site.Mode == ParameterRewrite::Now)
     rewriteParameter(Work, Out);
+  else
+    keepParameterTokens(Work, Out);
 }
 
 bool TokenInjectionParser::declaresTemplate(const Declarator &Function) {
@@ -270,6 +274,13 @@ bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
       CurParameter->Rewrites = {At, ByMacro};
     return true;
   case ParameterRewrite::PerSpecialization:
+    // A member function of a class template: rewritten for each
+    // specialization of the class, as it is declared there.
+    if (!ByMacro &&
+        CurParameter->Function.getContext() == DeclaratorContext::Member &&
+        !CurParameter->Function.getDeclSpec().isFriendSpecified() &&
+        isa<CXXRecordDecl>(P.Actions.CurContext))
+      return true;
     P.Diag(At, diag::err_ti_decorator_on_parameter) << ByMacro;
     return false;
   case ParameterRewrite::OfTemplate:
@@ -297,39 +308,23 @@ void TokenInjectionParser::checkParameterRewrites(
                                        Rewrites.ByMacro);
 }
 
-void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
-                                            ParameterDecorators &Out) {
-  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
-  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
-  SourceLocation First = P.Tok.getLocation();
-  // The extent of a default argument is found as Clang finds it.
+void TokenInjectionParser::collectParameterTokens(SmallVectorImpl<Token> &Out) {
   CachedTokens Written;
   P.ConsumeAndStoreInitializer(Written, CachedInitKind::DefaultArgument);
-  SmallVector<Token, 16> Toks(Written.begin(), Written.end());
+  Out.append(Written.begin(), Written.end());
+}
+
+void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
+                                            ParameterDecorators &Out) {
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SourceLocation First = P.Tok.getLocation();
+  SmallVector<Token, 16> Toks;
+  collectParameterTokens(Toks);
   SourceRange WrittenRange(First, P.PrevTokLocation);
   bool Replaced = false, Discarded = false;
-  for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
-    SmallVector<SemaDecorator::Operation, 4> Ops;
-    if (!SD.callOnTokens(Work[I], Toks, Work[I]->getBeginLoc(), Ops))
-      break;
-    SmallVector<Expr *, 2> Next;
-    for (const SemaDecorator::Operation &Op : Ops) {
-      if (Op.Kind == SemaDecorator::ReplaceKind) {
-        Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
-        Replaced = true;
-      } else if (Op.Kind == SemaDecorator::DiscardKind) {
-        Discarded = true;
-      } else if (Op.Kind == SemaDecorator::ThenKind) {
-        // At once on the tokens, or on the parameter.
-        if (Expr *E = SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn,
-                                            Op.Site))
-          (SD.takesTokens(Op.Metafn) ? Next : Out.Callables).push_back(E);
-      }
-    }
-    Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
-  }
-  // No tokens are no parameter: the comma after it goes too.
-  if (Discarded || (Replaced && Toks.empty())) {
+  P.Actions.TokenInjection().decorators().runOnParameterTokens(
+      Work, Toks, P.Actions.CurContext, Replaced, Discarded, Out.Callables);
+  if (Discarded) {
     Toks.clear();
     Out.Callables.clear();
     Out.Discarded = true;
@@ -342,11 +337,58 @@ void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
   spliceTokens(Begin, Toks);
 }
 
+void TokenInjectionParser::keepParameterTokens(ArrayRef<Expr *> Work,
+                                               ParameterDecorators &Out) {
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SmallVector<Token, 16> Toks;
+  collectParameterTokens(Toks);
+  Out.PerSpecialization.assign(Work.begin(), Work.end());
+  Out.Tokens = TokenSequence::create(P.Actions.Context, Toks);
+  Toks.push_back(P.Tok);
+  spliceTokens(Begin, Toks);
+}
+
+void TokenInjectionParser::keepWrittenBody(FunctionDecl *FD,
+                                           CachedTokens &Body) {
+  if (Body.empty() ||
+      llvm::none_of(FD->parameters(), [](const ParmVarDecl *Param) {
+        return Param->hasAttr<TIParameterRewriteAttr>();
+      }))
+    return;
+  // Without the end-of-file token that closes the cache.
+  ArrayRef<Token> Toks(Body);
+  while (!Toks.empty() && Toks.back().is(tok::eof))
+    Toks = Toks.drop_back();
+  if (Toks.empty())
+    return;
+  SourceLocation Loc = Toks.front().getLocation();
+  FD->addAttr(TIWrittenBodyAttr::CreateImplicit(
+      P.Actions.Context, TokenSequence::create(P.Actions.Context, Toks),
+      SourceRange(Loc)));
+  // The template's own body is empty: each specialization reads the written
+  // one with its own parameters, which may have other names.
+  SmallVector<Token, 3> Empty;
+  for (tok::TokenKind K : {tok::l_brace, tok::r_brace}) {
+    Token &T = Empty.emplace_back();
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(0);
+  }
+  Empty.append(Body.end() - (Body.size() - Toks.size()), Body.end());
+  Body.assign(Empty.begin(), Empty.end());
+}
+
 void TokenInjectionParser::attachParameterDecorators(
     Decl *Param, const ParameterDecorators &D) {
-  P.Actions.TokenInjection().decorators().attach(Param, D.Callables, D.AtLoc,
-                                                 /*PerSpecialization=*/false,
-                                                 /*AfterTemplateHead=*/false);
+  if (!D.PerSpecialization.empty())
+    Param->addAttr(TIParameterRewriteAttr::CreateImplicit(
+        P.Actions.Context, const_cast<Expr **>(D.PerSpecialization.data()),
+        D.PerSpecialization.size(), D.Tokens, SourceRange(D.AtLoc)));
+  if (!D.Callables.empty())
+    P.Actions.TokenInjection().decorators().attach(Param, D.Callables, D.AtLoc,
+                                                   /*PerSpecialization=*/false,
+                                                   /*AfterTemplateHead=*/false);
 }
 
 //===----------------------------------------------------------------------===//
