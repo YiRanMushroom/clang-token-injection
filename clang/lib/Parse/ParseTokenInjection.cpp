@@ -3137,6 +3137,26 @@ void TokenInjectionParser::parseMemberSpecification(
     injectIntoOpenClass(IPS, Toks, Ctx, Result);
 }
 
+/// The consumer walks a class's static data members and nested classes when
+/// it sees the class. It has seen a complete class already, so what is added
+/// to it is handed over here: a static data member, which may be a definition
+/// (an inline one), and a nested class, with those of its own. A class
+/// instantiated from a template is not walked: the consumer sees the static
+/// data members of the template through their instantiation, an added one
+/// only here.
+void TokenInjectionParser::handOverAddedMembers(const CXXRecordDecl *Class,
+                                                bool Complete, DeclGroupRef G) {
+  bool Instantiated =
+      Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation;
+  if (!Complete && !Instantiated)
+    return;
+  for (Decl *D : G) {
+    auto *VD = dyn_cast<VarDecl>(D);
+    if ((VD && VD->isStaticDataMember()) || (Complete && isa<CXXRecordDecl>(D)))
+      P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(D));
+  }
+}
+
 void TokenInjectionParser::parseInjectedMembers(InjectedParseScope &IPS,
                                                 CXXRecordDecl *Class,
                                                 AccessSpecifier AS,
@@ -3154,15 +3174,8 @@ void TokenInjectionParser::parseInjectedMembers(InjectedParseScope &IPS,
     ParsedAttributes AccessAttrs(P.AttrFactory);
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
         AS, AccessAttrs, TagType, Class);
-    // A static data member of a class instantiated from a template: the
-    // consumer sees those of the template through their instantiation, this
-    // one only here (a class not instantiated is walked by the consumer with
-    // its members).
-    if (G && !CheckingWellFormed &&
-        Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
-      for (Decl *D : G.get())
-        if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
-          P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
+    if (G && !CheckingWellFormed)
+      handOverAddedMembers(Class, Complete, G.get());
     // Before the next one, which may name what it declared.
     if (Complete)
       P.Actions.OpenEntity().checkCompleteClassAddition();

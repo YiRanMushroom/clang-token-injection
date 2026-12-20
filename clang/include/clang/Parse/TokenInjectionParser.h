@@ -1228,6 +1228,10 @@ private:
   void parseInjectedMembers(InjectedParseScope &IPS, CXXRecordDecl *Class,
                             AccessSpecifier AS, bool Complete,
                             InjectedResult &Result);
+  /// Hands what the member-declaration \p G added to \p Class to the
+  /// consumer, if it does not see it with the class.
+  void handOverAddedMembers(const CXXRecordDecl *Class, bool Complete,
+                            DeclGroupRef G);
   /// At a 'namespace' among injected members: diagnoses it and skips it.
   void skipInjectedNamespace();
   /// Parses the late-parsed parts collected in \p PC except the member
