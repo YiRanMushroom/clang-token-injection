@@ -84,7 +84,7 @@ consteval decorator_result on_definition(info __metafn) {
 
 /// For a template: the metafunction runs with a reflection of each
 /// specialization when it is formed for the first time (named, or produced
-/// by substitution), before and without its instantiation (spec 12.3).
+/// by substitution), before and without its instantiation.
 consteval decorator_result on_substitution(info __metafn) {
   return decorator_result{decorator_action::on_substitution, {}, __metafn, {}};
 }
@@ -102,7 +102,7 @@ consteval decorator_result replace(token_sequence __ts) {
   return decorator_result{decorator_action::replace, __ts.__info(), {}, {}};
 }
 
-/// The metafunction __metafn runs next (spec 13.2): at once on the tokens of
+/// The metafunction __metafn runs next: at once on the tokens of
 /// the declaration if its parameter is a token sequence, otherwise on the
 /// parsed entity, like a decorator written after this one.
 consteval decorator_result then(info __metafn) {
@@ -150,7 +150,7 @@ consteval token_sequence declaration_tokens_of(info __r) {
 enum class access_kind { public_, protected_, private_ };
 
 /// The access in effect where the consteval block being evaluated stands in
-/// a class body (spec 2.3). Throws outside a class body.
+/// a class body. Throws outside a class body.
 consteval access_kind current_access() {
   long __a = __builtin_ti_token_query(6, 0);
   if (__a < 0)
@@ -161,7 +161,7 @@ consteval access_kind current_access() {
 /// The tokens 'public:', 'protected:' or 'private:'.
 // A template, so that in native code std::meta::native::access_specifier
 // (found along with this one by argument-dependent lookup on the
-// enumeration) is chosen (4.4).
+// enumeration) is chosen.
 template <class = void>
 consteval token_sequence access_specifier(access_kind __k) {
   switch (__k) {

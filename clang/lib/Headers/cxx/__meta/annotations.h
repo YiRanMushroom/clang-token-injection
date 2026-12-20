@@ -15,7 +15,7 @@
 #include <__meta/core.h>
 #include <__meta/members.h>
 
-// [meta.reflection.annotation]: annotation reflection (R7). Evaluated by
+// [meta.reflection.annotation]: annotation reflection. Evaluated by
 // clang/lib/AST/Meta/MetaAnnotations.cpp. type_of, constant_of and extract of
 // an annotation are those of its underlying constant (<__meta/members.h>,
 // <__meta/substitute.h>).

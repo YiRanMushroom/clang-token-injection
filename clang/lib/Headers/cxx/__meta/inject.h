@@ -37,23 +37,21 @@ consteval void at_runtime(token_sequence __stmts,
 
 /// Applies the metafunction __fn (one info parameter, returns
 /// decorator_result) to the entity __r when the consteval block ends, as if
-/// __r had been decorated with it, __r counting as complete
-/// (recon/spec/behavior.md 15.3).
+/// __r had been decorated with it, __r counting as complete.
 consteval void queue_meta_function(info __r, info __fn) {
   __builtin_ti_inject(4, __r, __fn);
 }
 
 /// Whether queue_injection(tokens), called here instead, would leave the
-/// program well-formed up to the last of the tokens (recon/spec/
-/// behavior.md 2.7). Nothing of the check stays, except the template
+/// program well-formed up to the last of the tokens. Nothing of the check stays, except the template
 /// instantiations it causes.
 consteval bool is_well_formed(token_sequence __tokens) {
   return __builtin_ti_token_query(9, __tokens.__info()) != 0;
 }
 
-/// The tokens after the consteval block or macro call being evaluated
-/// (recon/spec/behavior.md 2.9). A place is an info, usable only while the
-/// block or call is evaluated; places only go forward.
+/// The tokens after the consteval block or macro call being evaluated. A
+/// place is an info, usable only while the block or call is evaluated; places
+/// only go forward.
 
 /// The place right after the consteval block being evaluated, or, in a
 /// macro's implementation, right after the macro call.
@@ -72,7 +70,7 @@ consteval token_sequence tokens_between(info __from, info __to) {
   return token_sequence(__token_tag(), __builtin_ti_token_seq(19, __from, __to));
 }
 /// The tokens that begin a declaration of the kind of __r, up to and
-/// including its name (recon/spec/behavior.md 12.2): a class's class-key, an
+/// including its name: a class's class-key, an
 /// alias's 'using', a variable's specifiers and type, a function's
 /// specifiers, return type, parameters, qualifiers and noexcept. A
 /// specialization's name is an entity token for it.
@@ -97,7 +95,7 @@ namespace meta {
 
 /// Queues each of the items that is well-formed, in order, each checked as
 /// is_well_formed checks it with the items accepted before it in front of
-/// it (recon/spec/behavior.md 2.8): true for the items queued.
+/// it: true for the items queued.
 consteval vector<bool> try_queue_injection(vector<token_sequence> __items) {
   vector<bool> __queued;
   __queued.reserve(__items.size());

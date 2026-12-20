@@ -17,8 +17,7 @@
 #include <__meta/substitute.h>
 #include <__meta/types.h>
 
-// Template arguments of types that are not structural (recon/spec/behavior.md
-// chapter 16). The primary template std::meta::structural_interface is
+// Template arguments of types that are not structural. The primary template std::meta::structural_interface is
 // declared in <__meta/core.h>. The library's specializations: basic_string_view
 // and span<const T> by their contents (in static storage, where equal contents
 // are the same object), tuple by its elements, access_context.

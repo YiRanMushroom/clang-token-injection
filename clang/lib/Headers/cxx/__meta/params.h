@@ -13,7 +13,7 @@
 #include <__meta/core.h>
 #include <__meta/members.h>
 
-// [meta.reflection.queries]: the function parameter queries (R8). Evaluated
+// [meta.reflection.queries]: the function parameter queries. Evaluated
 // by clang/lib/AST/Meta/MetaParams.cpp. has_ellipsis_parameter is
 // is_vararg_function (<__meta/predicates.h>) in C++26.
 
@@ -41,7 +41,7 @@ consteval info return_type_of(info __r) {
 }
 /// The return type as written in the declaration of the function \p __r: a
 /// type alias written as the whole type is kept (dealias strips it);
-/// otherwise return_type_of(__r) (spec 16e).
+/// otherwise return_type_of(__r).
 consteval info declared_return_type_of(info __r) {
   return __builtin_meta_declared_return_type_of(__r);
 }
