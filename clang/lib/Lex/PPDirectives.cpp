@@ -4485,11 +4485,13 @@ void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
   // in the other build the unit is empty, so
   // nothing after the directive is preprocessed (a native unit includes
   // headers that exist only where the compiler runs). The directive itself
-  // reaches the parser, which leaves the unit empty.
+  // reaches the parser, which leaves the unit empty. A unit compiled without
+  // token injection writes no version words: it is a target unit, so the
+  // native build leaves it empty too.
   if (!SeenUnitModuleDirective && !IsSynthesizedGMF &&
       IncludeMacroStack.empty() && CurLexer) {
     SeenUnitModuleDirective = true;
-    if (getLangOpts().TokenInjection &&
+    if ((getLangOpts().TokenInjection || getLangOpts().GcppNativeBuild) &&
         !Words.isInBuild(getLangOpts().GcppNativeBuild)) {
       UnitOutsideBuild = true;
       UnitOutsideBuildWords = Words;
