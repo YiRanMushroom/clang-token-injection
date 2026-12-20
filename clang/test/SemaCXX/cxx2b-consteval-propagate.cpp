@@ -107,11 +107,11 @@ template <typename T>
 constexpr int f(T t);
 
 auto a = &f<char>;
-auto b = &f<int>; // expected-note {{used here}} \
+auto b = &f<int>; // expected-error {{immediate function 'f<int>' used before it is defined}} \
                   // expected-note {{in instantiation of function template specialization}}
 
 template <typename T>
-constexpr int f(T t) { // expected-error {{immediate function 'f<int>' used before it is defined}}
+constexpr int f(T t) { // expected-note {{'f<int>' defined here}}
     return id(t); // expected-note {{'f<int>' is an immediate function because its body contains a call to a consteval function 'id' and that call is not a constant expression}}
 }
 }
@@ -288,8 +288,10 @@ ImmediateEscalating c4(NonConst);
 
 struct NonEscalating {
     int y;
-    int x = f(this->y);
-    constexpr NonEscalating(int yy) : y(yy) {} // gcpp (spec 6a): a constexpr function escalates: immediate
+    int x = f(this->y); // expected-error {{call to consteval function 'UserDefinedConstructors::f' is not a constant expression}} \
+                        // expected-note  {{declared here}} \
+                        // expected-note  {{use of 'this' pointer is only allowed within the evaluation of a call to a 'constexpr' member function}}
+    constexpr NonEscalating(int yy) : y(yy) {} // expected-note {{in the default initializer of 'x'}}
 };
 NonEscalating s = {1};
 
@@ -332,36 +334,35 @@ S s(0); // expected-note {{in the default initializer of 'j'}}
 }
 
 namespace GH65985 {
-consteval int invalid(); // expected-note {{declared here}}
+consteval int invalid(); // expected-note 2{{declared here}}
 constexpr int escalating(auto) {
     return invalid();
-    // expected-note@-1 {{undefined function 'invalid' cannot be used in a constant expression}}
+    // expected-note@-1 {{'escalating<int>' is an immediate function because its body contains a call to a consteval function 'invalid' and that call is not a constant expression}}
+    // expected-note@-2 2{{undefined function 'invalid' cannot be used in a constant expression}}
 }
 struct S {
-    // The initializer of a constexpr variable is manifestly constant-evaluated:
-    // escalating(0) is not an immediate invocation of its own.
-    static constexpr int a = escalating(0); // expected-note {{in call to}}
-    // expected-error@-1 {{constexpr variable 'a' must be initialized by a constant expression}}
+    static constexpr int a = escalating(0); // expected-note 2{{in call to}}
+    // expected-error@-1 {{call to immediate function 'GH65985::escalating<int>' is not a constant expression}}
+    // expected-error@-2 {{constexpr variable 'a' must be initialized by a constant expression}}
 };
 
 }
 
 namespace GH66324 {
 
-consteval int allocate();  // expected-note  {{declared here}}
+consteval int allocate();  // expected-note  2{{declared here}}
 
-// gcpp (spec 6a): a constexpr function escalates: the constructor of the class
-// template is immediate-escalating as written too, so allocate() is diagnosed
-// only where vector<void> is constructed.
 struct _Vector_base {
-  int b =  allocate(); // expected-note {{undefined function 'allocate' cannot be used in a constant expression}}
+  int b =  allocate(); // expected-note 2{{undefined function 'allocate' cannot be used in a constant expression}} \
+  // expected-error {{call to consteval function 'GH66324::allocate' is not a constant expression}} \
+  // expected-note  {{declared here}}
 };
 
 template <typename>
 struct vector : _Vector_base {
   constexpr vector()
   // expected-note@-1 {{'vector' is an immediate constructor because its body contains a call to a consteval function 'allocate' and that call is not a constant expression}}
-  : _Vector_base{} {}
+  : _Vector_base{} {} // expected-note {{in the default initializer of 'b'}}
 };
 
 vector<void> v{};
@@ -401,7 +402,7 @@ namespace lvalue_to_rvalue_init_from_heap {
 
 struct S {
     int *value;
-    constexpr S(int v) : value(new int {v}) {}  // expected-note {{heap allocation performed here}}
+    constexpr S(int v) : value(new int {v}) {}  // expected-note 2 {{heap allocation performed here}}
     constexpr ~S() { delete value; }
 };
 consteval S fn() { return S(5); }
@@ -413,7 +414,9 @@ const int c = *fn().value;
 int d = *fn().value;
 
 constexpr int e = *fn().value + fn2(); // expected-error {{must be initialized by a constant expression}} \
-                                       // expected-note {{non-constexpr function 'fn2'}}
+                                       // expected-error {{call to consteval function 'lvalue_to_rvalue_init_from_heap::fn' is not a constant expression}} \
+                                       // expected-note {{non-constexpr function 'fn2'}} \
+                                       // expected-note {{pointer to heap-allocated object}}
 
 int f = *fn().value + fn2();  // expected-error {{call to consteval function 'lvalue_to_rvalue_init_from_heap::fn' is not a constant expression}} \
                               // expected-note {{pointer to heap-allocated object}}
