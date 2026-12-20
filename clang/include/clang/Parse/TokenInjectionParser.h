@@ -568,13 +568,28 @@ public:
     SmallVector<Expr *, 2> Callables;
     /// The first '@'.
     SourceLocation AtLoc;
+    /// A decorator that takes tokens rewrote the parameter into none.
+    bool Discarded = false;
     bool empty() const { return Callables.empty(); }
   };
-  /// Parses the decorators at the current token, if any, of a parameter of a
-  /// function or lambda being declared (\p OfFunction; on a parameter of a
-  /// function type they are an error). One that takes the tokens of the
-  /// declaration, or a macro, is an error.
-  void parseParameterDecorators(ParameterDecorators &Out, bool OfFunction);
+  /// The first parameter of a parameter-declaration-clause that a decorator
+  /// taking tokens or a macro rewrote.
+  struct ParameterRewrites {
+    SourceLocation At;
+    bool ByMacro = false;
+  };
+  /// Parses the decorators at the current token, if any, of a parameter of
+  /// the function or lambda \p Function (null: of a function type, where
+  /// they are an error). A decorator that takes tokens, or a macro, rewrites
+  /// the parameter-declaration at once, before it is parsed; noted in
+  /// \p Rewrites.
+  void parseParameterDecorators(ParameterDecorators &Out, Declarator *Function,
+                                ParameterRewrites &Rewrites);
+  /// At the end of the parameter-declaration-clause of \p Function: a
+  /// rewrite in \p Rewrites is an error if a parameter declared with 'auto'
+  /// made \p Function a template.
+  void checkParameterRewrites(Declarator &Function,
+                              const ParameterRewrites &Rewrites);
   /// Gives the parameter \p Param its decorators \p D; they run once its
   /// function is declared (SemaDecorator::runParameterDecorators).
   void attachParameterDecorators(Decl *Param, const ParameterDecorators &D);
@@ -1778,9 +1793,36 @@ private:
   /// to \p Out: one entry, or two for a decorator macro (its function and
   /// a token sequence literal of its arguments, see TIDecorators). Returns
   /// false after an error (the decorator is skipped). \p OnParameter: of a
-  /// parameter-declaration, where only a decorator that takes a reflection
-  /// is supported.
+  /// parameter-declaration (CurParameter says where a rewrite is allowed).
   bool parseDecorator(SmallVectorImpl<Expr *> &Out, bool OnParameter = false);
+  /// How a parameter-declaration is rewritten by a decorator that takes
+  /// tokens or a macro: as it is parsed, for each specialization of the
+  /// template it is in, or not at all, on a parameter of a function template
+  /// (deduction uses the template's parameters).
+  enum class ParameterRewrite { Now, PerSpecialization, OfTemplate };
+  /// The parameter whose decorators are being parsed.
+  struct ParameterSite {
+    Declarator &Function;
+    ParameterRewrites &Rewrites;
+    ParameterRewrite Mode;
+  };
+  ParameterSite *CurParameter = nullptr;
+  /// Whether the function or lambda \p Function, whose parameters are
+  /// being parsed, is a template: explicit template parameters, or a
+  /// parameter declared with 'auto' so far.
+  bool declaresTemplate(const Declarator &Function);
+  ParameterRewrite parameterRewriteMode(const Declarator &Function);
+  /// Whether the decorator at \p At (a macro: \p ByMacro) may rewrite the
+  /// current parameter now; an error otherwise.
+  bool canRewriteParameter(SourceLocation At, bool ByMacro);
+  void diagnoseParameterRewriteOfTemplate(Declarator &Function,
+                                          SourceLocation At, bool ByMacro);
+  /// Runs the decorators \p Work, which take tokens, on the tokens of the
+  /// parameter-declaration at the current token, up to the ',' or ')' that
+  /// ends it, and puts what they give in its place. A decorator that takes a
+  /// reflection, brought in by then(), joins \p Out.
+  void rewriteParameter(SmallVectorImpl<Expr *> &Work,
+                        ParameterDecorators &Out);
   /// A decorator after '@' that is not parenthesized: \p Stop is set after
   /// an error that has been dealt with.
   ExprResult parseNamedDecorator(bool &Stop);
@@ -1791,6 +1833,9 @@ private:
   bool spliceDecoratorMacro();
   /// Whether a macro call follows the '@' just consumed, in either form.
   bool decoratorMacroAhead();
+  /// Consumes the macro call after the '@' just consumed, without expanding
+  /// it.
+  void skipDecoratorMacro();
   /// Whether the name at the current token, written without '!', denotes
   /// macros. A nested-name-specifier before it becomes its annotation token.
   bool namesDecoratorMacro();
