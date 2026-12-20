@@ -2774,6 +2774,7 @@ static Token makeRewriteToken(Preprocessor &PP, tok::TokenKind K,
 ///   friend_opt consteval name ! ( params ) = impl ;
 ///   friend_opt consteval operator-function-id ( params ) = impl ;
 ///   friend_opt consteval name ( ... ) = impl ;
+/// A deleted declaration has 'delete' for impl.
 struct TokenInjectionParser::MacroDeclarationRewriter {
   TokenInjectionParser &TIP;
   Parser &P;
@@ -2796,6 +2797,8 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
   /// The token after the parameters.
   Token After;
   bool HasEq = false;
+  /// '= delete': the declaration has no implementation.
+  bool Deleted = false;
   /// The name as diagnostics show it, quoted.
   std::string Display;
   /// The last token replaced, the end of the implementation, and whether a
@@ -2819,7 +2822,8 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
     SmallVector<Token, 32> Written = takeTokens();
     TIP.spliceTokens(Begin, rewritten(Written));
-    Expr *Impl = HasEq && !Erroneous ? parseImplementation() : nullptr;
+    Expr *Impl =
+        HasEq && !Erroneous && !Deleted ? parseImplementation() : nullptr;
     unsigned Form = IsOperator ? TIMacroAttr::OperatorForm
                     : NoBang   ? TIMacroAttr::NoBangForm
                     : Receiver ? TIMacroAttr::ReceiverForm
@@ -2900,11 +2904,19 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     return peek(OpenIdx).is(tok::l_paren);
   }
 
+  /// Whether the name, written without '!', is that of the class whose
+  /// members are being declared: 'name ( params ) = delete' declares a
+  /// constructor there.
+  bool namesConstructor() const {
+    return DSC == Parser::DeclSpecContext::DSC_class &&
+           P.Actions.isCurrentClassName(*NameTok.getIdentifierInfo(),
+                                        P.getCurScope());
+  }
+
   /// The parameter list, by brackets, and whether '= impl' follows. An
-  /// operator-function-id declaration without '= x' (or with '= default',
-  /// '= delete') is an ordinary declaration; without '!', only
-  /// 'name ( params ) = impl' is a macro (a constructor '= default',
-  /// '= delete' is not).
+  /// operator-function-id declaration without '= x' (or with '= default')
+  /// is an ordinary declaration; without '!', only 'name ( params ) = impl'
+  /// is a macro (a constructor '= default', '= delete' is not).
   bool readParameters() {
     unsigned Depth = 0;
     for (CloseIdx = OpenIdx;; ++CloseIdx) {
@@ -2918,13 +2930,13 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     }
     After = peek(CloseIdx + 1);
     HasEq = After.is(tok::equal);
-    if (IsOperator &&
-        (!HasEq || peek(CloseIdx + 2)
-                       .isOneOf(tok::kw_default, tok::kw_delete, tok::semi)))
+    const Token &AfterEq = peek(CloseIdx + 2);
+    if (IsOperator && (!HasEq || AfterEq.isOneOf(tok::kw_default, tok::semi)))
       return false;
-    if (NoBang && (!HasEq || peek(CloseIdx + 2)
-                                 .isOneOf(tok::kw_default, tok::kw_delete,
-                                          tok::semi, tok::numeric_constant)))
+    if (NoBang &&
+        (!HasEq ||
+         AfterEq.isOneOf(tok::kw_default, tok::semi, tok::numeric_constant) ||
+         (AfterEq.is(tok::kw_delete) && namesConstructor())))
       return false;
     return true;
   }
@@ -2982,6 +2994,8 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
       ImplEnd = declarationEnd(CloseIdx + 2);
       Last = ImplEnd - 1;
       AddSemi = peek(ImplEnd).isNot(tok::semi);
+      Deleted =
+          ImplEnd == CloseIdx + 3 && peek(CloseIdx + 2).is(tok::kw_delete);
       if (ImplEnd == CloseIdx + 2) {
         P.Diag(peek(ImplEnd), diag::err_ti_macro_decl_empty_impl)
             << IsOperator << Display;
@@ -3034,10 +3048,12 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
   /// The rewrite of \p Written: 'impl ;' (the ';' marked by the location of
   /// '='), then the declaration 'static_opt consteval decltype(auto) NAME (
   /// params ) ;'. The implementation is a name, resolved as one
-  /// (SemaTokenInjection::ActOnMacroDeclaration).
+  /// (SemaTokenInjection::ActOnMacroDeclaration). A deleted declaration is
+  /// that of a deleted function: no 'impl ;', and '= delete' after the
+  /// parameters.
   SmallVector<Token, 32> rewritten(ArrayRef<Token> Written) {
     SmallVector<Token, 32> Rewrite;
-    if (HasEq && !Erroneous) {
+    if (HasEq && !Erroneous && !Deleted) {
       Rewrite.append(Written.begin() + CloseIdx + 2, Written.begin() + ImplEnd);
       Rewrite.push_back(makeToken(tok::semi, After.getLocation()));
     }
@@ -3055,6 +3071,8 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
       Rewrite.push_back(makeToken(K, NameLoc));
     appendName(Rewrite, Written);
     appendParameters(Rewrite, Written);
+    if (Deleted && !Erroneous)
+      Rewrite.append(Written.begin() + CloseIdx + 1, Written.begin() + ImplEnd);
     if (AddSemi)
       Rewrite.push_back(makeToken(tok::semi, Written[Last].getEndLoc()));
     return Rewrite;

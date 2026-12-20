@@ -2726,7 +2726,10 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   case InitKind::Equal: {
     SourceLocation EqualLoc = ConsumeToken();
 
-    if (Tok.is(tok::kw_delete)) {
+    if (Tok.is(tok::kw_delete) && D.getDeclSpec().getTIMacroForm()) {
+      // A deleted macro declaration in a block, where no function is defined.
+      Actions.SetDeclDeleted(ThisDecl, ConsumeToken());
+    } else if (Tok.is(tok::kw_delete)) {
       if (D.isFunctionDeclarator())
         Diag(ConsumeToken(), diag::err_default_delete_in_multiple_declaration)
           << 1 /* delete */;
