@@ -57,4 +57,4 @@ consteval { (void) function_body_of(^^f3); }	// expected-error {{function has no
 
 int v;
 static_assert(has_definition(^^v));
-constexpr bool b = has_definition(^^int);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection does not represent an entity that has a definition'}}
+constexpr bool b = has_definition(^^int);	// expected-error {{reflection does not represent an entity that has a definition}}

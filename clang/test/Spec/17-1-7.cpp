@@ -25,7 +25,7 @@ int counter = 0;
 
 consteval seq locked_impl(seq, seq mtx) {
   auto [body, found] = gtl::take_block();
-  if (!found) throw std::meta::exception("locked!: a block must follow", ^^locked_impl);
+  if (!found) throw std::meta::exception("locked!: a block must follow", ^^locked_impl); // #locked
   return ^^{ { std::lock_guard _g(\(mtx)); \(body) } };
 }
 consteval locked!(...) = locked_impl;
@@ -55,7 +55,7 @@ constexpr int with_block = probe!(a b { c } d;) { a b { c } d; } + 5;     // the
 static_assert(no_block == 5 && with_block == 6);
 
 #ifdef ERRORS
-void g() { locked!(mtx); }                 // expected-error {{expansion of macro 'locked!' is not a constant expression}} expected-note@*:* {{locked!: a block must follow}}
+void g() { locked!(mtx); }                 // expected-error@#locked {{locked!: a block must follow}}
 #endif
 
 int main() {

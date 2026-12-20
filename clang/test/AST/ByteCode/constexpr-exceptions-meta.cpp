@@ -51,8 +51,8 @@ constexpr info via(info r) {
   }
   return r;
 }
-constexpr info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}} thrower-note {{in call to 'via(}}
-// thrower-note@#throw {{uncaught exception of type 'std::meta::exception': 'expected a reflection of a type or a declaration, but got a namespace'}}
+constexpr info r1 = via(^^N); // note-error {{constexpr variable 'r1' must be initialized by a constant expression}} thrower-note {{in call to 'via(}}
+// thrower-error@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
 // note-note@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
 // note-note-re@#via {{in call to 'checked({{.*}})'}}
 // note-note-re@-4 {{in call to 'via({{.*}})'}}

@@ -79,8 +79,7 @@ static_assert(kinds(^^D2) == "U:? -:after ");
 static_assert(is_using_declaration(nth_using(^^D2, 0)) &&
               display_string_of(nth_using(^^D2, 0)) == "using enum C::E" &&
               !has_identifier(nth_using(^^D2, 0)) && !is_namespace(nth_using(^^D2, 0)));
-constexpr auto ue = identifier_of(nth_using(^^D2, 0)); // expected-error {{must be initialized by a constant expression}}
-// expected-note@* {{has_identifier false}}
+constexpr auto ue = identifier_of(nth_using(^^D2, 0)); // expected-error {{reflection with has_identifier false}}
 
 // A class's using-declarations are not given.
 struct Base { int m; };
@@ -93,7 +92,7 @@ static_assert([] consteval {
 }());
 
 // Every other operation throws: what it names may be an overload set.
-constexpr auto t = type_of(nth_using(^^B, 0));   // expected-error {{must be initialized by a constant expression}}
+constexpr auto t = type_of(nth_using(^^B, 0));   // expected-error {{reflection does not have a type}}
 // expected-note@* 1+ {{}}
 
 //--- m.cppm

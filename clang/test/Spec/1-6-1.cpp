@@ -10,12 +10,12 @@ using seq = token_sequence;
 
 int compute(int x, int y = 10) { int r = x * y; return r + 1; }
 static_assert(default_argument_of(parameters_of(^^compute)[1]) == ^^{ 10 });          // OK
-constexpr auto e0 = default_argument_of(parameters_of(^^compute)[0]);                 // expected-error {{must be initialized by a constant expression}}
+constexpr auto e0 = default_argument_of(parameters_of(^^compute)[0]);                 // expected-error {{parameter has no default argument written in this translation unit}}
 static_assert(body_tokens_of(function_body_of(^^compute)) == ^^{ { int r = x * y; return r + 1; } }); // braces included
 struct D { int a = 5; D() : a(1) { } void h(); void g() = delete; };
 static_assert(default_initializer_of(^^D::a) == ^^{ 5 });                             // OK
-constexpr auto e1 = function_body_of(^^D::h);        // expected-error {{must be initialized by a constant expression}}
-constexpr auto e2 = function_body_of(^^D::g);        // expected-error {{must be initialized by a constant expression}}
+constexpr auto e1 = function_body_of(^^D::h);        // expected-error {{function has no body written in this translation unit}}
+constexpr auto e2 = function_body_of(^^D::g);        // expected-error {{function has no body written in this translation unit}}
 
 struct E {
   int f() { return 1; }

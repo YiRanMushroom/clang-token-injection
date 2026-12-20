@@ -17,10 +17,10 @@ consteval std::string itos(int n) {
 }
 
 // Kinds.
-constexpr auto bad1 = std::meta::macro_definitions_of(^^int);  // expected-error {{must be initialized by a constant expression}}
-constexpr auto bad2 = std::meta::preprocessor_definitions(     // expected-error {{must be initialized by a constant expression}}
+constexpr auto bad1 = std::meta::macro_definitions_of(^^int);  // expected-error {{macro_definitions_of: expected a preprocessor context or std::meta::info{}, not a type}}
+constexpr auto bad2 = std::meta::preprocessor_definitions(     // expected-error {{preprocessor_definitions: expected macro definitions or std::meta::info{}, not a preprocessor context}}
                         std::meta::current_preprocessor_context()).size();
-constexpr auto bad3 = preprocess(current_preprocessor_context(), {}, {}, tokenize("x")); // expected-error {{must be initialized by a constant expression}}
+constexpr auto bad3 = preprocess(current_preprocessor_context(), {}, {}, tokenize("x")); // expected-error {{preprocess: expected macro definitions or std::meta::info{}, not a preprocessor context}}
 
 // The null reflection: none, and its parts are none.
 static_assert(macro_definitions_of(info{}) == info{});
@@ -85,7 +85,7 @@ constexpr auto c = preprocess(defs, tu, pl, tokenize("FIELD(count)"));
 static_assert(c == tokenize("m_count"));
 constexpr auto d = preprocess(defs, tu, pl, tokenize("OTHER(1)"));
 static_assert(d == tokenize("OTHER(1)"));
-constexpr auto e = preprocess(defs, tu, pl, tokenize("SQUARE(1"));  // expected-error {{must be initialized by a constant expression}}
+constexpr auto e = preprocess(defs, tu, pl, tokenize("SQUARE(1"));  // expected-error {{preprocess: unterminated function-like macro invocation}}
 constexpr auto f = preprocess({}, tu, pl, tokenize("SQUARE(2)"));
 static_assert(f == tokenize("SQUARE(2)"));
 static_assert(preprocess(defs_late, tu, pl, tokenize("SQUARE(SQUARE(3))")) ==

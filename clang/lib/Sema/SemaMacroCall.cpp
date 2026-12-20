@@ -376,7 +376,8 @@ SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
   // is declared as "name!"); right after '^^' the latter is no call.
   if (!llvm::any_of(Found, isExpressionMacro))
     return std::nullopt;
-  Diag(Found.getNameLoc(), diag::err_ti_macro_reflected) << Range;
+  Diag(Found.getNameLoc(), diag::err_ti_macro_reflected)
+      << Found.getLookupName() << Range;
   return ExprError();
 }
 
@@ -1693,7 +1694,8 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;
-    } else if (!Result.alreadyDiagnosed()) {
+    } else if (!Result.alreadyDiagnosed() &&
+               !diagnoseEscapedMetaException(Result.Notes, NameLoc)) {
       Diag(NameLoc, diag::err_ti_macro_not_constant) << Name << Site;
       for (const PartialDiagnosticAt &Note : Result.Notes)
         Diag(Note.first, Note.second);

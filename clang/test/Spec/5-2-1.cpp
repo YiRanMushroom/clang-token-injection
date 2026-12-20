@@ -34,7 +34,7 @@ static_assert(display_string_of(r) == "a.b");
 // A module reflection can be compared.
 static_assert(r == reflect_module!(a.b));
 static_assert(r != reflect_module!(c.d));
-constexpr auto n = identifier_of(r);         // expected-error {{must be initialized by a constant expression}}
+constexpr auto n = identifier_of(r);         // expected-error {{reflection with has_identifier false}}
 
 //--- unit.cppm
 // expected-no-diagnostics

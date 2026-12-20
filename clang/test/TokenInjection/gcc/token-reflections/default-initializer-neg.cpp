@@ -31,4 +31,4 @@ static_assert(throws(^^S::f));
 
 // clang: an escaping exception is the error of the constant expression (the
 // initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto t = default_initializer_of(^^S::none);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto t = default_initializer_of(^^S::none);   // expected-error {{member has no default member initializer written in this translation unit}}
