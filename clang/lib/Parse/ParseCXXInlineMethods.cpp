@@ -32,6 +32,9 @@ StringLiteral *Parser::ParseCXXDeletedFunctionMessage() {
   BalancedDelimiterTracker BT{*this, tok::l_paren};
   BT.consumeOpen();
 
+  // A macro call may leave the string literal.
+  TokenInjection->spliceMacroCalls(
+      TokenInjectionParser::MacroCallSite::CastExpression);
   if (isTokenStringLiteral()) {
     ExprResult Res = ParseUnevaluatedStringLiteralExpression();
     if (Res.isUsable()) {

@@ -461,6 +461,9 @@ Parser::ParseUnevaluatedStringInAttribute(const IdentifierInfo &AttrName) {
     Paren.consumeClose();
     return Res;
   }
+  // A macro call may leave the string literal.
+  TokenInjection->spliceMacroCalls(
+      TokenInjectionParser::MacroCallSite::CastExpression);
   if (!isTokenStringLiteral()) {
     Diag(Tok.getLocation(), diag::err_expected_string_literal)
         << /*in attribute...*/ 4 << AttrName.getName();

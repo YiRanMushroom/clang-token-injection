@@ -979,6 +979,13 @@ public:
            spliceMacroCall(Site);
   }
 
+  /// Expands the macro calls at the current token, and those their
+  /// expansions begin with.
+  void spliceMacroCalls(MacroCallSite Site) {
+    while (trySpliceMacroCall(Site))
+      ;
+  }
+
   /// The start of a decl-specifier-seq in the context \p DSC
   /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration
   /// of an expression or operator macro (-fproc-macro),
