@@ -750,13 +750,24 @@ namespace native {
 /// std::meta::native: native_query.h.
 class info {
   unsigned long long __h_ = 0;
+  /// The low bits of a handle tell equal reflections apart (a type's
+  /// spelling); comparisons and hashing leave them out.
+  static constexpr int __value_bits = 21;
 
 public:
   constexpr info() noexcept = default;
   constexpr explicit info(unsigned long long __h, int) noexcept : __h_(__h) {}
   constexpr unsigned long long __handle() const noexcept { return __h_; }
-  friend constexpr bool operator==(info, info) noexcept = default;
-  friend constexpr auto operator<=>(info, info) noexcept = default;
+  /// What equal reflections share.
+  constexpr unsigned long long __identity() const noexcept {
+    return __h_ >> __value_bits;
+  }
+  friend constexpr bool operator==(info __a, info __b) noexcept {
+    return __a.__identity() == __b.__identity();
+  }
+  friend constexpr auto operator<=>(info __a, info __b) noexcept {
+    return __a.__identity() <=> __b.__identity();
+  }
 };
 
 /// Thrown by a query that fails, and by native code: leaving a native
