@@ -605,14 +605,24 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
     ValString = V->getAsString(S.getASTContext(), UncaughtType);
   }
   // A std::meta::exception: its own note, at the throw, carrying the entity
-  // it carries (from()) if any and the place its where() names; a consteval
-  // block or a decorator call reports it as the error there.
+  // it carries (from()) if any, the place its where() names and whether
+  // that place is in the function that threw (the default where()); a
+  // consteval block, a decorator call or a macro reports it as the error.
   if (const CXXRecordDecl *Meta = metaExceptionBase(UncaughtType);
       Meta && S.diagnosing()) {
     const NamedDecl *From = metaExceptionFrom(S, Meta);
     SourceLocation Where = metaExceptionWhere(S, OpPC, Meta);
+    bool InThrower = false;
+    if (const FunctionDecl *Thrower = S.ThrownValue->Thrower;
+        Thrower && Where.isValid()) {
+      const SourceManager &SM = S.getASTContext().getSourceManager();
+      InThrower = SM.isPointWithin(SM.getExpansionLoc(Where),
+                                   SM.getExpansionLoc(Thrower->getBeginLoc()),
+                                   SM.getExpansionLoc(Thrower->getEndLoc()));
+    }
     S.FFDiag(S.ThrownValue->Loc, diag::note_ti_uncaught_meta_exception)
-        << UncaughtType << ValString << From << Where.getRawEncoding();
+        << UncaughtType << ValString << From << Where.getRawEncoding()
+        << InThrower;
   } else {
     S.FFDiag(S.ThrownValue->Loc, diag::note_constexpr_uncaught_exception)
         << UncaughtType << ValString.empty() << ValString;
@@ -2655,6 +2665,8 @@ bool SaveException(InterpState &S, CodePtr OpPC, const Type *Ty,
   S.ThrownValue = std::make_unique<ThrowValue>(
       Ty, Loc, const_cast<Block *>(Ptr.block()), T);
   S.ThrownValue->Frame = S.Current;
+  if (const Function *F = S.Current->getFunction())
+    S.ThrownValue->Thrower = F->getDecl();
   S.ThrownValue->Unwinding = std::move(Unwinding);
   S.ThrownValue->Handled = std::move(Handled);
   if (S.diagnosing())

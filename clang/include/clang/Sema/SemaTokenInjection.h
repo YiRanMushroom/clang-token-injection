@@ -1021,9 +1021,12 @@ public:
   /// where() in user code, else at the declaration of the entity the
   /// exception carries, else at the user's call that reached the library,
   /// else at \p Fallback; followed by the notes of the calls in user code.
-  /// False otherwise.
+  /// \p AtCall (a macro, whose call is \p Fallback): a where() in the
+  /// function that threw, the default one, gives the call instead, with a
+  /// note at the throw. False otherwise.
   bool diagnoseEscapedMetaException(ArrayRef<PartialDiagnosticAt> Notes,
-                                    SourceLocation Fallback);
+                                    SourceLocation Fallback,
+                                    bool AtCall = false);
   /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A
   /// mark applies only at the level of instantiation it was made active at:
   /// instantiations that the parse causes look up as usual. Declarations

@@ -47,7 +47,10 @@ auto ok = xs.map!{ v => v + 1 }.collect<std::list>!{};
 // clang: Clang's wording: the failed evaluation is the error, the exception
 // a note (also for the call inside map's expansion, reported at the call of
 // map); one error for collect<int>, the reasons are notes.
-// expected-error@26 2 {{lambda!{ params => body }: no '=>' found}}
+// expected-error@39 {{lambda!{ params => body }: no '=>' found}}
+// expected-error@40 {{lambda!{ params => body }: no '=>' found}}
+// expected-note@26 2 {{thrown here}}
+// expected-note@40 {{in expansion of macro 'map'}}
 // expected-note@21 2 {{the exception is about 'lambda', declared here}}
 // expected-error@41 {{no matching macro for call to 'collect!'}}
 // expected-note@36 {{candidate template ignored: template argument for template template parameter must be a class template or type alias template for template parameter 'C'}}
