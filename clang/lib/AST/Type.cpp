@@ -4393,7 +4393,7 @@ StringRef CountAttributedType::getAttributeName(bool WithMacroPrefix) const {
 #undef ENUMERATE_ATTRS
 }
 
-/// Token injection (spec 11.3, 12.4): an alias of a template whose decorators
+/// Token injection: an alias of a template whose decorators
 /// run per specialization may be replaced there; every use of it in an
 /// instantiation means the replacement, so its uses are instantiated, as
 /// those of a variable are.

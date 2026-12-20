@@ -278,8 +278,8 @@ enum class ArithOp { Add, Sub };
 void cleanupAfterFunctionCall(InterpState &S, const Function *Func);
 
 /// Drops what is left on the stack above the current frame when a function
-/// returns. Only a return out of a statement expression (-ftoken-injection,
-/// T2-STMTEXPR-RETURN) leaves anything there: the operands of the enclosing
+/// returns. Only a return out of a statement expression (-ftoken-injection)
+/// leaves anything there: the operands of the enclosing
 /// expressions computed so far.
 inline void discardToFrameOffset(InterpState &S) {
   assert(S.Stk.size() >= S.Current->getFrameOffset() && "Invalid frame");

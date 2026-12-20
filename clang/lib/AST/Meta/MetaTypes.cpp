@@ -471,7 +471,7 @@ bool evaluateIsCompleteType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   // instantiated (clang-p2996).
   T = desugarType(T, /*UnwrapAliases=*/true, /*DropCV=*/false,
                   /*DropRefs=*/false);
-  // A placeholder type (3.3a) is not complete.
+  // A placeholder type is not complete.
   Result = Ctx.makeBool(!getPlaceholderType(T) &&
                         Sema->requireCompleteType(Ctx.getLoc(), T));
   return true;

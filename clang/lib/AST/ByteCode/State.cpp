@@ -157,7 +157,7 @@ void State::addNotes(ArrayRef<PartialDiagnosticAt> Notes) {
   EvalStatus.Diag->append(Notes.begin(), Notes.end());
 }
 
-/// Whether \p FD carries a native call (spec 4): a std::meta::__native_*
+/// Whether \p FD carries a native call: a std::meta::__native_*
 /// function of <meta>, or a lambda in one. The call stack goes from the
 /// native function to its caller without them.
 static bool isNativeCallPlumbing(const FunctionDecl *FD) {

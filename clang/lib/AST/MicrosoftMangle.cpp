@@ -1387,7 +1387,7 @@ void MicrosoftCXXNameMangler::mangleUnqualifiedName(GlobalDecl GD,
 
 // <postfix> ::= <unqualified-name> [<postfix>]
 //           ::= <substitution> [<postfix>]
-/// recon/spec/behavior.md 4.5: the native and the target version of a module
+/// The native and the target version of a module
 /// are distinct modules with distinct entities, and one program can contain
 /// both, compiled for the same target. The Microsoft ABI mangles no module, so
 /// the target version mangles as today; a name attached to the native version
@@ -1657,7 +1657,7 @@ void MicrosoftCXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO,
   case OO_Array_Delete: Out << "?_V"; break;
   // <operator-name> ::= ?__L # co_await
   case OO_Coawait: Out << "?__L"; break;
-  // operator return void (spec 16c): as a function named __return_void.
+  // operator return void: as a function named __return_void.
   case OO_ReturnVoid: mangleSourceName("__return_void"); break;
   // <operator-name> ::= ?__M # <=>
   case OO_Spaceship: Out << "?__M"; break;
@@ -1673,9 +1673,9 @@ void MicrosoftCXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO,
   }
 }
 
-/// The content tag of a member added to a class (behavior.md 15.2: the names
-/// of added members carry a hash of the added tokens), as a scope of its own
-/// right after the name: 'f@[abi:inj<hash>]@C@@' is C::[abi:inj<hash>]::f.
+/// The content tag of a member added to a class (the names of added members
+/// carry a hash of the added tokens), as a scope of its own right after the
+/// name: 'f@[abi:inj<hash>]@C@@' is C::[abi:inj<hash>]::f.
 /// The tag is the "inj" ABI tag Sema gives added members
 /// (SemaAddedMembers.cpp); other ABI tags are not part of Microsoft names.
 void MicrosoftCXXNameMangler::mangleAddedMemberTag(const NamedDecl *ND) {

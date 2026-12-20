@@ -687,7 +687,7 @@ static Cl::Kinds ClassifyConditional(ASTContext &Ctx, const Expr *True,
     // The second or the third operand (but not both) is a (possibly
     // parenthesized) throw-expression; the result is of the [...] value
     // category of the other.
-    // -ftoken-injection (spec 16a): return, break and continue count like
+    // -ftoken-injection: return, break and continue count like
     // throw.
     bool TrueIsThrow = Ctx.getLangOpts().TokenInjection
                            ? isJumpOperand(True)
