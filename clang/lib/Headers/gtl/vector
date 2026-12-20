@@ -23,8 +23,8 @@
 // gtl::vector<std::meta::info>, written by std::meta::raw::gather.
 //
 // gtl::sort(v, less) and gtl::sort(first, last, less) sort a gtl::vector or a
-// range of objects. A comparator that uses gtl::string or gtl::vector is an
-// immediate function (their operations are consteval), which a standard
+// range of objects, stably. A comparator that uses gtl::string or gtl::vector
+// is an immediate function (their operations are consteval), which a standard
 // library's sort that is not constexpr all the way down cannot call.
 
 #ifndef GTL_VECTOR
@@ -667,33 +667,36 @@ struct __less_than {
 };
 
 /// Sorts the __n elements that __get(i) reads and __set(i, x) writes, by
-/// __less: a heap sort, in place, O(n log n) comparisons.
+/// __less: a merge sort, stable (equal elements keep their order), O(n log n)
+/// comparisons, with a buffer of n elements.
 template <class _Tp, class _Get, class _Set, class _Less>
-consteval void __heap_sort(std::size_t __n, _Get __get, _Set __set,
-                           _Less &__less) {
-  // Moves the element at __i down the heap of the first __end elements
-  // until no child is greater.
-  auto __sift_down = [&](std::size_t __i, std::size_t __end) {
-    _Tp __x = static_cast<_Tp &&>(__get(__i));
-    for (std::size_t __c = 2 * __i + 1; __c < __end; __c = 2 * __i + 1) {
-      if (__c + 1 < __end && __less(__get(__c), __get(__c + 1)))
-        ++__c;
-      if (!__less(__x, __get(__c)))
-        break;
-      __set(__i, static_cast<_Tp &&>(__get(__c)));
-      __i = __c;
+consteval void __merge_sort(std::size_t __n, _Get __get, _Set __set,
+                            _Less &__less) {
+  vector<_Tp> __buf;
+  __buf.reserve(__n);
+  // Runs of __w sorted elements, merged in pairs through the buffer.
+  for (std::size_t __w = 1; __w < __n; __w *= 2) {
+    for (std::size_t __lo = 0; __lo + __w < __n; __lo += 2 * __w) {
+      std::size_t __mid = __lo + __w;
+      std::size_t __hi = __n - __mid > __w ? __mid + __w : __n;
+      __buf.clear();
+      std::size_t __i = __lo, __j = __mid;
+      while (__i != __mid && __j != __hi)
+        __buf.push_back(static_cast<_Tp &&>(
+            __less(__get(__j), __get(__i)) ? __get(__j++) : __get(__i++)));
+      while (__i != __mid)
+        __buf.push_back(static_cast<_Tp &&>(__get(__i++)));
+      while (__j != __hi)
+        __buf.push_back(static_cast<_Tp &&>(__get(__j++)));
+      // Back in place: raw-storable elements are read as values, objects
+      // are moved.
+      for (std::size_t __k = 0; __k != __buf.size(); ++__k) {
+        if constexpr (std::meta::raw::storable<_Tp>)
+          __set(__lo + __k, static_cast<const vector<_Tp> &>(__buf)[__k]);
+        else
+          __set(__lo + __k, static_cast<_Tp &&>(__buf[__k]));
+      }
     }
-    __set(__i, static_cast<_Tp &&>(__x));
-  };
-  for (std::size_t __i = __n / 2; __i-- > 0;)
-    __sift_down(__i, __n);
-  // The greatest of the heap goes to its end, which then shrinks.
-  for (std::size_t __end = __n; __end > 1;) {
-    --__end;
-    _Tp __top = static_cast<_Tp &&>(__get(0));
-    __set(0, static_cast<_Tp &&>(__get(__end)));
-    __set(__end, static_cast<_Tp &&>(__top));
-    __sift_down(0, __end);
   }
 }
 } // namespace __sort
@@ -701,7 +704,7 @@ consteval void __heap_sort(std::size_t __n, _Get __get, _Set __set,
 /// Sorts the objects [__first, __last) by __less (default: <).
 template <class _Tp, class _Less = __sort::__less_than>
 consteval void sort(_Tp *__first, _Tp *__last, _Less __less = {}) {
-  __sort::__heap_sort<_Tp>(
+  __sort::__merge_sort<_Tp>(
       std::size_t(__last - __first),
       [&](std::size_t __i) -> _Tp & { return __first[__i]; },
       [&](std::size_t __i, _Tp &&__x) {
@@ -714,7 +717,7 @@ consteval void sort(_Tp *__first, _Tp *__last, _Less __less = {}) {
 template <class _Tp, class _Less = __sort::__less_than>
 consteval void sort(vector<_Tp> &__v, _Less __less = {}) {
   if constexpr (std::meta::raw::storable<_Tp>)
-    __sort::__heap_sort<_Tp>(
+    __sort::__merge_sort<_Tp>(
         __v.size(),
         [&](std::size_t __i) -> _Tp {
           return static_cast<const vector<_Tp> &>(__v)[__i];
