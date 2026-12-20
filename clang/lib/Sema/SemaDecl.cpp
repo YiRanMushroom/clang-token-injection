@@ -322,7 +322,7 @@ ParsedType Sema::getTypeName(const IdentifierInfo &II, SourceLocation NameLoc,
         // allow this as an extension.
         if (IsImplicitTypename) {
           // Template code parsed at an instantiation: a name that denotes a
-          // type in the known scope is one (T3-DEPMAC).
+          // type in the known scope is one.
           if (AllowImplicitTypename == ImplicitTypenameContext::No &&
               !TokenInjection().isKnownTypeName(*SS, II, NameLoc))
             return nullptr;
@@ -840,7 +840,7 @@ void Sema::DiagnoseUnknownTypeName(IdentifierInfo *&II,
     SuggestedType =
         ActOnTypenameType(S, SourceLocation(), *SS, *II, IILoc).get();
   } else if (isDependentScopeSpecifier(*SS)) {
-    // Spec 3a.6: in a body read as if at the instantiation, the read is
+    // In a body read as if at the instantiation, the read is
     // dropped (the body is read at each instantiation).
     TokenInjection().dropAsIfBody(IILoc);
     unsigned DiagID = diag::err_typename_missing;
@@ -1760,7 +1760,7 @@ bool Sema::CheckRedeclarationModuleOwnership(NamedDecl *New, NamedDecl *Old) {
     return false;
   }
 
-  // Token injection (spec 0.3, 3a.2): kept code of a class template of
+  // Token injection: kept code of a class template of
   // another module, read again for a specialization in this translation unit
   // (an out-of-class member definition), belongs to the module of what it
   // declares again, as at an instantiation: attached to it where this
@@ -10396,7 +10396,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   DeclarationNameInfo NameInfo = GetNameForDeclarator(D);
   DeclarationName Name = NameInfo.getName();
   StorageClass SC = getFunctionStorageClass(*this, D);
-  // Spec 3.5: a macro declared in a class is like a static member function:
+  // A macro declared in a class is like a static member function:
   // its parameters are exactly the ones written, and an object is taken only
   // by a 'this' parameter.
   if (D.getDeclSpec().getTIMacroForm() && DC->isRecord() &&
@@ -10426,7 +10426,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   bool isVirtualOkay = false;
 
   DeclContext *OriginalDC = DC;
-  // Spec 3.5: a macro declared in a block is a member of the block, which
+  // A macro declared in a block is a member of the block, which
   // hides a macro of an enclosing scope; it redeclares nothing outside.
   bool BlockMacro =
       D.getDeclSpec().getTIMacroForm() && DC->isFunctionOrMethod();
@@ -10436,7 +10436,7 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
                                               isVirtualOkay);
   if (!NewFD) return nullptr;
 
-  // An expression or operator macro (T2-OPER): before the checks that
+  // An expression or operator macro: before the checks that
   // depend on it (operator=, operator[] and operator() may be non-members).
   if (unsigned Form = D.getDeclSpec().getTIMacroForm())
     TokenInjection().ActOnMacroDeclaration(
@@ -15313,7 +15313,7 @@ static void discardImmediateInvocationsIn(Sema &S, Expr *Init) {
 void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   if (var->isInvalidDecl()) return;
 
-  // What waits for the definition of the variable (spec 9.3).
+  // What waits for the definition of the variable.
   if (getLangOpts().Decorators &&
       var->isThisDeclarationADefinition() != VarDecl::DeclarationOnly)
     TokenInjection().decorators().definitionDone(var);
@@ -15536,7 +15536,7 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
     } else {
       // Evaluate the initializer to see if it's a constant initializer. For a
       // variable that is not constexpr or constinit the compiler only tries
-      // (no native call runs, 4.3).
+      // (no native call runs).
       EvalProxy SProxy(*this);
       if (!var->isConstexpr() && !var->hasAttr<ConstInitAttr>())
         SProxy.setTried();
@@ -15545,7 +15545,7 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       if (HasConstInit)
         SProxy.commitEffects();
       // In a template, an initializer that ran a native call: instantiations
-      // use its value (4.3).
+      // use its value.
       if (HasConstInit)
         SemaNative::noteTemplateInitializer(*this, var, NativeCalls);
     }
@@ -16838,7 +16838,7 @@ Decl *Sema::ActOnStartOfFunctionDef(Scope *FnBodyScope, Decl *D,
     }
   } else if (isLambdaCallOperator(FD) &&
              TokenInjection().isReadingTemplateBody(FD)) {
-    // Spec 3a.2: the kept body of a generic lambda, read for a
+    // The kept body of a generic lambda, read for a
     // specialization of its call operator, as template code: its explicit
     // captures are known.
     RebuildLambdaScopeInfo(cast<CXXMethodDecl>(D))->AfterParameterList = true;
@@ -17144,7 +17144,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
   FunctionScopeInfo *FSI = getCurFunction();
   FunctionDecl *FD = dcl ? dcl->getAsFunction() : nullptr;
 
-  // What waits for the definition of the function (spec 9.3) runs after it.
+  // What waits for the definition of the function runs after it.
   if (getLangOpts().Decorators && FD)
     TokenInjection().decorators().definitionDone(FD);
 
@@ -17243,7 +17243,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
         FD->setBody(Body);
       FD->setWillHaveBody(false);
 
-      // Spec 16c: 'return;' waiting for the deduced type is given its value
+      // 'return;' waiting for the deduced type is given its value
       // first, so that it does not deduce void when another return deduces
       // a type with operator return void.
       if (getLangOpts().TokenInjection && !FD->isDependentContext())
@@ -17287,7 +17287,7 @@ Decl *Sema::ActOnFinishFunctionBody(Decl *dcl, Stmt *Body, bool IsInstantiation,
         }
       }
 
-      // Spec 16c: falling off the end returns T::operator return void().
+      // Falling off the end returns T::operator return void().
       if (getLangOpts().TokenInjection && Body)
         Body = TokenInjection().returnVoidAtEnd(
             FD, Body, FSI->isCoroutine(), FSI->hasUnrecoverableErrorOccurred());
@@ -19669,7 +19669,7 @@ void Sema::ActOnTagFinishDefinition(Scope *S, Decl *TagD,
   // Exit this scope of this tag's definition.
   PopDeclContext();
 
-  // What waits for the definition of the class (spec 9.3).
+  // What waits for the definition of the class.
   if (getLangOpts().Decorators)
     TokenInjection().decorators().definitionDone(Tag);
 
