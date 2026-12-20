@@ -806,6 +806,11 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     if (&Other != &Op && Other.Kind != Keep)
       R->Inherited.push_back(Other);
   R->Rest.assign(Rest.begin(), Rest.end());
+  // The declaration thrown away stays reachable through a reflection taken
+  // before: it gets a linkage name of its own, as a discarded entity does.
+  SmallVector<Token, 32> OldToks;
+  declarationTokens(Entity, OldToks);
+  S.TokenInjection().tagDiscardedEntity(Entity, OldToks);
   S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
   // What at_runtime queued for its members goes with it.
   S.TokenInjection().getEffectJournal().dropAtRuntimeOfMembers(Entity);
@@ -3423,8 +3428,14 @@ void SemaDecorator::discardAfterFinal(Decl *Entity, SourceLocation Site) {
   if (const auto *RD = dyn_cast<RecordDecl>(Entity);
       RD && RD->isAnonymousStructOrUnion())
     S.Diag(Site, diag::err_ti_discard_not_allowed) << 2;
-  else
+  else {
+    // It and an entity that takes its name later are two entities of the
+    // program.
+    SmallVector<Token, 32> Toks;
+    declarationTokens(Entity, Toks);
+    S.TokenInjection().tagDiscardedEntity(Entity, Toks);
     S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+  }
 }
 
 void SemaDecorator::runFinal(const Final &F) {

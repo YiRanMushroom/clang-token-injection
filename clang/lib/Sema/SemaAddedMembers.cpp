@@ -13,6 +13,10 @@
 // member-declaration, joined by single spaces. The parser finds the added
 // member-declarations and their tokens (ParseAddedMembers.cpp).
 //
+// A discarded or replaced entity carries the tag "dis" with the same hash of
+// its own declaration: another entity may take its name, and the two have
+// different symbol names.
+//
 //===----------------------------------------------------------------------===//
 
 #include "clang/AST/ASTContext.h"
@@ -258,9 +262,16 @@ static void appendTokenSpelling(ASTContext &C, Preprocessor &PP,
     Out += Spelling;
 }
 
-std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
-  ASTContext &C = getASTContext();
-  Preprocessor &PP = SemaRef.getPreprocessor();
+/// One step of FNV-1a 64.
+static uint64_t fnv1a(uint64_t H, uint64_t Value) {
+  return (H ^ Value) * 0x100000001b3ULL;
+}
+
+/// The FNV-1a 64 hash of the canonical spellings of \p Toks joined by
+/// single spaces.
+static uint64_t hashTokens(Sema &S, ArrayRef<Token> Toks) {
+  ASTContext &C = S.getASTContext();
+  Preprocessor &PP = S.getPreprocessor();
   std::unique_ptr<ItaniumMangleContext> MC(
       ItaniumMangleContext::create(C, C.getDiagnostics()));
   std::string Bytes;
@@ -272,13 +283,38 @@ std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
     else
       appendTokenSpelling(C, PP, *MC, Bytes, Tok);
   }
-  // FNV-1a 64.
   uint64_t H = 0xcbf29ce484222325ULL;
-  for (unsigned char B : Bytes) {
-    H ^= B;
-    H *= 0x100000001b3ULL;
-  }
+  for (unsigned char B : Bytes)
+    H = fnv1a(H, B);
+  return H;
+}
+
+/// The ABI tag \p Kind ("inj", "dis") followed by 16 hex digits of \p Hash.
+static std::string contentTag(StringRef Kind, uint64_t Hash) {
   std::string Tag;
-  llvm::raw_string_ostream(Tag) << "inj" << llvm::format_hex_no_prefix(H, 16);
+  llvm::raw_string_ostream(Tag) << Kind << llvm::format_hex_no_prefix(Hash, 16);
   return Tag;
+}
+
+std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
+  return contentTag("inj", hashTokens(SemaRef, Toks));
+}
+
+void SemaTokenInjection::tagDiscardedEntity(Decl *D, ArrayRef<Token> Toks) {
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  // What has a symbol name of its own or is part of others' names.
+  auto *ND = dyn_cast_or_null<NamedDecl>(D);
+  if (!ND || !ND->getDeclName() || !isa<FunctionDecl, VarDecl, TagDecl>(ND))
+    return;
+  uint64_t H = hashTokens(SemaRef, Toks);
+  // Entities discarded in one scope with equal declarations are different
+  // entities too: each one after the first is numbered.
+  const DeclContext *Scope =
+      ND->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  if (unsigned Earlier = DiscardedInScope[{Scope, H}]++)
+    H = fnv1a(H, Earlier);
+  std::string Tag = contentTag("dis", H);
+  for (Decl *R : ND->redecls())
+    addAbiTag(getASTContext(), cast<NamedDecl>(R), Tag);
 }
