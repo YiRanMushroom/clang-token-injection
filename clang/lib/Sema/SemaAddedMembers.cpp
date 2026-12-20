@@ -7,11 +7,21 @@
 //===----------------------------------------------------------------------===//
 //
 // The content tags of added members: a member that metaprogramming adds to a
-// class attached to the global module keeps its external linkage, but its
-// name carries the ABI tag "inj" followed by 16 hex digits of the FNV-1a 64
-// hash of the canonical spellings of the tokens of the added
-// member-declaration, joined by single spaces. The parser finds the added
-// member-declarations and their tokens (ParseAddedMembers.cpp).
+// class keeps its external linkage, but its name carries the ABI tag "inj"
+// followed by 16 hex digits of the FNV-1a 64 hash of the canonical spellings
+// of the tokens of the added member-declaration, joined by single spaces.
+// Two translation units may add different members of one name; equal ones
+// merge. The parser finds the added member-declarations and their tokens
+// (ParseAddedMembers.cpp).
+//
+// What is added to a class of a named module belongs to the module, without
+// the tag, when a unit of the module adds it, or while a specialization of
+// the module's template is being defined (what the template's own blocks,
+// decorators and hooks declare at an instantiation, wherever it happens; its
+// definitions are inline, as the instantiated members are). Added anywhere
+// else, it belongs to the translation unit that added it: it carries the tag,
+// and its definitions are inline, since in a named module a member defined in
+// its class is not inline by itself.
 //
 // A discarded or replaced entity carries the tag "dis" with the same hash of
 // its own declaration: another entity may take its name, and the two have
@@ -37,11 +47,11 @@
 using namespace clang;
 
 /// Whether the members added to \p RD carry the content tag: a named class with
-/// external linkage, not attached to a named module (defined once there; an
-/// importer calls the added members). A local class, a class in an unnamed
-/// namespace or inside an unnamed class is left alone before its linkage is
-/// computed (an unnamed class may get a name for linkage purposes later).
-static bool isTaggedClass(const CXXRecordDecl *RD) {
+/// external linkage, unless the members belong to its named module (added in
+/// a unit of it). A local class, a class in an unnamed namespace or inside an
+/// unnamed class is left alone before its linkage is computed (an unnamed class
+/// may get a name for linkage purposes later).
+static bool isTaggedClass(SemaTokenInjection &STI, const CXXRecordDecl *RD) {
   for (const DeclContext *DC = RD; DC; DC = DC->getParent()) {
     if (DC->isFunctionOrMethod())
       return false;
@@ -51,7 +61,30 @@ static bool isTaggedClass(const CXXRecordDecl *RD) {
         NS && NS->isAnonymousNamespace())
       return false;
   }
-  return !RD->isInNamedModule() && RD->isExternallyVisible();
+  if (!RD->isExternallyVisible())
+    return false;
+  if (RD->isInNamedModule() &&
+      STI.getASTContext().isInSameModule(RD->getOwningModule(),
+                                         STI.SemaRef.getCurrentModule()))
+    return false;
+  return true;
+}
+
+/// Makes the definitions \p D gives inline: functions, also those of a nested
+/// class and friends defined in it.
+static void makeDefinitionsInline(Decl *D) {
+  if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  if (auto *Friend = dyn_cast<FriendDecl>(D))
+    D = Friend->getFriendDecl();
+  if (auto *FD = dyn_cast_or_null<FunctionDecl>(D)) {
+    if (FD->isThisDeclarationADefinition() && !FD->isInlined())
+      FD->setImplicitlyInline();
+    return;
+  }
+  if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(D))
+    for (Decl *Member : RD->decls())
+      makeDefinitionsInline(Member);
 }
 
 /// The declaration made by \p D that carries the content tag, if any:
@@ -117,7 +150,15 @@ static void addAbiTag(ASTContext &C, NamedDecl *D, StringRef Tag) {
 std::string SemaTokenInjection::onAddedMemberDeclaration(
     CXXRecordDecl *Class, ArrayRef<Decl *> Decls, ArrayRef<Token> Toks) {
   ASTContext &C = getASTContext();
-  if (Toks.empty() || !isTaggedClass(Class))
+  // Added by the code of another module's template while a specialization of
+  // it is defined here: part of the instantiation.
+  if (Class->isBeingDefined() && instantiationModule(Class)) {
+    for (Decl *D : Decls)
+      if (D)
+        makeDefinitionsInline(D);
+    return "";
+  }
+  if (Toks.empty() || !isTaggedClass(*this, Class))
     return "";
   SmallVector<NamedDecl *, 4> Targets;
   // The class or enumeration this member-declaration defines, if any.
@@ -159,8 +200,11 @@ std::string SemaTokenInjection::onAddedMemberDeclaration(
     Hashed = Hashed.drop_back();
 
   std::string Tag = computeAddedMemberTag(Hashed);
-  for (NamedDecl *T : Targets)
+  for (NamedDecl *T : Targets) {
     addAbiTag(C, T, Tag);
+    if (T->isInNamedModule())
+      makeDefinitionsInline(T);
+  }
   return Tag;
 }
 
