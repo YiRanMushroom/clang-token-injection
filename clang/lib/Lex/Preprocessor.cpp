@@ -1036,7 +1036,7 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
   }
 
   // A keyword that names a macro, read from a file (in tokens,
-  // TokenLexer::Lex).
+  // TokenLexer::Lex; one this does not handle, Lexer::LexIdentifierContinue).
   if (II.isTIKeywordMacroName() && CurLexer)
     convertTIKeywordMacroName(Identifier, CurLexer->isBangBracketNext());
 

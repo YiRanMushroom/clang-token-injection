@@ -96,17 +96,6 @@ public:
     return It->second;
   }
 
-  /// The index of the last recorded token that starts at \p Loc, at the
-  /// index \p From or after it, searched from the end: for a token recorded
-  /// a short while ago, without the index find() builds.
-  std::optional<unsigned> findRecent(SourceLocation Loc,
-                                     unsigned From = 0) const {
-    for (unsigned I = Tokens.size(); I > From; --I)
-      if (Tokens[I - 1].getLocation() == Loc)
-        return I - 1;
-    return std::nullopt;
-  }
-
   ArrayRef<Token> tokens() const { return Tokens; }
 
   /// The tokens of \p R.
@@ -139,19 +128,38 @@ public:
 
   /// Calls \p F(D, P, R) for each part recorded in this translation unit.
   template <class Fn> void forEachPart(Fn F) const {
+    while (!PartsAt.empty())
+      locate(PartsAt.begin());
     for (const auto &[Key, R] : Parts)
       F(Key.first, static_cast<Part>(Key.second), R);
   }
 
   /// Records the range of the part \p P of \p D.
   void setPart(Part P, const Decl *D, Range R) {
-    Parts[{D, static_cast<unsigned>(P)}] = R;
+    PartKey Key(D, static_cast<unsigned>(P));
+    PartsAt.erase(Key);
+    Parts[Key] = R;
+  }
+
+  /// Records the part \p P of \p D by the location \p First of its first
+  /// token and \p After of the token after it or, if that is invalid (at the
+  /// end of a token stream), \p Last of its last token; recorded tokens all.
+  /// The range is found when the part is first read: most parts the parser
+  /// records are never read.
+  void setPartAt(Part P, const Decl *D, SourceLocation First,
+                 SourceLocation After, SourceLocation Last) {
+    PartKey Key(D, static_cast<unsigned>(P));
+    Parts.erase(Key);
+    PartsAt[Key] = {First, After, Last};
   }
 
   /// The recorded range of the part \p P of \p D (this declaration only, not
   /// its redeclarations), if any.
   std::optional<Range> getPart(Part P, const Decl *D) const {
-    auto It = Parts.find({D, static_cast<unsigned>(P)});
+    PartKey Key(D, static_cast<unsigned>(P));
+    if (auto At = PartsAt.find(Key); At != PartsAt.end())
+      locate(At);
+    auto It = Parts.find(Key);
     if (It != Parts.end())
       return It->second;
     if (D->isFromASTFile()) {
@@ -164,6 +172,29 @@ public:
   }
 
 private:
+  using PartKey = std::pair<const Decl *, unsigned>;
+  /// A part recorded by setPartAt.
+  struct PartLocations {
+    SourceLocation First, After, Last;
+  };
+
+  /// Finds the range of the part \p At and moves it to Parts (if the tokens
+  /// are recorded and the part has one).
+  void locate(llvm::DenseMap<PartKey, PartLocations>::iterator At) const {
+    PartLocations L = At->second;
+    PartKey Key = At->first;
+    PartsAt.erase(At);
+    std::optional<unsigned> Begin = find(L.First);
+    std::optional<unsigned> End;
+    if (L.After.isValid())
+      End = find(L.After);
+    if (!End)
+      if (std::optional<unsigned> Last = find(L.Last))
+        End = *Last + 1;
+    if (Begin && End && *End > *Begin)
+      Parts[Key] = {*Begin, *End - 1};
+  }
+
   /// Adds the tokens recorded since the last call to Index: it is only read
   /// by the features that ask for tokens, so recording does not build it.
   void indexNewTokens() const {
@@ -177,7 +208,8 @@ private:
   /// the first Indexed tokens.
   mutable llvm::DenseMap<SourceLocation::UIntTy, unsigned> Index;
   mutable unsigned Indexed = 0;
-  llvm::DenseMap<std::pair<const Decl *, unsigned>, Range> Parts;
+  mutable llvm::DenseMap<PartKey, Range> Parts;
+  mutable llvm::DenseMap<PartKey, PartLocations> PartsAt;
   /// The [begin, end) index ranges of the tokens read from AST files.
   std::vector<std::pair<unsigned, unsigned>> Imported;
   /// The parts read from AST files, by the global ID of the declaration.
