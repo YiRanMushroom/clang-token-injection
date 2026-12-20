@@ -113,14 +113,15 @@ static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
 /// nothing, or the error, \p NotExportable if it cannot be exported.
 static bool moduleExportResult(MetaContext &Ctx,
                                TokenInjectionSema::ModuleExportResult Which,
-                               const char *NotExportable, APValue &Result) {
+                               const std::string &NotExportable,
+                               APValue &Result) {
   switch (Which) {
   case TokenInjectionSema::ModuleExportResult::Exported:
     Result = APValue(ReflectionValue());
     return true;
   case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
     Ctx.fail(diag::note_meta_library_error)
-        << "add_module_export: this translation unit is not a module "
+        << "cannot export from this translation unit: it is not a module "
            "interface unit";
     return false;
   case TokenInjectionSema::ModuleExportResult::NotExportable:
@@ -128,6 +129,13 @@ static bool moduleExportResult(MetaContext &Ctx,
     return false;
   }
   llvm_unreachable("unknown module export result");
+}
+
+/// The name of \p D in an error, qualified.
+static std::string exportedName(const Decl *D) {
+  if (const auto *ND = dyn_cast<NamedDecl>(D))
+    return ND->getQualifiedNameAsString();
+  return "the declaration";
 }
 
 /// add_module_export(r): a module as `export import`, a using-declaration
@@ -138,7 +146,8 @@ static bool addModuleExport(MetaContext &Ctx, TokenInjectionSema &TIS,
     return moduleExportResult(
         Ctx,
         TIS.addModuleReexport(R.castAsModule(), Ctx.getMetafunctionCallRange()),
-        "add_module_export: not a module this translation unit imports",
+        "cannot export module '" + R.castAsModule()->getFullModuleName() +
+            "': this translation unit does not import it",
         Result);
   const Decl *D = R.isUsingDeclaration()
                       ? R.castAsUsingDeclaration()
@@ -150,8 +159,9 @@ static bool addModuleExport(MetaContext &Ctx, TokenInjectionSema &TIS,
       Ctx,
       TIS.addModuleExport(const_cast<Decl *>(D),
                           Ctx.getMetafunctionCallRange()),
-      "add_module_export: not a namespace-scope entity of this module that "
-      "can be exported",
+      "cannot export '" + exportedName(D) +
+          "': it is not a namespace-scope entity of this module that can be "
+          "exported",
       Result);
 }
 

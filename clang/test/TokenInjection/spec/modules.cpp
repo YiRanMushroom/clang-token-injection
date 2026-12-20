@@ -91,11 +91,11 @@ export int a();
 namespace ns { }
 namespace { int d(); }
 struct S { void f(); };
-consteval { add_module_export(^^d); }               // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^S::f); }            // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^std::vector); }     // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^from_other); }      // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(current_module()); }  // expected-error {{add_module_export: not a module this translation unit imports}}
+consteval { add_module_export(^^d); }               // expected-error {{cannot export '(anonymous namespace)::d': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^S::f); }            // expected-error {{cannot export 'S::f': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^std::vector); }     // expected-error {{cannot export 'std::vector': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^from_other); }      // expected-error {{cannot export 'from_other': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(current_module()); }  // expected-error {{cannot export module 'errors': this translation unit does not import it}}
 constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
 constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
 // expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'is_exported: a namespace or namespace alias cannot be asked'}}
@@ -138,7 +138,7 @@ int a1 = rx_fn() + from_other();
 #include <meta>
 using namespace std::meta;
 int f();
-consteval { add_module_export(^^f); }       // expected-error {{add_module_export: this translation unit is not a module interface unit}}
+consteval { add_module_export(^^f); }       // expected-error {{cannot export from this translation unit: it is not a module interface unit}}
 static_assert(!is_exported(^^f));
 
 //--- part.cppm
