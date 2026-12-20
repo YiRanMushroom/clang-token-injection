@@ -8217,7 +8217,8 @@ void Parser::ParseParameterDeclarationClause(
           TokenInjection->onTokensOf(TokenRecorder::Part::DefaultArgument,
                                      Param, ArgStartLoc);
       }
-      if (!ParamDecorators.empty()) {
+      if (!ParamDecorators.empty() ||
+          !ParamDecorators.PerSpecialization.empty()) {
         TokenInjection->attachParameterDecorators(Param, ParamDecorators);
         if (AfterParamDecorators)
           TokenInjection->deferParameterDefaultArgument(Param,

@@ -1749,7 +1749,8 @@ SemaDecorator::atClassInstantiation(const Decl *Member) {
 static const FunctionDecl *withDecoratedParameters(const FunctionDecl *FD) {
   for (const FunctionDecl *R : FD->redecls())
     if (llvm::any_of(R->parameters(), [](const ParmVarDecl *Param) {
-          return Param->hasAttr<TIDecoratorsAttr>();
+          return Param->hasAttr<TIDecoratorsAttr>() ||
+                 Param->hasAttr<TIParameterRewriteAttr>();
         }))
       return R;
   return nullptr;
@@ -1767,6 +1768,15 @@ bool SemaDecorator::decoratedAtClassInstantiation(const Decl *Member) {
 bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
                                const MultiLevelTemplateArgumentList &Args,
                                SmallVectorImpl<Expr *> &Out) {
+  return substitute(
+      ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
+      A->getLocation(), Spec, Args, Out);
+}
+
+bool SemaDecorator::substitute(ArrayRef<Expr *> Decorators, SourceLocation Loc,
+                               Decl *Spec,
+                               const MultiLevelTemplateArgumentList &Args,
+                               SmallVectorImpl<Expr *> &Out) {
   // Where the decorators are called (call()): the context of the
   // declaration, in a constant evaluation.
   Sema::ContextRAII Context(S, Spec->getDeclContext());
@@ -1774,11 +1784,10 @@ bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
       S, Sema::ExpressionEvaluationContext::ConstantEvaluated);
   LocalInstantiationScope Scope(S, /*CombineWithOuterScope=*/true);
   Sema::NonSFINAEContext Reported(S);
-  Sema::InstantiatingTemplate Inst(S, A->getLocation(), Spec);
+  Sema::InstantiatingTemplate Inst(S, Loc, Spec);
   if (Inst.isInvalid())
     return false;
-  for (Expr *E : ArrayRef<Expr *>(A->decorators_begin(),
-                                  A->decorators_size())) {
+  for (Expr *E : Decorators) {
     ExprResult R = S.SubstExpr(E, Args);
     if (R.isInvalid())
       return false;
@@ -1846,6 +1855,20 @@ void SemaDecorator::runInstantiatedParameterDecorators(
   if (!Pattern || FD->isInvalidDecl())
     return;
   llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+  // Those that take tokens first: they may give FD other parameters.
+  SmallVector<std::optional<unsigned>, 8> Places;
+  if (rewriteInstantiatedParameters(Pattern, FD, Args, Ctx, Places)) {
+    for (unsigned I = 0; I != Pattern->getNumParams(); ++I) {
+      const auto *A = Pattern->getParamDecl(I)->getAttr<TIDecoratorsAttr>();
+      if (!A || !Places[I])
+        continue;
+      ParmVarDecl *Param = FD->getParamDecl(*Places[I]);
+      SmallVector<Expr *, 4> Decorators;
+      if (markRun(Param) && substitute(A, Param, Args, Decorators))
+        runDecorators(Param, Param, Decorators, Ctx);
+    }
+    return;
+  }
   // The parameters of FD in the order of those of Pattern; a pack stands
   // for the parameters it expands to (as Sema::addInstantiatedParametersToScope
   // reads them).
@@ -1873,6 +1896,182 @@ void SemaDecorator::runInstantiatedParameterDecorators(
         runDecorators(Param, Param, Decorators, Ctx);
     }
   }
+}
+
+bool SemaDecorator::rewriteInstantiatedParameters(
+    const FunctionDecl *Pattern, FunctionDecl *FD,
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx,
+    SmallVectorImpl<std::optional<unsigned>> &Places) {
+  auto Rewrite = [](const ParmVarDecl *Param) {
+    return Param->getAttr<TIParameterRewriteAttr>();
+  };
+  const auto *First = llvm::find_if(Pattern->parameters(), Rewrite);
+  if (First == Pattern->param_end())
+    return false;
+  if (llvm::any_of(Pattern->parameters(), [](const ParmVarDecl *Param) {
+        return Param->isParameterPack();
+      })) {
+    S.Diag(Rewrite(*First)->getLocation(), diag::err_ti_decorator_on_parameter)
+        << /*macro=*/0;
+    return false;
+  }
+  // Each parameter of the pattern gives its own, rewritten or not.
+  SmallVector<ParmVarDecl *, 8> Params;
+  SmallVector<std::pair<ParmVarDecl *, SmallVector<Expr *, 2>>, 2> Then;
+  bool Changed = false;
+  for (unsigned I = 0; I != Pattern->getNumParams(); ++I) {
+    SmallVector<ParmVarDecl *, 2> New;
+    SmallVector<Expr *, 2> Info;
+    if (!rewriteInstantiatedParameter(Pattern, FD, I, Args, New, Info, Changed))
+      return false;
+    Places.push_back(New.empty() ? std::nullopt
+                                 : std::optional<unsigned>(Params.size()));
+    if (!New.empty() && !Info.empty())
+      Then.push_back({New.front(), Info});
+    Params.append(New.begin(), New.end());
+  }
+  // The body as written in the class, read with the specialization's
+  // parameters; without one, a changed specialization has no definition to
+  // instantiate.
+  const FunctionDecl *Def = nullptr;
+  if (Pattern->isDefined(Def) && Def->hasAttr<TIWrittenBodyAttr>()) {
+    const auto *B = Def->getAttr<TIWrittenBodyAttr>();
+    GivenCode Old;
+    give(givenKey(FD), B->getTokens(), B->getLocation(), Old);
+  } else if (Changed) {
+    RewrittenWithoutBody.insert(FD->getCanonicalDecl());
+  }
+  if (Changed) {
+    setParameters(FD, Params);
+    // The decorators written on the new parameters, before their default
+    // arguments are read.
+    for (ParmVarDecl *Param : Params)
+      if (Param->hasAttr<TIDecoratorsAttr>() && markRun(Param))
+        run(Param, Ctx);
+    if (sema::TokenInjectionHandler *H =
+            S.TokenInjection().getTokenInjectionHandler())
+      H->parseParameterDefaultArguments(FD);
+  }
+  for (auto &[Param, Info] : Then)
+    runDecorators(Param, Param, Info, Ctx);
+  if (!Changed)
+    Places.clear();
+  return Changed;
+}
+
+bool SemaDecorator::rewriteInstantiatedParameter(
+    const FunctionDecl *Pattern, FunctionDecl *FD, unsigned I,
+    const MultiLevelTemplateArgumentList &Args,
+    SmallVectorImpl<ParmVarDecl *> &New, SmallVectorImpl<Expr *> &Info,
+    bool &Changed) {
+  const auto *A = Pattern->getParamDecl(I)->getAttr<TIParameterRewriteAttr>();
+  if (!A) {
+    New.push_back(FD->getParamDecl(I));
+    return true;
+  }
+  SmallVector<Expr *, 2> Work;
+  if (!substitute(ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
+                  A->getLocation(), FD, Args, Work))
+    return false;
+  SmallVector<Token, 16> Toks(A->getTokens()->tokens());
+  bool Replaced = false, Discarded = false;
+  runOnParameterTokens(Work, Toks, FD->getDeclContext(), Replaced, Discarded,
+                       Info);
+  Changed |= Replaced || Discarded;
+  if (Discarded)
+    return true;
+  if (!Replaced) {
+    New.push_back(FD->getParamDecl(I));
+    return true;
+  }
+  if (!parseSpecializationParameters(Toks, Pattern, FD, Args, A->getLocation(),
+                                     New))
+    return false;
+  RewriteGiven.insert(New.begin(), New.end());
+  return true;
+}
+
+bool SemaDecorator::parseSpecializationParameters(
+    ArrayRef<Token> Toks, const FunctionDecl *Pattern, FunctionDecl *FD,
+    const MultiLevelTemplateArgumentList &Args, SourceLocation Site,
+    SmallVectorImpl<ParmVarDecl *> &Out) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Site);
+  if (!H || !generatedDepthOk(TokenSequence::create(S.Context, Toks), Site))
+    return false;
+  // Names are looked up as in the specialization, with the template
+  // parameters bound to its arguments.
+  InjectionContext IC(S.TokenInjection().makeSpecializationSite(
+      Pattern, FD->getDeclContext(), Args, Site));
+  IC.Owner = FD;
+  SmallVector<Token, 16> Relocated(Toks);
+  S.getPreprocessor().relocateInjectedTokens(Relocated, SourceRange(Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectedResult R;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+  if (!H->ParseInjected(InjectedPosition::Parameters, Relocated, IC, R))
+    return false;
+  for (Decl *D : R.Decls)
+    Out.push_back(cast<ParmVarDecl>(D));
+  return true;
+}
+
+void SemaDecorator::setParameters(FunctionDecl *FD,
+                                  ArrayRef<ParmVarDecl *> Params) {
+  const auto *FPT = FD->getType()->castAs<FunctionProtoType>();
+  SmallVector<QualType, 8> Types;
+  for (auto [I, Param] : llvm::enumerate(Params)) {
+    Param->setOwningFunction(FD);
+    Param->setScopeInfo(/*scopeDepth=*/0, I);
+    Types.push_back(S.Context.getSignatureParameterType(Param->getType()));
+  }
+  FunctionProtoType::ExtProtoInfo EPI = FPT->getExtProtoInfo();
+  EPI.ExtParameterInfos = nullptr;
+  QualType T = S.Context.getFunctionType(FPT->getReturnType(), Types, EPI);
+  // The written locations of the declarator, the new parameters in it.
+  TypeSourceInfo *TSI =
+      S.Context.getTrivialTypeSourceInfo(T, FD->getLocation());
+  auto FTL = TSI->getTypeLoc().castAs<FunctionProtoTypeLoc>();
+  if (FunctionTypeLoc Old = FD->getFunctionTypeLoc()) {
+    FTL.setLocalRangeBegin(Old.getLocalRangeBegin());
+    FTL.setLocalRangeEnd(Old.getLocalRangeEnd());
+    FTL.setLParenLoc(Old.getLParenLoc());
+    FTL.setRParenLoc(Old.getRParenLoc());
+  }
+  for (auto [I, Param] : llvm::enumerate(Params))
+    FTL.setParam(I, Param);
+  FD->setType(T);
+  FD->setTypeSourceInfo(TSI);
+  FD->replaceParams(Params);
+}
+
+void SemaDecorator::runOnParameterTokens(SmallVectorImpl<Expr *> &Work,
+                                         SmallVectorImpl<Token> &Toks,
+                                         DeclContext *DC, bool &Replaced,
+                                         bool &Discarded,
+                                         SmallVectorImpl<Expr *> &Info) {
+  for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
+    SmallVector<Operation, 4> Ops;
+    if (!callOnTokens(Work[I], Toks, Work[I]->getBeginLoc(), Ops))
+      break;
+    SmallVector<Expr *, 2> Next;
+    for (const Operation &Op : Ops) {
+      if (Op.Kind == ReplaceKind) {
+        Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+        Replaced = true;
+      } else if (Op.Kind == DiscardKind) {
+        Discarded = true;
+      } else if (Op.Kind == ThenKind) {
+        // At once on the tokens, or on the parameter.
+        if (Expr *E = nameMetafunctionIn(DC, Op.Metafn, Op.Site))
+          (takesTokens(Op.Metafn) ? Next : Info).push_back(E);
+      }
+    }
+    Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
+  }
+  // No tokens are no parameter.
+  if (Replaced && Toks.empty())
+    Discarded = true;
 }
 
 void SemaDecorator::lambdaInstantiated(const CXXMethodDecl *Pattern,
@@ -2301,6 +2500,12 @@ void SemaDecorator::instantiationHookCallees(const Decl *Pattern, Decl *D,
 
 bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
   std::optional<GivenCode> G = getSetBody(FD);
+  if (!G && RewrittenWithoutBody.contains(FD->getCanonicalDecl())) {
+    // A definition outside the class has the parameters as written.
+    S.Diag(FD->getLocation(), diag::err_ti_decorator_on_parameter)
+        << /*macro=*/0;
+    return true;
+  }
   if (!G)
     return false;
   const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern(
@@ -4193,10 +4398,13 @@ bool SemaDecorator::isOpen(const Decl *D) const {
     // and for a member function declared in its class until the class is
     // complete (they are parsed at its end). Not for a specialization: its
     // default arguments are those of its template.
+    // A parameter a decorator gave a specialization in place of one is its
+    // own.
     const auto *FD = dyn_cast<FunctionDecl>(PVD->getDeclContext());
     if (!FD || PVD->isExplicitObjectParameter() ||
-        FD->isFunctionTemplateSpecialization() ||
-        FD->getTemplateSpecializationKind() != TSK_Undeclared)
+        ((FD->isFunctionTemplateSpecialization() ||
+          FD->getTemplateSpecializationKind() != TSK_Undeclared) &&
+         !RewriteGiven.contains(PVD)))
       return false;
     if (isRunning(FD->getCanonicalDecl()) || isDecoratingParameter(PVD))
       return true;

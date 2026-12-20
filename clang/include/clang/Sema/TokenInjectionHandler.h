@@ -150,6 +150,12 @@ enum class InjectedPosition {
   /// in the tokens is a syntax error there. The variable is returned in
   /// InjectedResult::Decls.
   StatementVariable,
+  /// A parameter-declaration-clause without '...', of the member function
+  /// InjectionContext::Owner of the class InjectionContext::Context: the
+  /// parameters a decorator gave a specialization's member in place of one.
+  /// They are returned in InjectedResult::Decls; their default arguments are
+  /// parsed with them.
+  Parameters,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,

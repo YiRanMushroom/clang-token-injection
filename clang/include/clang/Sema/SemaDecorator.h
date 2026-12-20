@@ -228,6 +228,15 @@ public:
   /// reads its result into \p Ops. False after a diagnostic.
   bool callOnTokens(Expr *Callable, ArrayRef<Token> Toks, SourceLocation Loc,
                     SmallVectorImpl<Operation> &Ops);
+  /// Runs the decorators \p Work, which take tokens, in order on \p Toks,
+  /// the tokens of a parameter-declaration of a function in \p DC.
+  /// replace() gives \p Toks new tokens (\p Replaced); discard(), or no
+  /// tokens, leaves no parameter (\p Discarded). then() adds a decorator to
+  /// \p Work, or one that takes a reflection to \p Info.
+  void runOnParameterTokens(SmallVectorImpl<Expr *> &Work,
+                            SmallVectorImpl<Token> &Toks, DeclContext *DC,
+                            bool &Replaced, bool &Discarded,
+                            SmallVectorImpl<Expr *> &Info);
   /// An expression that names \p Metafn at \p Loc in \p DC; null after a
   /// diagnostic.
   Expr *nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
@@ -628,6 +637,47 @@ private:
   void runInstantiatedParameterDecorators(
       const FunctionDecl *Pattern, FunctionDecl *FD,
       const MultiLevelTemplateArgumentList &Args, RunContext &Ctx);
+  /// The parameters of \p Pattern that decorators taking tokens rewrite
+  /// for each specialization (TIParameterRewrite): runs them for \p FD, its
+  /// instantiation with \p Args. If one changes its parameter-declaration,
+  /// \p FD gets the parameters read from the new tokens, the type they make
+  /// and its body as written in the class, read again with them; \p Places
+  /// then holds, for each parameter of \p Pattern, the index of the
+  /// parameter of \p FD in its place (none: taken away), and the result is
+  /// true. Decorators that take a reflection brought in by then() run on
+  /// the first parameter in its place.
+  bool rewriteInstantiatedParameters(
+      const FunctionDecl *Pattern, FunctionDecl *FD,
+      const MultiLevelTemplateArgumentList &Args, RunContext &Ctx,
+      SmallVectorImpl<std::optional<unsigned>> &Places);
+  /// The parameters of \p FD that the \p I-th parameter of \p Pattern
+  /// gives, into \p New (none: taken away); \p Changed if a rewrite made
+  /// them other than its instantiation. Decorators that take a reflection,
+  /// brought in by then(), go to \p Info.
+  bool rewriteInstantiatedParameter(const FunctionDecl *Pattern,
+                                    FunctionDecl *FD, unsigned I,
+                                    const MultiLevelTemplateArgumentList &Args,
+                                    SmallVectorImpl<ParmVarDecl *> &New,
+                                    SmallVectorImpl<Expr *> &Info,
+                                    bool &Changed);
+  /// The parameters \p Toks give the member function \p FD of a
+  /// specialization of the class of \p Pattern, read there with \p Args;
+  /// false after an error.
+  bool parseSpecializationParameters(ArrayRef<Token> Toks,
+                                     const FunctionDecl *Pattern,
+                                     FunctionDecl *FD,
+                                     const MultiLevelTemplateArgumentList &Args,
+                                     SourceLocation Site,
+                                     SmallVectorImpl<ParmVarDecl *> &Out);
+  /// Makes \p Params the parameters of \p FD, and its type the one they
+  /// give.
+  void setParameters(FunctionDecl *FD, ArrayRef<ParmVarDecl *> Params);
+  /// The specializations' member functions whose parameters a rewrite
+  /// changed with no body written in the class to read again (canonical).
+  llvm::SmallPtrSet<const FunctionDecl *, 4> RewrittenWithoutBody;
+  /// The parameters a rewrite gave specializations' member functions: their
+  /// default arguments are their own.
+  llvm::SmallPtrSet<const ParmVarDecl *, 4> RewriteGiven;
   /// The on_substitution metafunctions of each template (canonical), in the
   /// order they were attached.
   llvm::DenseMap<const Decl *,
@@ -922,6 +972,9 @@ private:
   /// The decorators of \p A substituted with \p Args, for the specialization
   /// \p Spec, into \p Out; false after a diagnostic.
   bool substitute(const TIDecoratorsAttr *A, Decl *Spec,
+                  const MultiLevelTemplateArgumentList &Args,
+                  SmallVectorImpl<Expr *> &Out);
+  bool substitute(ArrayRef<Expr *> Decorators, SourceLocation Loc, Decl *Spec,
                   const MultiLevelTemplateArgumentList &Args,
                   SmallVectorImpl<Expr *> &Out);
   /// Runs the decorators \p A of a pattern, substituted with \p Args, on its
