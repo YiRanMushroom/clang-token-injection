@@ -18,6 +18,7 @@
 namespace clang {
 class Type;
 class ASTContext;
+class FunctionDecl;
 
 namespace interp {
 class Block;
@@ -48,6 +49,8 @@ struct ThrowValue final {
   /// current frame is seen by the check after a call (HasException): the
   /// destructors run while a frame unwinds are calls into frames of their own.
   const InterpFrame *Frame = nullptr;
+  /// The function the throw is in.
+  const FunctionDecl *Thrower = nullptr;
   /// The exception whose unwinding called the code that threw this one. It
   /// becomes the thrown value again when this one has been handled.
   std::unique_ptr<ThrowValue> Unwinding;

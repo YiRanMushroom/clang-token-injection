@@ -156,6 +156,7 @@ def note_ti_expansion : Note<
   "in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
   "in initializer set here by set_initializer}0">;
+def note_ti_meta_exception_thrown : Note<"thrown here">;
 def note_ti_expansions_skipped : Note<
   "(skipping %0 expansions in backtrace; use -fmacro-backtrace-limit=0 to "
   "see all)">;
@@ -541,11 +542,13 @@ def err_ti_decorator_bad_return : Error<
 def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
-// A std::meta::exception that escapes a consteval block or a decorator
-// call. The note is what the evaluation reports, at the throw (not shown: %2
-// the entity the exception carries, its from(), or null; %3 the raw location
-// its where() names, or 0); the caller turns it into the error at where(),
-// with the message as its text, and a note at from().
+// A std::meta::exception that escapes a consteval block, a decorator call,
+// a macro or a constant initializer. The note is what the evaluation
+// reports, at the throw (not shown: %2 the entity the exception carries, its
+// from(), or null; %3 the raw location its where() names, or 0; %4 whether
+// that location is in the function that threw); the caller turns it into
+// the error at where(), with the message as its text, and a note at
+// from().
 def note_ti_uncaught_meta_exception : Note<
   "uncaught exception of type %0: '%1'">;
 def err_ti_meta_exception_escaped : Error<"%0">;

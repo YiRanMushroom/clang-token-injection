@@ -85,11 +85,11 @@ static_assert(id!([] { M m; int r = 0; locked!(m) { r = 1 + id!([] { M m; int r 
 
 // A failing call reports at each run: twice!'s two copies are two calls; in
 // a read for types the failure is reported where the call is.
-consteval seq bad_impl(seq, seq) { throw std::meta::exception(u8"bad! failed", ^^bad_impl); } // #badthrow
+consteval seq bad_impl(seq, seq) { throw std::meta::exception(u8"bad! failed", ^^bad_impl); }
 consteval bad!(...) = bad_impl;
-constexpr int f = twice!(bad!());    // expected-error@#badthrow 2 {{bad! failed}}
+constexpr int f = twice!(bad!());    // expected-error 2 {{bad! failed}}
 consteval only!(int) = s1;
-constexpr int g = only!(bad!());     // expected-error@#badthrow {{bad! failed}} \
+constexpr int g = only!(bad!());     // expected-error {{bad! failed}} \
                                      // expected-error {{no matching macro for call to 'only!'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..

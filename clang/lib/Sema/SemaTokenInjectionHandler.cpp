@@ -961,14 +961,15 @@ static std::string capCallArguments(StringRef Call) {
 }
 
 bool SemaTokenInjection::diagnoseEscapedMetaException(
-    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback) {
+    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback,
+    bool AtCall) {
   const auto *It = llvm::find_if(Notes, [](const PartialDiagnosticAt &N) {
     return N.second.getDiagID() == diag::note_ti_uncaught_meta_exception;
   });
   if (It == Notes.end())
     return false;
   const DiagnosticStorage *St = It->second.getStorage();
-  if (St->NumDiagArgs < 4 ||
+  if (St->NumDiagArgs < 5 ||
       St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string ||
       St->DiagArgumentsKind[2] != DiagnosticsEngine::ak_nameddecl)
     return false;
@@ -1015,11 +1016,17 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
       UserCall = N.first;
       break;
     }
-  SourceLocation At = InUserCode(Where)     ? Where
+  // A macro's exception with the default where(): at the call, a note at
+  // the throw.
+  bool ThrowNote = AtCall && St->DiagArgumentsVal[4];
+  SourceLocation At = ThrowNote             ? Fallback
+                      : InUserCode(Where)   ? Where
                       : InUserCode(FromLoc) ? FromLoc
                                             : UserCall;
   SemaRef.Diag(At, diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
+  if (ThrowNote && InUserCode(It->first))
+    SemaRef.Diag(It->first, diag::note_ti_meta_exception_thrown);
   if (InUserCode(FromLoc) && FromLoc != At)
     SemaRef.Diag(FromLoc, diag::note_ti_meta_exception_from) << From;
   // The call stack: each call at its caret only, its long arguments capped
