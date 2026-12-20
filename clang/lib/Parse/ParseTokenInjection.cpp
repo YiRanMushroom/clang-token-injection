@@ -4697,8 +4697,8 @@ void TokenInjectionParser::parseExpressionList(InjectedParseScope &IPS,
     Result.Exprs.append(Exprs.begin(), Exprs.end());
 }
 
-// The arguments and the expansion of an expression macro (T2-OPER,
-// ParseMacroCall.cpp).
+// The arguments and the expansion of an expression macro
+// (ParseMacroCall.cpp).
 /// Whether the error \p ID is one that members declared later in the class
 /// could remove: a name not declared yet, an overload set or a type still
 /// incomplete.

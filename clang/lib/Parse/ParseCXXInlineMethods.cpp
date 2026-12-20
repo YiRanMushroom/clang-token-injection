@@ -95,8 +95,8 @@ NamedDecl *Parser::ParseCXXInlineMethodDef(
 
   D.complete(FnD);
 
-  // '= delete' and '= default' are the body: the decorators run before it
-  // (T4-DEC); a body they give, or a replacement, takes its place.
+  // '= delete' and '= default' are the body: the decorators run before
+  // it; a body they give, or a replacement, takes its place.
   if (Tok.is(tok::equal) && FnD && getLangOpts().Decorators &&
       TokenInjection->onDeletedOrDefaulted(FnD)) {
     ConsumeToken();
@@ -613,7 +613,7 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
     if (FunctionDecl *FD = LM.D->getAsFunction())
       TokenInjection->takeSetBody(FD, LM.Toks);
 
-  // Archive spec behavior-restrictive.md 3a.1: the body of a member function
+  // The body of a member function
   // injected into a class template specialization is read when it is used.
   if (TokenInjection && LM.D)
     if (FunctionDecl *FD = LM.D->getAsFunction();
@@ -623,7 +623,7 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
   // If this is a member template, introduce the template parameter scope.
   ReenterTemplateScopeRAII InFunctionTemplateScope(*this, LM.D);
 
-  // Spec 3a.2 (-fexperimental-macro-support): the body of a templated member
+  // With -fexperimental-macro-support, the body of a templated member
   // function that uses macros is read when the member is instantiated.
   if (getLangOpts().ExperimentalMacroSupport && LM.D)
     if (FunctionDecl *FD = LM.D->getAsFunction();
@@ -634,7 +634,7 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
 
   assert(!LM.Toks.empty() && "Empty body!");
   Token LastBodyToken = LM.Toks.back();
-  // Spec 3a.6: a templated member's body read as if at the instantiation.
+  // A templated member's body read as if at the instantiation.
   bool AsIf = false;
   if (getLangOpts().ExperimentalMacroSupport && LM.D)
     if (FunctionDecl *FD = LM.D->getAsFunction())
