@@ -3970,55 +3970,13 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
   for (unsigned I = 0; I != NumHandlers; ++I) {
     const CXXCatchStmt *Handler = S->getHandler(I);
     const Stmt *HandlerBlock = Handler->getHandlerBlock();
-    const VarDecl *ExceptionDecl = Handler->getExceptionDecl();
     QualType CatchType = Handler->getCaughtType();
 
     CatchExceptionScope<Emitter> CatchScope(this);
 
     unsigned HandlerOffset = this->currentCodeSize();
-    // A catch-all handler has no exception variable.
-    if (ExceptionDecl) {
-      if (OptPrimType T = classify(CatchType)) {
-        unsigned LocalOffset = allocateLocalPrimitive(
-            ExceptionDecl, *T, CatchType.isConstQualified());
-        if (CatchType->isReferenceType()) {
-          if (!this->emitGetPtrExceptionValue(S))
-            return false;
-        } else {
-          if (!this->emitGetExceptionValue(*T, S))
-            return false;
-        }
-        if (!this->emitSetLocal(*T, LocalOffset, S))
-          return false;
-      } else {
-        UnsignedOrNone LocalOffset =
-            allocateLocal(ExceptionDecl, CatchType, ScopeKind::Catch);
-        if (!LocalOffset)
-          return false;
-
-        if (!this->emitGetPtrLocal(*LocalOffset, Handler))
-          return false;
-        if (!this->emitGetPtrExceptionValue(Handler))
-          return false;
-
-        // Copy the exception object to the local variable, either via copy
-        // ctor or memcpy.
-        if (const Expr *Init = ExceptionDecl->getInit()) {
-          const CXXConstructorDecl *Ctor =
-              cast<CXXConstructExpr>(Init)->getConstructor();
-          const Function *Func = getFunction(Ctor);
-          if (!Func)
-            return false;
-          if (!this->emitCall(Func, 0, Handler))
-            return false;
-        } else {
-          if (!this->emitMemcpy(Handler))
-            return false;
-          if (!this->emitPopPtr(Handler))
-            return false;
-        }
-      }
-    }
+    if (!initCatchVariable(Handler, S))
+      return false;
     const Type *CatchTypePtr = CatchType.getTypePtrOrNull();
 
     this->registerExceptionHandler(TryBlockStart, TryBlockEnd, HandlerOffset,
@@ -4048,6 +4006,50 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
   this->emitLabel(EndLabel);
 
   return true;
+}
+
+/// The exception variable of \p Handler, of the try statement \p S, gets the
+/// exception caught; a catch-all handler has none.
+template <class Emitter>
+bool Compiler<Emitter>::initCatchVariable(const CXXCatchStmt *Handler,
+                                          const CXXTryStmt *S) {
+  const VarDecl *ExceptionDecl = Handler->getExceptionDecl();
+  if (!ExceptionDecl)
+    return true;
+  QualType CatchType = Handler->getCaughtType();
+  if (OptPrimType T = classify(CatchType)) {
+    unsigned LocalOffset =
+        allocateLocalPrimitive(ExceptionDecl, *T, CatchType.isConstQualified());
+    if (CatchType->isReferenceType()) {
+      if (!this->emitGetPtrExceptionValue(S))
+        return false;
+    } else {
+      if (!this->emitGetExceptionValue(*T, S))
+        return false;
+    }
+    return this->emitSetLocal(*T, LocalOffset, S);
+  }
+
+  UnsignedOrNone LocalOffset =
+      allocateLocal(ExceptionDecl, CatchType, ScopeKind::Catch);
+  if (!LocalOffset)
+    return false;
+  if (!this->emitGetPtrLocal(*LocalOffset, Handler))
+    return false;
+  if (!this->emitGetPtrExceptionValue(Handler))
+    return false;
+
+  // Copy the exception object to the local variable, either via copy ctor or
+  // memcpy.
+  if (const Expr *Init = ExceptionDecl->getInit()) {
+    const CXXConstructorDecl *Ctor =
+        cast<CXXConstructExpr>(Init)->getConstructor();
+    const Function *Func = getFunction(Ctor);
+    if (!Func)
+      return false;
+    return this->emitCall(Func, 0, Handler);
+  }
+  return this->emitMemcpy(Handler) && this->emitPopPtr(Handler);
 }
 
 template <class Emitter>
