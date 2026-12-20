@@ -7,20 +7,25 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/vector: gtl::vector<T> is a vector on
-// std::meta::raw memory when T is a type std::meta::raw::load/store accept (integers,
-// characters, bool, enumerations, floating-point types, std::meta::info);
-// elements are values in raw memory, so element access gives values (and an
-// assignable proxy from the non-const operator[]), not references. For every
-// other T it is a vector of objects on the evaluator's memory
-// (std::allocator<T>) that moves them with std::meta::raw::relocate_range when
-// it grows, inserts or erases, never one by one. Library code, not built in;
-// std::vector's interface for use in constant evaluation, and it converts to
-// and from std::vector<T>.
+// std::meta::raw memory when T is a type std::meta::raw::load/store accept
+// (integers, characters, bool, enumerations, floating-point types,
+// std::meta::info); elements are values in raw memory, so element access gives
+// values (and an assignable proxy from the non-const operator[]), not
+// references. For every other T it is a vector of objects on the evaluator's
+// memory (std::allocator<T>) that moves them with
+// std::meta::raw::relocate_range when it grows, inserts or erases, never one by
+// one. Library code, not built in; std::vector's interface for use in constant
+// evaluation, and it converts to and from std::vector<T>.
 //
 // gtl::members_of, bases_of, static_data_members_of, nonstatic_data_members_of,
 // enumerators_of, parameters_of, template_arguments_of and annotations_of take
 // the arguments of the std::meta functions of the same name and return
 // gtl::vector<std::meta::info>, written by std::meta::raw::gather.
+//
+// gtl::sort(v, less) and gtl::sort(first, last, less) sort a gtl::vector or a
+// range of objects. A comparator that uses gtl::string or gtl::vector is an
+// immediate function (their operations are consteval), which a standard
+// library's sort that is not constexpr all the way down cannot call.
 
 #ifndef GTL_VECTOR
 #define GTL_VECTOR
@@ -650,6 +655,73 @@ consteval vector<std::meta::info> annotations_of_with_type(std::meta::info __r,
                                                            std::meta::info __type) {
   return __vec::__infos::__gather(__r, std::meta::raw::list::annotations,
                                   __vec::__unchecked(), __type);
+}
+
+namespace __sort {
+/// a < b, the default order.
+struct __less_than {
+  template <class _Ap, class _Bp>
+  constexpr bool operator()(const _Ap &__a, const _Bp &__b) const {
+    return __a < __b;
+  }
+};
+
+/// Sorts the __n elements that __get(i) reads and __set(i, x) writes, by
+/// __less: a heap sort, in place, O(n log n) comparisons.
+template <class _Tp, class _Get, class _Set, class _Less>
+consteval void __heap_sort(std::size_t __n, _Get __get, _Set __set,
+                           _Less &__less) {
+  // Moves the element at __i down the heap of the first __end elements
+  // until no child is greater.
+  auto __sift_down = [&](std::size_t __i, std::size_t __end) {
+    _Tp __x = static_cast<_Tp &&>(__get(__i));
+    for (std::size_t __c = 2 * __i + 1; __c < __end; __c = 2 * __i + 1) {
+      if (__c + 1 < __end && __less(__get(__c), __get(__c + 1)))
+        ++__c;
+      if (!__less(__x, __get(__c)))
+        break;
+      __set(__i, static_cast<_Tp &&>(__get(__c)));
+      __i = __c;
+    }
+    __set(__i, static_cast<_Tp &&>(__x));
+  };
+  for (std::size_t __i = __n / 2; __i-- > 0;)
+    __sift_down(__i, __n);
+  // The greatest of the heap goes to its end, which then shrinks.
+  for (std::size_t __end = __n; __end > 1;) {
+    --__end;
+    _Tp __top = static_cast<_Tp &&>(__get(0));
+    __set(0, static_cast<_Tp &&>(__get(__end)));
+    __set(__end, static_cast<_Tp &&>(__top));
+    __sift_down(0, __end);
+  }
+}
+} // namespace __sort
+
+/// Sorts the objects [__first, __last) by __less (default: <).
+template <class _Tp, class _Less = __sort::__less_than>
+consteval void sort(_Tp *__first, _Tp *__last, _Less __less = {}) {
+  __sort::__heap_sort<_Tp>(
+      std::size_t(__last - __first),
+      [&](std::size_t __i) -> _Tp & { return __first[__i]; },
+      [&](std::size_t __i, _Tp &&__x) {
+        __first[__i] = static_cast<_Tp &&>(__x);
+      },
+      __less);
+}
+
+/// Sorts the elements of __v by __less (default: <).
+template <class _Tp, class _Less = __sort::__less_than>
+consteval void sort(vector<_Tp> &__v, _Less __less = {}) {
+  if constexpr (std::meta::raw::storable<_Tp>)
+    __sort::__heap_sort<_Tp>(
+        __v.size(),
+        [&](std::size_t __i) -> _Tp {
+          return static_cast<const vector<_Tp> &>(__v)[__i];
+        },
+        [&](std::size_t __i, _Tp &&__x) { __v[__i] = __x; }, __less);
+  else
+    gtl::sort(__v.data(), __v.data() + __v.size(), __less);
 }
 
 } // namespace gtl
