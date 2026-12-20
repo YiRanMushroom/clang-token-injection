@@ -2188,6 +2188,8 @@ static Decl *getAnnotatableEntity(ReflectionValue R) {
       return const_cast<ValueDecl *>(D);
     return nullptr;
   }
+  case ReflectionKind::Parameter:
+    return const_cast<ParmVarDecl *>(R.castAsParameter());
   case ReflectionKind::Namespace: {
     const Decl *NS = R.castAsNamespace();
     if (const auto *Alias = dyn_cast<NamespaceAliasDecl>(NS))

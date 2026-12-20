@@ -37,6 +37,7 @@ namespace clang {
 class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
+class FunctionDecl;
 class DeclContext;
 class Expr;
 class NamedDecl;
@@ -292,6 +293,11 @@ public:
   virtual size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
                                            size_t &Begin,
                                            bool InStatement = false) = 0;
+
+  /// Parses the default arguments of the function \p FD, just declared,
+  /// that waited for the decorators of its parameters: those written, or
+  /// those std::meta::set_initializer gave.
+  virtual void parseParameterDefaultArguments(FunctionDecl *FD) = 0;
 
   /// Parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains

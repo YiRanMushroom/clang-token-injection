@@ -11624,6 +11624,9 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
   if (getLangOpts().OpenACC)
     OpenACC().ActOnFunctionDeclarator(NewFD);
 
+  if (getLangOpts().Decorators)
+    TokenInjection().decorators().runParameterDecorators(NewFD);
+
   return NewFD;
 }
 

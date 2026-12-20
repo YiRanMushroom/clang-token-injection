@@ -56,6 +56,7 @@ public:
                                  OnStatement) override;
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
                                    bool InStatement = false) override;
+  void parseParameterDefaultArguments(FunctionDecl *FD) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(
       const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
@@ -562,6 +563,28 @@ public:
   /// by the parser, for std::meta::decl_of while it is not parsed.
   void recordUnparsedDefaultArgument(Decl *Param, const CachedTokens &Toks);
 
+  /// The decorators written on a parameter-declaration.
+  struct ParameterDecorators {
+    SmallVector<Expr *, 2> Callables;
+    /// The first '@'.
+    SourceLocation AtLoc;
+    bool empty() const { return Callables.empty(); }
+  };
+  /// Parses the decorators at the current token, if any, of a parameter of a
+  /// function or lambda being declared (\p OfFunction; on a parameter of a
+  /// function type they are an error). One that takes the tokens of the
+  /// declaration, or a macro, is an error.
+  void parseParameterDecorators(ParameterDecorators &Out, bool OfFunction);
+  /// Gives the parameter \p Param its decorators \p D; they run once its
+  /// function is declared (SemaDecorator::runParameterDecorators).
+  void attachParameterDecorators(Decl *Param, const ParameterDecorators &D);
+  /// The cached default argument \p Toks (null: none written) of the
+  /// decorated parameter \p Param of a function that makes no default
+  /// argument wait: read after the decorators of its parameters
+  /// (parseParameterDefaultArguments).
+  void deferParameterDefaultArgument(Decl *Param,
+                                     std::unique_ptr<CachedTokens> Toks);
+
   /// Before the cached default argument \p Toks (null: none) of \p Param is
   /// parsed: the one std::meta::set_initializer gave replaces it (none if
   /// the sequence was empty), and one for a parameter that has a default
@@ -697,6 +720,11 @@ public:
   /// current token by the declaration just decorated (parseReplacement).
   bool hasPendingReplacement() const { return PendingReplacement != nullptr; }
 
+  /// Default arguments that wait for decorators: each parameter and its
+  /// cached tokens (null: none written).
+  using DeferredDefaultArguments =
+      SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>;
+
   /// One decorated declaration being parsed.
   class DecoratedDeclaration {
   public:
@@ -772,9 +800,8 @@ public:
     /// decorators.
     bool SawFunctionDeclarator = false;
     bool DefaultArgumentsDeferred = false;
-    /// Those default arguments, cached: each parameter and its tokens.
-    SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>
-        DeferredDefaultArgs;
+    /// Those default arguments, cached.
+    DeferredDefaultArguments DeferredDefaultArgs;
     /// The replacement whose tokens this declaration begins:
     /// its entity must be of the name and kind of the replaced one, and
     /// inherits what waited for that.
@@ -1734,8 +1761,10 @@ private:
   /// Parses one decorator, the current token being its '@', and appends it
   /// to \p Out: one entry, or two for a decorator macro (its function and
   /// a token sequence literal of its arguments, see TIDecorators). Returns
-  /// false after an error (the decorator is skipped).
-  bool parseDecorator(SmallVectorImpl<Expr *> &Out);
+  /// false after an error (the decorator is skipped). \p OnParameter: of a
+  /// parameter-declaration, where only a decorator that takes a reflection
+  /// is supported.
+  bool parseDecorator(SmallVectorImpl<Expr *> &Out, bool OnParameter = false);
   /// A decorator after '@' that is not parenthesized: \p Stop is set after
   /// an error that has been dealt with.
   ExprResult parseNamedDecorator(bool &Stop);
@@ -1744,6 +1773,11 @@ private:
   /// name alone: expanded and spliced in front of the declaration. False if
   /// the name after the '@' denotes no macro (nothing consumed).
   bool spliceDecoratorMacro();
+  /// Whether a macro call follows the '@' just consumed, in either form.
+  bool decoratorMacroAhead();
+  /// Whether the name at the current token, written without '!', denotes
+  /// macros. A nested-name-specifier before it becomes its annotation token.
+  bool namesDecoratorMacro();
   /// Runs the decorators of \p D that take a token sequence on
   /// the tokens of the declaration, which begin at the current token, and
   /// puts the tokens they leave in its place. False if there are none.
@@ -1798,6 +1832,13 @@ private:
   /// \p D that waited for its decorators: those written, or those
   /// std::meta::set_initializer gave.
   void parseDeferredDefaultArguments(DecoratedDeclaration &D, Decl *Entity);
+  /// Parses the default arguments of the function or function template
+  /// \p Entity: for each parameter the one in \p Deferred, or the one
+  /// std::meta::set_initializer gave.
+  void parseDefaultArguments(Decl *Entity, DeferredDefaultArguments &Deferred);
+  /// The default arguments of decorated parameters whose function is not
+  /// declared yet (deferParameterDefaultArgument).
+  DeferredDefaultArguments ParameterDefaultArgs;
   /// For each variable whose initializer onInitializerStart entered, the
   /// number of errors before it.
   SmallVector<unsigned, 2> InitializerErrors;

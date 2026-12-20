@@ -1875,6 +1875,10 @@ Parser::TPResult Parser::TryParseParameterDeclarationClause(
         CXX11AttributeKind::NotAttributeSpecifier)
       return TPResult::True;
 
+    // A decorator of the parameter, likewise.
+    if (getLangOpts().Decorators && Tok.is(tok::at))
+      return TPResult::True;
+
     if ((getLangOpts().MicrosoftExt || getLangOpts().HLSL) &&
         Tok.is(tok::l_square) && hasLambdaLikeContinuation())
       return TPResult::False;

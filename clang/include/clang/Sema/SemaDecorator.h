@@ -550,9 +550,19 @@ public:
   /// its initializer, a data member's before its default member initializer,
   /// which waits for the end of the class; the default arguments of a
   /// function wait for its decorators). A parameter is the function's own
-  /// while the function's decorators run.
+  /// while the function's decorators run, and its own while its decorators
+  /// run.
   bool setInitializer(const DeclaratorDecl *D, const TokenSequence *Tokens,
                       SourceLocation Site, GivenCode &Old);
+  /// The function \p FD has just been declared: runs the decorators of its
+  /// parameters, in the order of the parameters, each on the reflection
+  /// std::meta::parameters_of gives for its parameter; then has the default
+  /// arguments that waited for them parsed. Those of a templated function
+  /// do not run.
+  void runParameterDecorators(FunctionDecl *FD);
+  /// Whether a decorator of the parameter \p Param is running, on any
+  /// declaration of its function.
+  bool isDecoratingParameter(const ParmVarDecl *Param) const;
   /// The undo of setBody and setInitializer: \p D gets \p Old back (none if
   /// its tokens are null).
   void restoreCode(const Decl *D, GivenCode Old);

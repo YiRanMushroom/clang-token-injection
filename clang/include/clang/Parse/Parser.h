@@ -2846,7 +2846,9 @@ private:
         D.getContext(), attrs, ParamInfo, EllipsisLoc,
         D.getCXXScopeSpec().isSet() &&
             D.isFunctionDeclaratorAFunctionDeclaration(),
-        LateParamAttrs, DeferDefaultArgs);
+        LateParamAttrs, DeferDefaultArgs,
+        /*OfFunction=*/D.isFunctionDeclaratorAFunctionDeclaration() ||
+            D.getContext() == DeclaratorContext::LambdaExpr);
   }
 
   /// ParseParameterDeclarationClause - Parse a (possibly empty) parameter-list
@@ -2857,6 +2859,10 @@ private:
   /// FirstArgAttrs is non-null, then the caller parsed those attributes
   /// immediately after the open paren - they will be applied to the DeclSpec of
   /// the first parameter.
+  ///
+  /// DeferDefaultArgs: the default arguments are cached and parsed after the
+  /// decorators of the function. OfFunction: the parameters are those of a
+  /// function or lambda being declared, which may be decorated.
   ///
   /// After returning, ParamInfo will hold the parsed parameters. EllipsisLoc
   /// will be the location of the ellipsis, if any was parsed.
@@ -2889,7 +2895,7 @@ private:
       SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
       SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration = false,
       LateParsedAttrList *LateParamAttrs = nullptr,
-      bool DeferDefaultArgs = false);
+      bool DeferDefaultArgs = false, bool OfFunction = false);
 
   /// \verbatim
   /// [C90]   direct-declarator '[' constant-expression[opt] ']'

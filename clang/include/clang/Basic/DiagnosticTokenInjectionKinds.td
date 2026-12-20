@@ -97,7 +97,8 @@ def note_ti_remove_not_decorator : Note<
   "only a decorator of %0 may remove its annotations">;
 def note_ti_annotate_bad_entity : Note<
   "first argument of 'annotate' does not represent a class, enumeration, "
-  "variable, function, namespace, enumerator or non-static data member">;
+  "variable, function, function parameter, namespace, enumerator or "
+  "non-static data member">;
 def note_ti_annotate_bad_value : Note<
   "second argument of 'annotate' does not represent a value">;
 // define_base / add_base.
@@ -505,6 +506,12 @@ def err_ti_decorator_both_kinds : Error<
   "one taking a token sequence">;
 def err_ti_decorator_no_declaration : Error<
   "a decorator must be followed by a declaration">;
+def err_ti_decorator_on_parameter : Error<
+  "a decorator %select{that takes the tokens of the declaration|macro}0 is "
+  "not supported on a parameter">;
+def err_ti_decorator_not_function_parameter : Error<
+  "a decorator applies to a parameter of a function or of a lambda, not of a "
+  "function type">;
 def err_ti_decorator_no_entity : Error<
   "%select{a using-declaration|a using-directive|a using-enum-declaration|an "
   "explicit instantiation|a static_assert-declaration|a friend declaration "
@@ -577,7 +584,10 @@ def err_ti_replace_recursion : Error<
   "'replace' replaced %0 more than %1 times in a row">;
 def err_ti_discard_not_allowed : Error<
   "'discard' cannot take away %select{a non-static data member|a virtual "
-  "function|an anonymous union|a namespace|a specialization}0">;
+  "function|an anonymous union|a namespace|a specialization|a function "
+  "parameter}0">;
+def err_ti_replace_parameter : Error<
+  "'replace' cannot replace a function parameter">;
 def err_ti_discard_redeclaration : Error<
   "'discard' applies only at the first declaration of %0">;
 def err_ti_replace_spec_decl_of : Error<

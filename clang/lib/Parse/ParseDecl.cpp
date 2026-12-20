@@ -6433,6 +6433,10 @@ bool Parser::isConstructorDeclarator(bool IsUnqualified, bool DeductionGuide,
     return true;
   }
 
+  // A decorator of the first constructor parameter, likewise.
+  if (getLangOpts().Decorators && Tok.is(tok::at))
+    return true;
+
   // If we need to, enter the specified scope.
   DeclaratorScopeObj DeclScopeObj(*this, SS);
   if (SS.isSet() && Actions.ShouldEnterDeclaratorScope(getCurScope(), SS))
@@ -7917,7 +7921,8 @@ void Parser::ParseParameterDeclarationClause(
     DeclaratorContext DeclaratorCtx, ParsedAttributes &FirstArgAttrs,
     SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
     SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration,
-    LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs) {
+    LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs,
+    bool OfFunction) {
 
   // Avoid exceeding the maximum function scope depth.
   // See https://bugs.llvm.org/show_bug.cgi?id=19607
@@ -7972,6 +7977,12 @@ void Parser::ParseParameterDeclarationClause(
     ParsedAttributes ArgDeclAttrs(AttrFactory);
     ParsedAttributes ArgDeclSpecAttrs(AttrFactory);
 
+    // The decorators of the parameter, written before or after its
+    // attributes.
+    TokenInjectionParser::ParameterDecorators ParamDecorators;
+    if (getLangOpts().Decorators)
+      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
+
     if (FirstArgAttrs.Range.isValid()) {
       // If the caller parsed attributes for the first argument, add them now.
       // Take them so that we only apply the attributes to the first parameter.
@@ -7985,6 +7996,8 @@ void Parser::ParseParameterDeclarationClause(
       // Skip any Microsoft attributes before a param.
       MaybeParseMicrosoftAttributes(ArgDeclSpecAttrs);
     }
+    if (getLangOpts().Decorators)
+      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
 
     SourceLocation DSStart = Tok.getLocation();
 
@@ -8098,6 +8111,12 @@ void Parser::ParseParameterDeclarationClause(
           Actions.ActOnParamDeclarator(getCurScope(), ParmDeclarator, ThisLoc);
       // Claim deferred attributes now, before the next parameter can.
       DistributeCLateParsedAttrs(Param, &LateParamAttrs);
+      // The decorators of a parameter run once its function is declared, and
+      // its default argument is read after them: cached here if nothing else
+      // makes it wait.
+      bool AfterParamDecorators = !ParamDecorators.empty() &&
+                                  DeclaratorCtx != DeclaratorContext::Member &&
+                                  !DeferDefaultArgs;
       // Parse the default argument, if any. We parse the default
       // arguments in all dialects; the semantic analysis in
       // ActOnParamDefaultArgument will reject the default argument in
@@ -8107,7 +8126,8 @@ void Parser::ParseParameterDeclarationClause(
 
         // Parse the default argument
         SourceLocation ArgStartLoc;
-        if (DeclaratorCtx == DeclaratorContext::Member || DeferDefaultArgs) {
+        if (DeclaratorCtx == DeclaratorContext::Member || DeferDefaultArgs ||
+            AfterParamDecorators) {
           // If we're inside a class definition, cache the tokens
           // corresponding to the default argument. We'll actually parse
           // them when we see the end of the class definition.
@@ -8122,7 +8142,7 @@ void Parser::ParseParameterDeclarationClause(
           // part of its declaration until its decorators have run.
           if (DeferDefaultArgs)
             TokenInjection->deferDefaultArgument(Param, std::move(DefArgToks));
-          else
+          else if (!AfterParamDecorators)
             Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
                                                       ArgStartLoc);
         } else {
@@ -8185,6 +8205,12 @@ void Parser::ParseParameterDeclarationClause(
         if (TokenInjection)
           TokenInjection->onTokensOf(TokenRecorder::Part::DefaultArgument,
                                      Param, ArgStartLoc);
+      }
+      if (!ParamDecorators.empty()) {
+        TokenInjection->attachParameterDecorators(Param, ParamDecorators);
+        if (AfterParamDecorators)
+          TokenInjection->deferParameterDefaultArgument(Param,
+                                                        std::move(DefArgToks));
       }
 
       ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII,
