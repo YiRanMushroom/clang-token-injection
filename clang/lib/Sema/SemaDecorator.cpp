@@ -159,8 +159,8 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
   // A partial specialization may be decorated; its
-  // decorators run once, at its declaration (an info decorator receives
-  // std::meta::info{} for now), not for each specialization made from it.
+  // decorators run once, at its declaration (an info decorator receives the
+  // null reflection), not for each specialization made from it.
   if (isa<ClassTemplatePartialSpecializationDecl,
           VarTemplatePartialSpecializationDecl>(D)) {
     PerSpecialization = false;
@@ -2480,7 +2480,7 @@ Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
         Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc));
   } else if (isa<ClassTemplatePartialSpecializationDecl,
                  VarTemplatePartialSpecializationDecl>(Entity)) {
-    // A partial specialization: std::meta::info{} for now.
+    // A partial specialization has no reflection: the null reflection.
     Refl = new (S.Context) CXXScalarValueInitExpr(
         S.Context.MetaInfoTy,
         S.Context.getTrivialTypeSourceInfo(S.Context.MetaInfoTy, Loc), Loc);

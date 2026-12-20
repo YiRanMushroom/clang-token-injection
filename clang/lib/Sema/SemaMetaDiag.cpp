@@ -6,8 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the compile-time diagnostics (__builtin_constexpr_diag) metafunction builtins (R12): the checks of their calls
-// and the MetaSemaImpl services the group uses.
+// Sema for the compile-time diagnostics (__builtin_constexpr_diag) metafunction
+// builtins: the checks of their calls and the MetaSemaImpl services the group
+// uses.
 //
 //===----------------------------------------------------------------------===//
 

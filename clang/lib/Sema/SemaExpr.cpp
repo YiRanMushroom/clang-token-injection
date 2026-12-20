@@ -19102,9 +19102,8 @@ ExprResult Sema::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   // canonical template declaration and normalized arguments so equivalent
   // alias specializations have the same reflection identity.
   //
-  // FIXME: This does mean that e.g. ^^A<1+2> becomes ^^A<3>; we might
-  // want to retain the original arguments somehow, but we need to make sure
-  // that doing so doesn't change the fact that ^^A<1+2> == ^^A<3>.
+  // The arguments as written are not kept: ^^A<1+2> is ^^A<3>, which is what
+  // makes the two compare equal.
   if (const auto *T = dyn_cast<TemplateSpecializationType>(QT.getTypePtr());
       T && isTypeAliasAsReflectionName(QT)) {
     auto TL = TSI->getTypeLoc().castAs<TemplateSpecializationTypeLoc>();
