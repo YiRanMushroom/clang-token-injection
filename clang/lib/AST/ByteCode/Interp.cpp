@@ -90,6 +90,14 @@ static bool Jf(InterpState &S, CodePtr OpPC, int32_t Offset) {
   return true;
 }
 
+static bool JmpNoException(InterpState &S, CodePtr OpPC, int32_t Offset) {
+  if (!exceptionInFlight(S)) {
+    S.PC += Offset;
+    return S.noteStep(OpPC);
+  }
+  return true;
+}
+
 static void diagnoseMissingInitializer(InterpState &S, CodePtr OpPC,
                                        const ValueDecl *VD) {
   const SourceInfo &E = S.Current->getSource(OpPC);
