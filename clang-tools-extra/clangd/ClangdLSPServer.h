@@ -36,7 +36,7 @@ namespace clangd {
 /// MessageHandler binds the implemented LSP methods (e.g. onInitialize) to
 /// corresponding JSON-RPC methods ("initialize").
 /// The server also supports $/cancelRequest (MessageHandler provides this).
-/// gcpp (spec 18.3): the argument of the command "Build native code".
+/// gcpp: the argument of the command "Build native code".
 struct BuildNativeArgs {
   URIForFile file;
   std::string module;

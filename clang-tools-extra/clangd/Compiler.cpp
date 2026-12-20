@@ -86,8 +86,8 @@ void disableUnsupportedOptions(CompilerInvocation &CI) {
   CI.getFrontendOpts().PluginArgs.clear();
   CI.getFrontendOpts().ProgramAction = frontend::ParseSyntaxOnly;
   CI.getFrontendOpts().ActionName.clear();
-  // -fconsteval-profile writes a report file on each parse
-  // (recon/spec/behavior.md 19); never from clangd.
+  // -fconsteval-profile writes a report file on each parse; never from
+  // clangd.
   CI.getFrontendOpts().ConstevalProfile = false;
   CI.getFrontendOpts().ConstevalProfilePath.clear();
 

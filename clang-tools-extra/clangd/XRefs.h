@@ -51,7 +51,7 @@ struct LocatedSymbol {
 llvm::raw_ostream &operator<<(llvm::raw_ostream &, const LocatedSymbol &);
 /// Get definition of symbol at a specified \p Pos.
 /// Multiple locations may be returned, corresponding to distinct symbols.
-/// gcpp (spec 18.3): what is at \p Pos was made by token injection.
+/// gcpp: what is at \p Pos was made by token injection.
 bool targetsGeneratedEntity(ParsedAST &AST, Position Pos);
 
 std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,

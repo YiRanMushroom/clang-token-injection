@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// gcpp's generated view in clangd (recon/spec/behavior.md 18.3): the
+// gcpp's generated view in clangd: the
 // background index writes it when it compiles a file whole (Background.cpp),
 // into the build directory's gcpp/generated/ as the gcpp CMake package names
 // it; go-to-definition and hover read the line map beside it.
@@ -114,7 +114,7 @@ bool generatedViewIsStale(llvm::StringRef ViewPath, llvm::StringRef MainFile);
 bool isGeneratedEntity(const NamedDecl &D, const SourceManager &SM);
 
 /// Writes the view of \p Inputs' file to \p ViewPath now, from a compile
-/// that reads the file whole (spec 18.3: go-to-definition refreshes a stale
+/// that reads the file whole (go-to-definition refreshes a stale
 /// view).
 llvm::Error writeGeneratedViewNow(const ParseInputs &Inputs,
                                   llvm::StringRef ViewPath);

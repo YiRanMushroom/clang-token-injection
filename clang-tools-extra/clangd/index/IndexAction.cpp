@@ -176,7 +176,7 @@ public:
     // Instruct the parser to ask our ASTConsumer if it should skip function
     // bodies. The ASTConsumer will take care of skipping only functions inside
     // the files that we have already processed.
-    // gcpp (spec 18.3): a compile that writes the generated view reads every
+    // gcpp: a compile that writes the generated view reads every
     // body, since a body can instantiate a template that a block fills.
     CI.getFrontendOpts().SkipFunctionBodies =
         CI.getFrontendOpts().GeneratedViewFile.empty();
