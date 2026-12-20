@@ -40,6 +40,8 @@ struct GeneratedViewLine {
   unsigned Line;
   unsigned Column;
   std::string Key;
+  /// A declaration the view shows without having generated or changed it.
+  bool Shown = false;
 };
 
 /// The generated view of the translation unit \p S parsed, laid out by

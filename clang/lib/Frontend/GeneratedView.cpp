@@ -147,27 +147,32 @@ void viewLines(StringRef Text, const tooling::Replacements &R,
                std::vector<GeneratedViewLine> &Lines) {
   for (const TokenInjectionDump::ViewEntry &E : Entries) {
     unsigned Offset = R.getShiftedCodePosition(E.Offset);
+    bool Reference = E.Kind == TokenInjectionDump::ViewEntry::Reference;
     // A declaration's entry is the start of a line in the unformatted text:
     // the first character that is not a space.
-    if (!E.Reference)
+    if (!Reference)
       while (Offset < Text.size() &&
              (Text[Offset] == ' ' || Text[Offset] == '\n'))
         ++Offset;
     StringRef Before = Text.take_front(Offset);
     unsigned Line = 1 + unsigned(Before.count('\n'));
-    unsigned Column = E.Reference ? unsigned(Offset - Before.rfind('\n')) : 0;
-    Lines.push_back({Line, Column, E.Key});
+    unsigned Column = Reference ? unsigned(Offset - Before.rfind('\n')) : 0;
+    Lines.push_back(
+        {Line, Column, E.Key, E.Kind == TokenInjectionDump::ViewEntry::Shown});
   }
 }
 
-/// The line map file: "line\tkey" for a declaration, "line\tcolumn\t=key"
-/// for a reference.
+/// The line map file: "line\tkey" for a declaration the view generated or
+/// changed, "line\t~key" for another declaration it shows,
+/// "line\tcolumn\t=key" for a reference.
 std::string lineMapText(ArrayRef<GeneratedViewLine> Lines) {
   std::string Map;
   for (const GeneratedViewLine &L : Lines) {
     Map += Twine(L.Line).str() + "\t";
     if (L.Column)
       Map += Twine(L.Column).str() + "\t=";
+    else if (L.Shown)
+      Map += "~";
     Map += L.Key + "\n";
   }
   return Map;
