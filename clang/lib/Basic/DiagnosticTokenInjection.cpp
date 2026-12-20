@@ -14,14 +14,40 @@
 //
 //===----------------------------------------------------------------------===//
 
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/Diagnostic.h"
-#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/FileManager.h"
+#include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Basic/TextOrigin.h"
 
 using namespace clang;
+
+/// The name of the macro whose call starts at \p Text: the identifier of
+/// name!(...), or, for the call of an operator macro, which starts at its
+/// operator, 'operator' and that operator (the longest one \p Text starts
+/// with; a bracket stands for the pair). \p IsOperator tells which.
+static std::string macroCallName(StringRef Text, bool &IsOperator) {
+  size_t Length = 0;
+  while (Length < Text.size() &&
+         (isAsciiIdentifierContinue(Text[Length]) || !isASCII(Text[Length])))
+    ++Length;
+  IsOperator = Length == 0;
+  if (!IsOperator)
+    return Text.take_front(Length).str();
+  if (Text.starts_with("[") || Text.starts_with("("))
+    return ("operator" + Text.take_front(1) + (Text[0] == '[' ? "]" : ")"))
+        .str();
+  StringRef Op;
+  for (unsigned K = OO_None + 1; K != NUM_OVERLOADED_OPERATORS; ++K) {
+    StringRef Spelling =
+        getOperatorSpelling(static_cast<OverloadedOperatorKind>(K));
+    if (Spelling.size() > Op.size() && Text.starts_with(Spelling))
+      Op = Spelling;
+  }
+  return ("operator" + Op).str();
+}
 
 /// Token injection: reports, after a diagnostic at \p Loc, a note for each
 /// level of the expansion chain of \p Loc that an injection made (the kinds
@@ -43,18 +69,20 @@ static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
     if (!Expansion.isTokenInjectionExpansion())
       continue;
     SourceLocation Site = Expansion.getExpansionLocStart();
-    // A macro call name!(...): the site starts at the macro name.
-    StringRef Name;
+    // A macro call: the site starts at the macro name, or at the operator.
+    std::string Name;
+    bool IsOperator = false;
     if (Expansion.getKind() == SrcMgr::ExpansionKind::MacroCall) {
       bool Invalid = false;
-      const char *Begin = SM.getCharacterData(SM.getSpellingLoc(Site), &Invalid);
-      const char *End = Begin;
-      while (!Invalid && (isAsciiIdentifierContinue(*End) || !isASCII(*End)))
-        ++End;
-      Name = StringRef(Begin, End - Begin);
+      StringRef Text =
+          SM.getBufferData(SM.getFileID(SM.getSpellingLoc(Site)), &Invalid);
+      if (!Invalid)
+        Name = macroCallName(
+            Text.drop_front(SM.getFileOffset(SM.getSpellingLoc(Site))),
+            IsOperator);
     }
     Diags.Report(Site, diag::note_ti_expansion)
-        << unsigned(Expansion.getKind()) - 1 << Name << Name.empty();
+        << unsigned(Expansion.getKind()) - 1 << Name << IsOperator;
   }
 }
 

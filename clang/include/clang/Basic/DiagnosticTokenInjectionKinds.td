@@ -144,12 +144,12 @@ def err_ti_injection_unexpected_close_brace : Error<
 def err_ti_injected_module_decl : Error<
   "cannot inject %select{a module-declaration|an import-declaration}0">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
-// kind is SrcMgr::ExpansionKind minus one; an operator macro's call has no
-// name at its site).
+// kind is SrcMgr::ExpansionKind minus one; the call of an operator macro is
+// named by its operator).
 // After a diagnostic on tokens of tokenize with a text_origin, at the call.
 def note_ti_text_origin : Note<"in tokens made by tokenize here">;
 def note_ti_expansion : Note<
-  "%select{in expansion of %select{macro '%1'|an operator macro}2|"
+  "%select{in expansion of %select{macro|operator macro}2 '%1'|"
   "in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
   "in initializer set here by set_initializer}0">;
