@@ -5345,6 +5345,19 @@ private:
   ///          on failure, an ExprError.
   ExprResult ParseCXXReflectExpression();
 
+  /// Parses the operand of '^^' when it is the global namespace, a
+  /// reflection-name or an id-expression; std::nullopt when the operand is to
+  /// be read as a type-id.
+  std::optional<ExprResult>
+  ParseCXXReflectNameOperand(SourceLocation CaretCaretLoc);
+
+  /// Tentatively parses the operand of '^^' after its nested-name-specifier
+  /// as a reflection-name or id-expression; std::nullopt, with no token
+  /// consumed, when it continues like a type.
+  std::optional<ExprResult>
+  TryParseCXXReflectIdExpression(SourceLocation CaretCaretLoc,
+                                 CXXScopeSpec &SS);
+
   //===--------------------------------------------------------------------===//
   // C++26 splices (ParseSplice.cpp)
 
@@ -5358,6 +5371,31 @@ private:
   /// \p AllowMemberReference: the splice is the operand of '&'.
   ExprResult ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
                                   bool AllowMemberReference);
+
+  /// Parses a splice-scope-specifier ('[: r :]::',
+  /// 'template [: r :]<args>::') into \p SS and sets \p HasScopeSpecifier;
+  /// a splice that no '::' follows is left as a tok::annot_splice. Returns
+  /// true on error (diagnosed).
+  bool ParseSpliceScopeSpecifier(CXXScopeSpec &SS, bool IsTypename,
+                                 bool &HasScopeSpecifier);
+
+  /// What begins with 'template', '[:' or a splice where a cast-expression is
+  /// expected.
+  enum class SplicePrimaryKind {
+    /// A splice-expression, parsed.
+    Expression,
+    /// A splice-scope-specifier, annotated: the expression is parsed again.
+    ScopeSpecifier,
+    /// 'template' that no splice follows: not an expression.
+    NotExpression,
+    /// An error (diagnosed).
+    Invalid,
+  };
+
+  /// Parses a splice-expression into \p Res, or annotates the
+  /// splice-scope-specifier an expression begins with.
+  SplicePrimaryKind ParseCXXSplicePrimaryExpression(bool IsAddressOfOperand,
+                                                    ExprResult &Res);
 
   /// Parses the splice after '.' or '->' of a class member access
   /// ('[: r :]', 'template [: r :]<args>'), the current token being '[:' or
