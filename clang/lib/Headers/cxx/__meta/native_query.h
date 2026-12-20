@@ -1262,7 +1262,7 @@ struct wire<_Tp> {
 
 template <> struct std::hash<std::meta::native::info> {
   ::std::size_t operator()(std::meta::native::info __r) const noexcept {
-    return ::std::hash<unsigned long long>()(__r.__handle());
+    return ::std::hash<unsigned long long>()(__r.__identity());
   }
 };
 
