@@ -18,8 +18,8 @@
 #include "PrimType.h"
 #include "Program.h"
 #include "clang/AST/Attr.h"
-#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/DynamicRecursiveASTVisitor.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
@@ -76,7 +76,7 @@ private:
   const ScopeKind VarScope;
 };
 
-[[maybe_unused]] static bool blockEndsInReturn(const Stmt *S) {
+static bool blockEndsInReturn(const Stmt *S) {
   if (isa<ReturnStmt>(S))
     return true;
 
@@ -3961,7 +3961,6 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
                                           unsigned TryBlockStart,
                                           unsigned TryBlockEnd,
                                           bool IsFunctionTryBlock) {
-
   // Jump after handlers if nothing was thrown.
   LabelTy EndLabel = this->getLabel();
   this->jump(EndLabel, S);
@@ -3977,6 +3976,7 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
     CatchExceptionScope<Emitter> CatchScope(this);
 
     unsigned HandlerOffset = this->currentCodeSize();
+    // A catch-all handler has no exception variable.
     if (ExceptionDecl) {
       if (OptPrimType T = classify(CatchType)) {
         unsigned LocalOffset = allocateLocalPrimitive(
@@ -3991,7 +3991,8 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
         if (!this->emitSetLocal(*T, LocalOffset, S))
           return false;
       } else {
-        UnsignedOrNone LocalOffset = allocateLocal(ExceptionDecl, CatchType, ScopeKind::Catch);
+        UnsignedOrNone LocalOffset =
+            allocateLocal(ExceptionDecl, CatchType, ScopeKind::Catch);
         if (!LocalOffset)
           return false;
 
@@ -4000,8 +4001,8 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
         if (!this->emitGetPtrExceptionValue(Handler))
           return false;
 
-        // Copy the exception object to the local variable, either via copy ctor
-        // or memcpy.
+        // Copy the exception object to the local variable, either via copy
+        // ctor or memcpy.
         if (const Expr *Init = ExceptionDecl->getInit()) {
           const CXXConstructorDecl *Ctor =
               cast<CXXConstructExpr>(Init)->getConstructor();
@@ -4017,8 +4018,6 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
             return false;
         }
       }
-    } else {
-      // This is a catch-all handler.
     }
     const Type *CatchTypePtr = CatchType.getTypePtrOrNull();
 
@@ -4027,8 +4026,8 @@ bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
     if (!this->visitStmt(HandlerBlock))
       return false;
 
-    // function-try-blocks in constructors and restructors implicitly rethrow at
-    // the end of their catch handlers.
+    // function-try-blocks in constructors and destructors implicitly rethrow
+    // at the end of their catch handlers.
     if (IsFunctionTryBlock) {
       if (!this->emitReThrow(S) || !this->emitExceptionExitCleanup(S) ||
           !this->emitThrow(S))
@@ -5310,7 +5309,7 @@ bool Compiler<Emitter>::VisitStmtExpr(const StmtExpr *E) {
 
     assert(S == Result);
     // The variables of the block are destroyed after its value has been
-    // computed (FIX-BC-STMTEXPR-DTOR).
+    // computed.
     if (const Expr *ResultExpr = dyn_cast<Expr>(S))
       return this->delegate(ResultExpr) && BS.destroyLocals();
     if (!this->visitStmt(S))
@@ -5623,10 +5622,11 @@ bool Compiler<Emitter>::visitZeroArrayInitializer(QualType T, const Expr *E) {
   return false;
 }
 
+static bool hasDefaultInitMetaInfo(const Record *R);
+
 /// Whether default-initializing an object described by \p D, without a
 /// constructor body, initializes anything: whether it has a std::meta::info
 /// subobject outside a union ([dcl.init.general]).
-static bool hasDefaultInitMetaInfo(const Record *R);
 static bool hasDefaultInitMetaInfo(const Descriptor *D) {
   if (D->isPrimitive() || D->isPrimitiveArray())
     return D->getPrimType() == PT_Reflect;
@@ -6860,7 +6860,7 @@ bool Compiler<Emitter>::VisitBuiltinCallExpr(const CallExpr *E,
   if (!this->emitCallBI(E, BuiltinID, E))
     return false;
 
-  // R10C: a metafunction throws std::meta::exception on error.
+  // A metafunction throws std::meta::exception on error.
   if (Ctx.ExceptionsEnabled && meta::throwsMetaException(ASTCtx, BuiltinID) &&
       !this->emitCallCatchEpilog(E))
     return false;
@@ -7121,7 +7121,6 @@ bool Compiler<Emitter>::VisitCallExpr(const CallExpr *E) {
           (isa<CXXOperatorCallExpr>(E) && Func->hasImplicitThisPointer());
       for (unsigned I = NumParams, N = E->getNumArgs(); I != N; ++I)
         VarArgSize += align(primSize(classify(E->getArg(I)).value_or(PT_Ptr)));
-
       if (!this->emitCallVar(Func, VarArgSize, E))
         return false;
     } else {
@@ -7452,8 +7451,8 @@ bool Compiler<Emitter>::visitDeclStmt(const DeclStmt *DS,
 
 template <class Emitter>
 bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
-  // Under -ftoken-injection a return may leave a statement expression
-  // (T2-STMTEXPR-RETURN): the operands of the enclosing expressions that are
+  // Under -ftoken-injection a return may leave a statement expression: the
+  // operands of the enclosing expressions that are
   // still on the stack are dropped by Ret/RetVoid, the variables of the
   // statement expression are destroyed by the cleanups below.
   if (this->InStmtExpr && !Ctx.getLangOpts().TokenInjection)
@@ -7461,7 +7460,7 @@ bool Compiler<Emitter>::visitReturnStmt(const ReturnStmt *RS) {
   // An expression evaluated on its own (EvalEmitter; function bodies are
   // compiled by ByteCodeEmitter) that a return would leave: no value, not a
   // constant expression (as CodeGen's isEvaluatable asks of a ?: with such a
-  // branch, spec 16a).
+  // branch).
   if constexpr (std::is_same_v<Emitter, EvalEmitter>)
     if (this->InStmtExpr)
       return this->emitInvalid(RS);
@@ -8413,8 +8412,8 @@ bool Compiler<Emitter>::compileConstructorBody(const CXXConstructorDecl *Ctor,
       if (!visitStmt(Body))
         return false;
     } else {
-      // FIXME: Remove this.
-      // direct try {} body.
+      // A function-try-block with exceptions disabled (compileTryConstructor
+      // takes it otherwise): the try block in a scope of its own.
       LocalScope<Emitter> Scope(this);
       if (!visitStmt(Body))
         return false;
@@ -8437,10 +8436,9 @@ bool Compiler<Emitter>::compileConstructor(const CXXConstructorDecl *Ctor,
   return this->emitFunctionReturn(Ctor, ReturnType);
 }
 
-/// Compile a constructor immediately followed by try statement.
-/// The constructor initializers must be part of the try statement
-/// and the catch handlers must rethrow.
-/// For detailed comments, see VisitCXXTryStmt.
+/// Compiles a constructor whose body is a function-try-block: the
+/// constructor initializers are part of the try block, and the catch handlers
+/// rethrow. See visitCXXTryStmt.
 template <class Emitter>
 bool Compiler<Emitter>::compileTryConstructor(const CXXConstructorDecl *Ctor) {
   assert(Ctx.ExceptionsEnabled);
@@ -8553,10 +8551,7 @@ bool Compiler<Emitter>::compileDestructorBody(const CXXDestructorDecl *Dtor,
   if (!this->emitMarkDestroyed(Dtor))
     return false;
 
-  if (!this->emitPopPtr(Dtor))
-    return false;
-
-  return true;
+  return this->emitPopPtr(Dtor);
 }
 
 template <class Emitter>
@@ -8635,7 +8630,8 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
       if (!visitStmt(Body))
         return false;
     } else {
-      // direct try {} body.
+      // A function-try-block with exceptions disabled: the try block in a
+      // scope of its own.
       LocalScope<Emitter> Scope(this);
       if (!visitStmt(Body))
         return false;
@@ -8652,12 +8648,9 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
     return false;
   }
 
-  if (Ctx.ExceptionsEnabled) {
-    bool CanThrow =
-        Function::mayThrow(F->getType()->castAs<FunctionProtoType>());
-    if (CanThrow)
-      return this->emitAfterRet(SourceInfo{});
-  }
+  if (Ctx.ExceptionsEnabled &&
+      Function::mayThrow(F->getType()->castAs<FunctionProtoType>()))
+    return this->emitAfterRet(SourceInfo{});
   return true;
 }
 
@@ -9401,7 +9394,6 @@ template <class Emitter> bool Compiler<Emitter>::emitCleanup() {
     if (!C->destroyLocals())
       return false;
   }
-
   return true;
 }
 
@@ -9652,10 +9644,8 @@ bool Compiler<Emitter>::emitRecordDestructionPop(const Record *R,
     return false;
   assert(DtorFunc->hasThisPointer());
   assert(DtorFunc->getNumParams() == 1);
-
   if (!this->emitCall(DtorFunc, 0, Loc))
     return false;
-
   if (Ctx.ExceptionsEnabled && DtorFunc->canThrow())
     return this->emitCallCatchEpilog(Loc, /*DestroyScopes=*/false);
 
@@ -9802,26 +9792,18 @@ bool Compiler<Emitter>::emitBuiltinBitCast(const CastExpr *E) {
 template <class Emitter>
 bool Compiler<Emitter>::emitFunctionReturn(const FunctionDecl *FD,
                                            OptPrimType ReturnType) {
-  bool NeedsAfterRet = false;
-  if (Ctx.ExceptionsEnabled)
-    NeedsAfterRet =
-        Function::mayThrow(FD->getType()->castAs<FunctionProtoType>());
-
-  if (!NeedsAfterRet) {
-    if (ReturnType)
-      return this->emitRet(*ReturnType, FD);
-
-    return this->emitRetVoid(FD);
-  }
-
-  if (ReturnType)
-    return this->emitRet(*ReturnType, FD) && this->emitAfterRet(FD);
-  return this->emitRetVoid(FD) && this->emitAfterRet(FD);
+  if (ReturnType ? !this->emitRet(*ReturnType, FD) : !this->emitRetVoid(FD))
+    return false;
+  // A function that may throw ends with the code that leaves it by an
+  // exception.
+  if (Ctx.ExceptionsEnabled &&
+      Function::mayThrow(FD->getType()->castAs<FunctionProtoType>()))
+    return this->emitAfterRet(FD);
+  return true;
 }
 
 template <class Emitter>
 bool Compiler<Emitter>::call(const Function *Func, SourceInfo Loc) {
-
   if (!this->emitCall(Func, 0, Loc))
     return false;
 
