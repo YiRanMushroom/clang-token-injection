@@ -47,6 +47,7 @@
 #include <vector>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <cstdlib>
 
 // The lookup of a symbol among the loaded modules, for __find_host:
@@ -595,13 +596,53 @@ void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
     __x = __structural_from<_Tp>(__d);
   }
 }
-/// A value built from its encoding: by its interface, from_structural(r);
-/// else value-initialized, then each member assigned.
+/// Whether the class \p _Tp, structural by the standard rule, is built by
+/// aggregate initialization from its bases and members in order, so that
+/// none of them needs a default constructor (a member structural by its
+/// interface often has none). Not for array members: a function cannot
+/// return one.
+template <class _Tp> consteval bool __structural_by_aggregate() {
+  if constexpr (!is_class_v<_Tp> || !is_aggregate_v<_Tp>) {
+    return false;
+  } else {
+    for (::std::meta::info __m : ::std::meta::nonstatic_data_members_of(
+             ^^_Tp, ::std::meta::access_context::unchecked()))
+      if (::std::meta::is_array_type(::std::meta::type_of(__m)))
+        return false;
+    return true;
+  }
+}
+/// The types of \p _Tp's bases, then of its members: the elements of its
+/// aggregate initialization.
+template <class _Tp> consteval ::std::vector<::std::meta::info> __structural_parts() {
+  constexpr auto __ctx = ::std::meta::access_context::unchecked();
+  ::std::vector<::std::meta::info> __p;
+  for (::std::meta::info __b : ::std::meta::bases_of(^^_Tp, __ctx))
+    __p.push_back(::std::meta::type_of(__b));
+  for (::std::meta::info __m : ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx))
+    __p.push_back(::std::meta::remove_cv(::std::meta::type_of(__m)));
+  return __p;
+}
+template <class _Tp, ::std::size_t... _Ip>
+_Tp __structural_aggregate(const __lazy_t<_Tp, wire_data> &__d,
+                           ::std::index_sequence<_Ip...>) {
+  static constexpr auto __parts =
+      ::std::define_static_array(__structural_parts<_Tp>());
+  return _Tp{__structural_from<typename[:__parts[_Ip]:]>(__d[_Ip])...};
+}
+
+/// A value built from its encoding: by its interface, from_structural(r); an
+/// aggregate from its parts; else value-initialized, then each member
+/// assigned.
 template <__structural _Tp>
 _Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d) {
   if constexpr (is_class_v<_Tp> && !__by_rule<_Tp>()) {
     return ::std::meta::structural_interface<_Tp>::from_structural(
         __structural_from<__structural_r<_Tp>>(__d));
+  } else if constexpr (__structural_by_aggregate<_Tp>()) {
+    constexpr ::std::size_t __n = __structural_parts<_Tp>().size();
+    __wire_check_size<_Tp>(__d, __n);
+    return __structural_aggregate<_Tp>(__d, ::std::make_index_sequence<__n>());
   } else {
     _Tp __x{};
     __structural_assign(__x, __d);

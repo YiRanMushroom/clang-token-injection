@@ -54,6 +54,18 @@ template <> struct std::meta::structural_interface<celsius> {
   static constexpr celsius from_structural(int r) { return celsius(r); }
 };
 export struct reading { celsius low, high; int room; };
+// No default constructor: an aggregate holding one is built from its parts.
+export class kelvin {
+  int k_;
+public:
+  constexpr explicit kelvin(int k) : k_(k) {}
+  constexpr int k() const { return k_; }
+};
+template <> struct std::meta::structural_interface<kelvin> {
+  static constexpr int to_structural(const kelvin &v) { return v.k(); }
+  static constexpr kelvin from_structural(int r) { return kelvin(r); }
+};
+export struct span_k : base { kelvin low, high; };
 
 export namespace gen {
 @impl long tuple_sum(info v) {
@@ -63,6 +75,10 @@ export namespace gen {
 @impl int span_of(info v) {
   reading r = extract<reading>(v);
   return r.high.tenths() - r.low.tenths() + r.room;
+}
+@impl int kelvin_span(info v) {
+  span_k s = extract<span_k>(v);
+  return s.high.k() - s.low.k() + s.b;
 }
 @impl info warmer(info v) {
   return reflect_constant(celsius(extract<celsius>(v).tenths() + 5));
@@ -122,8 +138,21 @@ template <> struct std::meta::structural_interface<celsius> {
   static constexpr celsius from_structural(int r) { return celsius(r); }
 };
 struct reading { celsius low, high; int room; };
+// No default constructor: an aggregate holding one is built from its parts.
+class kelvin {
+  int k_;
+public:
+  constexpr explicit kelvin(int k) : k_(k) {}
+  constexpr int k() const { return k_; }
+};
+template <> struct std::meta::structural_interface<kelvin> {
+  static constexpr int to_structural(const kelvin &v) { return v.k(); }
+  static constexpr kelvin from_structural(int r) { return kelvin(r); }
+};
+struct span_k : base { kelvin low, high; };
 
 namespace gen {
+@nc consteval int kelvin_span(std::meta::info);
 @nc consteval long tuple_sum(std::meta::info);
 @nc consteval int span_of(std::meta::info);
 @nc consteval std::meta::info warmer(std::meta::info);
@@ -153,6 +182,8 @@ static_assert(gen::tuple_sum(^^t) == 6);
 static_assert(gen::tuple_sum(std::meta::reflect_constant(t)) == 6);
 constexpr reading rd{celsius(180), celsius(215), 3};
 static_assert(gen::span_of(^^rd) == 38);
+constexpr span_k sk{{1}, kelvin(270), kelvin(300)};
+static_assert(gen::kelvin_span(^^sk) == 31);
 constexpr celsius c7(7);
 static_assert(std::meta::extract<celsius>(gen::warmer(^^c7)).tenths() == 12);
 static_assert(std::meta::extract<celsius>(
