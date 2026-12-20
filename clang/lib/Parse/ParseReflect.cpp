@@ -40,7 +40,7 @@ ExprResult Parser::ParseCXXReflectExpression() {
   SourceLocation CaretCaretLoc = ConsumeToken();
   // Token injection: a macro call where the operand starts is expanded
   // first, as where a type starts ('^^typ!(x)' reflects the type it expands
-  // to; spec 3a.2 reads a waiting call in a type position so).
+  // to; a waiting call in a type position is read so).
   while (TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::DeclSpecifier))
     ;
@@ -85,7 +85,7 @@ ExprResult Parser::ParseCXXReflectExpression() {
   // The lookup of the operand does not ignore functions, so a nested-name-
   // specifier nominating a class C followed by the injected-class-name of C
   // names the constructors of C ([class.qual]/2): '^^S::S' reflects the
-  // constructor, or is an overload set (GCC). Unqualified, '^^S' is the class.
+  // constructor, or is an overload set. Unqualified, '^^S' is the class.
   if (Tok.isOneOf(tok::identifier, tok::kw_operator, tok::kw_template,
                   tok::tilde, tok::annot_template_id)) {
     TentativeParsingAction TPA(*this);

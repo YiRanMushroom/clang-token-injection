@@ -133,8 +133,8 @@ ExprResult Parser::ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
   ExprResult E = Actions.Reflection().ActOnCXXSpliceExpr(
       TemplateKWLoc, Splice, AllowMemberReference, CallForm);
   // X5 (-fsplice-ctor-dtor): '[: c :]{args}' is list-initialization by the
-  // constructor c; a brace counts only after a splice known to designate one
-  // (as GCC).
+  // constructor c; a brace counts only after a splice known to designate
+  // one.
   if (E.isUsable() && CallForm == SpliceCallForm::Braces &&
       SemaReflection::getSplicedConstructor(E.get())) {
     ExprResult List = ParseBraceInitializer();

@@ -861,7 +861,7 @@ Parser::TPResult Parser::TryParseOperatorId() {
   ConsumeToken();
 
   // Maybe this is an operator-function-id.
-  // -ftoken-injection (spec 16c): operator return void.
+  // -ftoken-injection: operator return void.
   if (getLangOpts().TokenInjection && Tok.is(tok::kw_return) &&
       NextToken().is(tok::kw_void)) {
     ConsumeToken();
