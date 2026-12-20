@@ -198,7 +198,6 @@ private:
   void createFileSymbols();
   void setWeakDefaultNames();
   void assignSectionNumbers();
-  const COFFSection *associatedSection(const COFFSection &Section);
   void assignFileOffsets();
 };
 
@@ -748,6 +747,12 @@ static bool isAssociative(const COFFSection &Section) {
          COFF::IMAGE_COMDAT_SELECT_ASSOCIATIVE;
 }
 
+/// Whether \p Section is a table of the C runtime's initializers or
+/// terminators (.CRT$XCU and the like), whose entries run in section order.
+static bool isInitializerTable(const COFFSection &Section) {
+  return StringRef(Section.Name).starts_with(".CRT$X");
+}
+
 void WinCOFFWriter::assignSectionNumbers() {
   size_t I = 1;
   auto Assign = [&](COFFSection &Section) {
@@ -757,52 +762,20 @@ void WinCOFFWriter::assignSectionNumbers() {
     ++I;
   };
 
-  // Sections are numbered in the order they were made: the linker keeps
-  // that order for sections of one name, so the .CRT$XCU entries of dynamic
-  // initializers run as they were emitted (an inline variable's, in an
-  // associative section, before a later variable's in the plain one).
   // Although it is not explicitly requested by the Microsoft COFF spec,
   // we should avoid emitting forward associative section references,
-  // because MSVC link.exe as of 2017 cannot handle that: an associative
-  // section made before its leader waits for it.
-  DenseMap<const COFFSection *, SmallVector<COFFSection *, 1>> Waiting;
-  SmallVector<COFFSection *, 4> Ready;
-  auto AssignWithFollowers = [&](COFFSection &First) {
-    Ready.push_back(&First);
-    while (!Ready.empty()) {
-      COFFSection *Section = Ready.pop_back_val();
-      Assign(*Section);
-      if (auto It = Waiting.find(Section); It != Waiting.end()) {
-        Ready.append(It->second.rbegin(), It->second.rend());
-        Waiting.erase(It);
-      }
-    }
-  };
-  for (const std::unique_ptr<COFFSection> &Section : Sections) {
-    const COFFSection *Leader = nullptr;
-    if (isAssociative(*Section))
-      Leader = associatedSection(*Section);
-    if (Leader && !Leader->Number)
-      Waiting[Leader].push_back(Section.get());
-    else
-      AssignWithFollowers(*Section);
-  }
-  // Sections whose leader is not numbered (an error, reported later).
+  // because MSVC link.exe as of 2017 cannot handle that.
+  // The linker keeps section order within one .CRT$X* name, and that order
+  // is the order the dynamic initializers run in, so these sections are
+  // numbered with the associative ones, in the order they were made: an
+  // inline variable's initializer (associative with the variable) runs before
+  // a later variable's (in the plain section), as in the source.
   for (const std::unique_ptr<COFFSection> &Section : Sections)
-    if (!Section->Number)
+    if (!isAssociative(*Section) && !isInitializerTable(*Section))
       Assign(*Section);
-}
-
-/// The section that the associative section \p Section is associated with,
-/// or null if its COMDAT symbol has none here.
-const COFFSection *
-WinCOFFWriter::associatedSection(const COFFSection &Section) {
-  const MCSymbol *AssocMCSym = Section.MCSection->getCOMDATSymbol();
-  if (!AssocMCSym || !AssocMCSym->isInSection())
-    return nullptr;
-  const auto *AssocMCSec =
-      static_cast<const MCSectionCOFF *>(&AssocMCSym->getSection());
-  return SectionMap.lookup(AssocMCSec);
+  for (const std::unique_ptr<COFFSection> &Section : Sections)
+    if (isAssociative(*Section) || isInitializerTable(*Section))
+      Assign(*Section);
 }
 
 // Assign file offsets to COFF object file structures.
