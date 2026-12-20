@@ -94,6 +94,72 @@ bool get8(const char *&P, const char *E, unsigned long long &V) {
   return true;
 }
 
+/// 'I': the sign, the count of words, the words, least significant first.
+bool parseBigInteger(const char *&P, const char *E, Wire &W) {
+  unsigned long long N = 0;
+  if (P == E || (unsigned char)*P > 1)
+    return false;
+  W.FClass = *P++ ? 0x80 : 0;
+  if (!get8(P, E, N) || N > (unsigned long long)(E - P) / 8)
+    return false;
+  SmallVector<uint64_t, 4> Words(std::max(N, 1ull), 0);
+  for (unsigned long long I = 0, X; I != N; ++I) {
+    get8(P, E, X);
+    Words[I] = X;
+  }
+  W.Mag = llvm::APInt(64 * Words.size(), Words);
+  return true;
+}
+
+/// 'a': a list of integers stored as they are: the element class ('i', 'u',
+/// 'b'), its size, the count, the values. Read as a list 'l'.
+bool parsePackedList(const char *&P, const char *E, Wire &W) {
+  unsigned long long N = 0;
+  if (E - P < 2)
+    return false;
+  char Class = P[0];
+  unsigned Size = (unsigned char)P[1];
+  P += 2;
+  if ((Class != 'i' && Class != 'u' && Class != 'b') ||
+      (Size != 1 && Size != 2 && Size != 4 && Size != 8) ||
+      (Class == 'b' && Size != 1) || !get8(P, E, N) ||
+      N > (unsigned long long)(E - P) / Size)
+    return false;
+  W.Kind = 'l';
+  W.L.resize(N);
+  for (Wire &X : W.L) {
+    unsigned long long V = 0;
+    std::memcpy(&V, P, Size);
+    P += Size;
+    if (Class == 'i') {
+      unsigned Shift = 64 - 8 * Size;
+      X.Kind = 'i';
+      X.I = (long long)(V << Shift) >> Shift;
+    } else {
+      X.Kind = 'u';
+      X.U = Class == 'b' ? V != 0 : V;
+    }
+  }
+  return true;
+}
+
+/// 'f': the class byte, then for a finite value the exponent and the two
+/// words of the odd part.
+bool parseFloat(const char *&P, const char *E, Wire &W) {
+  if (P == E)
+    return false;
+  W.FClass = (unsigned char)*P++;
+  if ((W.FClass & 0x7f) > 2)
+    return false;
+  if ((W.FClass & 0x7f) != 0)
+    return true;
+  unsigned long long X;
+  if (!get8(P, E, X) || !get8(P, E, W.Hi) || !get8(P, E, W.Lo))
+    return false;
+  W.E = (long long)X;
+  return true;
+}
+
 bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
   if (P == E || Depth > 64)
     return false;
@@ -107,21 +173,8 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
     return true;
   case 'u':
     return get8(P, E, W.U);
-  case 'I': {
-    // The sign, the count of words, the words, least significant first.
-    if (P == E || (unsigned char)*P > 1)
-      return false;
-    W.FClass = *P++ ? 0x80 : 0;
-    if (!get8(P, E, N) || N > (unsigned long long)(E - P) / 8)
-      return false;
-    SmallVector<uint64_t, 4> Words(std::max(N, 1ull), 0);
-    for (unsigned long long I = 0, X; I != N; ++I) {
-      get8(P, E, X);
-      Words[I] = X;
-    }
-    W.Mag = llvm::APInt(64 * Words.size(), Words);
-    return true;
-  }
+  case 'I':
+    return parseBigInteger(P, E, W);
   case 's':
     if (!get8(P, E, N) || (unsigned long long)(E - P) < N)
       return false;
@@ -136,50 +189,10 @@ bool parseWire(const char *&P, const char *E, Wire &W, unsigned Depth = 0) {
       if (!parseWire(P, E, X, Depth + 1))
         return false;
     return true;
-  case 'a': {
-    // A list of integers stored as they are: the element class ('i', 'u',
-    // 'b'), its size, the count, the values.
-    if (E - P < 2)
-      return false;
-    char Class = P[0];
-    unsigned Size = (unsigned char)P[1];
-    P += 2;
-    if ((Class != 'i' && Class != 'u' && Class != 'b') ||
-        (Size != 1 && Size != 2 && Size != 4 && Size != 8) ||
-        (Class == 'b' && Size != 1) || !get8(P, E, N) ||
-        N > (unsigned long long)(E - P) / Size)
-      return false;
-    W.Kind = 'l';
-    W.L.resize(N);
-    for (Wire &X : W.L) {
-      unsigned long long V = 0;
-      std::memcpy(&V, P, Size);
-      P += Size;
-      if (Class == 'i') {
-        unsigned Shift = 64 - 8 * Size;
-        X.Kind = 'i';
-        X.I = (long long)(V << Shift) >> Shift;
-      } else {
-        X.Kind = 'u';
-        X.U = Class == 'b' ? V != 0 : V;
-      }
-    }
-    return true;
-  }
-  case 'f': {
-    if (P == E)
-      return false;
-    W.FClass = (unsigned char)*P++;
-    if ((W.FClass & 0x7f) > 2)
-      return false;
-    if ((W.FClass & 0x7f) != 0)
-      return true;
-    unsigned long long X;
-    if (!get8(P, E, X) || !get8(P, E, W.Hi) || !get8(P, E, W.Lo))
-      return false;
-    W.E = (long long)X;
-    return true;
-  }
+  case 'a':
+    return parsePackedList(P, E, W);
+  case 'f':
+    return parseFloat(P, E, W);
   default:
     return false;
   }
@@ -674,6 +687,52 @@ unsigned builtinID(ASTContext &C, StringRef Name) {
   return C.Idents.get(Name).getBuiltinID();
 }
 
+/// One value of the arguments of a query: a reflection, an integer, or an
+/// array (of \p Arrays, at Index).
+struct FlatValue {
+  enum { Info, Int, Arr, Text } K;
+  APValue R;
+  uint64_t I = 0;
+  size_t Index = 0;
+};
+/// The values of the query's arguments, in order: an access_context is two
+/// reflections, a range an array and a count, text an array and a length.
+bool flatValues(ASTContext &C, ArrayRef<QArg> A,
+                SmallVectorImpl<FlatValue> &Vals,
+                std::vector<std::vector<APValue>> &Arrays) {
+  Arrays.reserve(A.size());
+  for (const QArg &X : A) {
+    switch (X.K) {
+    case 'h':
+    case 'q':
+    case 'k':
+      Vals.push_back({FlatValue::Info, X.R});
+      break;
+    case 'a':
+      Vals.push_back({FlatValue::Info, X.R});
+      Vals.push_back({FlatValue::Info, X.R2});
+      break;
+    case 'i':
+    case 'u':
+      Vals.push_back({FlatValue::Int, APValue(), X.U});
+      break;
+    case 'l':
+      Arrays.push_back(X.List);
+      Vals.push_back({FlatValue::Arr, APValue(), 0, Arrays.size() - 1});
+      Vals.push_back({FlatValue::Int, APValue(), X.List.size()});
+      break;
+    case 's':
+      Arrays.push_back(SemaNative::DirectQuery::chars(X.S, C.CharTy, C));
+      Vals.push_back({FlatValue::Text, APValue(), 0, Arrays.size() - 1});
+      Vals.push_back({FlatValue::Int, APValue(), X.S.size()});
+      break;
+    default:
+      return false;
+    }
+  }
+  return true;
+}
+
 /// The arguments of the builtin \p ID from the query's: each parameter takes
 /// the next value (an access_context is two reflections, a range a pointer
 /// and a count, text a pointer and a length); a missing trailing integer is
@@ -687,51 +746,16 @@ bool flatten(SemaNative::DirectQuery &Q, unsigned ID, ArrayRef<QArg> A,
   const auto *FPT = FT.isNull() ? nullptr : FT->getAs<FunctionProtoType>();
   if (!FPT)
     return false;
-  // The values in order: reflections, integers, arrays.
-  struct Val {
-    enum { Info, Int, Arr, Text } K;
-    APValue R;
-    uint64_t I = 0;
-    size_t Index = 0;
-  };
-  SmallVector<Val, 8> Vals;
-  Arrays.reserve(A.size());
-  for (const QArg &X : A) {
-    switch (X.K) {
-    case 'h':
-    case 'q':
-    case 'k':
-      Vals.push_back({Val::Info, X.R});
-      break;
-    case 'a':
-      Vals.push_back({Val::Info, X.R});
-      Vals.push_back({Val::Info, X.R2});
-      break;
-    case 'i':
-    case 'u':
-      Vals.push_back({Val::Int, APValue(), X.U});
-      break;
-    case 'l':
-      Arrays.push_back(X.List);
-      Vals.push_back({Val::Arr, APValue(), 0, Arrays.size() - 1});
-      Vals.push_back({Val::Int, APValue(), X.List.size()});
-      break;
-    case 's':
-      Arrays.push_back(SemaNative::DirectQuery::chars(X.S, C.CharTy, C));
-      Vals.push_back({Val::Text, APValue(), 0, Arrays.size() - 1});
-      Vals.push_back({Val::Int, APValue(), X.S.size()});
-      break;
-    default:
-      return false;
-    }
-  }
+  SmallVector<FlatValue, 8> Vals;
+  if (!flatValues(C, A, Vals, Arrays))
+    return false;
   size_t Next = 0;
   for (QualType P : FPT->getParamTypes()) {
     P = P.getCanonicalType();
     if (P->isPointerType()) {
       QualType Elt = P->getPointeeType().getUnqualifiedType();
       if (Next < Vals.size() &&
-          (Vals[Next].K == Val::Arr || Vals[Next].K == Val::Text)) {
+          (Vals[Next].K == FlatValue::Arr || Vals[Next].K == FlatValue::Text)) {
         Out.push_back(Q.array(Elt, Arrays[Vals[Next].Index]));
         ++Next;
         continue;
@@ -740,13 +764,13 @@ bool flatten(SemaNative::DirectQuery &Q, unsigned ID, ArrayRef<QArg> A,
       continue;
     }
     if (C.hasSameType(P, C.MetaInfoTy)) {
-      if (Next >= Vals.size() || Vals[Next].K != Val::Info)
+      if (Next >= Vals.size() || Vals[Next].K != FlatValue::Info)
         return false;
       Out.push_back(Q.info(Vals[Next++].R));
       continue;
     }
     if (P->isIntegralOrEnumerationType()) {
-      if (Next < Vals.size() && Vals[Next].K == Val::Int) {
+      if (Next < Vals.size() && Vals[Next].K == FlatValue::Int) {
         Out.push_back(Q.integer(P, Vals[Next++].I));
         continue;
       }
