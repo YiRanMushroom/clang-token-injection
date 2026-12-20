@@ -554,8 +554,8 @@ public:
 private:
   // as<_Tp>(), by the kind of _Tp.
   static constexpr const char *__inexact =
-      "std::meta::wire_data::as<T>: the value cannot be represented exactly "
-      "in T";
+      "cannot convert 'std::meta::wire_data' to the requested type: the "
+      "value cannot be represented exactly";
   constexpr ::std::string __string() const;
   template <class _Tp>
   constexpr static _Tp __float_of(const __wire_number &__n);
@@ -680,7 +680,7 @@ constexpr ::std::size_t __wire_data<_Dp>::__skip(__wire_address __a) {
     return __off;
   }
   }
-  __fail("std::meta::wire_data: malformed data");
+  __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
 }
 
 template <class _Dp>
@@ -688,10 +688,10 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
                                                     const char *__end) {
   ::std::size_t __left = static_cast<::std::size_t>(__end - __p);
   if (__left == 0)
-    __fail("std::meta::wire_data: truncated data");
+    __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
   if (*__p == 'a') {
     if (__left < 11)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     unsigned char __c = static_cast<unsigned char>(__p[1]);
     unsigned __s = static_cast<unsigned char>(__p[2]);
     bool __ok = __c == 'f' ? __s == 4 || __s == 8
@@ -699,47 +699,47 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
                 : (__c == 'i' || __c == 'u') &&
                       (__s == 1 || __s == 2 || __s == 4 || __s == 8);
     if (!__ok)
-      __fail("std::meta::wire_data: malformed data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
     const char *__q = __p + 3;
     unsigned long long __c8 = __wire_get8(__q, __end);
     if (__c8 > (__left - 11) / __s)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     return 11 + __c8 * __s;
   }
   switch (static_cast<__kind>(*__p)) {
   case __kind::__sint:
   case __kind::__uint:
     if (__left < 9)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     return 9;
   case __kind::__big: {
     if (__left < 10)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     if (static_cast<unsigned char>(__p[1]) > 1)
-      __fail("std::meta::wire_data: malformed data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
     const char *__q = __p + 2;
     unsigned long long __c = __wire_get8(__q, __end);
     if (__c > (__left - 10) / 8)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     return 10 + 8 * __c;
   }
   case __kind::__float: {
     if (__left < 2)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     unsigned char __c = static_cast<unsigned char>(__p[1]) & 0x7f;
     if (__c > 2)
-      __fail("std::meta::wire_data: malformed data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
     if (__c != 0)
       return 2;
     if (__left < 26)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     return 26;
   }
   case __kind::__str: {
     const char *__q = __p + 1;
     unsigned long long __len = __wire_get8(__q, __end);
     if (static_cast<unsigned long long>(__end - __q) < __len)
-      __fail("std::meta::wire_data: truncated data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are truncated");
     return 9 + __len;
   }
   case __kind::__lst: {
@@ -751,13 +751,13 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
     return __off;
   }
   }
-  __fail("std::meta::wire_data: malformed data");
+  __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
 }
 
 template <class _Dp>
 constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const {
   if (!__p_)
-    __fail("std::meta::wire_data: use of a moved-from value");
+    __fail("use of a moved-from 'std::meta::wire_data'");
   unsigned char __k = __wire_load8(__bytes());
   return __k == 'a' ? __kind::__lst : static_cast<__kind>(__k);
 }
@@ -765,7 +765,8 @@ constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const
 template <class _Dp>
 constexpr ::std::size_t __wire_data<_Dp>::size() const {
   if (__get_kind() != __kind::__lst)
-    __fail("std::meta::wire_data::size: not a list");
+    __fail(
+        "cannot take the size of a 'std::meta::wire_data' that is not a list");
   __wire_address __b = __bytes();
   return __wire_load8(__b) == 'a' ? __wire_load64(__b + 3)
                                   : __wire_load64(__b + 1);
@@ -799,11 +800,11 @@ constexpr ::std::size_t __wire_data<_Dp>::__packed_size() const {
 template <class _Dp>
 constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const {
   if (__get_kind() != __kind::__lst)
-    __fail("std::meta::wire_data::operator[]: not a list");
+    __fail("cannot index a 'std::meta::wire_data' that is not a list");
   __wire_address __b = __bytes();
   if (__wire_load8(__b) == 'a') {
     if (__i >= __wire_load64(__b + 3))
-      __fail("std::meta::wire_data::operator[]: index out of range");
+      __fail("'std::meta::wire_data' index out of range");
     unsigned char __c = __wire_load8(__b + 1);
     unsigned __s = __wire_load8(__b + 2);
     unsigned long long __v = __wire_load_n(__b + 11 + __i * __s, __s);
@@ -824,7 +825,7 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const
     }
   }
   if (__i >= __wire_load64(__b + 1))
-    __fail("std::meta::wire_data::operator[]: index out of range");
+    __fail("'std::meta::wire_data' index out of range");
   // The cursor in the header: the element last reached and its offset.
   ::std::size_t __at = __wire_load64(__p_ + 16), __off = __wire_load64(__p_ + 24);
   if (__i < __at) {
@@ -843,10 +844,10 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
   __wire_number __n;
   switch (__get_kind()) {
   case __kind::__lst:
-    __fail("std::meta::wire_data::as<T>: a list is not a value");
+    __fail("cannot convert a 'std::meta::wire_data' list to a value");
   case __kind::__str:
-    __fail("std::meta::wire_data::as<T>: a string is not an arithmetic "
-           "value");
+    __fail("cannot convert a 'std::meta::wire_data' string to an "
+           "arithmetic type");
   case __kind::__sint: {
     long long __v = static_cast<long long>(__wire_load64(__bytes() + 1));
     __n.__neg = __v < 0;
@@ -897,7 +898,7 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
     __n.__neg = __c & 0x80;
     __n.__cls = __c & 0x7f;
     if (__n.__cls > 2)
-      __fail("std::meta::wire_data: malformed data");
+      __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
     if (__n.__cls == 0) {
       __n.__e = static_cast<long long>(__wire_load64(__bytes() + 2));
       __n.__m = static_cast<__wire_u128>(__wire_load64(__bytes() + 10))
@@ -917,8 +918,8 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
     return __string();
   } else {
     static_assert(__wire_arithmetic<_Tp>,
-                  "std::meta::wire_data::as<T>: T must be an arithmetic type "
-                  "or std::string");
+                  "'std::meta::wire_data::as<T>' requires 'T' to be an "
+                  "arithmetic type or 'std::string'");
     __wire_number __n = __number();
     if constexpr (__is_floating_point(_Tp))
       return __float_of<_Tp>(__n);
@@ -932,7 +933,8 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
 template <class _Dp>
 constexpr ::std::string __wire_data<_Dp>::__string() const {
   if (__get_kind() != __kind::__str)
-    __fail("std::meta::wire_data::as<std::string>: not a string");
+    __fail("cannot convert a 'std::meta::wire_data' that is not a "
+           "string to 'std::string'");
   __wire_address __b = __bytes();
   ::std::size_t __n = __wire_load64(__b + 1);
   if consteval {
@@ -1069,7 +1071,7 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::__parse(const char *&__p, const cha
 template <class _Dp>
 __wire_data<_Dp> __wire_data<_Dp>::__view(const char *__p, ::std::size_t __n) {
   if (__measure(__p, __p + __n) != __n)
-    __fail("std::meta::wire_data: malformed data");
+    __fail("cannot read 'std::meta::wire_data': the bytes are malformed");
   return __wire_data(__take{}, __header(reinterpret_cast<__UINTPTR_TYPE__>(__p),
                                         __n, __wire_alloc(32)));
 }

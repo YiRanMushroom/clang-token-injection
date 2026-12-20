@@ -45,8 +45,8 @@ static bool getPart(MetaContext &Ctx, ReflectionValue R, Part::PartKind Kind,
                        : Kind == Part::TranslationUnit  ? "a translation unit"
                                                         : "an evaluation place";
   Ctx.fail(diag::note_meta_library_error)
-      << (Fn + ": expected " + Expected + " or std::meta::info{}, not " +
-          describeReflection(R))
+      << ("cannot pass " + describeReflection(R) + " to '" + Fn +
+          "': it takes " + Expected + " or 'std::meta::info{}'")
              .str();
   return false;
 }
@@ -90,7 +90,8 @@ static bool preprocess(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       TIS->preprocess(Defs, TU, Place, Seq.castAsTokenSequence(),
                       Ctx.getMetafunctionCallRange().getBegin(), Error);
   if (!Out) {
-    Ctx.fail(diag::note_meta_library_error) << ("preprocess: " + Error);
+    Ctx.fail(diag::note_meta_library_error)
+        << ("cannot preprocess the tokens: " + Error);
     return false;
   }
   Result = APValue(ReflectionValue::makeTokenSequence(Out));
