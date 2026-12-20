@@ -7010,13 +7010,9 @@ static void handleRequiresCapabilityAttr(Sema &S, Decl *D,
   D->addAttr(RCA);
 }
 
-CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
-    Sema &S, Expr *CE, const AttributeCommonInfo &CI) {
-  // If the expression is dependent we merely attach an unevaluated annotation
-  // to be later evaluated at instantiation.
-  if (CE->isValueDependent())
-    return CXX26AnnotationAttr::Create(S.Context, CE, CI);
-
+/// The copy of the annotation argument \p CE that is evaluated: the argument
+/// itself for a prvalue. Null, after an error, if its type cannot be copied.
+static Expr *copyAnnotationArgument(Sema &S, Expr *CE) {
   // Let E be the expression std​::​meta​::​reflect_constant(CE). E
   // shall be a constant expression; the result of E is the underlying constant
   // of the annotation. Among other requirements it means we need to check that
@@ -7033,28 +7029,37 @@ CXX26AnnotationAttr *clang::buildCXX26AnnotationAttr(
     }
   }
 
-  // Create a copy
-  if (CE->isLValue()) {
-    if (CE->getType()->isRecordType()) {
-      InitializedEntity Entity = InitializedEntity::InitializeTemporary(
-          CE->getType().getUnqualifiedType());
-      InitializationKind Kind =
-          InitializationKind::CreateCopy(CE->getExprLoc(), SourceLocation());
-      InitializationSequence Seq(S, Entity, Kind, CE);
-
-      ExprResult CopyResult = Seq.Perform(S, Entity, Kind, CE);
-      if (CopyResult.isInvalid()) {
-        S.Diag(CE->getBeginLoc(),
-               diag::err_annotation_argument_copy_precondition);
-        return nullptr;
-      }
-      CE = CopyResult.get();
-    } else {
-      ExprResult RVExprResult = S.DefaultLvalueConversion(CE);
-      assert(!RVExprResult.isInvalid() && RVExprResult.get());
-      CE = RVExprResult.get();
-    }
+  if (!CE->isLValue())
+    return CE;
+  if (!CE->getType()->isRecordType()) {
+    ExprResult RVExprResult = S.DefaultLvalueConversion(CE);
+    assert(!RVExprResult.isInvalid() && RVExprResult.get());
+    return RVExprResult.get();
   }
+  InitializedEntity Entity = InitializedEntity::InitializeTemporary(
+      CE->getType().getUnqualifiedType());
+  InitializationKind Kind =
+      InitializationKind::CreateCopy(CE->getExprLoc(), SourceLocation());
+  InitializationSequence Seq(S, Entity, Kind, CE);
+  ExprResult CopyResult = Seq.Perform(S, Entity, Kind, CE);
+  if (CopyResult.isInvalid()) {
+    S.Diag(CE->getBeginLoc(), diag::err_annotation_argument_copy_precondition);
+    return nullptr;
+  }
+  return CopyResult.get();
+}
+
+CXX26AnnotationAttr *
+clang::buildCXX26AnnotationAttr(Sema &S, Expr *CE,
+                                const AttributeCommonInfo &CI) {
+  // If the expression is dependent we merely attach an unevaluated annotation
+  // to be later evaluated at instantiation.
+  if (CE->isValueDependent())
+    return CXX26AnnotationAttr::Create(S.Context, CE, CI);
+
+  CE = copyAnnotationArgument(S, CE);
+  if (!CE)
+    return nullptr;
 
   Expr::EvalResult Result;
 
