@@ -250,12 +250,15 @@ private:
                                QualType Want, SourceLocation Loc);
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
-  std::string printType(QualType T) const;
+  /// \p T by the names its types are known under. \p Native: as the native
+  /// code has it, the reflection types as their native counterparts wherever
+  /// they occur (std::vector<::std::meta::native::info>).
+  std::string printType(QualType T, bool Native = false);
   /// \p FT with \p Declarator ("" or "(*)") before its parameters.
   std::string printFunctionType(const FunctionProtoType *FT,
-                                StringRef Declarator) const;
+                                StringRef Declarator, bool Native);
   std::string printSpecialization(const ClassTemplateSpecializationDecl *Spec,
-                                  const PrintingPolicy &P) const;
+                                  const PrintingPolicy &P, bool Native);
   /// std::meta::__native_translation<T>::type where the native call is
   /// formed at \p Loc: what the native code reads a T as.
   QualType programTranslation(QualType T, SourceLocation Loc);
