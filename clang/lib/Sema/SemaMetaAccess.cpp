@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the access contexts metafunction builtins (G4): the checks of their
+// Sema for the access contexts metafunction builtins: the checks of their
 // calls and the MetaSemaImpl services the group uses.
 //
 // isAccessible and isAccessibleBase are adapted from MetaActionsImpl in

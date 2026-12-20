@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // Sema for the annotations (P3394) metafunction builtins: the checks of their
-// calls and the MetaSemaImpl services the group uses.
+// calls.
 //
 //===----------------------------------------------------------------------===//
 
@@ -21,15 +21,4 @@ using namespace clang;
 bool clang::checkMetaAnnotationsCall(Sema &S, unsigned BuiltinID, CallExpr *TheCall,
                             bool &Handled) {
   return false;
-}
-
-Attr *MetaSemaImpl::annotate(Decl *TargetDecl, const APValue &Value,
-                             Decl *ContainingDecl,
-                             SourceLocation DefinitionLoc) {
-  return nullptr; // Stub until R7.
-}
-
-AttributeCommonInfo *MetaSemaImpl::synthesizeAnnotation(Expr *CE,
-                                                        SourceLocation Loc) {
-  return nullptr; // Stub until R7.
 }

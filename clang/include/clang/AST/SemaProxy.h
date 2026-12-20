@@ -28,7 +28,7 @@ class TokenInjectionSema;
 
 /// What an evaluation that may queue injections is (token injection): the
 /// evaluation of a consteval block, the run of a decorator on the
-/// declaration it decorates (T4), or the run of a decorator that takes the
+/// declaration it decorates, or the run of a decorator that takes the
 /// tokens of a declaration not parsed yet. All null for any
 /// other evaluation.
 struct InjectionSource {

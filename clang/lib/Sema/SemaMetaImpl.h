@@ -58,14 +58,14 @@ public:
       override;
   void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) override;
 
-  // G2 (SemaMetaPredicates.cpp).
+  // Predicates on reflections (SemaMetaPredicates.cpp).
   void deduceReturnType(SourceLocation Loc, FunctionDecl *FD) override;
   QualType knownTypeOfReadLocal(const ValueDecl *D) override;
   void noteSourceLocationOf(SourceLocation Loc) override;
   void ensureInstantiationOfExceptionSpec(SourceLocation Loc,
                                           FunctionDecl *FD) override;
 
-  // G3 (SemaMetaMembers.cpp).
+  // Members, scopes and templates (SemaMetaMembers.cpp).
   bool ensureInstantiated(Decl *D, SourceRange Range) override;
   void ensureDeclarationOfImplicitMembers(CXXRecordDecl *RD) override;
   bool hasSatisfiedConstraints(FunctionDecl *FD) override;
@@ -73,21 +73,21 @@ public:
   findInstantiationPattern(SourceLocation Loc,
                            ClassTemplateSpecializationDecl *Spec) override;
 
-  // G4 (SemaMetaAccess.cpp).
+  // Access contexts (SemaMetaAccess.cpp).
   bool isAccessible(NamedDecl *Target, DeclContext *Ctx,
                     CXXRecordDecl *NamingCls) override;
   bool isAccessibleBase(QualType BaseTy, QualType DerivedTy,
                         const CXXBasePath &Path, DeclContext *Ctx,
                         SourceLocation AccessLoc) override;
 
-  // G5 (SemaMetaTypes.cpp).
+  // Types, traits and layout (SemaMetaTypes.cpp).
   std::optional<bool> evaluateTypeTrait(TypeTrait Kind,
                                         ArrayRef<QualType> Args,
                                         SourceLocation Loc) override;
   QualType transformType(UnaryTransformType::UTTKind Kind, QualType T,
                          SourceLocation Loc) override;
 
-  // G6 (SemaMetaSubstitute.cpp).
+  // Substitution (SemaMetaSubstitute.cpp).
   bool checkTemplateArgumentList(TemplateDecl *TD,
                                  SmallVectorImpl<TemplateArgument> &TArgs,
                                  bool SuppressDiagnostics,
@@ -108,19 +108,13 @@ public:
   Expr *substitute(ConceptDecl *TD, ArrayRef<TemplateArgument> TArgs,
                    SourceLocation InstantiateLoc) override;
 
-  // R5 (SemaMetaDefine.cpp).
+  // define_aggregate (SemaMetaDefine.cpp).
   CXXRecordDecl *defineAggregate(CXXRecordDecl *IncompleteDecl,
                                  ArrayRef<const ReflectedDataMemberSpec *> MemberSpecs,
                                  Decl *ContainingDecl,
                                  SourceLocation DefinitionLoc) override;
 
-  // R7 (SemaMetaAnnotations.cpp).
-  Attr *annotate(Decl *TargetDecl, const APValue &Value, Decl *ContainingDecl,
-                 SourceLocation DefinitionLoc) override;
-  AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
-                                            SourceLocation Loc) override;
-
-  // T7: token reflections (SemaMetaTokens.cpp).
+  // Token reflections (SemaMetaTokens.cpp).
   const TokenRecorder *getTokenRecorder() override;
   bool isOpenEntity(const Decl *D) override;
   const TokenSequence *getSetBody(const FunctionDecl *FD) override;
@@ -147,7 +141,7 @@ ExprResult checkMetaBuiltinCall(Sema &S, unsigned BuiltinID,
 #include "clang/AST/MetaGroups.def"
 
 //===----------------------------------------------------------------------===//
-// R7: annotations (built in SemaDeclAttr.cpp)
+// Annotations (built in SemaDeclAttr.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Builds the C++26 annotation ([dcl.attr.annotation]) whose expression is

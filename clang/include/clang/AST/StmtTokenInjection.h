@@ -306,7 +306,7 @@ public:
 /// annot_primary_expr token without an annotation value (isInterpolationSlot);
 /// the I-th slot stands for the I-th interpolation expression, which are the
 /// children of the node. Evaluating the literal builds a new sequence with
-/// the interpolated values substituted (T1).
+/// the interpolated values substituted.
 class CXXTokenSequenceExpr final
     : public Expr,
       private llvm::TrailingObjects<CXXTokenSequenceExpr, Stmt *> {

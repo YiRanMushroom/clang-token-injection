@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the predicates on reflections metafunction builtins (G2): the checks of their calls
+// Sema for the predicates on reflections metafunction builtins: the checks of their calls
 // and the MetaSemaImpl services the group uses.
 //
 //===----------------------------------------------------------------------===//

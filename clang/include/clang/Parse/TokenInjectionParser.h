@@ -1336,7 +1336,7 @@ private:
                        const InjectionContext &Ctx, InjectedResult &Result);
 
   /// Exports the namespaces from \p Target outward that an injected
-  /// exported declaration made exported (M1).
+  /// exported declaration made exported.
   void exportInjectedNamespaces(DeclContext *Target);
 
   /// The start of every injection of \p Seq at \p Site: returns false if
