@@ -105,10 +105,13 @@ static_assert(count_value!() == 3);
 entity_arg!() from_entity = 3;
 static_assert(__is_same(decltype(from_entity), int));
 
-// A macro that expands to itself stops at the depth limit.
+// A macro that expands to itself stops at the depth limit. Its chain of
+// expansions shows the innermost and outermost levels, as many as
+// -fmacro-backtrace-limit (6 by default).
 consteval seq self(seq, seq) { return ^^{ self!() }; } consteval self!(...) = self;
 int e9 = self!(); // expected-error {{nested macro expansions and injections exceeded maximum depth of 256}} \
-                  // expected-note-re 256 {{in expansion of macro 'self'{{.*}}}}
+                  // expected-note-re 6 {{in expansion of macro 'self'{{.*}}}} \
+                  // expected-note {{(skipping 250 expansions in backtrace; use -fmacro-backtrace-limit=0 to see all)}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang_cc1 -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fproc-macro -fexperimental-new-constant-interpreter -fsyntax-only -verify %s

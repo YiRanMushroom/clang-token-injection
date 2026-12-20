@@ -494,7 +494,7 @@ static void diagnoseMixedPosition(Sema &S, SourceLocation Loc,
                                   const NamedDecl *Dots,
                                   const NamedDecl *Typed) {
   S.Diag(Loc, diag::err_ti_macro_mixed_position)
-      << I + 1 << Name.getAsString() << (Typed ? 0 : 1);
+      << I + 1 << Name << (Typed ? 0 : 1);
   S.Diag(Dots->getLocation(), diag::note_ti_macro_position_dots) << I + 1;
   if (Typed)
     S.Diag(Typed->getLocation(), diag::note_ti_macro_position_typed) << I + 1;

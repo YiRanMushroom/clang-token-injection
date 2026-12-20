@@ -129,7 +129,7 @@ consteval amb!(int, long) = impl_b;
 int amb1 = amb!(1, 2); // expected-error {{call to macro 'amb!' is ambiguous}}
 consteval mix!(int, ...) = impl_a;
 consteval mix!(int, int) = impl_b;
-int mix1 = mix!(1, 2); // expected-error {{argument 2 of the call of macro mix! is '...' in a declaration found for the call and has a written type in another}}
+int mix1 = mix!(1, 2); // expected-error {{argument 2 of the call of macro 'mix!' is '...' in a declaration found for the call and has a written type in another}}
 static_assert(mix!(1) == 'a');
 
 struct Base { };  struct Derived : Base { };
@@ -150,7 +150,7 @@ consteval seq dual_impl(seq, seq) { return ^^{ 20 }; }
 consteval seq dual_any(seq, seq) { return ^^{ 10 }; }
 consteval dual!(...) = dual_any;
 consteval dual!(int) = dual_impl;
-int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro dual! is '...' in a declaration found for the call and has a written type in another}}
+int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro 'dual!' is '...' in a declaration found for the call and has a written type in another}}
 
 // 3.5 How the macro is found (P3294 89891be: no argument-dependent lookup
 // for name!(...); a friend is found through a receiver).

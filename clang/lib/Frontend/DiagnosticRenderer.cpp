@@ -411,6 +411,14 @@ void DiagnosticRenderer::emitSingleMacroExpansion(
   // spelling location here to avoid emitting a macro backtrace for the note.
   FullSourceLoc SpellingLoc = Loc.getSpellingLoc();
 
+  // A token that token injection made (the tokens of an entity token, for
+  // one) is spelled in the scratch buffer, which shows nothing that was
+  // written: the next level shows the token it was made for.
+  if (Loc.getManager().isWrittenInScratchSpace(SpellingLoc) &&
+      Lexer::isInTokenInjectionExpansion(
+          Loc.getManager().getImmediateMacroCallerLoc(Loc), Loc.getManager()))
+    return;
+
   // Map the ranges into the FileID of the diagnostic location.
   SmallVector<CharSourceRange, 4> SpellingRanges;
   mapDiagnosticRanges(Loc, Ranges, SpellingRanges);

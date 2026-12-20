@@ -156,6 +156,9 @@ def note_ti_expansion : Note<
   "in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
   "in initializer set here by set_initializer}0">;
+def note_ti_expansions_skipped : Note<
+  "(skipping %0 expansions in backtrace; use -fmacro-backtrace-limit=0 to "
+  "see all)">;
 
 // Source locations of injected tokens.
 def warn_ti_injection_locations_exhausted : Warning<

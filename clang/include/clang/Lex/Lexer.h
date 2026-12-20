@@ -531,6 +531,14 @@ public:
                                          const SourceManager &SM,
                                          const LangOptions &LangOpts);
 
+  /// Whether the innermost expansion of \p Loc other than a macro argument
+  /// expansion is one of the token injection kinds: tokens injected by a token
+  /// sequence or a macro call `name!(...)` are not the expansion of a
+  /// preprocessor macro, and the token at the start of their expansion range is
+  /// not a macro name.
+  static bool isInTokenInjectionExpansion(SourceLocation Loc,
+                                          const SourceManager &SM);
+
   /// Retrieve the name of the immediate macro expansion.
   ///
   /// This routine starts from a source location, and finds the name of the

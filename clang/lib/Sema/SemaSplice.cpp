@@ -262,7 +262,7 @@ static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
        DC = DC->getParent()) {
     if (auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && RD->isLambda()) {
       S.Diag(Range.getBegin(), diag::err_splice_intervening_lambda)
-          << VD << Range;
+          << VD << RD->isLambdaForConstevalBlock() << Range;
       S.Diag(VD->getLocation(), diag::note_entity_declared_at) << VD;
       return true;
     }
