@@ -2020,6 +2020,18 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
   IdentifierInfo *Name = nullptr;
   SourceLocation NameLoc;
   TemplateIdAnnotation *TemplateId = nullptr;
+  // A specialization may be named by a splice of its class template, as
+  // injected code does with an entity token.
+  if (getLangOpts().Reflection &&
+      TemplateInfo.Kind != ParsedTemplateKind::NonTemplate && SS.isEmpty() &&
+      (Tok.isOneOf(tok::l_splice, tok::annot_splice) ||
+       (Tok.is(tok::kw_typename) &&
+        NextToken().isOneOf(tok::l_splice, tok::annot_splice))) &&
+      ParseSplicedClassHeadName()) {
+    DS.SetTypeSpecError();
+    SkipUntil(tok::semi, StopBeforeMatch);
+    return;
+  }
   if (Tok.is(tok::identifier)) {
     Name = Tok.getIdentifierInfo();
     NameLoc = ConsumeToken();

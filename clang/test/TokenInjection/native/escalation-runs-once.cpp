@@ -61,6 +61,13 @@ static_assert(f == 103 && g == 104);
 // A constexpr function escalates too (6a).
 constexpr int h() { return ct::nextv()[0] + ct::next(); }
 static_assert(h() == 105 + 4);
+// A static block is run-time code (16d): a native call in it is a constant
+// where it is written, run once; at namespace scope and in a function.
+int sb = 0, sbl = 0;
+static { sb = ct::next(); }
+void blk() { static { sbl = ct::next(); } }
+constexpr int i = ct::next();
+static_assert(i == 7);
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

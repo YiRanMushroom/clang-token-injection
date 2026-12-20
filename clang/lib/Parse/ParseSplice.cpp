@@ -261,3 +261,31 @@ ExprResult Parser::ParseCXXMemberSpliceExpr(Expr *Base, SourceLocation OpLoc,
       Base, OpLoc, IsArrow, TemplateKWLoc, Splice,
       Tok.is(tok::l_paren) ? SpliceCallForm::Parens : SpliceCallForm::None);
 }
+
+bool Parser::ParseSplicedClassHeadName() {
+  TryConsumeToken(tok::kw_typename);
+  if (Tok.is(tok::l_splice) && ParseSpliceSpecifier())
+    return true;
+  if (Tok.isNot(tok::annot_splice) || NextToken().isNot(tok::less))
+    return false;
+  SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+  if (Splice->isDependent() || Splice->isSpecialization())
+    return false;
+  ReflectionValue R;
+  if (!Actions.Reflection().evaluateSpliceOperand(Splice, R))
+    return true;
+  if (!R.isTemplate())
+    return false;
+  TemplateName Name = R.castAsTemplate();
+  auto *Template =
+      dyn_cast_or_null<ClassTemplateDecl>(Name.getAsTemplateDecl());
+  if (!Template)
+    return false;
+  SourceLocation Loc = ConsumeAnnotationToken();
+  UnqualifiedId Id;
+  Id.setIdentifier(Template->getIdentifier(), Loc);
+  CXXScopeSpec SS;
+  return AnnotateTemplateIdToken(TemplateTy::make(Name), TNK_Type_template, SS,
+                                 SourceLocation(), Id,
+                                 /*AllowTypeAnnotation=*/false);
+}
