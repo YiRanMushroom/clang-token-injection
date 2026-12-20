@@ -119,6 +119,7 @@ int plain() { return 1; }   // nothing generated: not printed
 // LINES-NEXT:12 box<double>
 // LINES-NEXT:14 box<double>::value
 // LINES-NEXT:17 ref<circle>
+// LINES-NEXT:17 26 =circle
 // LINES-NEXT:19 ref<circle>::area int (void) const
 // LINES-NEXT:21 ref<circle>::unused int (void) const
 // LINES-NEXT:25 sq int (int)
