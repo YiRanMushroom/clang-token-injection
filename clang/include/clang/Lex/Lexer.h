@@ -314,6 +314,12 @@ public:
   /// buffer: Preprocessor::convertTIKeywordMacroName.
   bool isBangBracketNext() const;
 
+  /// Whether the next token may be '!', '::' or '<', or a name (a macro that
+  /// may expand to one of them), by the next character of the buffer after
+  /// white space and comments: false for a punctuator that starts another
+  /// token, a literal, ...
+  bool isCallSuffixNext() const;
+
   /// Returns the current lexing offset.
   unsigned getCurrentBufferOffset() {
     assert(BufferPtr >= BufferStart && "Invalid buffer state");

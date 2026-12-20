@@ -1370,7 +1370,8 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   // annotated already, the name possibly with template arguments. The common
   // case costs one lookahead.
   if (P.Tok.is(tok::identifier) &&
-      !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon, tok::less))
+      ((P.Tok.getFlag(Token::NoCallSuffix) && P.Tok.getLocation().isFileID()) ||
+       !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon, tok::less)))
     return false;
   std::optional<MacroCallShape> Shape =
       macroCallName(P, 0, /*Bracketless=*/true, /*CheckTemplate=*/true);

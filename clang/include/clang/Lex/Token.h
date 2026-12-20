@@ -104,6 +104,10 @@ public:
                             // materializing an entity token put between
                             // '[:' and ':]'; materialized again (a nested
                             // literal re-injected), it stays the operand.
+    // Token injection: an identifier lexed from a file whose next token there
+    // is not '!', '::' or '<' (Lexer::isCallSuffixNext): it starts no macro
+    // call name (name!, ns::name!, name<T>!).
+    NoCallSuffix = 0x20000,
   };
 
   tok::TokenKind getKind() const { return Kind; }
