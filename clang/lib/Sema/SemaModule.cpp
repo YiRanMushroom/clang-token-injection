@@ -260,7 +260,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
   bool IsFirstDecl = ImportState == ModuleImportState::FirstDecl;
   bool SeenGMF = ImportState == ModuleImportState::GlobalFragment;
   // The global module fragment is introduced with the words of the module
-  // declaration (recon/spec/behavior.md 4.5); one the preprocessor
+  // declaration; one the preprocessor
   // introduced for the implicit inputs (-include, the built-in token
   // sequence type) has those of the declaration.
   if (SeenGMF && !(GlobalModuleFragmentWords == Words) &&
@@ -446,7 +446,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     }
 
     if (!Interface) {
-      // The module has only the other version (recon/spec/behavior.md 4.5):
+      // The module has only the other version:
       // the loader said so.
       if (!PP.getHeaderSearchInfo().getModuleMap().findModuleVersion(
               ModuleName, !getLangOpts().GcppNativeBuild))
@@ -455,8 +455,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
       Mod = Map.createModuleForInterfaceUnit(ModuleLoc, ModuleName);
     } else {
       Mod = Map.createModuleForImplementationUnit(ModuleLoc, ModuleName);
-      // A unit of a version its module does not have
-      // (recon/spec/behavior.md 4.5).
+      // A unit of a version its module does not have.
       if (!Words.isSubsetOf(Interface->getVersionWords()))
         Diag(ModuleLoc, diag::err_ti_unit_version_not_in_module)
             << ModuleName << Words.getSelectIndex()
@@ -483,7 +482,7 @@ Sema::ActOnModuleDecl(SourceLocation StartLoc, SourceLocation ModuleLoc,
     ActOnEndOfTranslationUnitFragment(TUFragmentKind::Global);
   }
 
-  // The version this build compiles (recon/spec/behavior.md 4.5).
+  // The version this build compiles.
   Mod->BuiltNative = getLangOpts().GcppNativeBuild;
 
   // Switch from the global module fragment (if any) to the named module.
@@ -637,7 +636,7 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
   // (for an implementation, the module interface is imported implicitly,
   //  but that's handled in the module decl code).
 
-  // There is no `native import` (recon/spec/behavior.md 4.5): a native
+  // There is no `native import`: a native
   // version's exports are seen only by the compiler. `import m;` always gives
   // the target version of m; in native code (a native-version compile) that
   // is the other version of a module, compiled for the native machine.
@@ -650,7 +649,7 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
                       getLangOpts().TokenInjection && !IsPartition &&
                       NativeImport != getLangOpts().GcppNativeBuild;
 
-  // A unit of m sees only its own version of m (4.5), so it never imports
+  // A unit of m sees only its own version of m, so it never imports
   // m, in either version.
   if (getLangOpts().CPlusPlusModules && isCurrentModulePurview() &&
       getCurrentModule()->Name == ModuleName) {
@@ -685,7 +684,7 @@ DeclResult Sema::ActOnModuleImport(SourceLocation StartLoc,
     return true;
   }
 
-  // Versions (recon/spec/behavior.md 4.5). `import m;` needs the target
+  // Versions. `import m;` needs the target
   // version of m, `native import m;` the native version. A partition is in
   // the version of the unit that imports it; the primary interface checks
   // that its partitions' versions are versions of the module.
@@ -1078,7 +1077,7 @@ static bool checkExportedDecl(Sema &S, Decl *D, SourceLocation BlockStart) {
     }
   }
 
-  // gcpp (spec 16d): the variable of a static block, the one implicit
+  // gcpp: the variable of a static block, the one implicit
   // declaration an export block holds, runs as it would outside; 'export
   // static { }' was diagnosed by the parser.
   if (S.getLangOpts().TokenInjection && D->hasAttr<TIStaticBlockAttr>())

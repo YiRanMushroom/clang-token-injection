@@ -61,10 +61,10 @@ using namespace sema;
 
 /// Whether \p D, found at namespace scope, is found by the lookups of
 /// template code that waits for its instantiation: as of the point where it
-/// started to wait (token injection, GCC "Macros in templates round 3"
-/// rule R2; SemaTokenInjection::isVisibleAtLookupMark). Applied to the
-/// declarations and the using-directives of namespaces; argument-dependent
-/// lookup is not limited.
+/// started to wait (token injection;
+/// SemaTokenInjection::isVisibleAtLookupMark). Applied to the declarations and
+/// the using-directives of namespaces; argument-dependent lookup is not
+/// limited.
 static bool isVisibleAtLookupMark(Sema &S, const NamedDecl *D) {
   return S.TokenInjection().isVisibleAtLookupMark(D);
 }
@@ -1154,7 +1154,7 @@ static bool LookupDirect(Sema &S, LookupResult &R, const DeclContext *DC) {
     DeclareImplicitMemberFunctionsWithName(S, R.getLookupName(), R.getNameLoc(),
                                            DC);
 
-  // Spec 3a: in template code read at an instantiation, also what the
+  // In template code read at an instantiation, also what the
   // template's module does not export.
   if (S.getLangOpts().TokenInjection)
     S.TokenInjection().loadTemplateModuleNames(DC, R.getLookupName());
@@ -2576,7 +2576,7 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
   DeclarationName Name = R.getLookupName();
   unsigned IDNS = R.getIdentifierNamespace();
 
-  // Spec 3a.1: in tokens parsed at an instantiation, unqualified lookup does
+  // In tokens parsed at an instantiation, unqualified lookup does
   // not look into a base that depends on a template parameter ([temp.dep]p3).
   bool SkipDependent = InUnqualifiedLookup && getLangOpts().TokenInjection;
   SemaTokenInjection *TI = SkipDependent ? &TokenInjection() : nullptr;
@@ -4647,7 +4647,7 @@ static void LookupPotentialTypoResult(Sema &SemaRef,
                                       bool isObjCIvarLookup,
                                       bool FindHidden);
 
-/// Token injection (recon/spec/behavior.md 11.1, 11.5): whether \p D is an
+/// Token injection: whether \p D is an
 /// entity that replace or discard removed, or is declared in one. Such an
 /// entity is not suggested as a correction.
 static bool isInDiscardedEntity(const Decl *D) {
@@ -4844,8 +4844,8 @@ void TypoCorrectionConsumer::addKeywordResult(StringRef Keyword) {
 
 void TypoCorrectionConsumer::addName(StringRef Name, NamedDecl *ND,
                                      NestedNameSpecifier NNS, bool isKeyword) {
-  // A macro declaration is named by the identifier "name!" (token injection,
-  // spec 3.5): an ordinary name never means it, so it is no correction of one.
+  // A macro declaration is named by the identifier "name!" (token
+  // injection): an ordinary name never means it, so it is no correction of one.
   if (Name.ends_with("!") && !Typo->getName().ends_with("!"))
     return;
 
