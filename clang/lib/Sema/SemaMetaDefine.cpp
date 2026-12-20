@@ -9,7 +9,7 @@
 //===----------------------------------------------------------------------===//
 //
 // Sema for the data member description, define_aggregate and P3491
-// metafunction builtins (R5): the checks of their calls and the MetaSemaImpl
+// metafunction builtins: the checks of their calls and the MetaSemaImpl
 // service defineAggregate.
 //
 // MetaSemaImpl::defineAggregate is adapted from brevzin/llvm-project, branch
@@ -21,7 +21,7 @@
 // is checked by the core before the class is defined; non-type template
 // arguments of a specialization other than integers become expressions holding
 // their value; an unsupported template argument fails instead of aborting; the
-// definition is journalled (architecture.md 4.2) when token injection is on.
+// definition is journalled when token injection is on.
 //
 //===----------------------------------------------------------------------===//
 
@@ -40,6 +40,7 @@
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -67,9 +68,9 @@ static bool convertCharPointerArg(Sema &S, unsigned BuiltinID,
   if (R.isInvalid())
     return true;
   QualType PT = R.get()->getType();
-  QualType CharTy =
-      PT->isPointerType() ? PT->getPointeeType().getUnqualifiedType()
-                          : QualType();
+  QualType CharTy = PT->isPointerType()
+                        ? PT->getPointeeType().getUnqualifiedType()
+                        : QualType();
   bool Ok = !CharTy.isNull() &&
             (NarrowOnly ? (CharTy->isSpecificBuiltinType(BuiltinType::Char_S) ||
                            CharTy->isSpecificBuiltinType(BuiltinType::Char_U) ||
@@ -121,7 +122,8 @@ static bool checkDataMemberSpec(Sema &S, unsigned BuiltinID,
   for (unsigned I = 0; I != 6; ++I)
     if (convertArg(S, TheCall, 3 + I, Rest[I]))
       return true;
-  return convertArg(S, TheCall, 9, C.getPointerType(C.MetaInfoTy.withConst())) ||
+  return convertArg(S, TheCall, 9,
+                    C.getPointerType(C.MetaInfoTy.withConst())) ||
          convertArg(S, TheCall, 10, C.getSizeType());
 }
 
@@ -146,8 +148,7 @@ static bool checkReflectConstantArrayOf(Sema &S, unsigned BuiltinID,
   if (R.isInvalid())
     return true;
   QualType PT = R.get()->getType();
-  QualType ElemTy =
-      PT->isPointerType() ? PT->getPointeeType() : QualType();
+  QualType ElemTy = PT->isPointerType() ? PT->getPointeeType() : QualType();
   if (ElemTy.isNull() ||
       !(ElemTy->isArithmeticType() || ElemTy->isEnumeralType()))
     return S.Diag(R.get()->getExprLoc(),
@@ -199,10 +200,10 @@ public:
 /// A parsed template argument for the converted template argument \p TArg of
 /// the class template specialization being defined, or false if there is
 /// none.
-static bool makeParsedTemplateArgument(Sema &S, const TemplateArgument &TArg,
-                                       SourceLocation Loc,
-                                       SmallVectorImpl<ParsedTemplateArgument>
-                                           &Out) {
+static bool
+makeParsedTemplateArgument(Sema &S, const TemplateArgument &TArg,
+                           SourceLocation Loc,
+                           SmallVectorImpl<ParsedTemplateArgument> &Out) {
   ASTContext &C = S.Context;
   auto ValueArg = [&](QualType T, const APValue &V) {
     Expr *E = new (C) OpaqueValueExpr(Loc, T, VK_PRValue);
@@ -255,159 +256,173 @@ static bool makeParsedTemplateArgument(Sema &S, const TemplateArgument &TArg,
   }
 }
 
+/// The type specifier of the class key of \p RD.
+static unsigned classKeySpec(const CXXRecordDecl *RD) {
+  if (RD->getTagKind() == TagTypeKind::Class)
+    return TST_class;
+  if (RD->getTagKind() == TagTypeKind::Union)
+    return TST_union;
+  return TST_struct;
+}
+
+/// Declares the explicit specialization \p CTSD of its template, to be
+/// defined in \p ClsScope.
+static DeclResult declareSpecialization(Sema &S, Scope &ClsScope,
+                                        ClassTemplateSpecializationDecl *CTSD,
+                                        unsigned TypeSpec,
+                                        SourceLocation DefinitionLoc) {
+  TemplateName TName(CTSD->getSpecializedTemplate());
+  ParsedTemplateTy ParsedTemplate = ParsedTemplateTy::make(TName);
+
+  SmallVector<ParsedTemplateArgument, 4> ParsedTArgs;
+  for (const TemplateArgument &Arg : CTSD->getTemplateArgs().asArray()) {
+    ArrayRef<TemplateArgument> Elems(Arg);
+    if (Arg.getKind() == TemplateArgument::Pack)
+      Elems = Arg.getPackAsArray();
+    for (const TemplateArgument &TA : Elems)
+      if (!makeParsedTemplateArgument(S, TA, DefinitionLoc, ParsedTArgs))
+        return DeclResult(/*Invalid=*/true);
+  }
+
+  SmallVector<TemplateIdAnnotation *, 1> CleanupList;
+  TemplateIdAnnotation *TAnnot = TemplateIdAnnotation::Create(
+      SourceLocation{}, SourceLocation{}, CTSD->getIdentifier(), OO_None,
+      ParsedTemplate, TNK_Type_template, SourceLocation{}, SourceLocation{},
+      ParsedTArgs, false, CleanupList);
+
+  SmallVector<TemplateParameterList *, 1> MTP;
+  MTP.push_back(S.ActOnTemplateParameterList(0, SourceLocation{},
+                                             SourceLocation{}, SourceLocation{},
+                                             {}, SourceLocation{}, nullptr));
+
+  CXXScopeSpec SS;
+  DeclResult R = S.ActOnClassTemplateSpecialization(
+      &ClsScope, TypeSpec, TagUseKind::Definition, DefinitionLoc,
+      SourceLocation{}, SS, *TAnnot, ParsedAttributesView::none(), MTP,
+      nullptr);
+  for (auto *TA : CleanupList)
+    TA->Destroy();
+  return R;
+}
+
+/// Redeclares the class \p IncompleteDecl, to be defined. The tag
+/// declaration to be completed is injected into the current scope, so that
+/// ActOnTag finds it and the new declaration redeclares it.
+static DeclResult redeclareClass(Sema &S, CXXRecordDecl *IncompleteDecl,
+                                 unsigned TypeSpec,
+                                 SourceLocation DefinitionLoc) {
+  Scope *Sc = S.getCurScope();
+  for (; Sc; Sc = Sc->getParent())
+    if (Sc->isDeclScope(IncompleteDecl))
+      break;
+  if (!Sc)
+    Sc = S.getCurScope();
+  S.IdResolver.AddDecl(IncompleteDecl);
+  Sc->AddDecl(IncompleteDecl);
+
+  CXXScopeSpec SS;
+  TypeResult TR;
+  bool OwnedDecl = true, IsDependent = false;
+  MultiTemplateParamsArg MTP;
+  DeclResult R =
+      S.ActOnTag(Sc, TypeSpec, TagUseKind::Definition, DefinitionLoc, SS,
+                 IncompleteDecl->getIdentifier(), IncompleteDecl->getBeginLoc(),
+                 ParsedAttributesView::none(), AS_none, SourceLocation{}, MTP,
+                 OwnedDecl, IsDependent, SourceLocation{}, false, TR, false,
+                 false, OffsetOfKind::Outside, nullptr);
+  assert((R.isInvalid() || declaresSameEntity(IncompleteDecl, R.get())) &&
+         "the new tag should declare the class being completed");
+  return R;
+}
+
+/// Declares the data member \p Info in the class being defined in
+/// \p ClsScope: its type, name, bit-field width, alignas,
+/// [[no_unique_address]] and annotations.
+static void declareDataMember(Sema &S, Scope &ClsScope,
+                              const DataMemberSpecInfo &Info,
+                              SourceLocation DefinitionLoc,
+                              AttributeFactory &AttrFactory,
+                              AttributePool &AttrPool) {
+  unsigned DiagID;
+  const char *PrevSpec;
+  DeclSpec DS(AttrFactory);
+  DS.SetStorageClassSpec(S, DeclSpec::SCS_unspecified, DefinitionLoc, PrevSpec,
+                         DiagID, S.Context.getPrintingPolicy());
+  DS.SetTypeSpecType(TST_typename, DefinitionLoc, PrevSpec, DiagID,
+                     ParsedType::make(Info.Type),
+                     S.Context.getPrintingPolicy());
+
+  ParsedAttributesView MemberAttrs;
+  SourceRange Range(DefinitionLoc, DefinitionLoc);
+  if (Info.Alignment) {
+    IdentifierInfo &II = S.Context.Idents.get("alignas");
+    Expr *IL = IntegerLiteral::Create(
+        S.Context, llvm::APSInt::getUnsigned(*Info.Alignment),
+        S.Context.getSizeType(), DefinitionLoc);
+    ArgsUnion Args(IL);
+    MemberAttrs.addAtEnd(AttrPool.create(&II, Range, {}, &Args, 1,
+                                         ParsedAttr::Form(tok::kw_alignas)));
+  }
+  if (Info.NoUniqueAddress) {
+    IdentifierInfo &II = S.Context.Idents.get("no_unique_address");
+    MemberAttrs.addAtEnd(
+        AttrPool.create(&II, Range, {}, nullptr, 0, ParsedAttr::Form::CXX11()));
+  }
+
+  Declarator MemberDeclarator(DS, MemberAttrs, DeclaratorContext::Member);
+  if (Info.Name)
+    MemberDeclarator.SetIdentifier(const_cast<IdentifierInfo *>(Info.Name),
+                                   DefinitionLoc);
+  Expr *BitWidthE = nullptr;
+  if (Info.BitWidth)
+    BitWidthE = IntegerLiteral::Create(
+        S.Context, llvm::APSInt::getUnsigned(*Info.BitWidth),
+        S.Context.getSizeType(), DefinitionLoc);
+
+  VirtSpecifiers VS;
+  MultiTemplateParamsArg MTP;
+  Decl *Member = S.ActOnCXXMemberDeclarator(
+      &ClsScope, AS_public, MemberDeclarator, MTP, BitWidthE, VS, ICIS_NoInit);
+  if (Member)
+    for (ReflectionValue A : Info.Annotations)
+      if (CXX26AnnotationAttr *Attr =
+              S.Reflection().BuildAnnotationOfConstant(A, DefinitionLoc))
+        Member->addAttr(Attr);
+}
+
 CXXRecordDecl *MetaSemaImpl::defineAggregate(
     CXXRecordDecl *IncompleteDecl,
     ArrayRef<const ReflectedDataMemberSpec *> MemberSpecs, Decl *ContainingDecl,
     SourceLocation DefinitionLoc) {
-  class RestoreDeclContextTy {
-    Sema &S;
-    DeclContext *DC;
-
-  public:
-    RestoreDeclContextTy(Sema &S) : S(S), DC(S.CurContext) {}
-    ~RestoreDeclContextTy() { S.CurContext = DC; }
-  } RestoreDC(S);
-  S.CurContext = IncompleteDecl->getDeclContext();
-
+  llvm::SaveAndRestore RestoreDC(S.CurContext,
+                                 IncompleteDecl->getDeclContext());
   Scope ClsScope(S.getCurScope(), Scope::ClassScope | Scope::DeclScope,
                  S.Diags);
   ClsScope.setEntity(IncompleteDecl->getDeclContext());
 
-  DeclResult NewDeclResult;
-  SmallVector<TemplateParameterList *, 1> MTP;
-  unsigned TypeSpec = TST_struct;
-  if (IncompleteDecl->getTagKind() == TagTypeKind::Class)
-    TypeSpec = TST_class;
-  else if (IncompleteDecl->getTagKind() == TagTypeKind::Union)
-    TypeSpec = TST_union;
-
-  if (auto *CTSD = dyn_cast<ClassTemplateSpecializationDecl>(IncompleteDecl)) {
-    // An explicit specialization of the template.
-    TemplateName TName(CTSD->getSpecializedTemplate());
-    ParsedTemplateTy ParsedTemplate = ParsedTemplateTy::make(TName);
-
-    SmallVector<ParsedTemplateArgument, 4> ParsedTArgs;
-    for (const TemplateArgument &Arg : CTSD->getTemplateArgs().asArray()) {
-      ArrayRef<TemplateArgument> Elems(Arg);
-      if (Arg.getKind() == TemplateArgument::Pack)
-        Elems = Arg.getPackAsArray();
-      for (const TemplateArgument &TA : Elems)
-        if (!makeParsedTemplateArgument(S, TA, DefinitionLoc, ParsedTArgs))
-          return nullptr;
-    }
-
-    SmallVector<TemplateIdAnnotation *, 1> CleanupList;
-    TemplateIdAnnotation *TAnnot = TemplateIdAnnotation::Create(
-        SourceLocation{}, SourceLocation{}, IncompleteDecl->getIdentifier(),
-        OO_None, ParsedTemplate, TNK_Type_template, SourceLocation{},
-        SourceLocation{}, ParsedTArgs, false, CleanupList);
-
-    MTP.push_back(S.ActOnTemplateParameterList(
-        0, SourceLocation{}, SourceLocation{}, SourceLocation{}, {},
-        SourceLocation{}, nullptr));
-
-    CXXScopeSpec SS;
-    NewDeclResult = S.ActOnClassTemplateSpecialization(
-        &ClsScope, TypeSpec, TagUseKind::Definition, DefinitionLoc,
-        SourceLocation{}, SS, *TAnnot, ParsedAttributesView::none(), MTP,
-        nullptr);
-
-    MTP.clear();
-    for (auto *TA : CleanupList)
-      TA->Destroy();
-  } else {
-    // Inject the tag declaration that is to be completed into the current
-    // scope, so that ActOnTag finds it and the new declaration redeclares it.
-    Scope *Sc = S.getCurScope();
-    for (; Sc; Sc = Sc->getParent())
-      if (Sc->isDeclScope(IncompleteDecl))
-        break;
-    if (!Sc)
-      Sc = S.getCurScope();
-    S.IdResolver.AddDecl(IncompleteDecl);
-    Sc->AddDecl(IncompleteDecl);
-
-    CXXScopeSpec SS;
-    TypeResult TR;
-    bool OwnedDecl = true, IsDependent = false;
-    NewDeclResult = S.ActOnTag(
-        Sc, TypeSpec, TagUseKind::Definition, DefinitionLoc, SS,
-        IncompleteDecl->getIdentifier(), IncompleteDecl->getBeginLoc(),
-        ParsedAttributesView::none(), AS_none, SourceLocation{}, MTP,
-        OwnedDecl, IsDependent, SourceLocation{}, false, TR, false, false,
-        OffsetOfKind::Outside, nullptr);
-    assert((NewDeclResult.isInvalid() ||
-            declaresSameEntity(IncompleteDecl, NewDeclResult.get())) &&
-           "the new tag should declare the class being completed");
-  }
+  unsigned TypeSpec = classKeySpec(IncompleteDecl);
+  auto *CTSD = dyn_cast<ClassTemplateSpecializationDecl>(IncompleteDecl);
+  DeclResult NewDeclResult =
+      CTSD ? declareSpecialization(S, ClsScope, CTSD, TypeSpec, DefinitionLoc)
+           : redeclareClass(S, IncompleteDecl, TypeSpec, DefinitionLoc);
   if (NewDeclResult.isInvalid())
     return nullptr;
   auto *NewDecl = cast<CXXRecordDecl>(NewDeclResult.get());
 
   // Start the new definition.
   S.ActOnTagStartDefinition(&ClsScope, NewDecl);
-  S.ActOnStartCXXMemberDeclarations(&ClsScope, NewDecl, SourceLocation{},
-                                    false, false, SourceLocation{});
-
+  S.ActOnStartCXXMemberDeclarations(&ClsScope, NewDecl, SourceLocation{}, false,
+                                    false, SourceLocation{});
   AttributeFactory AttrFactory;
   AttributePool AttrPool(AttrFactory);
-  for (const ReflectedDataMemberSpec *Spec : MemberSpecs) {
-    const DataMemberSpecInfo &Info = Spec->getInfo();
-    unsigned DiagID;
-    const char *PrevSpec;
-
-    DeclSpec DS(AttrFactory);
-    DS.SetStorageClassSpec(S, DeclSpec::SCS_unspecified, DefinitionLoc,
-                           PrevSpec, DiagID, S.Context.getPrintingPolicy());
-    DS.SetTypeSpecType(TST_typename, DefinitionLoc, PrevSpec, DiagID,
-                       ParsedType::make(Info.Type),
-                       S.Context.getPrintingPolicy());
-
-    // alignas and [[no_unique_address]].
-    ParsedAttributesView MemberAttrs;
-    SourceRange Range(DefinitionLoc, DefinitionLoc);
-    if (Info.Alignment) {
-      IdentifierInfo &II = S.Context.Idents.get("alignas");
-      Expr *IL = IntegerLiteral::Create(
-          S.Context, llvm::APSInt::getUnsigned(*Info.Alignment),
-          S.Context.getSizeType(), DefinitionLoc);
-      ArgsUnion Args(IL);
-      MemberAttrs.addAtEnd(AttrPool.create(&II, Range, {}, &Args, 1,
-                                           ParsedAttr::Form(tok::kw_alignas)));
-    }
-    if (Info.NoUniqueAddress) {
-      IdentifierInfo &II = S.Context.Idents.get("no_unique_address");
-      MemberAttrs.addAtEnd(AttrPool.create(&II, Range, {}, nullptr, 0,
-                                           ParsedAttr::Form::CXX11()));
-    }
-
-    Declarator MemberDeclarator(DS, MemberAttrs, DeclaratorContext::Member);
-    if (Info.Name)
-      MemberDeclarator.SetIdentifier(
-          const_cast<IdentifierInfo *>(Info.Name), DefinitionLoc);
-
-    Expr *BitWidthE = nullptr;
-    if (Info.BitWidth)
-      BitWidthE = IntegerLiteral::Create(
-          S.Context, llvm::APSInt::getUnsigned(*Info.BitWidth),
-          S.Context.getSizeType(), DefinitionLoc);
-
-    VirtSpecifiers VS;
-    Decl *Member = S.ActOnCXXMemberDeclarator(
-        &ClsScope, AS_public, MemberDeclarator, MTP, BitWidthE, VS,
-        ICIS_NoInit);
-    if (Member)
-      for (ReflectionValue A : Info.Annotations)
-        if (CXX26AnnotationAttr *Attr =
-                S.Reflection().BuildAnnotationOfConstant(A, DefinitionLoc))
-          Member->addAttr(Attr);
-  }
+  for (const ReflectedDataMemberSpec *Spec : MemberSpecs)
+    declareDataMember(S, ClsScope, Spec->getInfo(), DefinitionLoc, AttrFactory,
+                      AttrPool);
 
   // Finish the member-specification and the class definition.
-  S.ActOnFinishCXXMemberSpecification(&ClsScope, NewDecl->getBeginLoc(),
-                                      NewDecl, SourceLocation{},
-                                      SourceLocation{},
-                                      ParsedAttributesView::none());
+  S.ActOnFinishCXXMemberSpecification(
+      &ClsScope, NewDecl->getBeginLoc(), NewDecl, SourceLocation{},
+      SourceLocation{}, ParsedAttributesView::none());
   S.ActOnTagFinishDefinition(&ClsScope, NewDecl, DefinitionLoc);
   S.ActOnPopScope(DefinitionLoc, &ClsScope);
 

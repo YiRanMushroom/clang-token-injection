@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The access contexts metafunction builtins (G4), for the bytecode constant
+// The access contexts metafunction builtins, for the bytecode constant
 // evaluator. Builtins: clang/include/clang/Basic/BuiltinsMetaAccess.td.
 //
 // Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942,
@@ -20,8 +20,8 @@
 // context at the top of the evaluation; members of a class being defined can
 // be checked (consteval blocks query the class they are in; the fork refuses);
 // a designating class that is not a complete class type fails with a note;
-// is_accessible is also the G3 -> G4 hook meta::isAccessibleIn of the member
-// queries.
+// is_accessible is also meta::isAccessibleIn, which the member queries
+// check access with.
 //
 //===----------------------------------------------------------------------===//
 
@@ -187,7 +187,7 @@ bool meta::getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope) {
     D = Sema->currentAccessScope();
   }
   // While a lambda declarator is parsed, its call operator has no type yet:
-  // the point is in the enclosing scope (as for source_location and GCC).
+  // the point is in the enclosing scope (as for source_location).
   if (const auto *MD = dyn_cast<CXXMethodDecl>(D);
       MD && isLambdaCallOperator(MD) && MD->getFunctionTypeLoc().isNull())
     D = cast<Decl>(MD->getParent()->getParent());
@@ -196,8 +196,7 @@ bool meta::getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope) {
       Ctor && Ctor->isInheritingConstructor())
     D = cast<Decl>(Ctor->getDeclContext());
   // The closest enclosing function, class or namespace. A consteval block is
-  // not a scope of its own: its body is the call operator of a lambda (as
-  // GCC).
+  // not a scope of its own: its body is the call operator of a lambda.
   const DeclContext *DC = cast<DeclContext>(D);
   while (true) {
     while (

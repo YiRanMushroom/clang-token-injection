@@ -46,6 +46,25 @@ cmakeSourceDirectory(llvm::StringRef BuildDir) {
   return std::string();
 }
 
+/// The path of \p File from the directory \p Source, as CMake's
+/// file(RELATIVE_PATH) gives it, with "__" for each "..".
+static llvm::SmallString<256> relativeViewPath(llvm::StringRef File,
+                                               llvm::StringRef Source) {
+  namespace path = llvm::sys::path;
+  llvm::SmallString<256> Root(Source);
+  path::remove_dots(Root, /*remove_dot_dot=*/true);
+  auto F = path::begin(File), FE = path::end(File);
+  auto R = path::begin(Root), RE = path::end(Root);
+  for (; F != FE && R != RE && *F == *R; ++F, ++R)
+    ;
+  llvm::SmallString<256> Rel;
+  for (; R != RE; ++R)
+    path::append(Rel, "__");
+  for (; F != FE; ++F)
+    path::append(Rel, *F);
+  return Rel;
+}
+
 std::optional<std::string>
 generatedViewPath(const tooling::CompileCommand &Cmd) {
   namespace path = llvm::sys::path;
@@ -62,21 +81,9 @@ generatedViewPath(const tooling::CompileCommand &Cmd) {
       continue;
     if (Source->empty())
       return std::nullopt;
-    // The path from the source directory, as file(RELATIVE_PATH) gives it.
-    llvm::SmallString<256> Root(*Source);
-    path::remove_dots(Root, /*remove_dot_dot=*/true);
-    auto F = path::begin(File), FE = path::end(File);
-    auto R = path::begin(Root), RE = path::end(Root);
-    for (; F != FE && R != RE && *F == *R; ++F, ++R)
-      ;
-    llvm::SmallString<256> Rel;
-    for (; R != RE; ++R)
-      path::append(Rel, "__");
-    for (; F != FE; ++F)
-      path::append(Rel, *F);
     llvm::SmallString<256> View(Dir);
     path::append(View, "gcpp", "generated");
-    path::append(View, Rel);
+    path::append(View, relativeViewPath(File, *Source));
     View += ".gen.cpp";
     return std::string(View);
   }
@@ -135,8 +142,7 @@ void prepareGeneratedViewDirectory(llvm::StringRef ViewPath) {
 
 bool generatedViewIsStale(llvm::StringRef ViewPath, llvm::StringRef MainFile) {
   llvm::sys::fs::file_status View, Main;
-  if (llvm::sys::fs::status(ViewPath, View) ||
-      !llvm::sys::fs::exists(View))
+  if (llvm::sys::fs::status(ViewPath, View) || !llvm::sys::fs::exists(View))
     return true;
   return !llvm::sys::fs::status(MainFile, Main) &&
          View.getLastModificationTime() < Main.getLastModificationTime();
@@ -185,6 +191,9 @@ struct ViewLineMap {
   /// The line (from 1) and view key of each declaration the view shows as
   /// generated or changed: "<line>\t<key>".
   std::vector<std::pair<unsigned, std::string>> Declarations;
+  /// The same for the other declarations it shows (members written in a
+  /// class): "<line>\t~<key>".
+  std::vector<std::pair<unsigned, std::string>> Shown;
   /// Where the name of a reference the view printed starts (line and byte
   /// column, from 1), and the view key of what it refers to:
   /// "<line>\t<column>\t=<key>".
@@ -213,6 +222,8 @@ static ViewLineMap readViewLineMap(llvm::StringRef ViewPath) {
     auto [ColumnText, Target] = Entry.split('\t');
     if (Target.consume_front("=") && !ColumnText.getAsInteger(10, Column))
       Map.References.push_back({N, Column, Target.str()});
+    else if (Entry.consume_front("~"))
+      Map.Shown.emplace_back(N, Entry.str());
     else
       Map.Declarations.emplace_back(N, Entry.str());
   }
@@ -412,6 +423,30 @@ countedReference(ParsedAST &AST, const ViewLineMap &Map,
   return std::nullopt;
 }
 
+/// The declaration whose own name \p Word is, if it is one of the
+/// declarations \p Map shows on \p Line (from 1) and \p Word is the first
+/// word of \p Words on that line, from \p LineStart, with its name.
+static const NamedDecl *declarationNamed(ParsedAST &AST, const ViewLineMap &Map,
+                                         llvm::ArrayRef<ViewWord> Words,
+                                         const ViewWord &Word, unsigned Line,
+                                         size_t LineStart) {
+  if (llvm::any_of(Words, [&](const ViewWord &W) {
+        return W.Offset >= LineStart && W.Offset < Word.Offset &&
+               W.Text == Word.Text;
+      }))
+    return nullptr;
+  for (const auto &Entries : {Map.Declarations, Map.Shown})
+    for (const auto &[DeclLine, Key] : Entries) {
+      if (DeclLine != Line)
+        continue;
+      const auto *ND = dyn_cast_or_null<NamedDecl>(findDeclarationByKey(
+          *AST.getASTContext().getTranslationUnitDecl(), Key));
+      if (ND && ND->getDeclName().isIdentifier() && ND->getName() == Word.Text)
+        return ND;
+    }
+  return nullptr;
+}
+
 std::optional<ViewReference> referenceInView(ParsedAST &AST,
                                              llvm::StringRef ViewPath,
                                              llvm::StringRef ViewText,
@@ -431,11 +466,24 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
   Result.NameRange = {
       offsetToPosition(ViewText, Word->Offset),
       offsetToPosition(ViewText, Word->Offset + Word->Text.size())};
-  std::optional<ReferenceLoc> Counted = countedReference(
-      AST, readViewLineMap(ViewPath), ViewText, Words, *Word, Pos.line + 1);
+  ViewLineMap Map = readViewLineMap(ViewPath);
+  const SourceManager &SM = AST.getSourceManager();
+  // A declaration's own name: the declaration, as there.
+  size_t LineStart = *Offset;
+  while (LineStart && ViewText[LineStart - 1] != '\n')
+    --LineStart;
+  if (const NamedDecl *ND =
+          declarationNamed(AST, Map, Words, *Word, Pos.line + 1, LineStart)) {
+    SourceLocation Loc = ND->getLocation();
+    if (Loc.isFileID() && SM.isInMainFile(Loc))
+      Result.SourcePos = sourceLocToPosition(SM, Loc);
+    Result.Targets.push_back(ND);
+    return Result;
+  }
+  std::optional<ReferenceLoc> Counted =
+      countedReference(AST, Map, ViewText, Words, *Word, Pos.line + 1);
   if (!Counted)
     return std::nullopt;
-  const SourceManager &SM = AST.getSourceManager();
   if (Counted->NameLoc.isFileID() && SM.isInMainFile(Counted->NameLoc))
     Result.SourcePos = sourceLocToPosition(SM, Counted->NameLoc);
   Result.Targets.assign(Counted->Targets.begin(), Counted->Targets.end());

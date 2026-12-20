@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/hash_map (recon/spec/behavior.md 17.6): gtl::hash_map, a hash map for consteval code, on the same
+// gtl/hash_map: gtl::hash_map, a hash map for consteval code, on the same
 // primitives as gtl::vector; also gtl::hash, gtl::hash_code, gtl::hash_combine (from <gtl/detail/hash>).
 //
 //   gtl::hash_map<K, V, Hash = gtl::hash<K>>   open addressing (linear probing) over an index table; the entries

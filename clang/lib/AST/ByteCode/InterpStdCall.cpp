@@ -147,8 +147,8 @@ static bool charSource(InterpState &S, CodePtr OpPC, const Pointer &P,
            readable(Src.R);
   const StringLiteral *Lit = P.asStringPointer().getLiteral();
   const auto *AT = S.getASTContext().getAsConstantArrayType(Lit->getType());
-  OptPrimType T = AT ? S.getContext().classify(AT->getElementType())
-                     : std::nullopt;
+  OptPrimType T =
+      AT ? S.getContext().classify(AT->getElementType()) : std::nullopt;
   if (!T || !isIntegerType(*T) || *T == PT_IntAP || *T == PT_IntAPS ||
       *T == PT_Bool)
     return false;
@@ -209,246 +209,318 @@ static WriteKind writeKind(const FunctionDecl *FD) {
   return WriteKind::Assign;
 }
 
+namespace {
+
+/// The arguments of the call of a standard library function, on the stack.
+struct StdCallArgs {
+  InterpState &S;
+  CodePtr OpPC;
+  const Function *Func;
+  unsigned ArgSize;
+
+  StdCallArgs(InterpState &S, CodePtr OpPC, const Function *Func)
+      : S(S), OpPC(OpPC), Func(Func), ArgSize(Func->getArgSize()) {}
+
+  PrimType type(unsigned I) const { return Func->getParamDescriptor(I).T; }
+  unsigned offset(unsigned I) const {
+    return ArgSize - Func->getParamDescriptor(I).Offset;
+  }
+  const Pointer &ptr(unsigned I) const {
+    return S.Stk.peek<Pointer>(offset(I));
+  }
+  /// Argument \p I as a size: an integer that is a number and not negative.
+  bool size(unsigned I, uint64_t &V) const {
+    PrimType T = type(I);
+    if (!isIntegerType(T) || T == PT_IntAP || T == PT_IntAPS || T == PT_Bool)
+      return false;
+    bool OK = false;
+    FIXED_SIZE_INT_TYPE_SWITCH(T, {
+      const T &X = S.Stk.peek<T>(offset(I));
+      OK = X.isNumber() && !X.isNegative();
+      if (OK)
+        V = uint64_t(X);
+    });
+    return OK;
+  }
+};
+
+/// What the call returns, once the arguments are popped: a pointer or an
+/// integer.
+struct StdCallResult {
+  bool IsPointer = true;
+  Pointer P;
+  int64_t I = 0;
+};
+
+} // namespace
+
+/// assign(p, n, c): n characters c from p on.
+static bool traitsAssign(const StdCallArgs &A, PrimType RetT, WriteKind Writes,
+                         StdCallResult &Result) {
+  uint64_t N;
+  CharRange R;
+  if (RetT != PT_Ptr || !A.size(1, N) ||
+      !charRange(A.S, A.OpPC, A.ptr(0), N, Writes, false, R) ||
+      A.type(2) != R.T)
+    return false;
+  bool OK = true;
+  FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
+    const T &C = A.S.Stk.peek<T>(A.offset(2));
+    if (!C.isNumber()) {
+      OK = false;
+    } else {
+      for (unsigned I = R.First, E = R.First + R.N; I != E; ++I)
+        *reinterpret_cast<T *>(R.at(I)) = C;
+    }
+  });
+  if (!OK)
+    return false;
+  noteWritten(R);
+  Result.P = A.ptr(0);
+  return true;
+}
+
+/// copy(d, s, n) and move(d, s, n): n characters from s to d.
+static bool traitsCopy(const StdCallArgs &A, PrimType RetT, WriteKind Writes,
+                       StdCallResult &Result) {
+  uint64_t N;
+  CharRange D;
+  CharSource Src;
+  if (RetT != PT_Ptr || !A.size(2, N) ||
+      !charSource(A.S, A.OpPC, A.ptr(1), N, false, Src) ||
+      !charRange(A.S, A.OpPC, A.ptr(0), N, Writes, false, D) ||
+      D.T != Src.type())
+    return false;
+  bool Numbers = false;
+  FIXED_SIZE_INT_TYPE_SWITCH(D.T, { Numbers = Src.numbers<T>(); });
+  if (!Numbers)
+    return false;
+  if (Src.Lit) {
+    FIXED_SIZE_INT_TYPE_SWITCH(D.T, {
+      for (unsigned I = 0; I != D.N; ++I)
+        *reinterpret_cast<T *>(D.at(D.First + I)) = Src.get<T>(I);
+    });
+  } else {
+    // The characters are ElemSize apart in both arrays; they may overlap
+    // (move).
+    std::memmove(D.at(D.First), Src.R.at(Src.R.First),
+                 size_t(N) * D.Arr.getFieldDesc()->getElemSize());
+  }
+  noteWritten(D);
+  Result.P = A.ptr(0);
+  return true;
+}
+
+/// The number of characters of the string literal \p P points into before
+/// its first zero.
+static std::optional<unsigned> literalLength(const StdCallArgs &A,
+                                             const Pointer &P) {
+  CharSource Src;
+  if (!charSource(A.S, A.OpPC, P, 0, /*ToEnd=*/true, Src))
+    return std::nullopt;
+  std::optional<unsigned> Len;
+  FIXED_SIZE_INT_TYPE_SWITCH(Src.type(), {
+    for (unsigned I = 0; I != Src.size(); ++I)
+      if (Src.get<T>(I).isZero()) {
+        Len = I;
+        break;
+      }
+  });
+  return Len;
+}
+
+/// The number of characters of the array \p P points into before its first
+/// zero, the zero included in the characters that must be readable.
+static std::optional<unsigned> arrayLength(const StdCallArgs &A,
+                                           const Pointer &P) {
+  CharRange R;
+  if (!charRange(A.S, A.OpPC, P, 0, WriteKind::None, /*ToEnd=*/true, R))
+    return std::nullopt;
+  std::optional<unsigned> Len;
+  FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
+    for (unsigned I = R.First, E = R.First + R.N; I != E; ++I) {
+      const T &C = *reinterpret_cast<const T *>(R.at(I));
+      if (!C.isNumber())
+        break;
+      if (C.isZero()) {
+        Len = I - R.First;
+        break;
+      }
+    }
+  });
+  if (!Len)
+    return std::nullopt;
+  R.N = *Len + 1;
+  if (!readable(R))
+    return std::nullopt;
+  return Len;
+}
+
+/// length(p): the characters up to the first zero, which must be in the
+/// array.
+static bool traitsLength(const StdCallArgs &A, PrimType RetT,
+                         StdCallResult &Result) {
+  if (!isIntegerType(RetT))
+    return false;
+  const Pointer &P = A.ptr(0);
+  std::optional<unsigned> Len =
+      P.isStringPointer() ? literalLength(A, P) : arrayLength(A, P);
+  if (!Len)
+    return false;
+  Result.IsPointer = false;
+  Result.I = *Len;
+  return true;
+}
+
+/// compare(a, b, n): -1, 0 or 1. char compares as unsigned char
+/// (std::char_traits<char>::lt); the other character types by value.
+static bool traitsCompare(const StdCallArgs &A, PrimType RetT,
+                          StdCallResult &Result) {
+  uint64_t N;
+  CharSource X, Y;
+  if (!isIntegerType(RetT) || !A.size(2, N) ||
+      !charSource(A.S, A.OpPC, A.ptr(0), N, false, X) ||
+      !charSource(A.S, A.OpPC, A.ptr(1), N, false, Y) || X.type() != Y.type())
+    return false;
+  bool AsUnsigned = A.Func->getDecl()
+                        ->getParamDecl(0)
+                        ->getType()
+                        ->getPointeeType()
+                        .getCanonicalType()
+                        .getUnqualifiedType() == A.S.getASTContext().CharTy;
+  bool OK = true;
+  int Cmp = 0;
+  FIXED_SIZE_INT_TYPE_SWITCH(X.type(), {
+    for (unsigned I = 0; I != X.size() && OK && !Cmp; ++I) {
+      const T CX = X.get<T>(I);
+      const T CY = Y.get<T>(I);
+      if (!CX.isNumber() || !CY.isNumber()) {
+        OK = false;
+      } else if (AsUnsigned) {
+        uint64_t BX = bits(CX);
+        uint64_t BY = bits(CY);
+        Cmp = BX < BY ? -1 : BX > BY ? 1 : 0;
+      } else {
+        auto C = CX.compare(CY);
+        Cmp = C == ComparisonCategoryResult::Less      ? -1
+              : C == ComparisonCategoryResult::Greater ? 1
+                                                       : 0;
+      }
+    }
+  });
+  if (!OK)
+    return false;
+  Result.IsPointer = false;
+  Result.I = Cmp;
+  return true;
+}
+
+/// find(p, n, c): a pointer to the first of the n characters from p on that
+/// is c. Not found: the null pointer, which the library's definition
+/// returns.
+static bool traitsFind(const StdCallArgs &A, PrimType RetT,
+                       StdCallResult &Result) {
+  uint64_t N;
+  CharSource R;
+  const Pointer &CP = A.ptr(2);
+  if (RetT != PT_Ptr || !A.size(1, N) ||
+      !charSource(A.S, A.OpPC, A.ptr(0), N, false, R))
+    return false;
+  // The character searched for: a reference to one.
+  if (!CP.isBlockPointer() || CP.isZero() || CP.isDummy() || !CP.isLive() ||
+      !checkAccess(A.S, A.OpPC, CP, WriteKind::None))
+    return false;
+  const Descriptor *CD = CP.getFieldDesc();
+  bool IsChar = CP.isArrayElement()
+                    ? CD->isPrimitiveArray() && CD->getPrimType() == R.type()
+                    : CD->isPrimitive() && CD->getPrimType() == R.type();
+  if (!IsChar)
+    return false;
+  std::optional<unsigned> At;
+  bool OK = true;
+  FIXED_SIZE_INT_TYPE_SWITCH(R.type(), {
+    const T &C = CP.deref<T>();
+    if (!C.isNumber())
+      OK = false;
+    for (unsigned I = 0; OK && I != R.size(); ++I) {
+      const T X = R.get<T>(I);
+      if (!X.isNumber()) {
+        OK = false;
+      } else if (X.compare(C) == ComparisonCategoryResult::Equal) {
+        At = R.first() + I;
+        break;
+      }
+    }
+  });
+  if (!OK || !At)
+    return false;
+  Result.P = A.ptr(0).atIndex(*At);
+  return true;
+}
+
+/// Whether the parameters of \p Func are pointers (or a reference, find's
+/// character) where the operation \p Kind has them.
+static bool hasShape(const StdCallArgs &A, Function::StdCall Kind) {
+  using K = Function::StdCall;
+  const char *Shape = Kind == K::TraitsAssign   ? "pii"
+                      : Kind == K::TraitsLength ? "p"
+                      : Kind == K::TraitsFind   ? "pip"
+                                                : "ppi";
+  unsigned NumParams = A.Func->getNumWrittenParams();
+  if (NumParams != std::strlen(Shape))
+    return false;
+  for (unsigned I = 0; I != NumParams; ++I)
+    if ((A.type(I) == PT_Ptr) != (Shape[I] == 'p'))
+      return false;
+  return true;
+}
+
+/// Runs the operation \p Kind on the arguments \p A.
+static bool runStdCall(const StdCallArgs &A, Function::StdCall Kind,
+                       PrimType RetT, WriteKind Writes, StdCallResult &Result) {
+  using K = Function::StdCall;
+  switch (Kind) {
+  case K::None:
+    return false;
+  case K::TraitsAssign:
+    return traitsAssign(A, RetT, Writes, Result);
+  case K::TraitsCopy:
+  case K::TraitsMove:
+    return traitsCopy(A, RetT, Writes, Result);
+  case K::TraitsLength:
+    return traitsLength(A, RetT, Result);
+  case K::TraitsCompare:
+    return traitsCompare(A, RetT, Result);
+  case K::TraitsFind:
+    return traitsFind(A, RetT, Result);
+  }
+  llvm_unreachable("unknown standard library call");
+}
+
 bool clang::interp::callStdFunction(InterpState &S, CodePtr OpPC,
                                     const Function *Func) {
-  using K = Function::StdCall;
   if (!S.inConstantContext() || S.checkingPotentialConstantExpression() ||
       Func->hasThisPointer() || Func->hasRVO())
     return false;
   const FunctionDecl *FD = Func->getDecl();
   if (!FD)
     return false;
-  unsigned ArgSize = Func->getArgSize();
-  unsigned NumParams = Func->getNumWrittenParams();
-  auto argType = [&](unsigned I) {
-    return Func->getParamDescriptor(I).T;
-  };
-  auto ptrArg = [&](unsigned I) -> const Pointer & {
-    return S.Stk.peek<Pointer>(ArgSize - Func->getParamDescriptor(I).Offset);
-  };
-  auto sizeArg = [&](unsigned I, uint64_t &V) {
-    PrimType T = argType(I);
-    if (!isIntegerType(T) || T == PT_IntAP || T == PT_IntAPS || T == PT_Bool)
-      return false;
-    unsigned Off = ArgSize - Func->getParamDescriptor(I).Offset;
-    bool OK = false;
-    FIXED_SIZE_INT_TYPE_SWITCH(T, {
-      const T &X = S.Stk.peek<T>(Off);
-      OK = X.isNumber() && !X.isNegative();
-      if (OK)
-        V = uint64_t(X);
-    });
-    return OK;
-  };
   OptPrimType RetT = S.getContext().classify(FD->getReturnType());
   if (!RetT)
     return false;
-  K Kind = Func->getStdCall();
-  WriteKind Writes = writeKind(FD);
-  // Which parameters are pointers (or a reference, find's character).
-  const char *Shape = Kind == K::TraitsAssign   ? "pii"
-                      : Kind == K::TraitsLength ? "p"
-                      : Kind == K::TraitsFind   ? "pip"
-                                                : "ppi";
-  if (NumParams != std::strlen(Shape))
+  StdCallArgs A(S, OpPC, Func);
+  Function::StdCall Kind = Func->getStdCall();
+  StdCallResult Result;
+  if (!hasShape(A, Kind) || !runStdCall(A, Kind, *RetT, writeKind(FD), Result))
     return false;
-  for (unsigned I = 0; I != NumParams; ++I)
-    if ((argType(I) == PT_Ptr) != (Shape[I] == 'p'))
-      return false;
-
-  // The result, once the arguments are popped.
-  enum { ResultPtr, ResultInt } ResultKind = ResultPtr;
-  Pointer ResultP;
-  int64_t ResultI = 0;
-
-  switch (Kind) {
-  case K::None:
-    return false;
-  case K::TraitsAssign: {
-    uint64_t N;
-    CharRange R;
-    if (*RetT != PT_Ptr || !sizeArg(1, N) ||
-        !charRange(S, OpPC, ptrArg(0), N, Writes, false, R) ||
-        argType(2) != R.T)
-      return false;
-    unsigned Off = ArgSize - Func->getParamDescriptor(2).Offset;
-    bool OK = true;
-    FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
-      const T &C = S.Stk.peek<T>(Off);
-      if (!C.isNumber()) {
-        OK = false;
-      } else {
-        for (unsigned I = R.First, E = R.First + R.N; I != E; ++I)
-          *reinterpret_cast<T *>(R.at(I)) = C;
-      }
-    });
-    if (!OK)
-      return false;
-    noteWritten(R);
-    ResultP = ptrArg(0);
-    break;
-  }
-  case K::TraitsCopy:
-  case K::TraitsMove: {
-    uint64_t N;
-    CharRange D;
-    CharSource Src;
-    if (*RetT != PT_Ptr || !sizeArg(2, N) ||
-        !charSource(S, OpPC, ptrArg(1), N, false, Src) ||
-        !charRange(S, OpPC, ptrArg(0), N, Writes, false, D) ||
-        D.T != Src.type())
-      return false;
-    bool Numbers = false;
-    FIXED_SIZE_INT_TYPE_SWITCH(D.T, { Numbers = Src.numbers<T>(); });
-    if (!Numbers)
-      return false;
-    if (Src.Lit) {
-      FIXED_SIZE_INT_TYPE_SWITCH(D.T, {
-        for (unsigned I = 0; I != D.N; ++I)
-          *reinterpret_cast<T *>(D.at(D.First + I)) = Src.get<T>(I);
-      });
-    } else {
-      // The characters are ElemSize apart in both arrays; they may overlap
-      // (move).
-      std::memmove(D.at(D.First), Src.R.at(Src.R.First),
-                   size_t(N) * D.Arr.getFieldDesc()->getElemSize());
-    }
-    noteWritten(D);
-    ResultP = ptrArg(0);
-    break;
-  }
-  case K::TraitsLength: {
-    CharRange R;
-    CharSource Src;
-    if (!isIntegerType(*RetT))
-      return false;
-    // Up to the first zero, which must be in the array.
-    std::optional<unsigned> Len;
-    if (ptrArg(0).isStringPointer()) {
-      if (!charSource(S, OpPC, ptrArg(0), 0, /*ToEnd=*/true, Src))
-        return false;
-      FIXED_SIZE_INT_TYPE_SWITCH(Src.type(), {
-        for (unsigned I = 0; I != Src.size(); ++I)
-          if (Src.get<T>(I).isZero()) {
-            Len = I;
-            break;
-          }
-      });
-    } else {
-      if (!charRange(S, OpPC, ptrArg(0), 0, WriteKind::None, /*ToEnd=*/true,
-                     R))
-        return false;
-      FIXED_SIZE_INT_TYPE_SWITCH(R.T, {
-        for (unsigned I = R.First, E = R.First + R.N; I != E; ++I) {
-          const T &C = *reinterpret_cast<const T *>(R.at(I));
-          if (!C.isNumber())
-            break;
-          if (C.isZero()) {
-            Len = I - R.First;
-            break;
-          }
-        }
-      });
-      if (Len) {
-        R.N = *Len + 1;
-        if (!readable(R))
-          return false;
-      }
-    }
-    if (!Len)
-      return false;
-    ResultKind = ResultInt;
-    ResultI = *Len;
-    break;
-  }
-  case K::TraitsCompare: {
-    uint64_t N;
-    CharSource A, B;
-    if (!isIntegerType(*RetT) || !sizeArg(2, N) ||
-        !charSource(S, OpPC, ptrArg(0), N, false, A) ||
-        !charSource(S, OpPC, ptrArg(1), N, false, B) || A.type() != B.type())
-      return false;
-    // char compares as unsigned char (std::char_traits<char>::lt); the
-    // other character types by value.
-    bool AsUnsigned = FD->getParamDecl(0)
-                          ->getType()
-                          ->getPointeeType()
-                          .getCanonicalType()
-                          .getUnqualifiedType() == S.getASTContext().CharTy;
-    bool OK = true;
-    int Result = 0;
-    FIXED_SIZE_INT_TYPE_SWITCH(A.type(), {
-      for (unsigned I = 0; I != A.size() && OK && !Result; ++I) {
-        const T X = A.get<T>(I);
-        const T Y = B.get<T>(I);
-        if (!X.isNumber() || !Y.isNumber()) {
-          OK = false;
-        } else if (AsUnsigned) {
-          uint64_t BX = bits(X);
-          uint64_t BY = bits(Y);
-          Result = BX < BY ? -1 : BX > BY ? 1 : 0;
-        } else {
-          auto C = X.compare(Y);
-          Result = C == ComparisonCategoryResult::Less      ? -1
-                   : C == ComparisonCategoryResult::Greater ? 1
-                                                            : 0;
-        }
-      }
-    });
-    if (!OK)
-      return false;
-    ResultKind = ResultInt;
-    ResultI = Result;
-    break;
-  }
-  case K::TraitsFind: {
-    uint64_t N;
-    CharSource R;
-    const Pointer &CP = ptrArg(2);
-    if (*RetT != PT_Ptr || !sizeArg(1, N) ||
-        !charSource(S, OpPC, ptrArg(0), N, false, R))
-      return false;
-    // The character searched for: a reference to one.
-    if (!CP.isBlockPointer() || CP.isZero() || CP.isDummy() || !CP.isLive() ||
-        !checkAccess(S, OpPC, CP, WriteKind::None))
-      return false;
-    const Descriptor *CD = CP.getFieldDesc();
-    bool IsChar = CP.isArrayElement()
-                      ? CD->isPrimitiveArray() && CD->getPrimType() == R.type()
-                      : CD->isPrimitive() && CD->getPrimType() == R.type();
-    if (!IsChar)
-      return false;
-    std::optional<unsigned> At;
-    bool OK = true;
-    FIXED_SIZE_INT_TYPE_SWITCH(R.type(), {
-      const T &C = CP.deref<T>();
-      if (!C.isNumber())
-        OK = false;
-      for (unsigned I = 0; OK && I != R.size(); ++I) {
-        const T X = R.get<T>(I);
-        if (!X.isNumber()) {
-          OK = false;
-        } else if (X.compare(C) == ComparisonCategoryResult::Equal) {
-          At = R.first() + I;
-          break;
-        }
-      }
-    });
-    // Not found: the null pointer, which the library's definition returns.
-    if (!OK || !At)
-      return false;
-    ResultP = ptrArg(0).atIndex(*At);
-    break;
-  }
-  }
 
   // The arguments, last first, then the result.
-  for (unsigned I = NumParams; I-- != 0;)
-    TYPE_SWITCH(argType(I), S.Stk.discard<T>());
-  if (ResultKind == ResultPtr) {
-    S.Stk.push<Pointer>(ResultP);
+  for (unsigned I = Func->getNumWrittenParams(); I-- != 0;)
+    TYPE_SWITCH(A.type(I), S.Stk.discard<T>());
+  if (Result.IsPointer) {
+    S.Stk.push<Pointer>(Result.P);
   } else {
-    FIXED_SIZE_INT_TYPE_SWITCH(*RetT, { S.Stk.push<T>(T::from(ResultI)); });
+    FIXED_SIZE_INT_TYPE_SWITCH(*RetT, { S.Stk.push<T>(T::from(Result.I)); });
   }
   return true;
 }

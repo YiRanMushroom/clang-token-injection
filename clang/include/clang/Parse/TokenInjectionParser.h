@@ -701,6 +701,18 @@ public:
 
   private:
     friend class TokenInjectionParser;
+    /// The replacement whose tokens begin with this declaration, if the
+    /// pending one does (\p Attrs, \p Before: attributes parsed already).
+    void takePendingReplacement(const ParsedAttributes &Attrs,
+                                const ParsedAttributes *Before);
+    /// Parses the decorators and attribute-specifiers in any order, running
+    /// those that take the tokens. \p AfterDecorators receives where the
+    /// declaration begins. False if a decorator had errors.
+    bool parseDecoratorsAndAttributes(ParsedAttributes &Attrs,
+                                      SourceLocation &AfterDecorators);
+    /// The `export` or `extern "C"` without braces before the declaration:
+    /// recorded in Prefix, or put back where runTokenDecorators took it.
+    void placeLinkagePrefix(SourceLocation &AfterDecorators);
     TokenInjectionParser &TIP;
     /// The pending declaration this one hides while it is parsed.
     DecoratedDeclaration *Prev;
@@ -1690,6 +1702,16 @@ private:
   void takeAndRunDecorators(DecoratedDeclaration &D, Decl *Entity,
                             bool RecordTokens = true,
                             bool InitializerPending = false);
+  /// Whether the decorators of \p D run on each specialization of
+  /// \p Entity. When they run once on a friend function, \p Entity becomes
+  /// the declaration before it (also into \p DeclaredBefore), or
+  /// \p OnceFriend is that friend.
+  bool runsPerSpecialization(const DecoratedDeclaration &D, Decl *&Entity,
+                             FunctionDecl *&OnceFriend, Decl *&DeclaredBefore);
+  /// Whether the decorators of \p D, on the local declaration \p Owner in
+  /// a body read for a specialization, were substituted with the arguments
+  /// known: they then run once, where the body is read.
+  bool substituteKnownDecorators(DecoratedDeclaration &D, Decl *Owner);
   /// Parses the default arguments of the function \p Entity declared by
   /// \p D that waited for its decorators: those written, or those
   /// std::meta::set_initializer gave.

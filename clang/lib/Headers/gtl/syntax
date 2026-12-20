@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/syntax (recon/spec/behavior.md 17.5):
+// gtl/syntax:
 //
 //   gtl::conditional_compile!{
 //     if (GL_VERSION >= 46) { void draw_modern(); }
@@ -168,7 +168,7 @@ consteval bool __word_bang(std::meta::info __p, const char *__word) {
 }
 
 /// IF!(c) { ... } ELIF!(c) { ... } ELSE! { ... }: reads the chain after
-/// the call (2.9), skips it, and gives what conditional_compile! gives.
+/// the call, skips it, and gives what conditional_compile! gives.
 consteval token_sequence __if(token_sequence, token_sequence __c) {
   using namespace std::meta;
   info __p = current_input();

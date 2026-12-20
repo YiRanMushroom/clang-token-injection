@@ -152,8 +152,7 @@ ReflectionValue::makeDataMemberSpec(const ReflectedDataMemberSpec *S) {
   return ReflectionValue(ReflectionKind::DataMemberSpec, S);
 }
 
-ReflectionValue
-ReflectionValue::makeAnnotation(const ReflectedAnnotation *A) {
+ReflectionValue ReflectionValue::makeAnnotation(const ReflectedAnnotation *A) {
   assert(A && "reflection of a null annotation");
   return ReflectionValue(ReflectionKind::Annotation, A);
 }
@@ -165,9 +164,10 @@ ReflectionValue ReflectionValue::makeAnnotation(const ASTContext &Ctx,
       Ctx, Owner, ReflectedAnnotation::NoBase, Ordinal));
 }
 
-ReflectionValue ReflectionValue::makeBaseAnnotation(
-    const ASTContext &Ctx, const CXXRecordDecl *Derived, unsigned BaseIndex,
-    unsigned Ordinal) {
+ReflectionValue
+ReflectionValue::makeBaseAnnotation(const ASTContext &Ctx,
+                                    const CXXRecordDecl *Derived,
+                                    unsigned BaseIndex, unsigned Ordinal) {
   return makeAnnotation(
       ReflectedAnnotation::get(Ctx, Derived, BaseIndex, Ordinal));
 }
@@ -183,8 +183,7 @@ ReflectionValue ReflectionValue::makeFunctionBody(const Decl *D) {
   return ReflectionValue(ReflectionKind::FunctionBody, D);
 }
 
-ReflectionValue
-ReflectionValue::makeClassDefinition(const CXXRecordDecl *RD) {
+ReflectionValue ReflectionValue::makeClassDefinition(const CXXRecordDecl *RD) {
   assert(RD && "definition of a null class");
   return ReflectionValue(ReflectionKind::ClassDefinition, RD);
 }
@@ -226,8 +225,7 @@ const FunctionDecl *ReflectionValue::castAsMacro() const {
   return static_cast<const FunctionDecl *>(Operand);
 }
 
-ReflectionValue
-ReflectionValue::makeUsingDeclaration(const BaseUsingDecl *UD) {
+ReflectionValue ReflectionValue::makeUsingDeclaration(const BaseUsingDecl *UD) {
   assert(UD && "reflection of a null using-declaration");
   return ReflectionValue(ReflectionKind::UsingDeclaration, UD);
 }
@@ -301,8 +299,7 @@ const CXXRecordDecl *ReflectionValue::castAsClassDefinition() const {
   return static_cast<const CXXRecordDecl *>(Operand);
 }
 
-const ReflectedBaseDescription *
-ReflectionValue::castAsBaseDescription() const {
+const ReflectedBaseDescription *ReflectionValue::castAsBaseDescription() const {
   assert(isBaseDescription() && "not a base description reflection");
   return static_cast<const ReflectedBaseDescription *>(Operand);
 }
@@ -431,6 +428,8 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::Declaration:
   case ReflectionKind::Parameter:
   case ReflectionKind::Namespace:
+  case ReflectionKind::Macro:
+  case ReflectionKind::UsingDeclaration:
   // The body or definition of the same function or class.
   case ReflectionKind::FunctionBody:
   case ReflectionKind::ClassDefinition:
@@ -448,10 +447,6 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
   case ReflectionKind::Preprocessor:
     // Uniqued nodes.
     return false;
-  case ReflectionKind::Macro:
-  case ReflectionKind::UsingDeclaration:
-    return getCanonicalDeclOperand(static_cast<const Decl *>(Operand)) ==
-           getCanonicalDeclOperand(static_cast<const Decl *>(RHS.Operand));
   case ReflectionKind::Module:
     // The same module: an implementation unit has a Module of its own with
     // the name of the interface.
@@ -461,7 +456,7 @@ bool ReflectionValue::operator==(const ReflectionValue &RHS) const {
     // Every annotation is distinct.
     return false;
   case ReflectionKind::TokenSequence:
-    // Token sequences are equal if their tokens are (token injection, H1).
+    // Token sequences are equal if their tokens are.
     return castAsTokenSequence()->isIdentical(*RHS.castAsTokenSequence());
   }
   llvm_unreachable("unknown reflection kind");
@@ -505,7 +500,7 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
     ID.AddString(castAsModule()->getFullModuleName());
     return;
   case ReflectionKind::TokenSequence:
-    // The tokens, as equality compares them (token injection, H1).
+    // The tokens, as equality compares them.
     castAsTokenSequence()->Profile(ID);
     return;
   }
@@ -516,12 +511,59 @@ void ReflectionValue::Profile(llvm::FoldingSetNodeID &ID) const {
 // Printing
 //===----------------------------------------------------------------------===//
 
-void ReflectionValue::print(llvm::raw_ostream &OS, const ASTContext &Ctx) const {
+void ReflectionValue::print(llvm::raw_ostream &OS,
+                            const ASTContext &Ctx) const {
   print(OS, Ctx.getPrintingPolicy(), &Ctx);
 }
 
-void ReflectionValue::print(llvm::raw_ostream &OS,
-                            const PrintingPolicy &Policy,
+/// data_member_spec(^^T, {.name="n", ...}) of the description \p I.
+static void printDataMemberSpec(llvm::raw_ostream &OS,
+                                const DataMemberSpecInfo &I,
+                                const PrintingPolicy &Policy,
+                                const ASTContext *Ctx) {
+  OS << "data_member_spec(^^";
+  I.Type.print(OS, Policy);
+  OS << ", {";
+  StringRef Sep = "";
+  auto Field = [&]() -> llvm::raw_ostream & {
+    OS << Sep;
+    Sep = ", ";
+    return OS;
+  };
+  if (I.Name)
+    Field() << ".name=\"" << I.Name->getName() << '"';
+  if (I.Alignment)
+    Field() << ".alignment=" << *I.Alignment;
+  if (I.BitWidth)
+    Field() << ".bit_width=" << *I.BitWidth;
+  if (I.NoUniqueAddress)
+    Field() << ".no_unique_address=true";
+  if (!I.Annotations.empty()) {
+    Field() << ".annotations={";
+    for (size_t K = 0; K != I.Annotations.size(); ++K) {
+      if (K)
+        OS << ", ";
+      I.Annotations[K].print(OS, Policy, Ctx);
+    }
+    OS << '}';
+  }
+  OS << "})";
+}
+
+/// define_base(^^B, {.access=..., .is_virtual=...}) of the description \p B.
+static void printBaseDescription(llvm::raw_ostream &OS,
+                                 const ReflectedBaseDescription *B,
+                                 const PrintingPolicy &Policy) {
+  OS << "define_base(^^";
+  B->getType().print(OS, Policy);
+  OS << ", {.access=access_kind::"
+     << (B->getAccess() == AS_private     ? "private_"
+         : B->getAccess() == AS_protected ? "protected_"
+                                          : "public_")
+     << ", .is_virtual=" << (B->isVirtual() ? "true" : "false") << "})";
+}
+
+void ReflectionValue::print(llvm::raw_ostream &OS, const PrintingPolicy &Policy,
                             const ASTContext *Ctx) const {
   switch (Kind) {
   case ReflectionKind::Null:
@@ -563,45 +605,13 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     OS << ")[" << B->getIndex() << ']';
     return;
   }
-  case ReflectionKind::DataMemberSpec: {
-    const DataMemberSpecInfo &I = castAsDataMemberSpec()->getInfo();
-    OS << "data_member_spec(^^";
-    I.Type.print(OS, Policy);
-    OS << ", {";
-    StringRef Sep = "";
-    if (I.Name) {
-      OS << ".name=\"" << I.Name->getName() << '"';
-      Sep = ", ";
-    }
-    if (I.Alignment) {
-      OS << Sep << ".alignment=" << *I.Alignment;
-      Sep = ", ";
-    }
-    if (I.BitWidth) {
-      OS << Sep << ".bit_width=" << *I.BitWidth;
-      Sep = ", ";
-    }
-    if (I.NoUniqueAddress) {
-      OS << Sep << ".no_unique_address=true";
-      Sep = ", ";
-    }
-    if (!I.Annotations.empty()) {
-      OS << Sep << ".annotations={";
-      for (size_t K = 0; K != I.Annotations.size(); ++K) {
-        if (K)
-          OS << ", ";
-        I.Annotations[K].print(OS, Policy, Ctx);
-      }
-      OS << '}';
-    }
-    OS << "})";
+  case ReflectionKind::DataMemberSpec:
+    printDataMemberSpec(OS, castAsDataMemberSpec()->getInfo(), Policy, Ctx);
     return;
-  }
   case ReflectionKind::Annotation:
     OS << "(annotation)";
     return;
   case ReflectionKind::TokenSequence:
-    // The tokens (token injection, H1).
     OS << "^^{ ";
     if (Ctx)
       castAsTokenSequence()->print(OS, *Ctx);
@@ -619,17 +629,9 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     castAsClassDefinition()->printQualifiedName(OS, Policy);
     OS << ')';
     return;
-  case ReflectionKind::BaseDescription: {
-    const ReflectedBaseDescription *B = castAsBaseDescription();
-    OS << "define_base(^^";
-    B->getType().print(OS, Policy);
-    OS << ", {.access=access_kind::"
-       << (B->getAccess() == AS_private     ? "private_"
-           : B->getAccess() == AS_protected ? "protected_"
-                                            : "public_")
-       << ", .is_virtual=" << (B->isVirtual() ? "true" : "false") << "})";
+  case ReflectionKind::BaseDescription:
+    printBaseDescription(OS, castAsBaseDescription(), Policy);
     return;
-  }
   case ReflectionKind::Module:
     OS << "reflect_module!(" << castAsModule()->getFullModuleName() << ')';
     return;
@@ -642,7 +644,9 @@ void ReflectionValue::print(llvm::raw_ostream &OS,
     castAsUsingDeclaration()->printQualifiedName(OS, Policy);
     return;
   case ReflectionKind::Preprocessor:
-    OS << '<' << ReflectedPreprocessorPart::getPartName(castAsPreprocessor()->getPart())
+    OS << '<'
+       << ReflectedPreprocessorPart::getPartName(
+              castAsPreprocessor()->getPart())
        << '>';
     return;
   }
@@ -672,8 +676,7 @@ const ReflectedConstant *ReflectedConstant::get(const ASTContext &Ctx,
   llvm::FoldingSetNodeID ID;
   Profile(ID, CanonTy, Value, IsObject);
   llvm::FoldingSetInsertToken Token;
-  if (ReflectedConstant *N =
-          Ctx.ReflectedConstants.lookup(ID, Token))
+  if (ReflectedConstant *N = Ctx.ReflectedConstants.lookup(ID, Token))
     return N;
 
   auto *Copy = new (Ctx) APValue(Value);
@@ -730,8 +733,7 @@ ReflectedBaseSpecifier::get(const ASTContext &Ctx, const CXXRecordDecl *Derived,
   llvm::FoldingSetNodeID ID;
   Profile(ID, Derived, Index);
   llvm::FoldingSetInsertToken Token;
-  if (ReflectedBaseSpecifier *N =
-          Ctx.ReflectedBaseSpecifiers.lookup(ID, Token))
+  if (ReflectedBaseSpecifier *N = Ctx.ReflectedBaseSpecifiers.lookup(ID, Token))
     return N;
 
   auto *N = new (Ctx) ReflectedBaseSpecifier(Derived, Index);
@@ -781,9 +783,9 @@ ReflectedDataMemberSpec::get(const ASTContext &Ctx,
 const ReflectedBaseDescription *
 ReflectedBaseDescription::get(const ASTContext &Ctx, QualType Type,
                               AccessSpecifier Access, bool Virtual) {
-  assert((Access == AS_public || Access == AS_protected ||
-          Access == AS_private) &&
-         "a base has an access");
+  assert(
+      (Access == AS_public || Access == AS_protected || Access == AS_private) &&
+      "a base has an access");
   QualType CanonTy = Ctx.getCanonicalType(Type).getUnqualifiedType();
   llvm::FoldingSetNodeID ID;
   Profile(ID, CanonTy, Access, Virtual);
@@ -797,7 +799,7 @@ ReflectedBaseDescription::get(const ASTContext &Ctx, QualType Type,
 }
 
 //===----------------------------------------------------------------------===//
-// Preprocessor contexts (recon/spec/behavior.md 3.9)
+// Preprocessor contexts
 //===----------------------------------------------------------------------===//
 
 PreprocessorDefinitionsSource::~PreprocessorDefinitionsSource() = default;
@@ -813,9 +815,9 @@ const ReflectedPreprocessorPart *
 ReflectedPreprocessorPart::createInputPlace(const ASTContext &C,
                                             unsigned Session, unsigned Offset,
                                             SourceLocation Point) {
-  auto *P = new (C) ReflectedPreprocessorPart(
-      InputPlace, /*Live=*/true, Point, Offset, {},
-      C.takePreprocessorPartSerial());
+  auto *P = new (C)
+      ReflectedPreprocessorPart(InputPlace, /*Live=*/true, Point, Offset, {},
+                                C.takePreprocessorPartSerial());
   P->InputSession = Session;
   return P;
 }
@@ -847,8 +849,7 @@ ReflectedPreprocessorPart::getPlace(const ASTContext &C) const {
 }
 
 const ReflectedPreprocessorPart *
-ReflectedPreprocessorPart::getPartOf(const ASTContext &C,
-                                     PartKind Kind) const {
+ReflectedPreprocessorPart::getPartOf(const ASTContext &C, PartKind Kind) const {
   assert(Part == Context && Kind != Context && "a part of a context");
   const ReflectedPreprocessorPart *&Slot = Parts[Kind - 1];
   if (Slot)

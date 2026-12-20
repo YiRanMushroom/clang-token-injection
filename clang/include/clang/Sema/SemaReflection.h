@@ -56,9 +56,9 @@ public:
   /// Whether \p USD comes from a using-declaration in the entity's own
   /// namespace (namespace std { using std::vector; }, the entity possibly in
   /// an inline namespace of it), which is how a module exports a name of its
-  /// global module fragment. Such a using-declaration is transparent to ^^
-  /// (recon/spec/behavior.md 5.5); one that brings a name into another
-  /// namespace or a class is not ([expr.reflect]/5.1).
+  /// global module fragment. Such a using-declaration is transparent to ^^; one
+  /// that brings a name into another namespace or a class is not
+  /// ([expr.reflect]/5.1).
   static bool isSameNamespaceUsing(const UsingShadowDecl *USD);
 
   /// Builds a reflect-expression designating the entity that the declaration
@@ -107,8 +107,8 @@ public:
   /// Whether the non-dependent splice \p Splice, written without template
   /// arguments, designates a function, variable or concept template, by a
   /// tentative evaluation of its operand (no diagnostics, no effects; the
-  /// operand is evaluated again when the splice is built). As GCC does, a '<'
-  /// after such a splice in an expression starts its template argument list
+  /// operand is evaluated again when the splice is built). A '<' after
+  /// such a splice in an expression starts its template argument list
   /// although no 'template' precedes it (which is then diagnosed as missing,
   /// a warning in -Wmissing-template-keyword).
   bool isExpressionTemplateSplice(const SpliceSpecifier *Splice);
@@ -218,13 +218,13 @@ public:
   NamespaceBaseDecl *BuildSpliceNamespace(SpliceSpecifier *Splice,
                                           bool IsUsingDirective);
   /// An unparenthesized splice as a template argument: the template it
-  /// designates, as a template template argument (as GCC; a dependent splice
-  /// or one designating anything else is diagnosed). Returns a null name on
+  /// designates, as a template template argument (a dependent splice or
+  /// one designating anything else is diagnosed). Returns a null name on
   /// error (diagnosed).
   TemplateName BuildSpliceTemplateArgument(SpliceSpecifier *Splice);
 
   /// Whether the non-dependent \p Splice designates a template (a template
-  /// argument made of an interpolated reflection, spec 1.3).
+  /// argument made of an interpolated reflection).
   bool spliceDesignatesTemplate(SpliceSpecifier *Splice);
 
   /// A resolved splice node like \p E designating \p Semantic instead (for

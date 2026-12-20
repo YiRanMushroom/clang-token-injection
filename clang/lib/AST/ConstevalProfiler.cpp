@@ -6,7 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// -fconsteval-profile (recon/spec/behavior.md 19).
+// -fconsteval-profile: where the constant evaluations of a translation unit
+// spend their steps and time. See ConstevalProfiler.h.
 //
 //===----------------------------------------------------------------------===//
 
@@ -62,15 +63,16 @@ void ConstevalProfiler::enter(unsigned Index) {
   Entry &E = Entries[Index];
   ++E.Calls;
   ++E.Active;
-  Call C{Index, Steps};
+  Call C;
+  C.Entry = Index;
+  C.StepsAt = Steps;
   if (TimeTrace)
     C.Trace = llvm::timeTraceProfilerBegin(E.Name, E.Location);
   C.TimeAt = Clock::now();
   Calls.push_back(C);
 }
 
-void ConstevalProfiler::enterFunction(const FunctionDecl *FD,
-                                      const void *Key) {
+void ConstevalProfiler::enterFunction(const FunctionDecl *FD, const void *Key) {
   const void *K = FD ? static_cast<const void *>(FD->getCanonicalDecl()) : Key;
   enter(entryFor(EntryKind::Function, K, [&](Entry &E) {
     if (!FD) {
@@ -136,11 +138,14 @@ void ConstevalProfiler::beginEvaluation(StringRef What, SourceLocation Loc,
   Ev.Loc = Loc;
   Ev.Depth = Active.size();
   Evaluations.push_back(std::move(Ev));
-  ActiveEvaluation A{unsigned(Evaluations.size() - 1), Steps, {}, MayInject,
-                     Own};
+  ActiveEvaluation A;
+  A.Index = unsigned(Evaluations.size() - 1);
+  A.StepsAt = Steps;
+  A.MayInject = MayInject;
+  A.Own = Own;
   if (TimeTrace)
-    A.Trace = llvm::timeTraceProfilerBegin(Evaluations.back().What,
-                                           location(Loc));
+    A.Trace =
+        llvm::timeTraceProfilerBegin(Evaluations.back().What, location(Loc));
   A.TimeAt = Clock::now();
   Active.push_back(std::move(A));
 }
@@ -212,8 +217,7 @@ void ConstevalProfiler::endInjectedParse() {
 // Scopes
 //===----------------------------------------------------------------------===//
 
-ConstevalProfiler::LabelScope::LabelScope(const ASTContext &Ctx,
-                                          StringRef What)
+ConstevalProfiler::LabelScope::LabelScope(const ASTContext &Ctx, StringRef What)
     : P(get(Ctx)) {
   if (P) {
     Old = P->PendingWhat;
@@ -253,8 +257,7 @@ ConstevalProfiler::OwnEvaluationScope::~OwnEvaluationScope() {
     P->endEvaluation();
 }
 
-ConstevalProfiler::NativeScope::NativeScope(const ASTContext &Ctx,
-                                            EntryKind K,
+ConstevalProfiler::NativeScope::NativeScope(const ASTContext &Ctx, EntryKind K,
                                             const FunctionDecl *FD)
     : P(get(Ctx)) {
   if (P)
@@ -266,8 +269,7 @@ ConstevalProfiler::NativeScope::~NativeScope() {
     P->leave();
 }
 
-ConstevalProfiler::InjectedParseScope::InjectedParseScope(
-    const ASTContext &Ctx)
+ConstevalProfiler::InjectedParseScope::InjectedParseScope(const ASTContext &Ctx)
     : P(get(Ctx)) {
   if (P)
     P->beginInjectedParse();
@@ -353,10 +355,93 @@ void more(raw_ostream &OS, size_t Shown, size_t Total) {
 }
 } // namespace
 
+using Entry = ConstevalProfiler::Entry;
+using EntryKind = ConstevalProfiler::EntryKind;
+using Evaluation = ConstevalProfiler::Evaluation;
+
+/// The number of rows of \p N shown: at most \p Limit, all if it is zero.
+static size_t shownRows(size_t N, unsigned Limit) {
+  return Limit ? std::min<size_t>(N, Limit) : N;
+}
+
+/// The evaluations, by steps, each with its functions of most self steps.
+static void
+writeEvaluations(raw_ostream &OS, ArrayRef<Evaluation> Evaluations,
+                 ArrayRef<Entry> Entries, unsigned Limit,
+                 llvm::function_ref<std::string(SourceLocation)> Location) {
+  std::vector<unsigned> Order(Evaluations.size());
+  for (unsigned I = 0; I != Order.size(); ++I)
+    Order[I] = I;
+  llvm::stable_sort(Order, [&](unsigned L, unsigned R) {
+    const Evaluation &A = Evaluations[L], &B = Evaluations[R];
+    return A.Steps != B.Steps ? A.Steps > B.Steps : A.Time > B.Time;
+  });
+  size_t Shown = shownRows(Order.size(), Limit);
+  heading(OS, "Evaluations, by steps", Shown, Order.size());
+  Table T({"steps", "ms", "parse ms", "evaluation", "location"}, 3);
+  for (size_t I = 0; I != Shown; ++I) {
+    const Evaluation &Ev = Evaluations[Order[I]];
+    T.add({num(Ev.Steps), msText(Ev.Time), msText(Ev.ParseTime), Ev.What,
+           Location(Ev.Loc)});
+    if (!Ev.Top.empty()) {
+      std::string Top = "top:";
+      for (const auto &[Index, Self] : Ev.Top)
+        Top += " " + Entries[Index].Name + " " + num(Self) + ";";
+      Top.pop_back();
+      T.note(std::move(Top));
+    }
+  }
+  T.print(OS);
+  more(OS, Shown, Order.size());
+}
+
+/// The functions the interpreter runs, \p Functions of \p Entries, by self
+/// steps.
+static void writeFunctions(raw_ostream &OS, ArrayRef<Entry> Entries,
+                           std::vector<unsigned> Functions, unsigned Limit) {
+  llvm::stable_sort(Functions, [&](unsigned L, unsigned R) {
+    const Entry &A = Entries[L], &B = Entries[R];
+    return A.SelfSteps != B.SelfSteps ? A.SelfSteps > B.SelfSteps
+                                      : A.SelfTime > B.SelfTime;
+  });
+  size_t Shown = shownRows(Functions.size(), Limit);
+  heading(OS, "Functions, by self steps", Shown, Functions.size());
+  Table T({"calls", "self steps", "total steps", "self ms", "total ms",
+           "function", "location"},
+          5);
+  for (size_t I = 0; I != Shown; ++I) {
+    const Entry &E = Entries[Functions[I]];
+    T.add({num(E.Calls), num(E.SelfSteps), num(E.TotalSteps),
+           msText(E.SelfTime), msText(E.TotalTime), E.Name, E.Location});
+  }
+  T.print(OS);
+  more(OS, Shown, Functions.size());
+}
+
+/// Builtins (reflection) and native calls, \p Others of \p Entries, by time:
+/// they take no steps.
+static void writeOtherCalls(raw_ostream &OS, ArrayRef<Entry> Entries,
+                            std::vector<unsigned> Others, unsigned Limit) {
+  llvm::stable_sort(Others, [&](unsigned L, unsigned R) {
+    return Entries[L].SelfTime > Entries[R].SelfTime;
+  });
+  size_t Shown = shownRows(Others.size(), Limit);
+  heading(OS, "Built-in and native calls, by time", Shown, Others.size());
+  Table T({"calls", "self ms", "total ms", "kind", "function", "location"}, 3);
+  for (size_t I = 0; I != Shown; ++I) {
+    const Entry &E = Entries[Others[I]];
+    StringRef Kind = E.Kind == EntryKind::Builtin  ? "builtin"
+                     : E.Kind == EntryKind::Native ? "native call"
+                                                   : "native load";
+    T.add({num(E.Calls), msText(E.SelfTime), msText(E.TotalTime), Kind.str(),
+           E.Name, E.Location});
+  }
+  T.print(OS);
+  more(OS, Shown, Others.size());
+}
+
 void ConstevalProfiler::writeReport(raw_ostream &OS, StringRef Source,
                                     unsigned Limit) const {
-  auto Cut = [&](size_t N) { return Limit ? std::min<size_t>(N, Limit) : N; };
-
   // Totals: of the outermost evaluations.
   Duration EvalTime{}, ParseTime{};
   for (const Evaluation &Ev : Evaluations)
@@ -369,76 +454,11 @@ void ConstevalProfiler::writeReport(raw_ostream &OS, StringRef Source,
      << ", evaluation time: " << msText(EvalTime)
      << " ms, parsing injected code: " << msText(ParseTime) << " ms\n";
 
-  // The evaluations, by steps.
-  {
-    std::vector<unsigned> Order(Evaluations.size());
-    for (unsigned I = 0; I != Order.size(); ++I)
-      Order[I] = I;
-    llvm::stable_sort(Order, [&](unsigned L, unsigned R) {
-      const Evaluation &A = Evaluations[L], &B = Evaluations[R];
-      return A.Steps != B.Steps ? A.Steps > B.Steps : A.Time > B.Time;
-    });
-    size_t Shown = Cut(Order.size());
-    heading(OS, "Evaluations, by steps", Shown, Order.size());
-    Table T({"steps", "ms", "parse ms", "evaluation", "location"}, 3);
-    for (size_t I = 0; I != Shown; ++I) {
-      const Evaluation &Ev = Evaluations[Order[I]];
-      T.add({num(Ev.Steps), msText(Ev.Time), msText(Ev.ParseTime), Ev.What,
-             location(Ev.Loc)});
-      if (!Ev.Top.empty()) {
-        std::string Top = "top:";
-        for (const auto &[Index, Self] : Ev.Top)
-          Top += " " + Entries[Index].Name + " " + num(Self) + ";";
-        Top.pop_back();
-        T.note(std::move(Top));
-      }
-    }
-    T.print(OS);
-    more(OS, Shown, Order.size());
-  }
-
-  // The functions the interpreter runs, by self steps.
+  writeEvaluations(OS, Evaluations, Entries, Limit,
+                   [&](SourceLocation Loc) { return location(Loc); });
   std::vector<unsigned> Functions, Others;
   for (unsigned I = 0; I != Entries.size(); ++I)
     (Entries[I].Kind == EntryKind::Function ? Functions : Others).push_back(I);
-  {
-    llvm::stable_sort(Functions, [&](unsigned L, unsigned R) {
-      const Entry &A = Entries[L], &B = Entries[R];
-      return A.SelfSteps != B.SelfSteps ? A.SelfSteps > B.SelfSteps
-                                        : A.SelfTime > B.SelfTime;
-    });
-    size_t Shown = Cut(Functions.size());
-    heading(OS, "Functions, by self steps", Shown, Functions.size());
-    Table T({"calls", "self steps", "total steps", "self ms", "total ms",
-             "function", "location"},
-            5);
-    for (size_t I = 0; I != Shown; ++I) {
-      const Entry &E = Entries[Functions[I]];
-      T.add({num(E.Calls), num(E.SelfSteps), num(E.TotalSteps),
-             msText(E.SelfTime), msText(E.TotalTime), E.Name, E.Location});
-    }
-    T.print(OS);
-    more(OS, Shown, Functions.size());
-  }
-
-  // Builtins (reflection) and native calls, by time: they take no steps.
-  {
-    llvm::stable_sort(Others, [&](unsigned L, unsigned R) {
-      return Entries[L].SelfTime > Entries[R].SelfTime;
-    });
-    size_t Shown = Cut(Others.size());
-    heading(OS, "Built-in and native calls, by time", Shown, Others.size());
-    Table T({"calls", "self ms", "total ms", "kind", "function", "location"},
-            3);
-    for (size_t I = 0; I != Shown; ++I) {
-      const Entry &E = Entries[Others[I]];
-      StringRef Kind = E.Kind == EntryKind::Builtin  ? "builtin"
-                       : E.Kind == EntryKind::Native ? "native call"
-                                                     : "native load";
-      T.add({num(E.Calls), msText(E.SelfTime), msText(E.TotalTime), Kind.str(),
-             E.Name, E.Location});
-    }
-    T.print(OS);
-    more(OS, Shown, Others.size());
-  }
+  writeFunctions(OS, Entries, std::move(Functions), Limit);
+  writeOtherCalls(OS, Entries, std::move(Others), Limit);
 }

@@ -6,7 +6,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Native compile-time code (recon/spec/behavior.md 4.3): the metafunctions
+ * Native compile-time code: the metafunctions
  * native_consteval_as and native_consteval_implementation_as, and what the
  * compiler's translation needs on both sides:
  *   - in the program, a function decorated with native_consteval_as gets the
@@ -62,7 +62,7 @@ constexpr bool __translate_wire_complete_v =
     requires { sizeof(translate_wire<_Tp>); };
 
 // What is wrong with a type of a native function: the error and, when the
-// cause is plain, the note (spec 20); an empty error if nothing is.
+// cause is plain, the note; an empty error if nothing is.
 template <class _Dp = void> struct __native_bad_type {
   __lazy_t<_Dp, ::std::string> __error, __note;
 };
@@ -101,7 +101,7 @@ __native_check_type(info __t, string_view __fn, bool __result,
     return __bad;
   };
   // A reference or a pointer crosses only as an argument, through
-  // translate_wire (4.2): its value is sent, and the native code has the
+  // translate_wire: its value is sent, and the native code has the
   // translated type, never the reference or the pointer.
   bool __ref = is_reference_type(__t);
   info __u = __ref ? __t : remove_cv(__t);
@@ -130,7 +130,7 @@ __native_check_type(info __t, string_view __fn, bool __result,
                    : __lacks("to") ? __of("wire", __u) + " has no member 'to'"
                                    : __str());
   // An argument the native code cannot read as itself (wire<T> has no from)
-  // crosses only if it is read as another type (4.2).
+  // crosses only if it is read as another type.
   if (!__result && !__needs_from && !__ref && !is_pointer_type(__u) &&
       !extract<bool>(substitute(^^__wire_crosses_v, {__u})) &&
       !extract<bool>(substitute(^^__wire_translated_v, {__u})))
@@ -298,17 +298,17 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias);
 consteval ::std::string __native_name_of(token_sequence __a);
 
 /// @wire on a class template: wire<S> for each specialization S when it is
-/// formed (on_substitution, recon/spec/behavior.md 4.2, 12.3). _Name: the
+/// formed (on_substitution). _Name: the
 /// tokens of the name given to @wire (null: none); S is known natively as
 /// that name with S's template arguments.
-/// The name the type _Tp is known under in native code (4.2).
+/// The name the type _Tp is known under in native code.
 template <class _Tp> consteval const char *__native_name_of_type() {
   return __builtin_ti_native_ref(3, (_Tp *)nullptr);
 }
 
 template <class _Tp> constexpr bool __native_crosses_v = __wire_crosses<_Tp>;
 
-/// The name under which the type __r is known in native code (4.2): its own
+/// The name under which the type __r is known in native code: its own
 /// qualified name, or the one wire_as (or @wire, implement_wire) gave it
 /// (17). A type that does not cross is an error.
 consteval string_view native_name_of(info __r) {
@@ -350,8 +350,8 @@ template <info _Name> consteval void __wire_specialization(info __spec) {
   __wire_define<__lazy_value<_Name>>(__spec, __n, false);
 }
 
-/// The decorator @wire(name) on a class, and gtl::implement_wire<T>!(name)
-/// (recon/spec/behavior.md 4.2): defines wire<__cls> after the class, which
+/// The decorator @wire(name) on a class, and gtl::implement_wire<T>!(name):
+/// defines wire<__cls> after the class, which
 /// it takes apart like a structured binding (every member public): to gives
 /// the list of wire<E>::to of the elements, from gives T{ wire<E>::from(d[i])
 /// ... }. __name (empty: none) is a qualified name the class is known under,
@@ -526,7 +526,7 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias) {
   queue_injection(^^::, __decl);
 }
 
-// The macros written after '@' (recon/spec/behavior.md 4.2, 4.3, 13.3):
+// The macros written after '@':
 // @wire, @wire(geo::point), @native_consteval, @native_consteval(geo::area),
 // @native_consteval_implementation(...). Each expands to a decorator object
 // that calls the metafunction with the name argument as a string (empty:
@@ -534,7 +534,7 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias) {
 
 /// The text of a name argument: the spellings of its tokens, joined.
 /// The metafunctions behind @wire(name), @native_consteval(name) and
-/// @native_consteval_implementation(name) (recon/spec/behavior.md 4.2, 4.3):
+/// @native_consteval_implementation(name):
 /// what the decorator does for the class or function, with the name given
 /// (empty: none).
 consteval decorator_result wire_as(info __cls, string_view __name) {
@@ -586,7 +586,7 @@ consteval native_consteval_implementation!(...) =
 // What leaves wire<T>::to and wire<T>::from on the compiler's side: a
 // bad_wire that names the type.
 // An exception of wire<T>::to or from is one of the evaluation like any
-// other (4.3), reported at the call.
+// other, reported at the call.
 template <class _Tp> consteval wire_data __native_to(const _Tp &__v) {
   return wire<_Tp>::to(__v);
 }
@@ -639,7 +639,7 @@ consteval void __native_throw(const char *__fn, ::std::string_view __name,
 
 /// The values of the template arguments of a function template decorated
 /// with native_consteval_as that are not types or templates, in order: they
-/// are sent like function arguments (4.3).
+/// are sent like function arguments.
 template <class... _Vp>
 consteval __lazy_t<__native_types<_Vp...>, wire_data>
 __native_values(const _Vp &...__v) {
@@ -681,7 +681,7 @@ consteval bool __native_spec_check(const char *__fn = "") {
 template <class _Rp, class... _Pp>
 consteval _Rp __native_call(const char *__fn, __lazy_t<_Rp, wire_data> __tv,
                             const _Pp &...__a) {
-  // A type that does not cross (4.2): the error of a function that is not
+  // A type that does not cross: the error of a function that is not
   // a template, at the call, and nothing of its wire is instantiated.
   if constexpr (!__native_spec_check<_Rp, _Pp...>()) {
     __native_spec_check<_Rp, _Pp...>(__fn);
@@ -713,7 +713,7 @@ consteval _Rp __native_call_impl(const char *__fn, __lazy_t<_Rp, wire_data> __tv
   ::std::size_t __bn = __wire_load64(__r + 16);
   __wire_free(__r);
   if (__kind == 'n') {
-    // A std::meta::native::exception left the native function (4.4): its
+    // A std::meta::native::exception left the native function: its
     // message.
     ::std::string __m(__wire_view(__b, __bn));
     __wire_free(__b);
@@ -745,7 +745,7 @@ consteval _Rp __native_call_impl(const char *__fn, __lazy_t<_Rp, wire_data> __tv
 // exception that does not cross, as the runtime spells it (2), or the name of the exception's type and its value for
 // one that does (3).
 namespace native {
-/// A reflection in native code (4.4), valid only during the native call in
+/// A reflection in native code, valid only during the native call in
 /// which it was obtained; info{} is the null reflection. The rest of
 /// std::meta::native: native_query.h.
 class info {
@@ -773,12 +773,12 @@ public:
   info where() const noexcept { return __where_; }
 };
 
-/// Where the calls of a native module run (4.1): in the compiler, or in the
+/// Where the calls of a native module run: in the compiler, or in the
 /// helper process.
 enum class execution_policy { in_process, isolated };
 
 /// Asks that the calls of the native functions of the module whose interface
-/// is being compiled run as __p says (4.1). Kept with the module's interface;
+/// is being compiled run as __p says. Kept with the module's interface;
 /// -fnative-calls= and -fnative-calls-override= decide whether it is granted.
 consteval void request_execution_policy(execution_policy __p) {
   (void)__builtin_ti_native(15, static_cast<int>(__p));
@@ -876,7 +876,7 @@ inline bool __native_thrown_type_is(const type_info &__t) {
 
 /// Native side: the name of the type of the exception being handled, as the
 /// runtime spells it (empty: not known). The compiler names it in the
-/// translation unit it generates again, so that it can cross (4.3).
+/// translation unit it generates again, so that it can cross.
 inline ::std::string __native_thrown_type_name() {
 #if __cpp_rtti && defined(_MSVC_STL_VERSION)
   const type_info *__t = __native_thrown_type();

@@ -52,8 +52,8 @@ public:
   /// be no calls with outer scopes.
   virtual bool isScopeVisible(const DeclContext *DC) const { return false; }
 
-  /// gcpp's generated view (-fprint-generated, recon/spec/behavior.md 18.3):
-  /// whether the declaration printer leaves out the member or declaration
+  /// gcpp's generated view (-fprint-generated): whether the declaration
+  /// printer leaves out the member or declaration
   /// \p D (a consteval block); the line it writes before \p D (a comment
   /// saying what generated it; empty: none); whether a type named by the
   /// typedef \p D is printed as the type it names (the binding of a template
@@ -71,6 +71,15 @@ public:
   /// its scope, if one is written): in an expression or a type that refers
   /// to \p D, or in its qualified name.
   virtual void printingName(raw_ostream &OS, const NamedDecl *D) const {}
+
+  /// A printer that writes a part to a temporary stream first and copies it
+  /// to the stream being printed afterwards (a template argument) calls
+  /// startedTemporary when it creates \p Temp, and movedTemporary just
+  /// before it writes the text of \p Temp to \p To at offset \p At, so
+  /// that what printingName saw in \p Temp moves with the text.
+  virtual void startedTemporary(const raw_ostream &Temp) const {}
+  virtual void movedTemporary(const raw_ostream &Temp, raw_ostream &To,
+                              uint64_t At) const {}
 };
 
 /// Describes how types, statements, expressions, and declarations should be
@@ -118,8 +127,7 @@ struct PrintingPolicy {
         CleanUglifiedParameters(false), ResolveDecltype(false),
         EntireContentsOfLargeArray(true), PrettyEnums(true),
         UseEnumerators(true), UseEnumeratorsInValues(false),
-        CallingConvInDeclarator(false),
-        UseHLSLTypes(LO.HLSL),
+        CallingConvInDeclarator(false), UseHLSLTypes(LO.HLSL),
         SuppressDeclAttributes(false), SuppressLambdaBody(false),
         GlobalScopeQualifiedNames(false) {}
 

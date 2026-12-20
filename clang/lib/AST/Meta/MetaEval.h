@@ -160,7 +160,7 @@ public:
   /// The error funnel: every error of a metafunction is reported through
   /// fail(), after which the metafunction returns false. By default the error
   /// is a note explaining why the call is not a constant expression. When the
-  /// adapter has called setThrowFailures() (P3560, R10C: the bytecode
+  /// adapter has called setThrowFailures() (P3560: the bytecode
   /// interpreter with C++26 exceptions and the thrower of <meta>), fail()
   /// records the first error of the call instead, and the adapter throws it
   /// as a std::meta::exception when the core returns false.
@@ -173,7 +173,7 @@ public:
   /// failHard(note_meta_not_implemented) << this builtin.
   bool failNotImplemented();
   /// Ends the evaluation at an error the metafunction reported itself
-  /// (spec 20: no "not a constant expression" after it), as
+  /// (no "not a constant expression" after it), as
   /// std::consteval_error_str does. Returns false.
   virtual bool failReported();
   /// failHard(note_meta_unsupported_by_evaluator) << this builtin.
@@ -193,7 +193,7 @@ public:
   /// pointer argument \p ArgNo points into, as a prvalue of the pointee type.
   /// Fails the evaluation (with a note) if the element cannot be read.
   /// Evaluates \p E, a constant expression on its own (of kind \p Kind), as
-  /// an evaluation nested in this one (G6-NESTED, architecture.md): a
+  /// an evaluation nested in this one: a
   /// separate evaluation whose failure notes become this one's. Only values
   /// that are constant expression results cross: \p E cannot refer to
   /// objects of this evaluation. Returns false on failure; the caller then
@@ -204,7 +204,7 @@ public:
                               APValue &Result);
 
   /// The function that called the function whose body contains this builtin
-  /// call (G4: access_context::current() is the scope of its caller), or
+  /// call (access_context::current() is the scope of its caller), or
   /// null if that function was called by the expression being evaluated
   /// itself (the point of evaluation is then the scope of Sema's current
   /// context). The base implementation returns null.
@@ -238,8 +238,8 @@ public:
   void getEvaluationCalls(
       SmallVectorImpl<TokenInjectionSema::EvaluationCall> &Calls) const;
 
-  /// Where the expression being evaluated is (recon/spec/behavior.md 3.9,
-  /// the point of current_preprocessor_context): the call of the outermost
+  /// Where the expression being evaluated is (the point of
+  /// current_preprocessor_context): the call of the outermost
   /// function it calls, or this builtin call. The base implementation
   /// gives the beginning of getMetafunctionCallRange().
   virtual SourceLocation getEvaluationLoc() const;
@@ -264,11 +264,10 @@ public:
   /// evaluator) refuses them.
   virtual TokenInjectionSema *getEffectsHost() const;
 
-  virtual bool readElement(unsigned ArgNo, uint64_t Index,
-                           APValue &Result) = 0;
+  virtual bool readElement(unsigned ArgNo, uint64_t Index, APValue &Result) = 0;
   /// Writes \p V, a prvalue of the pointee type, to the element \p Index
   /// (relative to the pointer) of the array that pointer argument \p ArgNo
-  /// points into (G3: the vector<info> queries write their results into the
+  /// points into (the vector<info> queries write their results into the
   /// vector's buffer). Fails the evaluation (with a note) if the element
   /// cannot be written. The base implementation fails as unsupported; the
   /// bytecode adapter overrides it for std::meta::info elements.
@@ -278,10 +277,9 @@ public:
                  SmallVectorImpl<APValue> &Result);
   /// Reads \p Count code units of character-pointer argument \p ArgNo into
   /// \p Result (one byte per code unit: char and char8_t strings).
-  virtual bool readString(unsigned ArgNo, uint64_t Count,
-                          std::string &Result);
+  virtual bool readString(unsigned ArgNo, uint64_t Count, std::string &Result);
 
-  /// New raw memory (std::meta::raw, recon/spec/behavior.md 17.6) of
+  /// New raw memory (std::meta::raw) of
   /// \p Bytes bytes, owned by the evaluation like memory from
   /// std::meta::raw::alloc; its address in \p Address. The base
   /// implementation fails as unsupported: only the bytecode interpreter has
@@ -317,7 +315,7 @@ bool evaluate(unsigned BuiltinID, MetaContext &Ctx, ArrayRef<MetaArg> Args,
 //===----------------------------------------------------------------------===//
 
 //===----------------------------------------------------------------------===//
-// R0: shared helpers, adapted from clang-p2996's ExprConstantMeta.cpp (see
+// Shared helpers, adapted from clang-p2996's ExprConstantMeta.cpp (see
 // MetaCommon.cpp for the origin of each).
 //===----------------------------------------------------------------------===//
 
@@ -383,7 +381,7 @@ QualType desugarType(QualType T, bool UnwrapAliases, bool DropCV,
 /// The type alias that \p Written, a declaration's written type, is as a
 /// whole (typedef or using, also named through a using-declaration), or a
 /// null type: a qualified or otherwise composed type is not an alias
-/// (declared_type_of, spec 16e).
+/// (declared_type_of).
 QualType writtenAlias(QualType Written);
 
 /// Whether the function type \p T has a non-throwing exception
@@ -488,17 +486,18 @@ bool failExpectedReflection(MetaContext &Ctx, StringRef Expected,
 /// false.
 bool failExpectedReflection(MetaContext &Ctx, StringRef Expected);
 
-/// R10C: what() of the std::meta::exception thrown for the error \p Failure
+/// The what() of the std::meta::exception thrown for the error \p Failure
 /// of the metafunction \p Metafunction (the <meta> function the program
 /// called; null if the builtin was called from elsewhere): the table's text
 /// where it has one (what() is observable program behaviour, so it stays
-/// stable), else nothing (the caller uses the text of the note). One table (MetaCommon.cpp).
+/// stable), else nothing (the caller uses the text of the note). One table
+/// (MetaCommon.cpp).
 std::optional<StringRef> getMetaExceptionText(const FunctionDecl *Metafunction,
                                               const PartialDiagnostic &Failure);
 /// @}
 
 //===----------------------------------------------------------------------===//
-// G3: members, scopes and templates (MetaMembers.cpp)
+// Members, scopes and templates (MetaMembers.cpp)
 //===----------------------------------------------------------------------===//
 
 /// The queries of __builtin_meta_members_gather. The values are a contract
@@ -512,9 +511,9 @@ enum class MemberQuery : unsigned {
                             ///< members
   Enumerators = 5,          ///< enumerators_of (no access context)
   TemplateArguments = 6,    ///< template_arguments_of (no access context)
-  Parameters = 7,           ///< parameters_of (R8, MetaParams.cpp; no access
+  Parameters = 7,           ///< parameters_of (MetaParams.cpp; no access
                             ///< context)
-  Annotations = 8,          ///< annotations_of (R7, MetaAnnotations.cpp); the
+  Annotations = 8,          ///< annotations_of (MetaAnnotations.cpp); the
                             ///< scope argument is the type of
                             ///< annotations_of_with_type (null: all)
   Last = Annotations
@@ -531,7 +530,7 @@ bool gatherMembers(MetaContext &Ctx, ReflectionValue R, MemberQuery Q,
                    SmallVectorImpl<ReflectionValue> &Out);
 
 //===----------------------------------------------------------------------===//
-// G3 -> G4: access checking of the member queries (MetaAccess.cpp)
+// Access checking of the member queries (MetaAccess.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Sets \p Accessible to whether \p R, a reflection of a class member or of
@@ -550,8 +549,8 @@ bool isAccessibleIn(MetaContext &Ctx, ReflectionValue R, ReflectionValue Scope,
 bool getCurrentAccessScope(MetaContext &Ctx, ReflectionValue &Scope);
 
 //===----------------------------------------------------------------------===//
-// G6: substitute, extract and reflect_constant (MetaSubstitute.cpp), also for
-// other groups (the substitute-based type traits of G5)
+// substitute, extract and reflect_constant (MetaSubstitute.cpp), also for
+// other groups
 //===----------------------------------------------------------------------===//
 
 /// [meta.reflection.substitute] substitute(Templ, Args): sets \p Result to
@@ -590,7 +589,7 @@ bool reflectConstant(MetaContext &Ctx, QualType T, const APValue &V,
 /// for a function.
 bool constantOf(MetaContext &Ctx, ReflectionValue R, ReflectionValue &Result);
 
-/// [meta.define.static] reflect_constant_array (R5, MetaDefine.cpp): the
+/// [meta.define.static] reflect_constant_array (MetaDefine.cpp): the
 /// reflection of the template parameter object of type const T[n] whose
 /// elements are the values that \p Elems (reflect_constant results of type
 /// \p T) represent. Fails the evaluation for an empty \p Elems (the library
@@ -600,7 +599,7 @@ bool reflectConstantArray(MetaContext &Ctx, QualType T,
                           ReflectionValue &Result);
 
 //===----------------------------------------------------------------------===//
-// R8: function parameters (MetaParams.cpp)
+// Function parameters (MetaParams.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Appends to \p Out what parameters_of(\p R) yields
@@ -613,7 +612,7 @@ bool gatherParameters(MetaContext &Ctx, ReflectionValue R,
                       SmallVectorImpl<ReflectionValue> &Out);
 
 //===----------------------------------------------------------------------===//
-// R7: annotations (MetaAnnotations.cpp)
+// Annotations (MetaAnnotations.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Appends to \p Out what annotations_of(\p R) yields
@@ -646,7 +645,7 @@ bool evaluateNativeType(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                         APValue &Result);
 
 //===----------------------------------------------------------------------===//
-// Modules, recon/spec/behavior.md 5.2-5.4 (MetaModules.cpp)
+// Modules (MetaModules.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Evaluate __builtin_ti_preprocessor, __builtin_ti_preprocessor_query and
@@ -665,7 +664,7 @@ bool evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                          APValue &Result);
 
 //===----------------------------------------------------------------------===//
-// T7: token reflections (MetaTokenReflections.cpp)
+// Token reflections (MetaTokenReflections.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Evaluates __builtin_ti_token_reflection or
@@ -674,7 +673,7 @@ bool evaluateTokenReflection(unsigned BuiltinID, MetaContext &Ctx,
                              ArrayRef<MetaArg> Args, APValue &Result);
 
 //===----------------------------------------------------------------------===//
-// T1: lexing text into tokens (MetaTokens.cpp)
+// Lexing text into tokens (MetaTokens.cpp)
 //===----------------------------------------------------------------------===//
 
 /// Lexes \p Text as tokenize does (no preprocessing, a buffer of its own

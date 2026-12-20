@@ -85,7 +85,7 @@ class SemaTokenInjection : public SemaBase {
 public:
   SemaTokenInjection(Sema &S);
 
-  /// Spec 16a: the block expression ({ Body }), entered with
+  /// The block expression ({ Body }), entered with
   /// ActOnStartStmtExpr, its last statement given its value (a tail, a
   /// block, an if or a switch with a value). \p Tails are the tails read in
   /// Body; those given to the value are removed (the rest lack ';'). In a
@@ -100,35 +100,34 @@ public:
                             llvm::SmallPtrSetImpl<Stmt *> &Tails,
                             bool HasResult);
 
-  /// Spec 16c: 'operator return void' of the class type \p T (cv ignored,
+  /// 'operator return void' of the class type \p T (cv ignored,
   /// not a reference), found by lookup in T and returning T; else null.
   CXXMethodDecl *findReturnVoidOperator(QualType T, SourceLocation Loc);
-  /// Spec 16c: the call T::operator return void(), its access and deletion
+  /// The call T::operator return void(), its access and deletion
   /// checked as for any call; ExprEmpty() when T has no such operator.
   ExprResult buildReturnVoidCall(QualType T, SourceLocation Loc);
-  /// Spec 16c, at the end of the body of \p FD (not dependent): gives the
+  /// At the end of the body of \p FD (not dependent): gives the
   /// 'return;' statements whose return type was to be deduced their value,
   /// or has them deduce void as usual.
   void finishVoidReturns(FunctionDecl *FD,
                          SmallVectorImpl<ReturnStmt *> &VoidReturns);
-  /// Spec 16c: returns T::operator return void() at the closing brace of
+  /// Returns T::operator return void() at the closing brace of
   /// \p FD (and of each handler of a function-try-block) if its end can be
   /// reached. For a coroutine, diagnoseCoroutineFallOff. Returns the body.
   Stmt *returnVoidAtEnd(FunctionDecl *FD, Stmt *Body, bool IsCoroutine,
                         bool HadErrors);
-  /// Spec 16c: a coroutine \p FD whose promise has only return_value, of a
+  /// A coroutine \p FD whose promise has only return_value, of a
   /// type V whose operator return void cannot be called here (inaccessible,
   /// deleted): an end that can be reached is that error (SemaCoroutine.cpp).
   void diagnoseCoroutineFallOff(FunctionDecl *FD, CoroutineBodyStmt *Body);
   ~SemaTokenInjection();
 
-
-  /// Decorators (T4-DEC, SemaDecorator.h), created on first use.
+  /// Decorators (SemaDecorator.h), created on first use.
   SemaDecorator &decorators();
   /// The module that what tokens inserted into a namespace at \p D declare
   /// is attached to, if not the current one: at an instantiation (D or a
-  /// context of it is a specialization), the module of the template
-  /// (recon/spec/behavior.md 0.3), as for a friend defined in a class
+  /// context of it is a specialization), the module of the template, as
+  /// for a friend defined in a class
   /// template; null otherwise.
   Module *instantiationModule(const Decl *D) const;
 
@@ -139,7 +138,7 @@ public:
   /// At the end of the translation unit: the note that native calls were not
   /// run (-fnative-calls=none or isolated), if one was not.
   void diagnoseNativeCallsNotRun();
-  /// Spec 3a.2 and code completion: the function template pattern whose kept
+  /// Code completion: the function template pattern whose kept
   /// body holds the completion point, and the site \p Site of its
   /// definition. Completion happens where the body is
   /// read, at an instantiation (completeInKeptBody). A kept member list,
@@ -176,7 +175,7 @@ public:
   /// and returns null.
   sema::TokenInjectionHandler *requireTokenInjectionHandler(SourceLocation Loc);
 
-  /// Archive spec behavior-restrictive.md 3a.1: \p FD is used; if it is a
+  /// \p FD is used; if it is a
   /// member function injected into a class template specialization whose
   /// body was kept at the specialization's completion, its body is read.
   void readInjectedBody(FunctionDecl *FD);
@@ -202,7 +201,7 @@ public:
 
   /// \name Symbol names of added members (SemaAddedMembers.cpp)
   ///
-  /// T4-HASH: a member that metaprogramming adds to a class attached to the
+  /// A member that metaprogramming adds to a class attached to the
   /// global module keeps its external linkage, but its name carries the ABI
   /// tag "inj" + 16 hex digits, a hash of the tokens of the added
   /// member-declaration.
@@ -281,7 +280,7 @@ public:
   /// \name Raw-token macro calls name!(...) (SemaMacroCall.cpp)
   ///@{
 
-  /// The receiver of a call obj.name!(...) or obj->name!(...) (T2-RECV).
+  /// The receiver of a call obj.name!(...) or obj->name!(...).
   struct MacroReceiver {
     /// The tokens of the postfix-expression obj as written.
     ArrayRef<Token> Tokens;
@@ -295,15 +294,15 @@ public:
   struct MacroExpansion {
     /// The tokens; null after a diagnostic.
     const TokenSequence *Tokens = nullptr;
-    /// The consteval block the implementation ran in (3.1): what it queued
+    /// The consteval block the implementation ran in: what it queued
     /// comes before the tokens.
     const ConstevalBlockDecl *Block = nullptr;
-    /// The call selected an expression macro (T2-OPER): the tokens are one
+    /// The call selected an expression macro: the tokens are one
     /// expression, parsed as a unit in place of the call (the receiver
     /// included).
     bool IsExpression = false;
     /// No tokens: the call depends on a template parameter and waits for the
-    /// instantiation (T3-DEPMAC; GCC round 3, rule R1); not diagnosed. The
+    /// instantiation; not diagnosed. The
     /// parser keeps the call as an InjectedTokensExpr where it can, and
     /// diagnoses it elsewhere. IsExpression tells whether an expression macro
     /// was found.
@@ -317,14 +316,13 @@ public:
     }
   };
 
-
   /// Analyzes the arguments of a call at its first \p Limit positions (all of
-  /// them for ~0u) where they are written, as an expression-list (3.4), into
+  /// them for ~0u) where they are written, as an expression-list, into
   /// the expressions \p Out (one of type void for an argument that is no
   /// expression); \p More: the call has positions after them, which are not
   /// looked at; \p ImplArgs: the argument tokens for the implementation, those
   /// of the analyzed positions with their macro calls replaced by their
-  /// results (0.1). False after an error (diagnosed).
+  /// results. False after an error (diagnosed).
   using MacroArgumentParser = llvm::function_ref<bool(
       unsigned Limit, SmallVectorImpl<Expr *> &Out, bool &More,
       SmallVectorImpl<Token> &ImplArgs)>;
@@ -339,14 +337,14 @@ public:
   /// macro of that name, a static token_sequence member \p Name of the class
   /// of the object is the expansion. Its tokens are null after a diagnostic.
   ///
-  /// If the name denotes expression macros (T2-OPER), \p ParseArguments
+  /// If the name denotes expression macros, \p ParseArguments
   /// parses the arguments, the declaration is selected by overload
   /// resolution (with the object as the first argument of a receiver call;
   /// nothing is converted or evaluated), and its implementation is called
   /// with the same token sequences; the expansion is then one expression.
   ///
   /// \p TemplateArgs (null if none) are the explicit template arguments of
-  /// name<args>!(...) (T2-TMPLNAME, GCC M8): the call is then an expression
+  /// name<args>!(...): the call is then an expression
   /// macro call whose overload resolution takes them, or, if the name
   /// denotes raw-token macro templates and no expression macros, a call of
   /// the specialization they name (every template argument given; no
@@ -360,14 +358,14 @@ public:
                                 MacroArgumentParser ParseArguments);
 
   /// The identifier "name!" under which the macros called name! are
-  /// declared (3.5: no other lookup finds them).
+  /// declared (no other lookup finds them).
   IdentifierInfo *getMacroIdentifier(IdentifierInfo *Name);
 
-  /// Spec 3.10: the macro declared without '!' that ordinary lookup of
+  /// The macro declared without '!' that ordinary lookup of
   /// \p Name (qualified by \p SS) finds from \p Sc, or null.
   FunctionDecl *findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
                                IdentifierInfo *Name, SourceLocation NameLoc);
-  /// Spec 3.10: calls \p Macro, declared without '!', with the arguments
+  /// Calls \p Macro, declared without '!', with the arguments
   /// \p Args (the brackets included, or none) and an empty receiver.
   const TokenSequence *expandPlainMacro(Scope *Sc, FunctionDecl *Macro,
                                         SourceLocation NameLoc,
@@ -382,14 +380,14 @@ public:
   }
 
   /// After "undeclared" for the operand \p SS \p NameInfo of '^^' in the
-  /// scope \p S: notes the macro name! if there is one (3.3, macros cannot be
+  /// scope \p S: notes the macro name! if there is one (macros cannot be
   /// reflected).
   void noteMacroOfName(Scope *S, CXXScopeSpec &SS,
                        const DeclarationNameInfo &NameInfo);
 
   /// Whether the unqualified name \p Name at \p NameLoc, followed by
   /// '<' ... '>' '!', can start a macro call with template arguments in the
-  /// scope \p S (GCC cp_macro_name_bang): not if ordinary lookup finds a
+  /// scope \p S: not if ordinary lookup finds a
   /// variable, a parameter, a data member, an enumerator or a non-type
   /// template parameter, for which a < b > !(c) is (a < b) > (!(c)), as
   /// a < b > (c) is (a < b) > (c). Diagnoses nothing.
@@ -399,9 +397,8 @@ public:
   bool canBeMacroTemplateName(Scope *S, IdentifierInfo *Name,
                               SourceLocation NameLoc);
 
-  /// What the name of a call \p SS \p Name! denotes, by ordinary lookup (GCC
-  /// cp_parser_seq_var_p, cp_parser_bracketless_macro_p). The expression
-  /// macros (T2-OPER) are one more kind here.
+  /// What the name of a call \p SS \p Name! denotes, by ordinary lookup. The
+  /// expression macros are one more kind here.
   enum class MacroNameKind {
     /// Nothing that makes name! without a bracket a call.
     None,
@@ -436,8 +433,7 @@ public:
 
   ///@}
 
-  /// \name Expression and operator macro declarations (T2-OPER,
-  /// SemaMacroCall.cpp)
+  /// \name Expression and operator macro declarations (SemaMacroCall.cpp)
   /// 'consteval name!(params) = impl;' and 'consteval operator@(params) =
   /// impl;' are rewritten by the parser to 'consteval decltype(auto)
   /// name(params);' (friend at class scope); the function gets a TIMacroAttr
@@ -454,7 +450,7 @@ public:
 
   /// The macro declaration \p FD has been checked as a redeclaration
   /// (Sema::ActOnFunctionDeclarator): one with the same name and parameters
-  /// as an earlier one is an error (3.4).
+  /// as an earlier one is an error.
   void checkMacroRedeclaration(FunctionDecl *FD);
 
   /// Instantiates the macro attribute \p A of a template for \p New
@@ -476,14 +472,14 @@ public:
                         bool Rewritten = false);
 
   /// Active while the parser builds one operator expression, whose operator
-  /// (the opening bracket of a[...] and a(...)) is at OpLoc (T2-OPER-FORM;
-  /// an invalid OpLoc stands for any operator, for the substitutions that
-  /// probe which operator macro the known operands select, T2-OPER-TMPL):
-  /// if overload resolution selects an operator macro for it, the expression
-  /// is invalid without a diagnostic and the macro is getSelected(); the
-  /// parser then expands it (ActOnOperatorMacro). An operator macro selected
-  /// by a rewritten candidate, by a call written operator@(...), or outside
-  /// such a scope is an error (diagnoseMacroUse).
+  /// (the opening bracket of a[...] and a(...)) is at OpLoc (an invalid OpLoc
+  /// stands for any operator, for the substitutions that probe which operator
+  /// macro the known operands select): if overload resolution selects an
+  /// operator macro for it, the expression is invalid without a diagnostic and
+  /// the macro is getSelected(); the parser then expands it
+  /// (ActOnOperatorMacro). An operator macro selected by a rewritten candidate,
+  /// by a call written operator@(...), or outside such a scope is an error
+  /// (diagnoseMacroUse).
   class OperatorMacroScope {
   public:
     OperatorMacroScope(SemaTokenInjection &TI, SourceLocation OpLoc)
@@ -515,8 +511,7 @@ public:
                                   SourceLocation OpLoc, ArrayRef<Expr *> Args,
                                   OverloadCandidateSet &CandidateSet);
 
-  /// T2-OPER-TMPL-PACK (GCC: the slot armed in tsubst and fold_expression):
-  /// an operator expression rebuilt by a substitution (TemplateInstantiator:
+  /// An operator expression rebuilt by a substitution (TemplateInstantiator:
   /// an operator of the template whose operands were type-dependent, one
   /// step of an expanded fold expression), built by \p Build with the
   /// substituted operands \p Operands (the left or only operand, the callee
@@ -532,7 +527,7 @@ public:
 
   /// Appends element tokens of \p Exprs, separated by commas, at \p Loc to
   /// \p Out (TokenSequence::makeElementToken; the text names an element of
-  /// a function parameter pack name#index, as GCC).
+  /// a function parameter pack name#index).
   void makeElementTokens(ArrayRef<Expr *> Exprs, SourceLocation Loc,
                          SmallVectorImpl<Token> &Out);
 
@@ -542,7 +537,7 @@ public:
   /// \p Receiver (the left or only operand as written) and \p Args (the
   /// right operand, or what is between the brackets of a[...] and a(...)),
   /// and evaluates the call. Returns the expansion; null after a diagnostic.
-  /// Spec 3.6: the operator macro operator[] or operator() (\p Op) declared
+  /// The operator macro operator[] or operator() (\p Op) declared
   /// with '...' that the object \p Object selects for the operator at
   /// \p OpLoc, whose operands are the tokens between the brackets; null if
   /// there is none. If several are equally good, the ambiguity is diagnosed,
@@ -551,7 +546,7 @@ public:
                                       SourceLocation OpLoc, Expr *Object,
                                       bool &Ambiguous);
 
-  /// Spec 3.4a: whether \p Block is the consteval block of an operator
+  /// Whether \p Block is the consteval block of an operator
   /// macro call, chosen after its expression was read: its input is at the
   /// end.
   bool isOperatorMacroBlock(const ConstevalBlockDecl *Block) const {
@@ -576,8 +571,8 @@ public:
   /// Whether the innermost macro call being evaluated is written with '->'
   /// (std::meta::macro_receiver_is_arrow); std::nullopt outside the
   /// evaluation of a macro call.
-  /// \name Preprocessor macros from code (recon/spec/behavior.md 3.9,
-  /// SemaPreprocessorMacros.cpp); see TokenInjectionSema.
+  /// \name Preprocessor macros from code (SemaPreprocessorMacros.cpp); see
+  /// TokenInjectionSema.
   ///@{
   SourceLocation getPreprocessorPoint(SourceLocation EvalLoc);
   unsigned getPreprocessorCounter();
@@ -595,14 +590,13 @@ public:
   }
   ///@}
 
-  /// \name Injection at template instantiation (T3-INST,
-  /// SemaTokenInjectionHandler.cpp)
+  /// \name Injection at template instantiation
+  /// (SemaTokenInjectionHandler.cpp)
   /// A consteval block of a template is evaluated once per instantiation,
-  /// and what it injects is parsed there (GCC): members of a class template
+  /// and what it injects is parsed there: members of a class template
   /// specialization, statements of a function. In a function the block's
   /// statement is a placeholder (InjectedTokensStmt) that records the names
-  /// visible at the block; template parameters are bound to their arguments
-  /// (architecture.md 5.2, design A).
+  /// visible at the block; template parameters are bound to their arguments.
   ///@{
 
   /// Where the tokens that the consteval blocks instantiated in one context
@@ -633,7 +627,7 @@ public:
     /// The member walk has instantiated the member \p Member of the pattern
     /// as \p NewMember (null if it failed): the access an access-specifier
     /// in injected tokens left in effect applies to the members of the
-    /// pattern up to its next access-specifier (GCC).
+    /// pattern up to its next access-specifier.
     void noteInstantiatedMember(Decl *Member, Decl *NewMember);
 
   private:
@@ -666,7 +660,7 @@ public:
   Decl *InstantiateConstevalBlock(SourceLocation Loc, Expr *Call,
                                   AccessSpecifier AS,
                                   const ConstevalBlockDecl *Pattern);
-  /// \name Dependent bases at an instantiation (spec 3a.1)
+  /// \name Dependent bases at an instantiation
   /// Unqualified names in tokens parsed at an instantiation, as code of the
   /// specialization, are looked up as if the tokens were written in the
   /// template: they do not find members of a base that depends on a
@@ -689,12 +683,12 @@ public:
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
   /// The member noteSkippedBaseMember() recorded if it is named \p Name.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
-  /// Spec 3a.5: \p Name, which a lookup in the expansion of an operator macro
+  /// \p Name, which a lookup in the expansion of an operator macro
   /// read in a lambda did not find, names a local variable or parameter of a
   /// function the lambda is in. What a lambda captures is decided by the
   /// expression as written, so it is not captured: reports that, naming the
   /// variable and the macro. True if it did.
-  /// Spec 3a.3 (WARN-BASE-MEMBER-HIDDEN-LATER): \p Bound, named unqualified
+  /// \p Bound, named unqualified
   /// at \p Loc in a member body of a class template, was found at the
   /// definition in a base or a namespace; if the specialization being
   /// instantiated now has a member of that name that its pattern does not
@@ -712,7 +706,7 @@ private:
                       DeclarationName Name);
 
 public:
-  /// Spec 3a.2: \p Var, named at \p Loc by an expansion in the body of the
+  /// \p Var, named at \p Loc by an expansion in the body of the
   /// generic lambda at \p LambdaLoc read at the instantiation of its call
   /// operator, is not captured: the error names the innermost macro call the
   /// expansion comes from (its record, CalledMacros), or the injection.
@@ -744,7 +738,7 @@ public:
   /// otherwise.
   const InjectionSite *getInstantiationSite(const DeclContext *DC);
 
-  /// The site of code given to a specialization (T4-SPEC: std::meta::set_body
+  /// The site of code given to a specialization (std::meta::set_body
   /// and set_initializer by a decorator that runs per specialization), in
   /// \p Context, at \p Loc: one frame that binds the names of the template
   /// parameters of \p Pattern and of the templates enclosing it to their
@@ -757,24 +751,24 @@ public:
   /// \p Inst, instantiated from \p Pattern, as the instantiations of the
   /// names visible at \p Pattern in the body of its function: the
   /// parameters, the declarations before it in the enclosing blocks and
-  /// statements, and, if \p WithVariable, \p Inst itself (spec 10.5: its
+  /// statements, and, if \p WithVariable, \p Inst itself (its
   /// initializer; not for the tokens that replace it).
   void addLocalFrame(InjectionSite &Site, const VarDecl *Pattern,
                      VarDecl *Inst, bool WithVariable = true);
 
-  /// T4-SPEC (add_members from a decorator that runs per specialization):
-  /// parses \p Seq, injected at \p Site, as members of the class template
+  /// add_members from a decorator that runs per specialization: parses
+  /// \p Seq, injected at \p Site, as members of the class template
   /// specialization \p RD if it is being instantiated (its innermost
   /// instantiation scope), as the tokens a consteval block of its pattern
   /// injects. False (nothing done) if \p RD is not being instantiated.
   bool injectIntoInstantiatedClass(const CXXRecordDecl *RD,
                                    const TokenSequence *Seq, SourceRange Site);
 
-  /// Spec 12.4 (replace of a block-scope declaration at its instantiation):
-  /// parses \p Seq, injected at \p Site, as statements in place of the
-  /// declaration being instantiated (InjectedTokensForm::Declaration); what
-  /// they declare is appended to \p Declared. False if no declaration of a
-  /// block is being instantiated.
+  /// replace of a block-scope declaration at its instantiation: parses \p Seq,
+  /// injected at \p Site, as statements in place of the declaration being
+  /// instantiated (InjectedTokensForm::Declaration); what they declare is
+  /// appended to \p Declared. False if no declaration of a block is being
+  /// instantiated.
   bool injectIntoInstantiatedBlock(const TokenSequence *Seq, SourceRange Site,
                                    SmallVectorImpl<Decl *> &Declared);
 
@@ -783,8 +777,7 @@ public:
   /// parameter, for a non-type parameter a name whose use is the argument
   /// (BuildBoundParameterRef; it is no object), for a template template
   /// parameter a using-declaration of the argument template. Null if
-  /// \p Param is not bound: its level is not substituted or it is a pack (as
-  /// in GCC).
+  /// \p Param is not bound: its level is not substituted or it is a pack.
   NamedDecl *bindTemplateParameter(const NamedDecl *Param,
                                    const MultiLevelTemplateArgumentList &Args,
                                    SourceLocation Loc);
@@ -802,7 +795,7 @@ public:
       const InjectionSite &Site, Stmt *Generator, const TokenSequence *Tokens,
       SourceRange Range, InjectedTokensForm Form);
 
-  /// T3-DEPMAC: the expression that waits for the instantiation as the
+  /// The expression that waits for the instantiation as the
   /// tokens \p Tokens (a macro call that depends on a template parameter,
   /// as written at \p Range), parsed with the names of \p Site visible.
   /// \p Operands: the receiver and arguments as parsed (they make it name
@@ -815,29 +808,29 @@ public:
 
   ///@}
 
-  /// \name Template code parsed at an instantiation (T3-DEPMAC,
-  /// SemaTokenInjectionHandler.cpp)
-  /// The tokens of a macro call that is a dependent expression (spec 3.7,
-  /// InjectedTokensExpr) are parsed at each instantiation as code of the
-  /// template, where they stand: in the context of the pattern, with the names it recorded (function
-  /// parameter packs included) and its template parameters in scope. The
-  /// instantiator then substitutes what was parsed, as any template code:
-  /// a pack expansion in the tokens expands, a discarded branch of
-  /// 'if constexpr' is not instantiated. Macro calls in the tokens are not
-  /// deferred again; one that depends on a template parameter is decided
-  /// with the arguments of the instantiation (substituteKnown), and waits
-  /// for the substitution (an InjectedTokensExpr) where they do not decide
-  /// it (an element of a pack, a local not yet instantiated).
+  /// \name Template code parsed at an instantiation
+  /// (SemaTokenInjectionHandler.cpp)
+  /// The tokens of a macro call that is a dependent expression
+  /// (InjectedTokensExpr) are parsed at each instantiation as code of the
+  /// template, where they stand: in the context of the pattern, with the names
+  /// it recorded (function parameter packs included) and its template
+  /// parameters in scope. The instantiator then substitutes what was parsed, as
+  /// any template code: a pack expansion in the tokens expands, a discarded
+  /// branch of 'if constexpr' is not instantiated. Macro calls in the tokens
+  /// are not deferred again; one that depends on a template parameter is
+  /// decided with the arguments of the instantiation (substituteKnown), and
+  /// waits for the substitution (an InjectedTokensExpr) where they do not
+  /// decide it (an element of a pack, a local not yet instantiated).
   ///@{
 
   /// Parses the tokens of \p E as one expression of the template.
-  /// Spec 3a.2 (-fexperimental-macro-support): the body of a function
+  /// With -fexperimental-macro-support, the body of a function
   /// template or of a generic lambda's call operator that uses macros or
   /// blocks, kept as the tokens \p Toks (from '{', ':' or 'try') with the
   /// names of \p Site, and read at each instantiation: a compound statement
   /// whose only statement is an InjectedTokensStmt of the form FunctionBody.
   Stmt *BuildKeptTemplateBody(const InjectionSite &Site, ArrayRef<Token> Toks);
-  /// Spec 3a.2: an expression part of a template (a default argument, a
+  /// An expression part of a template (a default argument, a
   /// noexcept operand, a variable template's initializer) that uses macros
   /// or blocks, kept as the waiting expression of its tokens \p Toks with the
   /// names of \p Site.
@@ -848,7 +841,7 @@ public:
   InjectedTokensStmt *keptTemplateBody(const FunctionDecl *FD) const;
   /// Whether the kept body of \p FD is being read.
   bool isReadingTemplateBody(const FunctionDecl *FD) const;
-  /// Spec 3a.2: reads the kept member list of the class template pattern
+  /// Reads the kept member list of the class template pattern
   /// \p Pattern (TIKeptMembersAttr) for its specialization \p Instantiation,
   /// as template code with the arguments \p Args known, into a dependent
   /// copy of the pattern, which it returns: the specialization's members are
@@ -860,7 +853,7 @@ public:
                      const MultiLevelTemplateArgumentList &Args,
                      SourceLocation Loc,
                      llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock);
-  /// Spec 3a.2 (CTAD): the macro calls of a constructor declaration read at
+  /// For CTAD, the macro calls of a constructor declaration read at
   /// the definition run once; each read of the member list uses their
   /// expansions (by the location of the macro's name). While \p Into is
   /// set, the expansions are collected there; those of a declaration that
@@ -876,7 +869,7 @@ public:
   /// it is read into: a qualifier that names the class (the current
   /// instantiation, C<T>::) names the copy. Otherwise \p RD.
   CXXRecordDecl *readCopyOf(CXXRecordDecl *RD) const;
-  /// Spec 3a.2: an out-of-class definition of a member of \p Pattern was
+  /// An out-of-class definition of a member of \p Pattern was
   /// kept as \p Kept after specializations of it were read: it is read
   /// into their copies now.
   void readOutOfClassDefinitionForExisting(CXXRecordDecl *Pattern,
@@ -886,16 +879,16 @@ public:
   /// The copy the members of the specialization \p Instantiation were
   /// instantiated from (readClassMembersAt), or null.
   CXXRecordDecl *classMembersRead(const CXXRecordDecl *Instantiation) const;
-  /// Spec 2.7: while the member list of the specialization \p
+  /// While the member list of the specialization \p
   /// Instantiation is read into its copy, the copy, and in \p Bound the
   /// site of the read with the template parameters bound to the arguments
   /// (what is checked there is checked as at the instantiation); else null.
   CXXRecordDecl *classMembersBeingRead(const CXXRecordDecl *Instantiation,
                                        const InjectionSite *&Bound) const;
-  /// Spec 2.7: while the kept body of the specialization \p Instantiation
+  /// While the kept body of the specialization \p Instantiation
   /// is read (into its pattern), the pattern; else null.
   FunctionDecl *templateBodyBeingRead(const DeclContext *Instantiation) const;
-  /// Spec 2.7: the statements \p Stmts a trial parsed into a kept body read
+  /// The statements \p Stmts a trial parsed into a kept body read
   /// at an instantiation (template code) are checked as at the
   /// instantiation: each that names only what is known is substituted with
   /// the arguments, and what that declares is taken out again. False if a
@@ -927,7 +920,7 @@ public:
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
   bool isParsingTemplateCode() const;
-  /// Spec 3a.2, 11.3 (DECO-15): a local class whose decorators run per
+  /// A local class whose decorators run per
   /// specialization, at its end in template code read with the arguments
   /// known: instantiated now, in the specialization, so that its decorators
   /// see it with the arguments known and what they define is seen by the
@@ -956,27 +949,27 @@ private:
 public:
   /// Whether a kept member list of a class template, or a kept out-of-class
   /// definition of one of its members, is being read for a specialization
-  /// (spec 3a.2, -fexperimental-macro-support).
+  /// (-fexperimental-macro-support).
   bool isReadingKeptClassCode() const { return !ClassMemberReads.empty(); }
-  /// Spec 3a.2, packs: in template code parsed at an instantiation, the
+  /// In template code parsed at an instantiation, the
   /// number of elements of the pack \p Pack (a template parameter pack or a
   /// function parameter pack), if it is known.
   UnsignedOrNone packSizeAtInstantiation(const NamedDecl *Pack) const;
   /// The element of a pack expansion the template code being parsed is a
-  /// copy for (spec 3a.2, packs), if any.
+  /// copy for, if any.
   UnsignedOrNone templateCodePackIndex() const {
     return InnermostTemplateCode ? InnermostTemplateCode->PackIndex
                                  : std::nullopt;
   }
 
-  /// Spec 16d: a static block, whose 'static' is at \p StaticLoc, is parsed
+  /// A static block, whose 'static' is at \p StaticLoc, is parsed
   /// as the body of a function or a lambda declared there.
   void noteStaticBlock(SourceLocation StaticLoc) {
     StaticBlocks.insert(StaticLoc.getRawEncoding());
   }
   /// Whether \p FD is the function or lambda call operator that the block of
   /// a static block is parsed as: a return or a coroutine keyword in it
-  /// would leave the block or act on the enclosing function (spec 16d).
+  /// would leave the block or act on the enclosing function.
   bool isStaticBlockFunction(const FunctionDecl *FD) const;
 
   /// Whether \p RD may have members that are not known yet: it has a
@@ -985,7 +978,7 @@ public:
     return RD->hasAnyDependentBases();
   }
 
-  /// \name Lookup in template code that waits (GCC round 3, rule R2)
+  /// \name Lookup in template code that waits
   /// Unqualified and namespace-qualified names in tokens of a template that
   /// wait for the instantiation (a dependent expression) are looked up as
   /// of the point
@@ -994,8 +987,7 @@ public:
   /// scope after it, nor a hidden friend that a namespace-scope declaration
   /// after it makes visible. Argument-dependent lookup is not limited.
   /// The point (a lookup mark) is a position in the ASTContext's
-  /// allocator, which allocates declarations in the order they are made
-  /// (GCC: the decl uid counter).
+  /// allocator, which allocates declarations in the order they are made.
   ///@{
 
   /// The mark of tokens that start to wait here: the active one at this
@@ -1009,7 +1001,7 @@ public:
                                    unsigned TemplateDepth, SourceLocation Loc);
   /// Records the end of the definition of the templated class \p RD: code
   /// parsed at the instantiation of a class template sees the names
-  /// declared by the whole definition of the template (spec 2.4).
+  /// declared by the whole definition of the template.
   void noteTemplatedClassEnd(const CXXRecordDecl *RD);
   /// If \p Notes (of an evaluation that failed) say that a
   /// std::meta::exception escaped, reports its message as the error, at the
@@ -1067,7 +1059,7 @@ public:
   bool isVisibleAtLookupMark(const NamedDecl *D) const {
     return !ActiveLookupMark || isVisibleAtLookupMarkSlow(D);
   }
-  /// Spec 3a, 2.1: template code read at an instantiation, and tokens
+  /// Template code read at an instantiation, and tokens
   /// injected into one, see what the template's definition sees. In an
   /// importer of the named module that defines the template, that includes
   /// the module's declarations that are not exported, which an AST file
@@ -1079,7 +1071,7 @@ public:
   /// Whether a lookup mark is active at the current level.
   bool hasActiveLookupMark() const;
 
-  /// Spec 2.6: active while the parser reads a '(consteval { })' block of a
+  /// Active while the parser reads a '(consteval { })' block of a
   /// template that is being defined. The block runs now, once, not at each
   /// instantiation: its lambda (and the lambdas in it) is not dependent,
   /// though template parameters are in scope, and the block's declaration
@@ -1103,18 +1095,18 @@ public:
   /// run: what its evaluation parses is not part of it. Returns whether the
   /// scope was active.
   bool takeDefinitionBlock() { return std::exchange(DefinitionBlock, false); }
-  /// Spec 2.6: the evaluation of such a block, whose call is \p Call, failed
+  /// The evaluation of such a block, whose call is \p Call, failed
   /// or cannot be done. If the block has an expression, a variable or a type
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
   /// Reports at the first expression, variable or type in \p S that depends
-  /// on a template parameter that the parameter is not known there (spec
-  /// 2.6, 12.5), and returns true; false if there is none.
+  /// on a template parameter that the parameter is not known there, and
+  /// returns true; false if there is none.
   bool diagnoseFirstDependence(const Stmt *S);
 
   /// Active while template instantiation substitutes the operator
-  /// expression \p Pattern of a template (spec 3.7, operators): the names in
+  /// expression \p Pattern of a template: the names in
   /// the expansion of an operator macro chosen for it are looked up as at
   /// the definition (substituteOperator). "Visible at the definition" is
   /// declared before the expression was parsed; in template code parsed at
@@ -1146,7 +1138,7 @@ public:
   Expr *substituteKnown(Expr *E);
 
   /// The receiver \p E of a macro call in the template code being parsed,
-  /// with its type known (spec 3a.2, 3a.5): as substituteKnown, or, for a
+  /// with its type known: as substituteKnown, or, for a
   /// local of the code itself whose type depends on a template parameter
   /// (auto u = t.same!();), an lvalue of the type it gets with the known
   /// arguments: its declared type substituted, or deduced from the known
@@ -1197,9 +1189,9 @@ public:
   bool mayHaveOperatorMacros() const { return OperatorMacros; }
   void noteOperatorMacro() { OperatorMacros = true; }
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
-  /// scope: the name is then taken as if 'typename' had been written (GCC
-  /// cp_parser_lookup_name in a region; Sema::getTypeName).
-  /// Spec 3a.6: in template code read with the arguments known, whether the
+  /// scope: the name is then taken as if 'typename' had been written (as
+  /// Sema::getTypeName).
+  /// In template code read with the arguments known, whether the
   /// member \p Name of the dependent object type \p ObjectType is a template
   /// (a function, class, variable or alias template); std::nullopt if the
   /// type is not known.
@@ -1222,7 +1214,7 @@ public:
 
   ///@}
 
-  /// \name The hiding marker (T2-HIDE, SemaTokenInjection.cpp)
+  /// \name The hiding marker (SemaTokenInjection.cpp)
   /// \c new immediately before a declarator-id (\c auto \c new \c v \c =
   /// \c f(v);) marks a variable, or one structured binding, of a block scope
   /// of a function body. The marked declaration may redeclare a visible
@@ -1262,6 +1254,27 @@ public:
 private:
   /// getCalledMacro: the macro of each call, by the location of its name.
   llvm::DenseMap<SourceLocation::UIntTy, const FunctionDecl *> CalledMacros;
+  /// In template code read with the arguments known, looks the macro name of
+  /// \p R up in the specialization of the class the qualifier \p SS names
+  /// or, unqualified, of each enclosing class from \p Sc.
+  void lookupMacroInSpecialization(LookupResult &R, Scope *Sc, CXXScopeSpec &SS,
+                                   SourceLocation NameLoc);
+  /// name!(args) of \p Plain, a macro declared without '!': it is passed
+  /// '( args )' (\p Bracketless: no brackets).
+  MacroExpansion expandPlainMacroCall(Scope *Sc, FunctionDecl *Plain,
+                                      SourceLocation NameLoc,
+                                      ArrayRef<Token> Args, bool Bracketless,
+                                      SourceRange Site);
+  /// Arguments \p ArgExprs (or the receiver) of a macro call that depend on
+  /// a template parameter: substituted with the known arguments, or, in a
+  /// part read at the definition, replaced by plain tokens if the choice of
+  /// the macro does not depend on them. False if the call waits.
+  bool resolveDependentArguments(
+      Scope *Sc, LookupResult &R, bool UseADL,
+      const TemplateArgumentListInfo *TemplateArgs,
+      const MacroReceiver *&Receiver, MacroReceiver &KnownReceiver,
+      bool UnknownReceiver, const SmallVectorImpl<Expr *> &ADLArgs,
+      unsigned Analyzed, SmallVectorImpl<Expr *> &ArgExprs, bool &PackArgs);
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
@@ -1277,7 +1290,7 @@ private:
 
   sema::TokenInjectionHandler *Handler = nullptr;
   std::unique_ptr<sema::EffectJournal> Journal;
-  /// The macro definitions of preprocessor contexts (spec 3.9).
+  /// The macro definitions of preprocessor contexts.
   std::unique_ptr<PreprocessorMacros> PPMacros;
   PreprocessorMacros &preprocessorMacros();
   /// Shared with the token watcher of the preprocessor, which may outlive
@@ -1293,8 +1306,7 @@ private:
   /// isOperatorMacroBlock; OperatorMacroCall while ActOnOperatorMacro calls.
   llvm::SmallPtrSet<const ConstevalBlockDecl *, 4> OperatorMacroBlocks;
   bool OperatorMacroCall = false;
-  /// The innermost operator expression being built by the parser
-  /// (T2-OPER-FORM).
+  /// The innermost operator expression being built by the parser.
   OperatorMacroScope *InnermostOperatorMacro = nullptr;
   /// The operator macro whose expansion is being read at an instantiation
   /// (substituteOperator).
@@ -1356,17 +1368,17 @@ private:
                const ConstevalBlockDecl **Block);
   std::unique_ptr<TokenInjectionDump> InjectionDump;
   std::unique_ptr<TokenInjectionDump> ClassFinalDump;
-  /// The innermost instantiation scope (T3-INST).
+  /// The innermost instantiation scope.
   InstantiationScope *InnermostInstantiation = nullptr;
-  /// Spec 3a.1: the parses at an instantiation going on, the member the
+  /// The parses at an instantiation going on, the member the
   /// last lookup in one skipped, and the blocks of templates being
   /// instantiated (innermost last).
   unsigned ParsesAtInstantiation = 0;
   NamedDecl *SkippedBaseMember = nullptr;
   /// The calls of the pattern blocks that run (innermost last): of a block
-  /// being instantiated, or of a known block of a read (spec 3a.2).
+  /// being instantiated, or of a known block of a read.
   SmallVector<const Expr *, 2> PatternBlocks;
-  /// Template code parsed at an instantiation (T3-DEPMAC).
+  /// Template code parsed at an instantiation.
   struct TemplateCodeParse {
     const MultiLevelTemplateArgumentList *Args;
     /// Sema's context while the tokens are parsed (in the pattern) and at
@@ -1381,8 +1393,9 @@ private:
     /// context (a default member initializer).
     QualType ThisType;
     TemplateCodeParse *Prev;
-    /// Spec 3a.6: whether a dependent name may leave out 'typename' and
-    /// 'template' (a kept body: as recorded with it; T3-DEPMAC code: yes).
+    /// Whether a dependent name may leave out 'typename' and
+    /// 'template' (a kept body: as recorded with it; template code parsed at
+    /// an instantiation: yes).
     bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;

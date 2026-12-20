@@ -6,14 +6,14 @@
 //
 //===----------------------------------------------------------------------===//
 //
-//  Template arguments of types that are not structural (recon/spec/behavior.md
-//  chapter 16): a class with a specialization of
-//  std::meta::structural_interface is structural if the return type R of its
-//  to_structural is; the standard rule counts members and bases structural in
-//  either way. A value v of a type that is structural only by its interface is
-//  formed into a template argument as from_structural(to_structural(v)),
-//  checked to round-trip; what the argument stands for (r and the text of the
-//  optional display) is recorded in the ASTContext for printing.
+//  Template arguments of types that are not structural: a class with a
+//  specialization of std::meta::structural_interface is structural if the
+//  return type R of its to_structural is; the standard rule counts members and
+//  bases structural in either way. A value v of a type that is structural only
+//  by its interface is formed into a template argument as
+//  from_structural(to_structural(v)), checked to round-trip; what the argument
+//  stands for (r and the text of the optional display) is recorded in the
+//  ASTContext for printing.
 //
 //  Template arguments and template parameter objects hold the formed value
 //  itself: two arguments are the same exactly when their r are, because
@@ -142,64 +142,69 @@ static Expr *makeConstant(Sema &S, QualType T, const APValue &V,
   return ConstantExpr::Create(S.Context, OVE, V);
 }
 
-const Sema::StructuralInterfaceInfo *
-Sema::lookupStructuralInterface(QualType T, SourceLocation Loc) {
-  T = Context.getCanonicalType(T).getUnqualifiedType();
-  auto It = StructuralInterfaces.find(T.getTypePtr());
-  if (It != StructuralInterfaces.end())
-    return &It->second;
+/// The namespace \p Name in \p DC, also where it is not visible.
+static NamespaceDecl *findNamespace(Sema &S, DeclContext *DC, StringRef Name,
+                                    SourceLocation Loc) {
+  LookupResult R(S, &S.Context.Idents.get(Name), Loc,
+                 Sema::LookupNamespaceName);
+  R.setAllowHidden(true);
+  S.LookupQualifiedName(R, DC);
+  NamespaceDecl *NS = R.getAsSingle<NamespaceDecl>();
+  R.suppressDiagnostics();
+  return NS;
+}
 
+/// std::meta::structural_interface<T>, when it is defined; else null.
+static QualType structuralInterfaceSpecialization(Sema &S, QualType T,
+                                                  SourceLocation Loc) {
   // std::meta, also where it is not visible.
-  auto FindNamespace = [&](DeclContext *DC, StringRef Name) -> NamespaceDecl * {
-    LookupResult R(*this, &Context.Idents.get(Name), Loc,
-                   LookupNamespaceName);
-    R.setAllowHidden(true);
-    LookupQualifiedName(R, DC);
-    NamespaceDecl *NS = R.getAsSingle<NamespaceDecl>();
-    R.suppressDiagnostics();
-    return NS;
-  };
-  NamespaceDecl *Meta = lookupStdMetaNamespace();
+  NamespaceDecl *Meta = S.lookupStdMetaNamespace();
   if (!Meta)
     if (NamespaceDecl *Std =
-            FindNamespace(Context.getTranslationUnitDecl(), "std"))
-      Meta = FindNamespace(Std, "meta");
+            findNamespace(S, S.Context.getTranslationUnitDecl(), "std", Loc))
+      Meta = findNamespace(S, Std, "meta", Loc);
   if (!Meta)
-    return nullptr;
-  LookupResult LR(*this, &Context.Idents.get("structural_interface"), Loc,
-                  LookupOrdinaryName);
+    return QualType();
+  LookupResult LR(S, &S.Context.Idents.get("structural_interface"), Loc,
+                  Sema::LookupOrdinaryName);
   // The interface goes with the type: it is found also where it is not
   // visible (a module that has it in its global module fragment).
   LR.setAllowHidden(true);
-  LookupQualifiedName(LR, Meta);
+  S.LookupQualifiedName(LR, Meta);
   auto *CTD = LR.getAsSingle<ClassTemplateDecl>();
   if (!CTD)
-    return nullptr;
+    return QualType();
   TemplateArgumentListInfo Args(Loc, Loc);
-  Args.addArgument(TemplateArgumentLoc(TemplateArgument(T),
-                                       Context.getTrivialTypeSourceInfo(T, Loc)));
+  Args.addArgument(TemplateArgumentLoc(
+      TemplateArgument(T), S.Context.getTrivialTypeSourceInfo(T, Loc)));
   QualType SpecTy;
   {
-    SFINAETrap Trap(*this);
-    SpecTy = CheckTemplateIdType(ElaboratedTypeKeyword::None, TemplateName(CTD),
-                                 Loc, Args, /*Scope=*/nullptr,
-                                 /*ForNestedNameSpecifier=*/false);
+    Sema::SFINAETrap Trap(S);
+    SpecTy = S.CheckTemplateIdType(ElaboratedTypeKeyword::None,
+                                   TemplateName(CTD), Loc, Args,
+                                   /*Scope=*/nullptr,
+                                   /*ForNestedNameSpecifier=*/false);
     if (SpecTy.isNull() || Trap.hasErrorOccurred())
-      return nullptr;
+      return QualType();
   }
   // Not defined: no interface (a specialization may still come later).
-  if (!isCompleteType(Loc, SpecTy))
-    return nullptr;
+  if (!S.isCompleteType(Loc, SpecTy))
+    return QualType();
+  return SpecTy;
+}
 
-  StructuralInterfaceInfo &Info = StructuralInterfaces[T.getTypePtr()];
-  Info.Spec = SpecTy->getAsCXXRecordDecl();
-  Info.SpecType = SpecTy;
+/// The functions of the interface \p Info of \p T: R, the return type of
+/// to_structural, and from_structural(R) returning T; the display.
+static void checkInterfaceFunctions(Sema &S,
+                                    Sema::StructuralInterfaceInfo &Info,
+                                    QualType T, SourceLocation Loc) {
+  ASTContext &Context = S.Context;
   // R is the return type of to_structural, a reference included.
   auto *Obj = new (Context) OpaqueValueExpr(Loc, T.withConst(), VK_LValue);
-  Expr *To = buildInterfaceCall(*this, Info.Spec, "to_structural", Obj, Loc);
+  Expr *To = buildInterfaceCall(S, Info.Spec, "to_structural", Obj, Loc);
   if (!To) {
     Info.Bad = 0;
-    return &Info;
+    return;
   }
   Info.R = To->getType().getUnqualifiedType();
   if (const auto *CE = dyn_cast<CallExpr>(To->IgnoreImplicit()))
@@ -208,22 +213,37 @@ Sema::lookupStructuralInterface(QualType T, SourceLocation Loc) {
   Expr *RV = new (Context) OpaqueValueExpr(
       Loc, Info.R.getNonReferenceType(),
       Info.R->isReferenceType() ? VK_LValue : VK_PRValue);
-  Expr *From = buildInterfaceCall(*this, Info.Spec, "from_structural", RV, Loc);
+  Expr *From = buildInterfaceCall(S, Info.Spec, "from_structural", RV, Loc);
   if (!From) {
     Info.Bad = 1;
     Info.BadType = Info.R;
-    return &Info;
+    return;
   }
   if (!Context.hasSameUnqualifiedType(From->getType(), T)) {
     Info.Bad = 2;
     Info.BadType = From->getType();
-    return &Info;
+    return;
   }
-  LookupResult D(*this, &Context.Idents.get("display"), Loc,
-                 LookupOrdinaryName);
-  LookupQualifiedName(D, Info.Spec);
+  LookupResult D(S, &Context.Idents.get("display"), Loc,
+                 Sema::LookupOrdinaryName);
+  S.LookupQualifiedName(D, Info.Spec);
   Info.HasDisplay = !D.empty();
   Info.Valid = true;
+}
+
+const Sema::StructuralInterfaceInfo *
+Sema::lookupStructuralInterface(QualType T, SourceLocation Loc) {
+  T = Context.getCanonicalType(T).getUnqualifiedType();
+  auto It = StructuralInterfaces.find(T.getTypePtr());
+  if (It != StructuralInterfaces.end())
+    return &It->second;
+  QualType SpecTy = structuralInterfaceSpecialization(*this, T, Loc);
+  if (SpecTy.isNull())
+    return nullptr;
+  StructuralInterfaceInfo &Info = StructuralInterfaces[T.getTypePtr()];
+  Info.Spec = SpecTy->getAsCXXRecordDecl();
+  Info.SpecType = SpecTy;
+  checkInterfaceFunctions(*this, Info, T, Loc);
   return &Info;
 }
 
@@ -453,6 +473,55 @@ static bool formedByInterface(Sema &S, QualType T, SourceLocation Loc) {
          !isStructuralByRule(S, RD->getDefinition(), Loc);
 }
 
+/// std::define_static_string(\p D), or null when it cannot be called.
+static Expr *defineStaticString(Sema &S, Expr *D, SourceLocation Loc) {
+  LookupResult LR(S, &S.Context.Idents.get("define_static_string"), Loc,
+                  Sema::LookupOrdinaryName);
+  LR.setAllowHidden(true);
+  if (NamespaceDecl *Std = S.getStdNamespace())
+    S.LookupQualifiedName(LR, Std);
+  if (LR.empty())
+    return nullptr;
+  LR.suppressDiagnostics();
+  EnterExpressionEvaluationContext Immediate(
+      S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
+  Sema::SFINAETrap Trap(S);
+  CXXScopeSpec SS;
+  ExprResult Fn = S.BuildDeclarationNameExpr(SS, LR, false);
+  if (Fn.isInvalid())
+    return nullptr;
+  ExprResult C = S.BuildCallExpr(nullptr, Fn.get(), Loc, D, Loc);
+  if (C.isInvalid() || Trap.hasErrorOccurred())
+    return nullptr;
+  return C.get();
+}
+
+/// display(obj) of the parameter object \p Object of \p T, as a string in
+/// static storage, into \p Out; false after an error.
+static bool readDisplay(Sema &S, const Sema::StructuralInterfaceInfo *SI,
+                        QualType T, VarDecl *Object, SourceLocation Loc,
+                        Sema::StructuralEvaluator Eval,
+                        Sema::StructuralError Err, std::string &Out) {
+  Expr *D =
+      buildInterfaceCall(S, SI->Spec, "display", refTo(S, Object, Loc), Loc);
+  // Anything convertible to std::string_view (a const char *, say).
+  if (D && !D->getType()->isRecordType())
+    D = convertToStringView(S, D, Loc);
+  Expr *Str = D ? defineStaticString(S, D, Loc) : nullptr;
+  APValue P;
+  if (!Str) {
+    Err(2, T, "", "");
+    return false;
+  }
+  if (!Eval(Str, P))
+    return false;
+  if (!readStaticString(P, Out)) {
+    Err(2, T, "", "");
+    return false;
+  }
+  return true;
+}
+
 /// The rest of forming a value of \p T once r (\p R, formed) is known: the
 /// parameter object from_structural(r), the round trip, the recorded display.
 /// \p V receives the parameter object's value.
@@ -492,49 +561,53 @@ static bool finishStructuralValue(Sema &S,
     Info.StructuralType = SI->R;
     Info.Structural = R;
     if (SI->HasDisplay) {
-      // display(obj), as a string in static storage.
-      Expr *D = buildInterfaceCall(S, SI->Spec, "display",
-                                   refTo(S, Object, Loc), Loc);
-      // Anything convertible to std::string_view (a const char *, say).
-      if (D && !D->getType()->isRecordType())
-        D = convertToStringView(S, D, Loc);
-      Expr *Str = nullptr;
-      if (D) {
-        LookupResult LR(S, &Context.Idents.get("define_static_string"), Loc,
-                        Sema::LookupOrdinaryName);
-        LR.setAllowHidden(true);
-        if (NamespaceDecl *Std = S.getStdNamespace())
-          S.LookupQualifiedName(LR, Std);
-        if (!LR.empty()) {
-          LR.suppressDiagnostics();
-          EnterExpressionEvaluationContext Immediate(
-              S, Sema::ExpressionEvaluationContext::ImmediateFunctionContext);
-          Sema::SFINAETrap Trap(S);
-          CXXScopeSpec SS;
-          ExprResult Fn = S.BuildDeclarationNameExpr(SS, LR, false);
-          if (!Fn.isInvalid()) {
-            ExprResult C = S.BuildCallExpr(nullptr, Fn.get(), Loc, D, Loc);
-            if (!C.isInvalid() && !Trap.hasErrorOccurred())
-              Str = C.get();
-          }
-        }
-      }
-      APValue P;
-      if (!Str) {
-        Err(2, T, "", "");
+      if (!readDisplay(S, SI, T, Object, Loc, Eval, Err, Info.Display))
         return false;
-      }
-      if (!Eval(Str, P))
-        return false;
-      if (!readStaticString(P, Info.Display)) {
-        Err(2, T, "", "");
-        return false;
-      }
       Info.HasDisplay = true;
     }
     Context.addStructuralInterfaceValue(std::move(Info));
   }
   V = std::move(Obj);
+  return true;
+}
+
+/// Forms the elements of the array value \p V, of type \p ET.
+static bool formArrayElements(Sema &S, QualType ET, APValue &V,
+                              SourceLocation Loc,
+                              Sema::StructuralEvaluator Eval,
+                              Sema::StructuralError Err) {
+  if (!V.isArray())
+    return true;
+  for (unsigned I = 0, N = V.getArrayInitializedElts(); I != N; ++I)
+    if (!S.formStructuralValue(ET, V.getArrayInitializedElt(I), Loc, Eval, Err))
+      return false;
+  return !V.hasArrayFiller() ||
+         S.formStructuralValue(ET, V.getArrayFiller(), Loc, Eval, Err);
+}
+
+/// Forms the bases and members of the value \p V of the class \p RD,
+/// structural by the standard rule.
+static bool formSubobjects(Sema &S, const CXXRecordDecl *RD, APValue &V,
+                           SourceLocation Loc, Sema::StructuralEvaluator Eval,
+                           Sema::StructuralError Err) {
+  if (V.isUnion()) {
+    if (const FieldDecl *FD = V.getUnionField())
+      return S.formStructuralValue(FD->getType(), V.getUnionValue(), Loc, Eval,
+                                   Err);
+    return true;
+  }
+  if (!V.isStruct())
+    return true;
+  unsigned I = 0;
+  for (const CXXBaseSpecifier &B : RD->bases())
+    if (!S.formStructuralValue(B.getType(), V.getStructBase(I++), Loc, Eval,
+                               Err))
+      return false;
+  for (const FieldDecl *FD : RD->fields())
+    if (!S.formStructuralValue(FD->getType(),
+                               V.getStructField(FD->getFieldIndex()), Loc, Eval,
+                               Err))
+      return false;
   return true;
 }
 
@@ -547,45 +620,15 @@ bool Sema::formStructuralValue(QualType T, APValue &V, SourceLocation Loc,
   Expr *GivenObj = std::exchange(GivenArgumentObject, nullptr);
   if (T->isStructuralType())
     return true;
-  if (const ConstantArrayType *AT = Context.getAsConstantArrayType(T)) {
-    if (!V.isArray())
-      return true;
-    QualType ET = AT->getElementType();
-    for (unsigned I = 0, N = V.getArrayInitializedElts(); I != N; ++I)
-      if (!formStructuralValue(ET, V.getArrayInitializedElt(I), Loc, Eval,
-                               Err))
-        return false;
-    if (V.hasArrayFiller() &&
-        !formStructuralValue(ET, V.getArrayFiller(), Loc, Eval, Err))
-      return false;
-    return true;
-  }
+  if (const ConstantArrayType *AT = Context.getAsConstantArrayType(T))
+    return formArrayElements(*this, AT->getElementType(), V, Loc, Eval, Err);
   auto *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->hasDefinition())
     return true;
   RD = RD->getDefinition();
 
-  if (isStructuralByRule(*this, RD, Loc)) {
-    if (V.isUnion()) {
-      if (const FieldDecl *FD = V.getUnionField())
-        return formStructuralValue(FD->getType(), V.getUnionValue(), Loc, Eval,
-                                   Err);
-      return true;
-    }
-    if (!V.isStruct())
-      return true;
-    unsigned I = 0;
-    for (const CXXBaseSpecifier &B : RD->bases())
-      if (!formStructuralValue(B.getType(), V.getStructBase(I++), Loc, Eval,
-                               Err))
-        return false;
-    for (const FieldDecl *FD : RD->fields())
-      if (!formStructuralValue(FD->getType(),
-                               V.getStructField(FD->getFieldIndex()), Loc, Eval,
-                               Err))
-        return false;
-    return true;
-  }
+  if (isStructuralByRule(*this, RD, Loc))
+    return formSubobjects(*this, RD, V, Loc, Eval, Err);
 
   const StructuralInterfaceInfo *SI = lookupStructuralInterface(T, Loc);
   if (SI && !SI->Valid && SI->Bad >= 0) {

@@ -15,8 +15,6 @@
 //
 //===----------------------------------------------------------------------===//
 
-#include "clang/Sema/SemaReflection.h"
-#include "clang/Sema/SemaTokenInjection.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
@@ -26,6 +24,8 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
 
@@ -41,18 +41,14 @@ static bool isReflectionNameForm(DeclarationName Name, bool HasTemplateArgs) {
 /// ill-formed ([expr.reflect]/7.2), and returns whether it did. A
 /// reflection-name naming a function template is not an id-expression: it
 /// represents the template. A non-static member function named without
-/// qualification inside its class is reflected (as GCC): the rule that '&'
-/// needs a qualified-id is about forming a pointer to member, not about the
-/// entity (coordinator decision 2026-12-03, FIX-REFLECT-UNQUAL-MEMBER).
+/// qualification inside its class is reflected: the rule that '&' needs a
+/// qualified-id is about forming a pointer to member, not about the entity.
 ///
 /// A qualified destructor name (^^C::~C) is not an overload set and
-/// represents the destructor, although its address cannot be taken
-/// (clang-p2996 rejects it, but its own libc++ test is-final.cpp reflects
-/// destructors this way).
+/// represents the destructor, although its address cannot be taken.
 static bool diagnoseIllFormedAddressOfFunction(Sema &S, SourceLocation Loc,
                                                const NamedDecl *D,
                                                DeclarationName Name,
-                                               bool IsQualified,
                                                bool HasTemplateArgs) {
   if (isa<FunctionTemplateDecl>(D) && !HasTemplateArgs &&
       !isReflectionNameForm(Name, /*HasTemplateArgs=*/false)) {
@@ -80,8 +76,8 @@ static bool diagnoseUnreflectableVar(Sema &S, const VarDecl *VD,
     return false;
 
   // A local entity with an intervening lambda scope.
-  for (const DeclContext *DC = S.CurContext;
-       DC && DC != VD->getDeclContext(); DC = DC->getParent()) {
+  for (const DeclContext *DC = S.CurContext; DC && DC != VD->getDeclContext();
+       DC = DC->getParent()) {
     if (const auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && RD->isLambda()) {
       S.Diag(Range.getBegin(), diag::err_reflect_intervening_lambda) << Range;
       return true;
@@ -106,8 +102,31 @@ SemaReflection::ActOnCXXReflectGlobalNamespace(SourceLocation CaretCaretLoc,
                                                SourceLocation ColonColonLoc) {
   return CXXReflectExpr::Create(
       getASTContext(), CaretCaretLoc, SourceRange(ColonColonLoc),
-      ReflectionValue::makeNamespace(
-          getASTContext().getTranslationUnitDecl()));
+      ReflectionValue::makeNamespace(getASTContext().getTranslationUnitDecl()));
+}
+
+/// Diagnoses the name \p NameInfo (in \p SS) that lookup did not find; notes
+/// a macro of that name, which cannot be reflected.
+static void diagnoseNameNotFound(Sema &S, const DeclarationNameInfo &NameInfo,
+                                 CXXScopeSpec &SS) {
+  if (DeclContext *DC = SS.isSet() ? S.computeDeclContext(SS) : nullptr)
+    S.Diag(NameInfo.getLoc(), diag::err_no_member)
+        << NameInfo.getName() << DC << SS.getRange();
+  else
+    S.Diag(NameInfo.getLoc(), diag::err_undeclared_var_use)
+        << NameInfo.getName();
+  if (S.getLangOpts().TokenInjection)
+    S.TokenInjection().noteMacroOfName(S.getCurScope(), SS, NameInfo);
+}
+
+/// Whether the lookup result \p Found, with the template arguments \p TArgs,
+/// is resolved like the operand of '&': an overload set, an operator name or
+/// a template-id of a function template.
+static bool isOverloadOperand(const LookupResult &Found,
+                              const TemplateArgumentListInfo *TArgs) {
+  return Found.isOverloadedResult() ||
+         (TArgs && isa<FunctionTemplateDecl>(
+                       Found.getRepresentativeDecl()->getUnderlyingDecl()));
 }
 
 ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
@@ -150,18 +169,8 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
     Found.resolveKind();
   } else if (!S.LookupParsedName(Found, S.getCurScope(), &SS, QualType()) ||
              Found.empty()) {
-    if (!Found.isAmbiguous()) {
-      if (SS.isSet() && S.computeDeclContext(SS))
-        Diag(NameInfo.getLoc(), diag::err_no_member)
-            << NameInfo.getName() << S.computeDeclContext(SS)
-            << SS.getRange();
-      else
-        Diag(NameInfo.getLoc(), diag::err_undeclared_var_use)
-            << NameInfo.getName();
-      // 3.3: a macro of that name exists, but macros cannot be reflected.
-      if (S.getLangOpts().TokenInjection)
-        S.TokenInjection().noteMacroOfName(S.getCurScope(), SS, NameInfo);
-    }
+    if (!Found.isAmbiguous())
+      diagnoseNameNotFound(S, NameInfo, SS);
     return ExprError();
   }
 
@@ -169,17 +178,14 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
     return ExprError();
 
   // The name of an expression or operator macro reflects its implementation
-  // (token injection, T2-OPER).
+  // (token injection).
   if (!TArgs)
     if (std::optional<ExprResult> Macro =
             S.TokenInjection().reflectMacroName(CaretCaretLoc, Range, Found))
       return *Macro;
 
-  // Overload sets, operator names and template-ids of function templates are
-  // resolved like the operand of '&': exactly one function must remain.
-  if (Found.isOverloadedResult() ||
-      (TArgs && isa<FunctionTemplateDecl>(
-                    Found.getRepresentativeDecl()->getUnderlyingDecl()))) {
+  // Exactly one function must remain.
+  if (isOverloadOperand(Found, TArgs)) {
     UnresolvedLookupExpr *ULE = UnresolvedLookupExpr::Create(
         getASTContext(), /*NamingClass=*/nullptr,
         SS.getWithLocInContext(getASTContext()), TemplateKWLoc, NameInfo,
@@ -200,8 +206,7 @@ ExprResult SemaReflection::ActOnCXXReflectExpr(SourceLocation CaretCaretLoc,
     return BuildCXXReflectExpr(CaretCaretLoc, E.get());
   }
 
-  return BuildCXXReflectExpr(CaretCaretLoc, Range, ND, IsName,
-                             SS.isNotEmpty());
+  return BuildCXXReflectExpr(CaretCaretLoc, Range, ND, IsName, SS.isNotEmpty());
 }
 
 bool SemaReflection::isSameNamespaceUsing(const UsingShadowDecl *USD) {
@@ -209,6 +214,16 @@ bool SemaReflection::isSameNamespaceUsing(const UsingShadowDecl *USD) {
   const DeclContext *Target =
       USD->getTargetDecl()->getDeclContext()->getRedeclContext();
   return Using->isFileContext() && Using->InEnclosingNamespaceSetOf(Target);
+}
+
+/// Reflecting a variable counts as reading it for -Wunused-but-set-variable
+/// (it is not an odr-use); the variables tracked as in
+/// DoMarkVarDeclReferenced.
+static void noteVariableRead(Sema &S, const VarDecl *VD) {
+  const VarDecl *Canon = VD->getCanonicalDecl();
+  if ((Canon->isLocalVarDeclOrParm() || Canon->isInternalLinkageFileVar()) &&
+      !Canon->hasExternalStorage())
+    ++S.RefsMinusAssignments.insert({Canon, 0}).first->second;
 }
 
 ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
@@ -237,7 +252,6 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   }
 
   if (diagnoseIllFormedAddressOfFunction(SemaRef, Loc, D, D->getDeclName(),
-                                         IsQualified,
                                          /*HasTemplateArgs=*/false))
     return ExprError();
 
@@ -266,22 +280,15 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   if (auto *VD = dyn_cast<VarDecl>(D)) {
     if (diagnoseUnreflectableVar(SemaRef, VD, OperandRange))
       return ExprError();
-    // Reflecting a variable counts as reading it for
-    // -Wunused-but-set-variable, as in GCC (it is not an odr-use).
-    // (The variables tracked as in DoMarkVarDeclReferenced.)
-    const VarDecl *Canon = VD->getCanonicalDecl();
-    if ((Canon->isLocalVarDeclOrParm() || Canon->isInternalLinkageFileVar()) &&
-        !Canon->hasExternalStorage())
-      ++SemaRef.RefsMinusAssignments.insert({Canon, 0}).first->second;
+    noteVariableRead(SemaRef, VD);
   }
 
   if (diagnoseLocalExtern(SemaRef, D, OperandRange))
     return ExprError();
 
   // A function parameter pack or structured binding pack is reflected element
-  // by element: '(^^xs, ...)' expands the operand (GCC expr17). Keep the
-  // reference to the pack as a dependent operand; instantiation names each
-  // element.
+  // by element: '(^^xs, ...)' expands the operand. Keep the reference to the
+  // pack as a dependent operand; instantiation names each element.
   if (auto *VD = dyn_cast<ValueDecl>(D); VD && VD->isParameterPack()) {
     ExprResult E = SemaRef.BuildDeclarationNameExpr(
         CXXScopeSpec(), DeclarationNameInfo(VD->getDeclName(), Loc), VD);
@@ -337,8 +344,7 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
       D = DRE->getFoundDecl();
     else if (diagnoseIllFormedAddressOfFunction(
                  SemaRef, DRE->getExprLoc(), DRE->getDecl(),
-                 DRE->getNameInfo().getName(), DRE->hasQualifier(),
-                 DRE->hasExplicitTemplateArgs()))
+                 DRE->getNameInfo().getName(), DRE->hasExplicitTemplateArgs()))
       return ExprError();
     return BuildCXXReflectExpr(CaretCaretLoc, DRE->getSourceRange(), D, IsName,
                                DRE->hasQualifier());
@@ -352,27 +358,34 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
   return ExprError();
 }
 
+/// Whether the template-id \p ULE names a specialization known only per
+/// instantiation. A template-id naming member templates of a dependent
+/// context (e.g. '^^visit<0>' inside a class template) is type-dependent
+/// ([temp.dep.expr]/3: declared with a dependent type), although an overload
+/// set does not say so: which specialization it names is known only after
+/// instantiation, and only of the instantiated member template. Likewise a
+/// template-id with dependent template arguments ('^^f<N>' in a template).
+static bool
+namesSpecializationPerInstantiation(const UnresolvedLookupExpr *ULE) {
+  if (!ULE->hasExplicitTemplateArgs())
+    return false;
+  return llvm::any_of(ULE->decls(),
+                      [](const NamedDecl *D) {
+                        return D->getUnderlyingDecl()
+                            ->getDeclContext()
+                            ->isDependentContext();
+                      }) ||
+         llvm::any_of(ULE->template_arguments(),
+                      [](const TemplateArgumentLoc &A) {
+                        return A.getArgument().isDependent();
+                      });
+}
+
 ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
                                                UnresolvedLookupExpr *ULE) {
-  // A template-id naming member templates of a dependent context (e.g.
-  // '^^visit<0>' inside a class template) is type-dependent
-  // ([temp.dep.expr]/3: declared with a dependent type), although an overload
-  // set does not say so: which specialization it names is known only after
-  // instantiation, and only of the instantiated member template. Resolve it
-  // then (TransformCXXReflectExpr rebuilds a dependent operand). Likewise a
-  // template-id with dependent template arguments ('^^f<N>' in a template):
-  // the specialization is chosen per instantiation.
-  if (ULE->hasExplicitTemplateArgs() &&
-      (llvm::any_of(ULE->decls(),
-                    [](const NamedDecl *D) {
-                      return D->getUnderlyingDecl()
-                          ->getDeclContext()
-                          ->isDependentContext();
-                    }) ||
-       llvm::any_of(ULE->template_arguments(),
-                    [](const TemplateArgumentLoc &A) {
-                      return A.getArgument().isDependent();
-                    })))
+  // Resolved at instantiation (TransformCXXReflectExpr rebuilds a dependent
+  // operand).
+  if (namesSpecializationPerInstantiation(ULE))
     return CXXReflectExpr::CreateDependent(getASTContext(), CaretCaretLoc, ULE);
 
   FunctionDecl *FD = nullptr;
@@ -401,10 +414,9 @@ ExprResult SemaReflection::BuildCXXReflectExpr(SourceLocation CaretCaretLoc,
         << ULE->getSourceRange();
     return ExprError();
   }
-  if (diagnoseIllFormedAddressOfFunction(
-          SemaRef, ULE->getNameLoc(), FD, ULE->getName(),
-          ULE->getQualifier().getKind() != NestedNameSpecifier::Kind::Null,
-          ULE->hasExplicitTemplateArgs()))
+  if (diagnoseIllFormedAddressOfFunction(SemaRef, ULE->getNameLoc(), FD,
+                                         ULE->getName(),
+                                         ULE->hasExplicitTemplateArgs()))
     return ExprError();
   if (diagnoseLocalExtern(SemaRef, FD, ULE->getSourceRange()))
     return ExprError();

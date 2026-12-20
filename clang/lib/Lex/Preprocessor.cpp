@@ -219,7 +219,7 @@ void Preprocessor::Initialize(const TargetInfo &Target,
   // Populate the identifier table with info about keywords for the current language.
   Identifiers.AddKeywords(LangOpts);
 
-  // Spec 3.1: the keywords that may name a macro, those after which '!' '('
+  // The keywords that may name a macro, those after which '!' '('
   // never begins standard code: not return, throw, co_return, co_yield,
   // co_await, sizeof, alignof, new, delete, do, else, case, requires,
   // operator, this (an operand may follow them).
@@ -997,7 +997,7 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
       II.setIsPoisoned(CurrentIsPoisoned);
   }
 
-  // recon/spec/behavior.md 3.9: while std::meta::preprocess runs, macros
+  // While std::meta::preprocess runs, macros
   // are replaced with its macros, and nothing else is done.
   if (ActiveMacroSource) {
     MacroDefinition MD;
@@ -1035,12 +1035,12 @@ bool Preprocessor::HandleIdentifier(Token &Identifier) {
     HandlePoisonedIdentifier(Identifier);
   }
 
-  // Spec 3.1: a keyword that names a macro, read from a file (in tokens,
+  // A keyword that names a macro, read from a file (in tokens,
   // TokenLexer::Lex).
   if (II.isTIKeywordMacroName() && CurLexer)
     convertTIKeywordMacroName(Identifier, CurLexer->isBangBracketNext());
 
-  // recon/spec/behavior.md 3.10: a macro declared without '!' (a
+  // A macro declared without '!' (a
   // preprocessor macro of the name comes first).
   if (II.isTIPlainMacro() && !getMacroDefinition(&II) &&
       expandTIPlainMacro(Identifier))
@@ -1119,7 +1119,7 @@ bool Preprocessor::isLexedBackslash(const Token &Tok) const {
 }
 
 bool Preprocessor::expandTIPlainMacro(Token &Tok) {
-  // recon/spec/behavior.md 1.1: the tokens of a literal are not looked up.
+  // The tokens of a literal are not looked up.
   if (!TIPlainMacros || SuspendTIPlainMacros || DisableMacroExpansion ||
       InMacroArgs || LexedLiterals.inLiteralTokens() ||
       Tok.isExpandDisabled() ||
@@ -1128,7 +1128,7 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
       isNextPPTokenOneOf(tok::exclaim))
     return false;
-  // Spec 3.10: the name a macro declaration declares, consteval X(...) =
+  // The name a macro declaration declares, consteval X(...) =
   // impl;, is not a use of a visible macro X, as #define X does not expand X
   // (the tokens after it are read to see the form, then put back).
   if (LastLexedKind == tok::kw_consteval && isNextPPTokenOneOf(tok::l_paren)) {
@@ -1592,8 +1592,8 @@ std::string Preprocessor::getModuleFileOfVersion(StringRef Name, bool Native,
     return File;
   }
   const HeaderSearchOptions &Opts = getHeaderSearchInfo().getHeaderSearchOpts();
-  // Only the target version is another version (4.5: `native import` is only
-  // in native code).
+  // Only the target version is another version (`native import` is only in
+  // native code).
   if (Native)
     return std::string();
   for (const auto *Files : {&Opts.TargetImportFiles, &Opts.PrebuiltModuleFiles})
@@ -1651,8 +1651,8 @@ bool Preprocessor::HandleModuleContextualKeyword(Token &Result) {
     return false;
 
   if (LastVersionWord.is(tok::identifier)) {
-    // native module m;  export native target module m;  native import m;
-    // (recon/spec/behavior.md 4.5): the words started the line, alone or
+    // native module m;  export native target module m;  native import m:
+    // the words started the line, alone or
     // after an `export` that started it.
     if (Result.isAtPhysicalStartOfLine())
       return false;

@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 /// \file
-/// Decorators '@d declaration' (T4-DEC; clang/docs/TokenInjection.rst): the
+/// Decorators '@d declaration' (clang/docs/TokenInjection.rst): the
 /// decorators run on the declared entity while it is still open and return a
 /// std::meta::decorator_result, whose operations take effect at once. The
 /// parser decides when (TokenInjectionParser::DecoratedDeclaration); this part
@@ -22,6 +22,7 @@
 #include "clang/AST/DeclID.h"
 #include "clang/AST/DeclarationName.h"
 #include "clang/AST/TemplateBase.h"
+#include "clang/AST/TokenRecorder.h"
 #include "clang/AST/TypeBase.h"
 #include "clang/Basic/SourceLocation.h"
 #include "clang/Basic/Specifiers.h"
@@ -51,6 +52,8 @@ class DeclaratorDecl;
 class Expr;
 enum class InjectedPosition;
 class FieldDecl;
+class FriendDecl;
+struct InjectionContext;
 class FunctionDecl;
 class ParmVarDecl;
 class VarDecl;
@@ -64,7 +67,9 @@ class Token;
 class TokenSequence;
 class QualType;
 namespace sema {
+struct MandatedEvaluation;
 struct PendingInjection;
+class TokenInjectionHandler;
 } // namespace sema
 
 class SemaDecorator {
@@ -85,14 +90,14 @@ public:
     const TokenSequence *Tokens = nullptr;
     const Decl *Metafn = nullptr;
     DeclContext *Namespace = nullptr;
-    /// add_members queued by a decorator of a member into its class (spec
-    /// 2.2: queue_injection(cls, tokens)): that class.
+    /// add_members queued by a decorator of a member into its class
+    /// (queue_injection(cls, tokens)): that class.
     CXXRecordDecl *MemberOf = nullptr;
     /// The call of queue_injection that queued it; the decorator otherwise.
     SourceLocation Site;
   };
 
-  /// \name std::meta::replace (T4-REPLACE)
+  /// \name std::meta::replace
   /// A decorator of a declaration returns replace(tokens): the entity is
   /// discarded (SemaOpenEntity::discardEntity), the remaining decorators do
   /// not run on it, and at the end of the declaration the parser parses the
@@ -100,7 +105,7 @@ public:
   /// first declaration must declare an entity of the same name and kind;
   /// it inherits what the decorators that ran queued for the entity and the
   /// rest of the replacing result, its own decorators run first, then those
-  /// of the original that had not run (spec 11.2).
+  /// of the original that had not run.
   ///@{
   /// A base added by std::meta::add_base while the class's decorators ran.
   struct AddedBase {
@@ -152,7 +157,7 @@ public:
     /// declared in its class without 'inline' and without an initializer
     /// (an initializer belongs to its definition outside the class).
     bool InitializerPending = false;
-    /// A class template specialization being instantiated (T4-SPEC):
+    /// A class template specialization being instantiated:
     /// add_members parses the tokens as members of the specialization, as
     /// those of a consteval block of its pattern.
     bool Instantiating = false;
@@ -160,16 +165,16 @@ public:
     /// class template, its members, a function or variable template. They
     /// may change only the specialization: no namespace injection.
     bool Specialization = false;
-    /// A function run by a base's on_derived (spec 9.4): the class is open,
+    /// A function run by a base's on_derived: the class is open,
     /// a replace rewrites it in place.
     bool InPlaceClass = false;
     /// The entity was declared before the decorated declaration, which
     /// declares no new declaration of it (a friend declaration naming a
-    /// class declared earlier): it cannot be replaced (spec 11.3).
+    /// class declared earlier): it cannot be replaced.
     const Decl *DeclaredBefore = nullptr;
     /// A variable of a for-init, an init-statement, a condition or a
     /// range-for being instantiated from this pattern with StatementArgs
-    /// (spec 7.5, runOnStatementVariable): 'replace' parses its tokens as a
+    /// (runOnStatementVariable): 'replace' parses its tokens as a
     /// declaration of that place.
     const VarDecl *StatementPattern = nullptr;
     const MultiLevelTemplateArgumentList *StatementArgs = nullptr;
@@ -186,11 +191,11 @@ public:
   void run(Decl *D, RunContext &Ctx, Replacement *R = nullptr,
            ArrayRef<Operation> Before = {});
   /// Applies \p Ops, the operations of decorators that ran on the tokens of
-  /// the declaration \p D (spec 13.2), to the entity it declares, without
+  /// the declaration \p D, to the entity it declares, without
   /// running its decorators.
   void applyOperations(Decl *D, RunContext &Ctx, ArrayRef<Operation> Ops);
 
-  /// \name Decorators on the tokens of a declaration (spec 13.2)
+  /// \name Decorators on the tokens of a declaration
   ///@{
   /// The kinds of operation the parser acts on itself.
   enum : int {
@@ -208,7 +213,7 @@ public:
   bool takesTokens(const Decl *Metafn) const;
   /// Whether the candidates of the decorator \p Callable (the overloads of
   /// its name, or the operator() of its object) include both kinds, one
-  /// taking an info and one taking a token sequence (spec 7.1: an error).
+  /// taking an info and one taking a token sequence (an error).
   bool hasBothKinds(const Expr *Callable) const;
 
 private:
@@ -228,20 +233,20 @@ public:
                            SourceLocation Loc);
   ///@}
 
-  /// Spec 12.4: the decorators of the block-scope declaration \p Pattern of
+  /// The decorators of the block-scope declaration \p Pattern of
   /// a templated function, run on \p Inst, instantiated from it with \p
   /// Args (InjectedTokensForm::Declaration). Returns what stands for \p Inst
   /// after them: \p Inst, its replacement, or null if it was replaced by
   /// nothing.
   Decl *runOnLocalDeclaration(const Decl *Pattern, Decl *Inst,
                               const MultiLevelTemplateArgumentList &Args);
-  /// Spec 12.4: \p New, instantiated from a declaration with the decorators
+  /// \p New, instantiated from a declaration with the decorators
   /// \p A into a context that is still a template (a generic lambda in a
   /// template), gets them, substituted with \p Args, to run at its own
   /// instantiation.
   void keepForInstantiation(const TIDecoratorsAttr *A, Decl *New,
                             const MultiLevelTemplateArgumentList &Args);
-  /// Spec 7.5, 10.5, 12.4: the decorators of the local variable \p Pattern
+  /// The decorators of the local variable \p Pattern
   /// of a templated function, run on \p Inst, instantiated from it with
   /// \p Args, before its initializer (std::meta::set_initializer may give
   /// it one): of a declaration statement of a block (BlockDeclarations; what
@@ -256,7 +261,7 @@ public:
   /// instantiation runs their decorators (TransformInjectedTokens).
   llvm::SmallPtrSet<const Decl *, 4> BlockDeclarations;
 
-  /// Spec 12.4: the decorators of the friend function \p Pattern of a class
+  /// The decorators of the friend function \p Pattern of a class
   /// template, which names one function, ran once on it: the annotations it
   /// has now are the function's, not one set per specialization.
   void noteFriendAnnotations(const Decl *Pattern);
@@ -265,13 +270,13 @@ public:
   /// any other.
   bool takeFriendAnnotation(const Decl *Owner, const Attr *A);
 
-  /// \name Per-specialization decorators (T4-SPEC)
+  /// \name Per-specialization decorators
   /// Decorators written after a template-head, or on a member of a templated
-  /// entity, run on each specialization (spec 12.2, 12.4): the decorators of the pattern are substituted with the
-  /// specialization's template arguments and run on the specialization,
-  /// once, where Clang instantiates it. Code they give it (set_body,
-  /// set_initializer) is parsed as the specialization's, with the names of
-  /// the template parameters bound to its arguments.
+  /// entity, run on each specialization: the decorators of the pattern are
+  /// substituted with the specialization's template arguments and run on the
+  /// specialization, once, where Clang instantiates it. Code they give it
+  /// (set_body, set_initializer) is parsed as the specialization's, with the
+  /// names of the template parameters bound to its arguments.
   ///@{
   /// The decorators of the member \p Member of a class template pattern (a
   /// member template: of its pattern) that run when a specialization of the
@@ -283,8 +288,8 @@ public:
   /// instantiated with \p Args: runs the decorators of its member
   /// \p NewMember, the instantiation of \p Member (a member with
   /// atClassInstantiation), at once, before the members after it are
-  /// instantiated, as a member's decorators run as the member is parsed
-  /// (spec 8.3): a consteval block after it sees what they did. Returns
+  /// instantiated, as a member's decorators run as the member is parsed:
+  /// a consteval block after it sees what they did. Returns
   /// false, running nothing, when the members' decorators wait for the end of
   /// the declaration of an explicit specialization (runAtClassInstantiation
   /// then defers them).
@@ -302,6 +307,16 @@ public:
                                ArrayRef<std::pair<Decl *, Decl *>> Members,
                                const MultiLevelTemplateArgumentList &Args,
                                bool MembersRun);
+  /// The members decorators of its member template, or template code that
+  /// uses macros, gave every specialization: injected into \p CTS.
+  void injectSpecializationMembers(ClassTemplateSpecializationDecl *CTS);
+  /// The on_instantiation metafunctions of the template of \p CTS and the
+  /// template code queue_meta_function added to it.
+  void runTemplateHooks(ClassTemplateSpecializationDecl *CTS, RunContext &Ctx);
+  /// The default member initializers given to or removed from the
+  /// instantiated \p Members of \p Inst.
+  void applyGivenInitializers(CXXRecordDecl *Inst,
+                              ArrayRef<std::pair<Decl *, Decl *>> Members);
   /// Sema::InstantiateFunctionDefinition: if a decorator gave the
   /// specialization \p FD a body (set_body), parses it as the definition of
   /// \p FD and returns true; false if there is none.
@@ -310,7 +325,7 @@ public:
   /// member template) is used (Sema::MarkFunctionReferenced, before its
   /// definition is instantiated; a variable template specialization when it
   /// is named): runs the decorators written after the template-head of its
-  /// template on it, once (GCC cp_decorated_spec_used). Nothing for an
+  /// template on it, once. Nothing for an
   /// explicit specialization, which is an entity of its own.
   void specializationUsed(Decl *D);
   /// Sema::InstantiateVariableInitializer, for the variable \p Var (a
@@ -331,13 +346,13 @@ public:
                                      const MultiLevelTemplateArgumentList &Args);
   ///@}
 
-  /// \name Specializations of decorated templates (T4-SPEC-EXPL)
+  /// \name Specializations of decorated templates
   /// An explicit specialization is an entity of its own: none of the
   /// decorators of its template run on it, also not those written on a
   /// member in the class template for an explicit specialization of that
-  /// member (GCC KNOWN_ISSUES 520). A decorated class template may have
+  /// member. A decorated class template may have
   /// partial specializations, and a decorator on a partial specialization
-  /// runs once, at its declaration (spec 12.5).
+  /// runs once, at its declaration.
   ///@{
   /// While the declaration of an explicit specialization ('template <>') is
   /// parsed: the member decorators of a class instantiated by it outside a
@@ -357,7 +372,7 @@ public:
 
   /// \name The work queue of a class
   /// At the '}' of every class, after its own decorators and before its
-  /// completion (GCC cp_class_work_queue): the on_class_completing
+  /// completion: the on_class_completing
   /// metafunctions attached to it (by its members' decorators while its body
   /// was parsed, then by its own), and the on_derived metafunctions of its
   /// bases (direct and indirect, the most basic first, each once), called
@@ -371,7 +386,7 @@ public:
   /// define_outside (also queue_injection(ts), queue_injection(ns, ts) in a
   /// decorator) and on_finalize run after the decorated declaration (for a
   /// member: after the outermost enclosing class); a declaration's before
-  /// what its members queued (GCC decorator_fin_queue). The on_finalize
+  /// what its members queued. The on_finalize
   /// metafunctions of a declaration run first, then its define_outside.
   ///@{
   /// A decorated declaration begins ...
@@ -389,11 +404,11 @@ public:
   /// The definition \p Def of an entity was completed (a class at its '}',
   /// a function with its body, a variable defined): what waited for the
   /// definition of the entity (on_definition; on_finalize of a class
-  /// declaration that is not its definition, spec 9.3) is queued, to run
+  /// declaration that is not its definition) is queued, to run
   /// where what waits for final entities runs.
   void definitionDone(Decl *Def);
 
-  /// \name What waits for another translation unit (FIX-HOOKS-SERIALIZE)
+  /// \name What waits for another translation unit
   /// on_substitution, on_instantiation and on_derived metafunctions and the
   /// template code of class templates wait for specializations or derived
   /// classes, which a translation unit that uses the AST file (a PCH, a
@@ -405,27 +420,27 @@ public:
     Substitution,
     /// Entity: the pattern of the class template (canonical); Metafn.
     Instantiation,
-    /// The same, attached by a metafunction applied later (spec 15.3): it
+    /// The same, attached by a metafunction applied later: it
     /// runs on the complete specialization.
     LimitedInstantiation,
     /// Entity: the class (canonical; a class template's pattern); Metafn.
     Derived,
-    /// Entity: the class template (canonical); Op (spec 12.5, 3a.2).
+    /// Entity: the class template (canonical); Op.
     SpecializationMembers,
-    /// Entity: the pattern of the class template (canonical); Op (spec
-    /// 15.3, queue_meta_function).
+    /// Entity: the pattern of the class template (canonical); Op
+    /// (queue_meta_function).
     TemplateAddition,
     /// Metafn ran for the specialization Entity, or for the alias template
     /// specialization Type (canonical).
     SubstitutionRun,
     /// Entity: a class declared, not defined (definitionKey); Op waits for
-    /// its definition (on_finalize, on_definition, define_outside; 9.2, 9.3).
+    /// its definition (on_finalize, on_definition, define_outside).
     AwaitingDefinition,
     /// The decorators of the specialization of the alias template Entity
     /// for Args ran; Result is what it names when they replaced it, else
     /// null.
     AliasSpecialization,
-    /// Entity: a class with bases (for on_derived attached later, 15.3).
+    /// Entity: a class with bases (for on_derived attached later).
     ClassWithBases,
   };
   struct Saved {
@@ -457,7 +472,7 @@ public:
   static const void *awaitingId(const Operation &Op);
   ///@}
 
-  /// \name on_substitution (spec 12.3)
+  /// \name on_substitution
   ///@{
   /// A specialization: its canonical declaration; of an alias template, its
   /// canonical type.
@@ -468,7 +483,7 @@ public:
   /// While a declaration of an explicit specialization of a function
   /// template is matched with the templates (Sema::
   /// CheckFunctionTemplateSpecialization): what deduction forms there is no
-  /// specialization made from the primary template (spec 12.5).
+  /// specialization made from the primary template.
   bool MatchingExplicitSpecialization = false;
   /// The specialization \p Key (its canonical declaration; of an alias
   /// template, its canonical type) of the template \p TD was formed (named,
@@ -481,7 +496,7 @@ public:
                             SpecializationKey Key, SourceLocation Loc);
 
   /// The specialization \p Sugared of the alias template \p TD, which names
-  /// \p Aliased, was formed for the first time (spec 12.4: decorated as a
+  /// \p Aliased, was formed for the first time (decorated as a
   /// variable template): its decorators written after the template-head run
   /// now, with a reflection of \p Sugared. Returns what the specialization
   /// names: \p Aliased, or the type of the alias a decorator replaced it
@@ -492,17 +507,17 @@ public:
                                      SourceLocation Loc);
   ///@}
 
-  /// std::meta::queue_meta_function(r, ^^fn) (spec 15.3), when the consteval
+  /// std::meta::queue_meta_function(r, ^^fn), when the consteval
   /// block ends: calls the metafunction \p Fn on the entity the declaration
   /// \p D declares and applies its result as that of an on_finalize
-  /// function: the entity counts as complete (add_members only what 15.1
-  /// allows; replace, discard and on_class_completing are errors), and on a
-  /// template on_instantiation is attached. \p Site is the call of
-  /// queue_meta_function.
+  /// function: the entity counts as complete (add_members only what an
+  /// on_finalize function may add; replace, discard and on_class_completing are
+  /// errors), and on a template on_instantiation is attached. \p Site is the
+  /// call of queue_meta_function.
   void applyMetaFunction(Decl *D, const FunctionDecl *Fn, SourceLocation Site);
 
-  /// Whether a decorator of the entity \p D declares is running (spec 10.2:
-  /// only it may remove an annotation of the entity).
+  /// Whether a decorator of the entity \p D declares is running (only it
+  /// may remove an annotation of the entity).
   bool isDecorating(const Decl *D) const;
   /// Whether a decorator (or a hook) is running.
   bool isRunningAny() const { return !Running.empty(); }
@@ -549,7 +564,7 @@ public:
   std::optional<GivenCode> getSetInitializer(const Decl *D) const;
   /// The default argument \p Param wrote, cached by the parser (in its
   /// class, or deferred for its function's decorators): its tokens after
-  /// '=', for std::meta::decl_of (spec 12.2) while it is not parsed.
+  /// '=', for std::meta::decl_of while it is not parsed.
   void recordUnparsedDefaultArgument(const ParmVarDecl *Param,
                                      const TokenSequence *Tokens) {
     UnparsedDefaultArgs[Param] = Tokens;
@@ -564,7 +579,7 @@ private:
   llvm::DenseMap<const ParmVarDecl *, const TokenSequence *>
       UnparsedDefaultArgs;
   /// Whether the specialization \p Spec is made from a partial
-  /// specialization (review [3.11]).
+  /// specialization.
   bool madeFromPartial(const Decl *Spec);
   /// The member decorators of a class instantiated in the declaration of an
   /// explicit specialization (ExplicitSpecializationScope).
@@ -618,13 +633,13 @@ private:
   /// after a diagnostic.
   bool attachOnSubstitution(Decl *Entity, const Decl *Metafn,
                             SourceLocation Loc);
-  /// Spec 12.5, 12.1: the members add_members gave to a member class
+  /// The members add_members gave to a member class
   /// template of a class template specialization (E<X>::MT, canonical), from
   /// a decorator before its head, run when E<X> was instantiated; E<X>::MT
   /// is only declared then, so they are added to each of its
   /// specializations when that is instantiated (template code of the
   /// template). Also those of a class template that use macros, with
-  /// -fexperimental-macro-support (spec 3a.2, 12.1: read for each
+  /// -fexperimental-macro-support (read for each
   /// specialization, as a kept member list is).
   llvm::DenseMap<const ClassTemplateDecl *, SmallVector<Operation, 1>>
       SpecializationMembers;
@@ -643,6 +658,27 @@ private:
   /// those substituted for a specialization.
   void runDecorators(Decl *D, Decl *Entity, ArrayRef<Expr *> Items,
                      RunContext &Ctx, ArrayRef<Operation> Inherited = {});
+  /// Applies the operations \p Ops of a decorator's result to \p Entity
+  /// (of \p D); what waits for the final entity goes into \p Later.
+  bool applyDecoratorResult(Decl *D, Decl *Entity, ArrayRef<Operation> Ops,
+                            RunContext &Ctx, SmallVectorImpl<Operation> &Later);
+  /// Takes the then() operations out of \p Ops: their metafunctions, named
+  /// for \p D, go into \p Next; false if one could not be named.
+  bool takeThenOperations(Decl *D, SmallVectorImpl<Operation> &Ops,
+                          SmallVectorImpl<Expr *> &Next);
+  /// Whether replace on \p Entity replaces it in place (a specialization, a
+  /// class being defined) rather than by a new declaration.
+  bool replacesInPlace(const RunContext &Ctx, const Decl *Entity) const;
+  /// Whether \p Op, a replace, is the only operation of \p Ops that acts on
+  /// the entity; an error otherwise.
+  bool checkReplaceAlone(const Operation &Op, ArrayRef<Operation> Ops);
+  /// Whether \p D, replaced by \p Op, is the first declaration of
+  /// \p Entity; an error otherwise.
+  bool checkFirstDeclaration(Decl *D, Decl *Entity, const Operation &Op,
+                             const RunContext &Ctx);
+  /// The hooks attached to the replaced class \p RD go to its replacement
+  /// \p R; what came from its members is dropped.
+  void passClassHooks(CXXRecordDecl *RD, Replacement &R);
   /// The decorator of \p D at \p Site returned the replacement \p Tokens
   /// with the other operations \p Ops: discards the entity \p Entity and
   /// records the replacement, with what waits for it, \p Later, and the
@@ -650,24 +686,38 @@ private:
   bool replace(Decl *D, Decl *Entity, const Operation &Op,
                ArrayRef<Operation> Ops, RunContext &Ctx,
                SmallVectorImpl<Operation> &Later, ArrayRef<Expr *> Rest);
-  /// replace for a specialization (spec 12.2): the members of the class
+  /// replace for a specialization: the members of the class
   /// being instantiated are those of the class in the tokens; the entity
   /// stays, and the decorators after the replacing one go on with it. For a
-  /// member of the class being instantiated (spec 12.4): the member goes,
+  /// member of the class being instantiated: the member goes,
   /// the first declaration of the tokens is injected in its place, and \p D
   /// and \p Entity become the new member.
-  /// replace on the specialization \p VS of a variable template (spec
-  /// 12.4): its type, specifiers and initializer become those of the
-  /// variable the tokens declare.
+  /// replace on the specialization \p VS of a variable template: its type,
+  /// specifiers and initializer become those of the variable the tokens
+  /// declare.
   QualType replaceAliasSpecialization(TypeAliasTemplateDecl *TD,
                                       const MultiLevelTemplateArgumentList &Args,
                                       const Operation &Op);
   bool replaceVarSpecialization(VarTemplateSpecializationDecl *VS,
                                 const Operation &Op,
                                 SmallVectorImpl<Operation> &Later);
+  /// Where the name of \p VS stands in the replacing declaration \p Decl:
+  /// an entity token for it; none, diagnosed, if it is not there or is
+  /// spelled as the template's name.
+  std::optional<size_t> specializationNameAt(ArrayRef<Token> Decl,
+                                             VarTemplateSpecializationDecl *VS,
+                                             SourceLocation Site);
+  /// Sets \p IC to where the type of a replacement of \p VS is read; false,
+  /// diagnosed, if \p VS has no pattern.
+  bool specializationTypeContext(VarTemplateSpecializationDecl *VS,
+                                 SourceLocation Site, InjectionContext &IC);
+  /// Gives \p VS the type \p TSI and the specifiers of its replacement.
+  void redeclareVarSpecialization(VarTemplateSpecializationDecl *VS,
+                                  TypeSourceInfo *TSI, bool Constexpr,
+                                  bool Inline, SourceLocation Site);
 
 public:
-  /// Whether \p VS was replaced (spec 12.4): its type is that of the tokens,
+  /// Whether \p VS was replaced: its type is that of the tokens,
   /// not the template's.
   bool isReplacedVarSpecialization(const VarDecl *VS) const;
   /// The metafunctions of on_instantiation, run as decorators after the
@@ -678,7 +728,7 @@ public:
   /// The round of the work queue running (from 1; 0: none), for the
   /// expansion log.
   unsigned WorkQueueRound = 0;
-  /// While a metafunction applied with queue_meta_function runs (spec 15.3).
+  /// While a metafunction applied with queue_meta_function runs.
   unsigned MetaFunctionDepth = 0;
   /// The classes with bases, at their end (for on_derived attached later).
   SmallVector<CXXRecordDecl *, 8> ClassesWithBases;
@@ -689,30 +739,110 @@ public:
   llvm::DenseSet<std::pair<const Decl *, const Decl *>>
       LimitedInstantiationHooks;
   /// The on_instantiation metafunctions of the template whose pattern is
-  /// \p Pattern, named for a run on \p D (as hooks, spec 9).
+  /// \p Pattern, named for a run on \p D (as hooks).
   void instantiationHookCallees(const Decl *Pattern, Decl *D,
                                 SmallVectorImpl<Expr *> &Out);
 
 private:
+  /// replace (\p Op, of \p Ops) on \p Entity, the entity of \p D, at a
+  /// specialization or in a class being defined; \p D and \p Entity become
+  /// the replacement's.
   bool replaceSpecialization(Decl *&D, Decl *&Entity, const Operation &Op,
                              ArrayRef<Operation> Ops, RunContext &Ctx,
                              SmallVectorImpl<Operation> &Later,
                              SmallVectorImpl<Expr *> &Decorators);
-  /// The class \p RD, being defined (a specialization being instantiated,
-  /// or an explicit specialization), gets the definition of the tokens \p T
-  /// in place: its members and bases go, the head and body of the tokens
-  /// are parsed into it. The decorators in the tokens that take tokens run
-  /// first, on them; the others are appended to \p Decorators.
+  /// The tokens of a replace operation: where their first declaration
+  /// begins and ends, and the handler that parses them.
+  struct ReplacementTokens {
+    sema::TokenInjectionHandler *Handler;
+    ArrayRef<Token> Tokens;
+    size_t Begin, End;
+  };
+  /// The tokens of \p Op, which replaces \p Old (\p InStatement: a
+  /// variable of a statement place); none, diagnosed, if they declare
+  /// nothing or are nested too deep.
+  std::optional<ReplacementTokens> replacementTokens(const Operation &Op,
+                                                     const NamedDecl *Old,
+                                                     bool InStatement = false);
+  /// The tokens \p Rest after the first declaration of the tokens of \p Op,
+  /// if any, go on as a define_outside operation in \p Later.
+  void deferRest(const Operation &Op, ArrayRef<Token> Rest,
+                 SmallVectorImpl<Operation> &Later);
+  /// checkReplacement for \p New replacing \p Old by the decorator at
+  /// \p Site.
+  bool checkReplacedBy(Decl *Old, SourceLocation Site, Decl *New);
+  /// Applies the operations of \p Ops other than \p Op and keep to the
+  /// replacement \p Entity (of \p D).
+  bool applyOtherOperations(Decl *D, Decl *Entity, const Operation &Op,
+                            ArrayRef<Operation> Ops, RunContext &Ctx,
+                            SmallVectorImpl<Operation> &Later);
+  /// replace on a variable of a for-init, an init-statement, a condition or
+  /// a range-for of a function template specialization.
+  bool replaceStatementVariable(Decl *&D, Decl *&Entity, const Operation &Op,
+                                RunContext &Ctx);
+  /// replace on a block-scope declaration of a function template
+  /// specialization: the tokens are parsed in its place in the instantiated
+  /// body.
+  bool replaceLocalDeclaration(Decl *&D, Decl *&Entity, const Operation &Op,
+                               SmallVectorImpl<Operation> &Later);
+  /// replace on a member of the class \p Class being instantiated (with
+  /// \p AsFriend, a friend function declared there): the member goes, and
+  /// the tokens are injected into \p Class in its access.
+  bool replaceInstantiatedMember(Decl *&D, Decl *&Entity, const Operation &Op,
+                                 CXXRecordDecl *Class, FriendDecl *AsFriend,
+                                 SmallVectorImpl<Operation> &Later);
   /// replace on the enumerator \p EC of an enumeration being instantiated:
   /// \p EC is removed and the enumerators of the tokens declared in its
   /// place (InjectedPosition::Enumerators).
   bool replaceEnumerator(EnumConstantDecl *EC, Decl *&D, Decl *&Entity,
                          const Operation &Op, ArrayRef<Operation> Ops,
                          RunContext &Ctx, SmallVectorImpl<Operation> &Later);
+  /// The class \p RD, being defined (a specialization being instantiated,
+  /// or an explicit specialization), gets the definition of the tokens of
+  /// \p Op in place: its members and bases go, the head and body of the
+  /// tokens are parsed into it. The decorators in the tokens that take
+  /// tokens run first, on them (\p TokenOps); the others are appended to
+  /// \p Decorators.
   bool replaceClassInPlace(CXXRecordDecl *RD, const Operation &Op,
                            RunContext &Ctx, SmallVectorImpl<Operation> &Later,
                            SmallVectorImpl<Expr *> &Decorators,
                            SmallVectorImpl<Operation> &TokenOps);
+  /// Where the parts of a class definition in replacing tokens are: the
+  /// decorators and attributes before the class-key (from PrefixBegin), the
+  /// class-key, the attributes after it, 'final', the base clause and the
+  /// braces of the member list.
+  struct ClassDefinitionTokens {
+    size_t PrefixBegin = 0, KeyIdx = 0, AttrBegin = 0, AttrEnd = 0;
+    size_t BaseBegin = 0, BaseEnd = 0, Open = 0, Close = 0;
+    const Token *Final = nullptr;
+  };
+  /// Reads the definition of \p RD in the tokens \p T of a replace at
+  /// \p Site; none, diagnosed, if they are no definition of it.
+  std::optional<ClassDefinitionTokens> readClassDefinition(ArrayRef<Token> T,
+                                                           CXXRecordDecl *RD,
+                                                           SourceLocation Site);
+  /// Parses the part \p Head of a class head in replacing tokens in the scope
+  /// of \p RD; the decorators found go into \p Found.
+  bool parseClassHead(CXXRecordDecl *RD, ArrayRef<Token> Head,
+                      SourceLocation Site, SmallVectorImpl<Expr *> &Found);
+  /// Runs the decorators \p Written of replacing tokens that take tokens on
+  /// the declaration \p Decl; those that do not go into \p Info. When one
+  /// replaces the tokens again (\p Next), those after it go into \p Carried.
+  bool runClassTokenDecorators(CXXRecordDecl *RD, ArrayRef<Expr *> Written,
+                               ArrayRef<Token> Decl,
+                               SmallVectorImpl<Expr *> &Info,
+                               SmallVectorImpl<Expr *> &Carried,
+                               SmallVectorImpl<Operation> &TokenOps,
+                               const TokenSequence *&Next);
+  /// Empties the definition of \p RD for its replacement: its members go,
+  /// with what came from them; \p Final: the replacement is final.
+  void resetClassDefinition(CXXRecordDecl *RD, const Token *Final);
+  /// Defines \p RD from the tokens \p T read as \p CD: its head, then its
+  /// members; what follows the definition goes where define_outside puts it.
+  bool defineClassFromTokens(CXXRecordDecl *RD, const Operation &Op,
+                             ArrayRef<Token> T, const ClassDefinitionTokens &CD,
+                             RunContext &Ctx,
+                             SmallVectorImpl<Operation> &Later);
   /// Whether \p Entity is an explicit specialization of a class template
   /// whose definition is being parsed.
   static bool isExplicitClassSpecialization(const Decl *Entity);
@@ -730,11 +860,30 @@ private:
   /// definition.
   void attachOnDefinition(Decl *D, const Operation &Op,
                           SmallVectorImpl<Operation> &Later);
-  /// The tokens of the declaration \p D as they stand (spec 13.2): as
+  /// The tokens of the declaration \p D as they stand: as
   /// written after its decorators, what has been parsed of it, completed
   /// (a class being defined gets its '}' and ';'); empty if none were
   /// recorded.
   void declarationTokens(const Decl *D, SmallVectorImpl<Token> &Out) const;
+  /// The tokens of \p D as written, recorded or lexed again; the range
+  /// recorded for its declaration, if there is one.
+  std::optional<TokenRecorder::Range>
+  writtenDeclarationTokens(const Decl *D, const TokenRecorder &R,
+                           SmallVectorImpl<Token> &Out) const;
+  /// Appends the body of a function or the initializer of a variable \p D
+  /// cached after its recorded declaration \p Range; whether it was a body.
+  bool appendCachedBodyOrInitializer(const Decl *D, const TokenRecorder &R,
+                                     std::optional<TokenRecorder::Range> Range,
+                                     SmallVectorImpl<Token> &Out) const;
+  /// Inserts the bases added to \p Tag by its decorators after the bases
+  /// written in its tokens \p Out.
+  void insertAddedBases(const TagDecl *Tag, SmallVectorImpl<Token> &Out) const;
+  /// Completes the tokens \p Out of the class \p Tag being defined (of
+  /// \p D) as it is now: with the bases and members its decorators added,
+  /// closed at \p End.
+  void completeClassBeingDefined(const Decl *D, const TagDecl *Tag,
+                                 SourceLocation End,
+                                 SmallVectorImpl<Token> &Out) const;
   /// Calls the metafunction \p Callable, which takes a token sequence and
   /// was brought in by then() after \p D was parsed, on the tokens of \p D
   /// as they stand.
@@ -762,7 +911,7 @@ private:
                       const MultiLevelTemplateArgumentList &Args,
                       InjectedPosition Pos);
 
-  /// What is called (GCC's modes of cp_metaclass_apply_ops).
+  /// What is called.
   enum class Mode {
     /// A decorator of the declaration, on the open entity.
     Decorator,
@@ -793,9 +942,9 @@ private:
     const Decl *Metafn;
     SourceLocation Loc;
     /// Attached by the decorator of a member of the class (its work does not
-    /// go over to a replacement of the class, spec 11.2).
+    /// go over to a replacement of the class).
     bool FromMember = false;
-    /// Run by a base's on_derived: a decorator of the class (spec 9.4).
+    /// Run by a base's on_derived: a decorator of the class.
     bool Derived = false;
   };
 
@@ -808,6 +957,21 @@ private:
   bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
             SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr,
             SourceLocation AppliedAt = SourceLocation());
+  /// What a run of \p Callable in mode \p M is called in the injection
+  /// dump.
+  std::string runKind(Mode M, const Expr *Callable) const;
+  /// The argument of a decorator or hook on \p Entity (\p EntityType: on
+  /// that type): its reflection; null if it could not be formed.
+  Expr *entityReflection(Decl *Entity, const QualType *EntityType,
+                         SourceLocation Loc);
+  /// Whether \p ResultTy is a result \p Callable may return in mode \p M;
+  /// an error otherwise.
+  bool checkResultType(Mode M, const Expr *Callable, QualType ResultTy,
+                       SourceLocation Loc, SourceLocation AppliedAt);
+  /// Reports that the call at \p Loc on the entity at \p EntityLoc was not
+  /// a constant expression, unless \p Result already did.
+  void diagnoseNotConstant(const sema::MandatedEvaluation &Result,
+                           SourceLocation EntityLoc, SourceLocation Loc);
   /// An expression that names the metafunction \p Metafn, at \p Loc, in the
   /// context of \p D; null after a diagnostic.
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);
@@ -820,6 +984,19 @@ private:
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,
                   SourceLocation Loc, SmallVectorImpl<Operation> &Ops);
+  /// add_members (\p Op) on \p D (the class \p RD, if it is one; with
+  /// \p DeclarationOnly, a declaration that is not its definition).
+  bool addMembers(Decl *D, CXXRecordDecl *RD, bool DeclarationOnly,
+                  const Operation &Op, RunContext &Ctx);
+  /// Parses the members of \p Op at the end of the member-specification of
+  /// \p RD, from the access \p Access.
+  bool addMembersAtClassEnd(sema::TokenInjectionHandler *H, CXXRecordDecl *RD,
+                            AccessSpecifier Access, const Operation &Op);
+  /// on_class_completing (\p Op) on \p D: queued on the class being
+  /// defined, or, when that moment has passed, run after this step.
+  bool queueClassCompleting(Decl *D, Decl *Entity, CXXRecordDecl *RD,
+                            bool DeclarationOnly, const Operation &Op, Mode M,
+                            SmallVectorImpl<Operation> &Later);
   /// Applies \p Op of a decorator of \p D (or of a work queue metafunction
   /// of the class \p D, \p M), on the open entity \p Entity; what waits for
   /// the final entity is appended to \p Later.
@@ -834,27 +1011,59 @@ private:
   void collectOnDerived(const CXXRecordDecl *RD,
                         llvm::SmallPtrSetImpl<const Decl *> &Seen,
                         SmallVectorImpl<Hook> &Items);
+  /// The hooks of one round of the work queue of \p RD into \p Items: those
+  /// attached to it so far and the on_derived of its bases not yet run.
+  void takeRound(CXXRecordDecl *RD,
+                 llvm::SmallPtrSetImpl<const Decl *> &SeenDerived,
+                 SmallVectorImpl<Hook> &Items);
+  /// Runs \p Callee, a base's on_derived metafunction, on \p RD as a
+  /// decorator; false if it replaced \p RD.
+  bool runDerivedHook(CXXRecordDecl *RD, Expr *Callee, const RunContext &Ctx);
+  /// Runs \p Callee, the on_class_completing metafunction of \p Items[K],
+  /// on \p RD; the metafunctions then() names follow it in \p Items. False
+  /// if the call failed.
+  bool runCompletingHook(CXXRecordDecl *RD, Expr *Callee,
+                         SmallVectorImpl<Hook> &Items, unsigned K,
+                         RunContext &Ctx, SmallVectorImpl<Operation> &Later);
   /// Queues \p Ops, which wait for the final entity of \p D: before what the
   /// members of the innermost decorated declaration queued, or at the end if
   /// \p AtEnd.
   void queueFinal(Decl *D, ArrayRef<Operation> Ops, bool AtEnd,
                   bool Specialization = false);
   /// Removes what waits for the final entities of the members of the class
-  /// \p RD (and of their members), spec 11.2.
+  /// \p RD (and of their members).
   void dropMemberFinals(const CXXRecordDecl *RD);
-  /// Whether discard() may take the entity \p Entity of \p D away (spec 11.5);
+  /// Whether discard() may take the entity \p Entity of \p D away;
   /// an error at \p Site otherwise.
   bool checkDiscard(Decl *D, Decl *Entity, SourceLocation Site);
-  /// Runs what waits for the final entity of \p F.D (GCC
-  /// cp_metaclass_run_thens).
+  /// Runs what waits for the final entity of \p F.D.
   void runFinal(const Final &F);
+  /// The metafunctions still to run on a final entity, with where each was
+  /// named.
+  using MetafunctionQueue =
+      SmallVectorImpl<std::pair<const Decl *, SourceLocation>>;
+  /// Applies \p Op, returned by a metafunction run on the final entity
+  /// \p Entity of \p F: more metafunctions go into \p Queue, define_outside
+  /// into \p Outside.
+  void applyFinalResult(const Final &F, Decl *Entity, const Operation &Op,
+                        MetafunctionQueue &Queue,
+                        SmallVectorImpl<Operation> &Outside);
+  /// define_outside (\p Op) of the final declaration \p D: right after it,
+  /// in its namespace or the block it was declared in.
+  void defineOutside(Decl *D, const Operation &Op);
+  /// define_outside of a declaration in a block: the tokens are parsed into
+  /// that block.
+  void defineInLocalBlock(const Operation &Op);
+  /// discard() (at \p Site) of the final entity \p Entity: hidden from name
+  /// lookup.
+  void discardAfterFinal(Decl *Entity, SourceLocation Site);
   /// Parses \p Seq, injected at \p Site, as declarations of \p NS.
   /// Parses the tokens of the add_members (or queue_injection into the
   /// class) \p Op of an on_finalize metafunction as members added to the
   /// complete class \p RD (SemaOpenEntity::addMembersToCompleteClass).
   void addToCompleteClass(CXXRecordDecl *RD, const Operation &Op);
   /// What the decorators of a class (its canonical declaration) added to it:
-  /// add_members results and add_base calls (spec 11.2, 13.2).
+  /// add_members results and add_base calls.
   llvm::DenseMap<const Decl *, SmallVector<Operation, 1>> AddedMembers;
   llvm::DenseMap<const Decl *, SmallVector<AddedBase, 1>> AddedBases;
   /// The tokens of the declaration \p D lexed again from its source range.
@@ -864,13 +1073,13 @@ public:
   /// Whether a base of \p RD, direct or not, has on_derived metafunctions.
   bool hasDerivedHooksFrom(const CXXRecordDecl *RD);
   /// std::meta::add_base added a base to the open class \p RD; kept if its
-  /// decorators are running (a replacement gets it, spec 11.2).
+  /// decorators are running (a replacement gets it).
   void noteAddedBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
                      bool Virtual, const TokenSequence *Init, SourceRange Site);
 
 private:
-  /// Template code added to a class template by queue_meta_function (spec
-  /// 15.3), parsed into its complete specialization \p Spec.
+  /// Template code added to a class template by queue_meta_function,
+  /// parsed into its complete specialization \p Spec.
   void addToSpecialization(ClassTemplateSpecializationDecl *Spec,
                            const Operation &Op);
   /// That template code, for each class template (its pattern, canonical).
@@ -878,7 +1087,7 @@ private:
       TemplateAdditions;
   llvm::SmallPtrSet<const TokenSequence *, 4> TemplateAdditionTokens;
   /// \p From: the entity the tokens come from (at an instantiation, they
-  /// are attached to the template's module, spec 0.3).
+  /// are attached to the template's module).
   void parseOutside(const TokenSequence *Seq, DeclContext *NS,
                     SourceLocation Site, const Decl *From = nullptr);
   /// Whether the declarations of \p Seq may be generated one level deeper
@@ -918,7 +1127,7 @@ private:
   /// A block-scope declaration replaced at its instantiation, and its
   /// replacement (runOnLocalDeclaration).
   llvm::DenseMap<const Decl *, Decl *> LocalReplacements;
-  /// Spec 3a.8: the decorators of friends that name an entity not depending
+  /// The decorators of friends that name an entity not depending
   /// on the template's parameters, by where they are written, that ran in a
   /// member list read at an instantiation (they run at the first read only).
   llvm::DenseSet<unsigned> IndependentFriendsRun;
@@ -935,7 +1144,7 @@ private:
   /// The on_class_completing metafunctions of the classes being defined, in
   /// the order they were attached.
   SmallVector<Hook, 4> Completing;
-  /// Hooks attached for a moment that has passed (spec 8.1): on_class_completing
+  /// Hooks attached for a moment that has passed: on_class_completing
   /// for a class that is complete. They run when the step that attached them
   /// has finished (drainPassed), as on_finalize metafunctions of the class.
   SmallVector<std::pair<CXXRecordDecl *, Operation>, 2> PassedHooks;

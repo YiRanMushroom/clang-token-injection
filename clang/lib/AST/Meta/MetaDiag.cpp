@@ -6,7 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The compile-time diagnostics (__builtin_constexpr_diag) metafunction builtins (R12), for both constant evaluators.
+// The compile-time diagnostics (__builtin_constexpr_diag) metafunction
+// builtins, for both constant evaluators.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaDiag.td.
 //
 //===----------------------------------------------------------------------===//
@@ -30,8 +31,8 @@ static bool evaluateLibraryError(MetaContext &Ctx, ArrayRef<MetaArg> Args) {
 }
 
 bool meta::evaluateMetaDiag(unsigned BuiltinID, MetaContext &Ctx,
-                          ArrayRef<MetaArg> Args, APValue &Result,
-                          bool &Handled) {
+                            ArrayRef<MetaArg> Args, APValue &Result,
+                            bool &Handled) {
   // One case per builtin of the group, in this form:
   //   case Builtin::BI__builtin_meta_<name>:
   //     Handled = true;

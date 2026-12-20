@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Builtins that test the metafunction infrastructure (R0): one per argument
+// Builtins that test the metafunction infrastructure: one per argument
 // and result shape of the calling convention, so that the adapters of both
 // evaluators are exercised by clang/test/Reflection/builtins/.
 // Builtins: clang/include/clang/Basic/BuiltinsMetaTest.td.
@@ -50,8 +50,7 @@ static bool evaluateTestSizeof(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   QualType T = Args[0].getType()->getPointeeType();
   if (T->isIncompleteType() || T->isFunctionType())
     return Ctx.failUnsupported();
-  Result = Ctx.makeInt(
-      Ctx.getASTContext().getTypeSizeInChars(T).getQuantity());
+  Result = Ctx.makeInt(Ctx.getASTContext().getTypeSizeInChars(T).getQuantity());
   return true;
 }
 
@@ -82,8 +81,8 @@ bool meta::evaluateMetaTest(unsigned BuiltinID, MetaContext &Ctx,
     Result = Args[0].getValue();
     return true;
   case Builtin::BI__builtin_meta_test_int:
-    Result = Ctx.makeInt(
-        static_cast<uint64_t>(Args[0].getInt().getSExtValue() + 1));
+    Result =
+        Ctx.makeInt(static_cast<uint64_t>(Args[0].getInt().getSExtValue() + 1));
     return true;
   case Builtin::BI__builtin_meta_test_sum:
     return evaluateTestSum(Ctx, Args, Result);
@@ -94,8 +93,9 @@ bool meta::evaluateMetaTest(unsigned BuiltinID, MetaContext &Ctx,
   case Builtin::BI__builtin_meta_test_is_variable:
     return evaluateTestIsVariable(Ctx, Args, Result);
   case Builtin::BI__builtin_meta_test_string:
-    Result = Ctx.makeStaticString(std::to_string(Args[0].getInt().getSExtValue()),
-                                  Ctx.getASTContext().CharTy);
+    Result =
+        Ctx.makeStaticString(std::to_string(Args[0].getInt().getSExtValue()),
+                             Ctx.getASTContext().CharTy);
     return true;
   case Builtin::BI__builtin_meta_test_requires_sema:
     if (!Ctx.requireMetaSema())

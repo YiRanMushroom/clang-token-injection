@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/vector (recon/spec/behavior.md 17.6): gtl::vector<T> is a vector on
+// gtl/vector: gtl::vector<T> is a vector on
 // std::meta::raw memory when T is a type std::meta::raw::load/store accept (integers,
 // characters, bool, enumerations, floating-point types, std::meta::info);
 // elements are values in raw memory, so element access gives values (and an
@@ -39,7 +39,7 @@
 
 namespace gtl {
 
-/// gtl::vector<T> (17.6), one class template: a vector on raw memory for the
+/// gtl::vector<T>, one class template: a vector on raw memory for the
 /// types std::meta::raw::load/store accept, a vector of objects for every
 /// other T. The second parameter, which chooses, is not written.
 template <class _Tp, bool = std::meta::raw::storable<_Tp>> class vector;

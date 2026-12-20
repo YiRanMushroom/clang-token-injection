@@ -9,7 +9,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The members, scopes and templates metafunction builtins (G3), for the
+// The members, scopes and templates metafunction builtins, for the
 // bytecode constant evaluator (the classic one has no writeElement).
 // Builtins: clang/include/clang/Basic/BuiltinsMetaMembers.td.
 //
@@ -31,7 +31,7 @@
 // map_decl_to_entity later converts); errors go through MetaContext::fail
 // (an incomplete class gives a note instead of failing silently); the
 // gather walks the declarations directly instead of calling the
-// metafunctions one by one; access is checked through the G4 hook
+// metafunctions one by one; access is checked through
 // meta::isAccessibleIn, and only when the context is not unchecked;
 // template_of and template_arguments_of require has_template_arguments (an
 // alias of a specialization is an alias); implicit deduction guides are not
@@ -64,6 +64,37 @@ static QualType reportedType(QualType T, bool DropCV = false) {
   return desugarType(T, /*UnwrapAliases=*/true, DropCV, /*DropRefs=*/false);
 }
 
+/// The type type_of reports for the declaration \p VD (the reflection
+/// \p R); false after failing.
+static bool declarationType(MetaContext &Ctx, ReflectionValue R,
+                            const ValueDecl *VD, QualType &T) {
+  if (!declarationHasType(Ctx, VD)) {
+    Ctx.fail(diag::metafn_cannot_query_property) << 0 << describeReflection(R);
+    return false;
+  }
+  // The exception specification is part of a function's type.
+  if (const auto *FD = dyn_cast<FunctionDecl>(VD))
+    if (MetaSema *Sema = Ctx.getMetaSema())
+      Sema->ensureInstantiationOfExceptionSpec(Ctx.getLoc(),
+                                               const_cast<FunctionDecl *>(FD));
+  // A decorated local declaration (not a class) in template code read for
+  // a specialization is passed to its decorators as read; its type is the
+  // one it has with the arguments of the specialization.
+  QualType Declared = VD->getType();
+  if (Declared->isDependentType())
+    if (MetaSema *Sema = Ctx.getMetaSema())
+      if (QualType Known = Sema->knownTypeOfReadLocal(VD); !Known.isNull())
+        Declared = Known;
+  if (Declared->isDependentType()) {
+    Ctx.failHard(diag::note_meta_not_implemented)
+        << "type_of of a local declaration in a template body whose type "
+           "is not known yet";
+    return false;
+  }
+  T = reportedType(Declared);
+  return true;
+}
+
 // Adapted from clang-p2996 type_of.
 static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
                            APValue &Result) {
@@ -81,42 +112,16 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   case ReflectionKind::Module:
   case ReflectionKind::UsingDeclaration:
   case ReflectionKind::Macro:
-    Ctx.fail(diag::metafn_no_associated_property)
-        << describeReflection(R) << 0;
+    Ctx.fail(diag::metafn_no_associated_property) << describeReflection(R) << 0;
     return false;
   case ReflectionKind::Object:
   case ReflectionKind::Value:
     T = reportedType(R.castAsConstant()->getType());
     break;
-  case ReflectionKind::Declaration: {
-    const ValueDecl *VD = R.castAsDeclaration();
-    if (!declarationHasType(Ctx, VD)) {
-      Ctx.fail(diag::metafn_cannot_query_property)
-          << 0 << describeReflection(R);
+  case ReflectionKind::Declaration:
+    if (!declarationType(Ctx, R, R.castAsDeclaration(), T))
       return false;
-    }
-    // The exception specification is part of a function's type.
-    if (const auto *FD = dyn_cast<FunctionDecl>(VD))
-      if (MetaSema *Sema = Ctx.getMetaSema())
-        Sema->ensureInstantiationOfExceptionSpec(Ctx.getLoc(),
-                                                 const_cast<FunctionDecl *>(FD));
-    // A decorated local declaration (not a class) in template code read for
-    // a specialization is passed to its decorators as read; its type is the
-    // one it has with the arguments of the specialization (spec 3a.2, 11.3).
-    QualType Declared = VD->getType();
-    if (Declared->isDependentType())
-      if (MetaSema *Sema = Ctx.getMetaSema())
-        if (QualType Known = Sema->knownTypeOfReadLocal(VD); !Known.isNull())
-          Declared = Known;
-    if (Declared->isDependentType()) {
-      Ctx.failHard(diag::note_meta_not_implemented)
-          << "type_of of a local declaration in a template body whose type "
-             "is not known yet (GAP-P-DECORATED-LOCAL-KNOWN-ARGS)";
-      return false;
-    }
-    T = reportedType(Declared);
     break;
-  }
   case ReflectionKind::Parameter:
     T = reportedType(R.castAsParameter()->getType(), /*DropCV=*/true);
     break;
@@ -127,7 +132,7 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
     T = reportedType(R.castAsDataMemberSpec()->getInfo().Type);
     break;
   case ReflectionKind::Annotation: {
-    // [meta.reflection.queries]: type_of(constant_of(r)) (R7).
+    // [meta.reflection.queries]: type_of(constant_of(r)).
     ReflectionValue Constant;
     return annotationConstant(Ctx, R, Constant) &&
            evaluateTypeOf(Ctx, Constant, Result);
@@ -137,7 +142,7 @@ static bool evaluateTypeOf(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
-/// declared_type_of (spec 16e): the written type of a variable, a data member
+/// declared_type_of: the written type of a variable, a data member
 /// or a parameter when it is a type alias; otherwise type_of.
 static bool evaluateDeclaredTypeOf(MetaContext &Ctx, ReflectionValue R,
                                    APValue &Result) {
@@ -265,8 +270,8 @@ static bool evaluateDealias(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
-// Adapted from clang-p2996 has_template_arguments (the builtin itself is
-// G2's predicate; this is the precondition of template_of and
+// Adapted from clang-p2996 has_template_arguments (the builtin itself is a
+// predicate, MetaPredicates.cpp; this is the precondition of template_of and
 // template_arguments_of).
 static bool isSpecializationWithArgs(ReflectionValue R) {
   if (R.isType())
@@ -399,7 +404,7 @@ public:
   bool addMember(Decl *D, unsigned Kind, bool InClass) {
     if (isImplicitDeductionGuide(D))
       return true;
-    // A macro declaration, also a macro template (behavior.md 5.4a).
+    // A macro declaration, also a macro template.
     const Decl *Pattern = D;
     if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
       Pattern = FTD->getTemplatedDecl();
@@ -446,7 +451,7 @@ public:
     return true;
   }
 
-  /// The members of the namespace R reflects, in declaration order (as GCC):
+  /// The members of the namespace R reflects, in declaration order:
   /// the declarations in its blocks, and the members whose declarations all
   /// lie outside them (a class first declared by an elaborated-type-specifier
   /// in a member function of a class of the namespace; a friend function
@@ -474,7 +479,7 @@ public:
     size_t NumInBlocks = Ds.size();
 
     // The members declared only elsewhere, unless every declaration is a
-    // friend declaration (such a member is not visible: GCC omits it).
+    // friend declaration (such a member is not visible).
     for (DeclContextLookupResult Found : Primary->lookups())
       for (NamedDecl *ND : Found) {
         if (!IsThisNamespace(ND->getDeclContext()))
@@ -538,9 +543,9 @@ public:
     SmallVector<TemplateArgument, 4> TArgs;
     bool IsSpecialization =
         isSpecializationWithArgs(R) &&
-        (R.isType() ? getTemplateArgumentsFromType(R.castAsType(), TArgs)
-                    : getTemplateArgumentsFromDecl(R.castAsDeclaration(),
-                                                   TArgs));
+        (R.isType()
+             ? getTemplateArgumentsFromType(R.castAsType(), TArgs)
+             : getTemplateArgumentsFromDecl(R.castAsDeclaration(), TArgs));
     if (!IsSpecialization)
       return failExpectedReflection(Ctx, "a template specialization", R);
     for (const TemplateArgument &Arg : TArgs) {

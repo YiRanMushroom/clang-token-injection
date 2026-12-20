@@ -8,7 +8,7 @@
 //
 // This file implements the Sema side of parsing injected tokens: injection
 // sites, access to the parser's handler, and injection at template
-// instantiation (T3-INST).
+// instantiation.
 //
 //===----------------------------------------------------------------------===//
 
@@ -104,7 +104,7 @@ SemaTokenInjection::requireTokenInjectionHandler(SourceLocation Loc) {
 }
 
 //===----------------------------------------------------------------------===//
-// Injection at template instantiation (T3-INST)
+// Injection at template instantiation
 //===----------------------------------------------------------------------===//
 
 SemaTokenInjection::InstantiationScope::InstantiationScope(
@@ -168,10 +168,10 @@ const InjectionSite &SemaTokenInjection::InstantiationScope::getSite() {
     return *Site;
   // A class template specialization: one frame with the template
   // parameters of the pattern and of the templates enclosing it, outside the
-  // class (GCC: a block scope around the class).
+  // class.
   Site.emplace(TI.makeSpecializationSite(Pattern, Context, *TemplateArgs,
                                          cast<Decl>(Context)->getLocation()));
-  // Spec 2.4: names are looked up as in any template, from the definition
+  // Names are looked up as in any template, from the definition
   // of the template (argument-dependent lookup is not limited): the end of
   // the definition of the outermost templated class enclosing the pattern
   // (a member class of a class template sees the whole enclosing
@@ -364,7 +364,7 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
       [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
   // An access-specifier that a consteval block of the class injects goes on
   // to the members written after it, as in a class that is not a template;
-  // one that a decorator injects applies only to its tokens (spec 9.1).
+  // one that a decorator injects applies only to its tokens.
   if (Access != AtBlock && !TI.decorators().isRunningAny())
     InjectedAccess = Access;
   if (!Stmts)
@@ -415,7 +415,7 @@ Decl *SemaTokenInjection::InstantiateConstevalBlock(
 }
 
 bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
-  // Also in template code read with the arguments known (spec 3a.2): a base
+  // Also in template code read with the arguments known: a base
   // that add_base added there depends on a template parameter as its
   // argument does.
   return (ParsesAtInstantiation || InnermostTemplateCode) &&
@@ -513,6 +513,63 @@ bool SemaTokenInjection::hasAddedMember(const CXXRecordDecl *RD,
   return llvm::is_contained(It->second, Name);
 }
 
+/// Whether one of the members \p Own overrides \p Bound, directly or
+/// through others: a call of \p Bound then dispatches to it.
+static bool overridesMethod(DeclContextLookupResult Own,
+                            const CXXMethodDecl *Bound) {
+  for (const NamedDecl *A : Own) {
+    const auto *MD = dyn_cast<CXXMethodDecl>(A);
+    if (!MD)
+      continue;
+    SmallVector<const CXXMethodDecl *, 4> Work{MD};
+    while (!Work.empty()) {
+      const CXXMethodDecl *M = Work.pop_back_val();
+      if (M->getCanonicalDecl() == Bound->getCanonicalDecl())
+        return true;
+      Work.append(M->begin_overridden_methods(), M->end_overridden_methods());
+    }
+  }
+  return false;
+}
+
+/// Who added the member \p Added of the specialization \p Spec of
+/// \p Pattern, for warn_ti_hidden_by_added_member: 0, a decorator of the
+/// class (its name in \p Decorator); 1, a consteval block of the class (of
+/// the pattern, or of the member list read for this specialization); 2,
+/// anything else (an on_derived hook of a base). Found from the site of the
+/// injection of its tokens.
+static unsigned whoAddedMember(SourceManager &SM, const NamedDecl *Added,
+                               const CXXRecordDecl *Pattern,
+                               const CXXRecordDecl *Spec,
+                               std::string &Decorator) {
+  for (SourceLocation L = Added->getLocation(); L.isMacroID();
+       L = SM.getImmediateMacroCallerLoc(L)) {
+    if (SM.isMacroArgExpansion(L))
+      continue;
+    const SrcMgr::ExpansionInfo &E =
+        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+    if (E.getKind() != SrcMgr::ExpansionKind::Injection)
+      continue;
+    SourceLocation Site = SM.getFileLoc(E.getExpansionLocStart());
+    auto IsBlockAtSite = [&](const Decl *D) {
+      return isa<ConstevalBlockDecl>(D) &&
+             SM.getFileLoc(D->getLocation()) == Site;
+    };
+    if (llvm::any_of(Pattern->decls(), IsBlockAtSite) ||
+        llvm::any_of(Spec->decls(), IsBlockAtSite))
+      return 1;
+    unsigned Who = 2;
+    if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>())
+      for (const Expr *Dec : A->decorators())
+        if (SM.getFileLoc(Dec->getBeginLoc()) == Site) {
+          Who = 0;
+          Decorator = TokenInjectionDump::calleeName(Dec);
+        }
+    return Who;
+  }
+  return 2;
+}
+
 void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
                                                    SourceLocation Loc) {
   Sema &SR = SemaRef;
@@ -563,51 +620,11 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
   const NamedDecl *Added = Own.front();
   // A virtual function the added member overrides: the call dispatches to it.
   if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);
-      BoundMD && BoundMD->isVirtual()) {
-    for (const NamedDecl *A : Own)
-      if (const auto *MD = dyn_cast<CXXMethodDecl>(A)) {
-        SmallVector<const CXXMethodDecl *, 4> Work{MD};
-        while (!Work.empty()) {
-          const CXXMethodDecl *M = Work.pop_back_val();
-          if (M->getCanonicalDecl() == BoundMD->getCanonicalDecl())
-            return;
-          Work.append(M->begin_overridden_methods(),
-                      M->end_overridden_methods());
-        }
-      }
-  }
-  // Who added it: the site of its tokens' injection, a consteval block of
-  // the class (of the pattern, or of the member list read for this
-  // specialization) or a decorator of the class; otherwise an on_derived
-  // hook of a base.
-  SourceManager &SM = SR.getSourceManager();
-  unsigned Who = 2;
+      BoundMD && BoundMD->isVirtual() && overridesMethod(Own, BoundMD))
+    return;
   std::string Decorator;
-  for (SourceLocation L = Added->getLocation(); L.isMacroID();
-       L = SM.getImmediateMacroCallerLoc(L)) {
-    if (SM.isMacroArgExpansion(L))
-      continue;
-    const SrcMgr::ExpansionInfo &E =
-        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
-    if (E.getKind() != SrcMgr::ExpansionKind::Injection)
-      continue;
-    SourceLocation Site = SM.getFileLoc(E.getExpansionLocStart());
-    auto IsBlockAtSite = [&](const Decl *D) {
-      return isa<ConstevalBlockDecl>(D) &&
-             SM.getFileLoc(D->getLocation()) == Site;
-    };
-    if (llvm::any_of(Pattern->decls(), IsBlockAtSite) ||
-        llvm::any_of(Spec->decls(), IsBlockAtSite)) {
-      Who = 1;
-    } else if (const auto *A = Pattern->getAttr<TIDecoratorsAttr>()) {
-      for (const Expr *Dec : A->decorators())
-        if (SM.getFileLoc(Dec->getBeginLoc()) == Site) {
-          Who = 0;
-          Decorator = TokenInjectionDump::calleeName(Dec);
-        }
-    }
-    break;
-  }
+  unsigned Who =
+      whoAddedMember(SR.getSourceManager(), Added, Pattern, Spec, Decorator);
   SR.Diag(Loc, diag::warn_ti_hidden_by_added_member)
       << Name.getAsString() << Bound->getQualifiedNameAsString() << Spec
       << Who << Decorator;
@@ -729,7 +746,7 @@ NamedDecl *SemaTokenInjection::bindTemplateParameter(
   }
   if (isa<TemplateTemplateParmDecl>(Param)) {
     // A template template parameter: its name is a using-declaration of the
-    // argument template (GCC binds the name to the TEMPLATE_DECL itself), so
+    // argument template, so
     // TT<int> names the specialization of the argument and TT as a template
     // argument is the argument template.
     if (Arg.getKind() != TemplateArgument::Template)
@@ -805,8 +822,8 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
   InjectedTokensStmt *Placeholder =
       BuildInjectedTokensStmt(Site, /*Generator=*/nullptr, Tokens, Range,
                               InjectedTokensForm::Expression);
-  // A waiting call (waitingCall) is read as the template code it is in
-  // (3a.6); a kept part sets its own (BuildKeptTemplateExpression).
+  // A waiting call (waitingCall) is read as the template code it is in; a
+  // kept part sets its own (BuildKeptTemplateExpression).
   Placeholder->setRelaxedNames(isParsingTemplateCode() &&
                                InnermostTemplateCode->RelaxedNames);
   return InjectedTokensExpr::Create(getASTContext(), Placeholder, Operands,
@@ -814,9 +831,8 @@ ExprResult SemaTokenInjection::BuildInjectedTokensExpr(
 }
 
 //===----------------------------------------------------------------------===//
-// Lookup in template code that waits (T3-DEPMAC R2)
+// Lookup in template code that waits
 //===----------------------------------------------------------------------===//
-
 
 uint64_t SemaTokenInjection::getLookupMarkNow() {
   if (hasActiveLookupMark())
@@ -956,7 +972,7 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
       St->DiagArgumentsKind[1] != DiagnosticsEngine::ak_std_string ||
       St->DiagArgumentsKind[2] != DiagnosticsEngine::ak_nameddecl)
     return false;
-  // Spec 2.1: the error is at the place its where() names, a note at the
+  // The error is at the place its where() names, a note at the
   // entity its from() names. A place in a system header (a library function
   // that threw, such as std::meta::__token_error, or a where() it left at
   // its own throw) says nothing about the code being compiled: the entity,
@@ -1163,7 +1179,7 @@ bool SemaTokenInjection::diagnoseFirstDependence(const Stmt *S0) {
     return false;
   // The expression as written; in injected tokens, which have no source
   // text (a token spliced in by \( ) has the location of the splice), the
-  // expression printed (spec 2.6: the message names the expression).
+  // expression printed: the message names the expression.
   Sema &S = SemaRef;
   SourceManager &SM = S.getSourceManager();
   std::string Text;
@@ -1308,7 +1324,7 @@ bool SemaTokenInjection::isVisibleAtLookupMarkSlow(const NamedDecl *D) const {
 }
 
 //===----------------------------------------------------------------------===//
-// Template code parsed at an instantiation (T3-DEPMAC)
+// Template code parsed at an instantiation
 //===----------------------------------------------------------------------===//
 
 ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
@@ -1475,7 +1491,7 @@ Stmt *SemaTokenInjection::readTemplateBodyAt(
   State.RelaxedNames = Kept->hasRelaxedNames();
   InnermostTemplateCode = &State;
   llvm::scope_exit Pop([&] { InnermostTemplateCode = State.Prev; });
-  // Names at namespace scope as of the definition (3a.1).
+  // Names at namespace scope as of the definition.
   LookupMarkScope Mark(*this, Site.LookupMark);
   Sema::ArgPackSubstIndexRAII NoElement(SR, std::nullopt);
   // The body read is the pattern's own: the function scope of the
@@ -1516,7 +1532,7 @@ void SemaTokenInjection::completeInKeptBody() {
 }
 
 /// Attaches \p D and what it contains to \p M, as declarations injected at
-/// an instantiation of a template of M are (spec 0.3).
+/// an instantiation of a template of M are.
 static void attachReadToModule(Decl *D, Module *M) {
   D->setModuleOwnershipKind(Decl::ModuleOwnershipKind::Visible);
   D->setLocalOwningModule(M);
@@ -1528,12 +1544,99 @@ static void attachReadToModule(Decl *D, Module *M) {
       attachReadToModule(Member, M);
 }
 
+/// A class that lookup does not find, of the template \p Pattern belongs to,
+/// being defined: what the members of \p Pattern are read into.
+static CXXRecordDecl *createClassMemberCopy(ASTContext &C,
+                                            CXXRecordDecl *Pattern) {
+  auto *Copy = CXXRecordDecl::Create(
+      C, Pattern->getTagKind(), Pattern->getDeclContext(),
+      Pattern->getBeginLoc(), Pattern->getLocation(), Pattern->getIdentifier());
+  // (A partial specialization's copy is described by the primary template:
+  // what names it is mapped to the specialization all the same.)
+  ClassTemplateDecl *Template = Pattern->getDescribedClassTemplate();
+  if (auto *PS = dyn_cast<ClassTemplatePartialSpecializationDecl>(Pattern))
+    Template = PS->getSpecializedTemplate();
+  Copy->setDescribedClassTemplate(Template);
+  Copy->setLexicalDeclContext(Pattern->getLexicalDeclContext());
+  Copy->setAccess(Pattern->getAccess());
+  Copy->setImplicit();
+  // As Sema::ActOnTag starts a definition.
+  Copy->startDefinition();
+  return Copy;
+}
+
+/// What a read of the members of a class template of the module \p M made
+/// in \p Copy belongs to \p M: its macros and names are visible to the later
+/// reads of kept bodies, as at an instantiation of its own templates.
+static void attachCopyToModule(CXXRecordDecl *Copy, Module *M) {
+  attachReadToModule(Copy, M);
+  // And the definitions read out of the class (redeclarations in the
+  // namespace).
+  for (Decl *D : Copy->decls()) {
+    if (auto *TD = dyn_cast<TemplateDecl>(D))
+      D = TD->getTemplatedDecl();
+    if (!D)
+      continue;
+    for (Decl *Redecl : D->redecls())
+      if (Redecl != D)
+        attachReadToModule(Redecl, M);
+  }
+}
+
+/// The constructors of \p RD, of constructor templates too.
+static SmallVector<const CXXConstructorDecl *, 4>
+constructorsOf(const CXXRecordDecl *RD) {
+  SmallVector<const CXXConstructorDecl *, 4> Out;
+  for (const Decl *D : RD->decls()) {
+    if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+      D = FTD->getTemplatedDecl();
+    if (const auto *CD = dyn_cast<CXXConstructorDecl>(D))
+      Out.push_back(CD);
+  }
+  return Out;
+}
+
+/// Where the declaration of the constructor \p CD begins: at its
+/// template-head, if it is a template.
+static SourceLocation constructorStart(const CXXConstructorDecl *CD) {
+  if (const FunctionTemplateDecl *FTD = CD->getDescribedFunctionTemplate())
+    return FTD->getBeginLoc();
+  return CD->getBeginLoc();
+}
+
+/// Diagnoses each constructor of \p Pattern that gave a deduction guide and
+/// was not read in \p Copy as it was found, at the instantiation
+/// \p Instantiation at \p Loc.
+static void checkGuideConstructorsRead(Sema &S, const CXXRecordDecl *Copy,
+                                       const CXXRecordDecl *Pattern,
+                                       const CXXRecordDecl *Instantiation,
+                                       SourceLocation Loc) {
+  // Each constructor that gave a guide is read as it was found: it is a
+  // constructor of the copy, its name where it was, and its declaration
+  // begins where it began (an item before it that gives `explicit` or a
+  // template-head changes it and keeps the name; a macro call in the
+  // declaration gives at every read what it gave at the definition).
+  llvm::SmallDenseMap<SourceLocation, SourceLocation, 4> ReadAt;
+  for (const CXXConstructorDecl *CD : constructorsOf(Copy))
+    ReadAt.try_emplace(CD->getLocation(), constructorStart(CD));
+  for (const CXXConstructorDecl *CD : constructorsOf(Pattern)) {
+    const auto *G = CD->getAttr<TIGuideConstructorAttr>();
+    if (!G)
+      continue;
+    if (auto It = ReadAt.find(CD->getLocation());
+        It != ReadAt.end() && It->second == constructorStart(CD))
+      continue;
+    S.Diag(Loc, diag::err_ti_guide_constructor_not_read)
+        << G->getShown() << S.Context.getCanonicalTagType(Instantiation);
+    S.Diag(CD->getLocation(), diag::note_ti_guide_constructor);
+  }
+}
+
 CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     CXXRecordDecl *Instantiation, CXXRecordDecl *Pattern,
     const MultiLevelTemplateArgumentList &Args, SourceLocation Loc,
     llvm::function_ref<void(CXXRecordDecl *)> BeforeBlock) {
   Sema &SR = SemaRef;
-  ASTContext &C = getASTContext();
   const auto *A = Pattern->getAttr<TIKeptMembersAttr>();
   InjectedTokensStmt *Kept =
       cast<InjectedTokensExpr>(A->getKept())->getPlaceholder();
@@ -1550,22 +1653,7 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   // The copy: a class of the template that lookup does not find, so its
   // members are template code; the specialization is its instantiation as
   // it is the pattern's.
-  auto *Copy = CXXRecordDecl::Create(C, Pattern->getTagKind(),
-                                     Pattern->getDeclContext(),
-                                     Pattern->getBeginLoc(),
-                                     Pattern->getLocation(),
-                                     Pattern->getIdentifier());
-  // (A partial specialization's copy is described by the primary template:
-  // what names it is mapped to the specialization all the same.)
-  ClassTemplateDecl *Template = Pattern->getDescribedClassTemplate();
-  if (auto *PS = dyn_cast<ClassTemplatePartialSpecializationDecl>(Pattern))
-    Template = PS->getSpecializedTemplate();
-  Copy->setDescribedClassTemplate(Template);
-  Copy->setLexicalDeclContext(Pattern->getLexicalDeclContext());
-  Copy->setAccess(Pattern->getAccess());
-  Copy->setImplicit();
-  // As Sema::ActOnTag starts a definition.
-  Copy->startDefinition();
+  CXXRecordDecl *Copy = createClassMemberCopy(getASTContext(), Pattern);
   ClassMemberCopies[Instantiation] = Copy;
   AllCopies.push_back({Copy, Pattern});
   ClassMemberRead &Read = ClassMemberReads.emplace_back();
@@ -1600,59 +1688,12 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
   for (const auto *OC : Pattern->specific_attrs<TIKeptOutOfClassAttr>())
     readOutOfClassInto(Copy, Pattern, OC->getKept());
   InnermostTemplateCode = &State;
-  // A class template of another module, read here: what the read made
-  // belongs to that module (its macros and names are visible to the later
-  // reads of kept bodies, as at an instantiation of its own templates).
+  // A class template of another module, read here.
   if (Module *M = Pattern->getOwningModule();
       M && M != SR.getCurrentModule() &&
-      SR.getLangOpts().trackLocalOwningModule()) {
-    attachReadToModule(Copy, M);
-    // And the definitions read out of the class (redeclarations in the
-    // namespace).
-    for (Decl *D : Copy->decls()) {
-      if (auto *TD = dyn_cast<TemplateDecl>(D))
-        D = TD->getTemplatedDecl();
-      if (!D)
-        continue;
-      for (Decl *Redecl : D->redecls())
-        if (Redecl != D)
-          attachReadToModule(Redecl, M);
-    }
-  }
-  // Each constructor that gave a guide is read as it was found: it is a
-  // constructor of the copy, its name where it was, and its declaration
-  // begins where it began (an item before it that gives `explicit` or a
-  // template-head changes it and keeps the name; a macro call in the
-  // declaration gives at every read what it gave at the definition).
-  auto Constructors = [](const CXXRecordDecl *RD) {
-    SmallVector<const CXXConstructorDecl *, 4> Out;
-    for (const Decl *D : RD->decls()) {
-      if (const auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
-        D = FTD->getTemplatedDecl();
-      if (const auto *CD = dyn_cast<CXXConstructorDecl>(D))
-        Out.push_back(CD);
-    }
-    return Out;
-  };
-  auto Start = [](const CXXConstructorDecl *CD) {
-    if (const FunctionTemplateDecl *FTD = CD->getDescribedFunctionTemplate())
-      return FTD->getBeginLoc();
-    return CD->getBeginLoc();
-  };
-  llvm::SmallDenseMap<SourceLocation, SourceLocation, 4> ReadAt;
-  for (const CXXConstructorDecl *CD : Constructors(Copy))
-    ReadAt.try_emplace(CD->getLocation(), Start(CD));
-  for (const CXXConstructorDecl *CD : Constructors(Pattern)) {
-    const auto *G = CD->getAttr<TIGuideConstructorAttr>();
-    if (!G)
-      continue;
-    if (auto It = ReadAt.find(CD->getLocation());
-        It != ReadAt.end() && It->second == Start(CD))
-      continue;
-    Diag(Loc, diag::err_ti_guide_constructor_not_read)
-        << G->getShown() << SR.Context.getCanonicalTagType(Instantiation);
-    Diag(CD->getLocation(), diag::note_ti_guide_constructor);
-  }
+      SR.getLangOpts().trackLocalOwningModule())
+    attachCopyToModule(Copy, M);
+  checkGuideConstructorsRead(SR, Copy, Pattern, Instantiation, Loc);
   return Copy;
 }
 
@@ -2043,7 +2084,7 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   if (!substituteKnown(Call, Out, /*Evaluated=*/true))
     return nullptr;
   TemplateCodeParse *T = InnermostTemplateCode;
-  // Spec 3a.2: a block of a member list read for a specialization runs as
+  // A block of a member list read for a specialization runs as
   // in the class's definition, the specialization open with the members
   // before the block. (A read of an out-of-class definition into the copy
   // has no member walk.)
@@ -2061,7 +2102,7 @@ Decl *SemaTokenInjection::buildKnownConstevalBlock(SourceLocation Loc,
   // generic lambda's, whose potential captures are not the block's).
   SemaRef.PushFunctionScope();
   // What its add_base adds depends on a template parameter as its call in
-  // the pattern does (spec 3a.1).
+  // the pattern does.
   PatternBlocks.push_back(Call);
   Decl *D = SemaRef.BuildConstevalBlockDeclaration(Loc, Out.front(), AS);
   PatternBlocks.pop_back();
@@ -2200,7 +2241,7 @@ void SemaTokenInjection::selectKnownOperator(Expr *E) {
   // OperatorMacroScope (the rebuilt expression itself is not used). Its
   // operands were built before it, where their own operators selected no
   // macro, unless the substitution expands a pack expansion or a fold in
-  // them: an operator macro that an operand selects then (T2-OPER-TMPL-PACK)
+  // them: an operator macro that an operand selects then
   // leaves the operator undecided; the substitution of the template code
   // expands both (substituteOperator). Otherwise any operator macro
   // selected here is its own. (The rebuilt expression does not always keep

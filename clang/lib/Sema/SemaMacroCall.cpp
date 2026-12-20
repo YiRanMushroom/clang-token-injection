@@ -6,32 +6,32 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The Sema part of a raw-token macro call name!(...) (T2-CALL): the lookup of
+// The Sema part of a raw-token macro call name!(...): the lookup of
 // the macro, the call name(receiver, args) with two std::meta::token_sequence
 // arguments that hold the tokens as written, and its constant evaluation. The
 // parser splices the expansion into the token stream (ParseMacroCall.cpp).
 //
-// The rules (spec 3.1, 3.4, 3.5): a macro is whatever ordinary
+// The rules: a macro is whatever ordinary
 // overload resolution selects for the two arguments, if it is 'consteval';
 // the result converts to token_sequence as by 'return'; no argument-dependent
 // lookup; an unqualified name that finds something other than functions (a
 // local variable, a data member, a type) ignores it and takes the functions
 // of the innermost enclosing namespace that has functions of that name.
 //
-// A receiver call obj.name!(...) (T2-RECV) looks first at the macros that the
+// A receiver call obj.name!(...) looks first at the macros that the
 // class of the object (of what it points to, with '->') or one of its bases
 // declares as friends under that name; obj.C::name!(...) at those of C, a
 // base of that class. Under -fmacro-lookup=lexical the object plays no part.
 //
-// Without a bracket (T2-BRACKETLESS, GCC bracketless-basic.C, seq-var-*.C):
+// Without a bracket:
 // name! whose name a token sequence variable is (by ordinary lookup) is
 // replaced by the variable's value, with or without a bracket after it;
 // name! of a raw-token macro is name!(); obj.name! is obj.name!(), and if no
 // macro of that name is found, a static token_sequence member name of the
 // class of the object replaces name! (the receiver stays).
 //
-// Expression and operator macros (T2-OPER, spec 3.6): 'consteval name!(params) =
-// impl;' declares a function 'consteval decltype(auto) name(params);' (the
+// Expression and operator macros: 'consteval name!(params) = impl;'
+// declares a function 'consteval decltype(auto) name(params);' (the
 // parser's rewrite) with a TIMacroAttr. A name whose lookup finds such
 // functions (or, unqualified, finds nothing: argument-dependent lookup may
 // find them) is an expression macro: the arguments are parsed as expressions,
@@ -41,11 +41,10 @@
 // its expansion is parsed as one expression. A declaration is a candidate
 // only for its own call form (with or without a receiver).
 //
-// Explicit template arguments name<args>!(...) (T2-TMPLNAME, GCC M8 and
-// cp_raw_macro_template_id): the call is an expression macro call whose
-// overload resolution takes the arguments (deduction completes the rest, as
-// for any call), unless the name denotes raw-token macro templates and no
-// expression macros: then it calls the specialization of those templates
+// Explicit template arguments name<args>!(...): the call is an expression macro
+// call whose overload resolution takes the arguments (deduction completes the
+// rest, as for any call), unless the name denotes raw-token macro templates and
+// no expression macros: then it calls the specialization of those templates
 // that the arguments name, every template argument given (template argument
 // deduction does not apply to raw-token macros).
 //
@@ -154,7 +153,7 @@ static bool isTokenSequenceType(Sema &, QualType T) {
 }
 
 //===----------------------------------------------------------------------===//
-// Expression and operator macro declarations (T2-OPER)
+// Expression and operator macro declarations
 //===----------------------------------------------------------------------===//
 
 /// The function a reflection value designates, or null.
@@ -164,8 +163,8 @@ static const FunctionDecl *reflectedFunction(const APValue &V) {
   return dyn_cast<FunctionDecl>(V.getReflection().castAsDeclaration());
 }
 
-/// The function the implementation \p Impl of a macro names (`= impl`,
-/// spec 3.1): resolved as a name, through using-declarations too; of an
+/// The function the implementation \p Impl of a macro names (`= impl`):
+/// resolved as a name, through using-declarations too; of an
 /// overload set, the one callable as a raw-token macro (two token sequences).
 static const FunctionDecl *namedImplementation(Sema &S, Expr *Impl) {
   Expr *E = Impl->IgnoreParens();
@@ -189,11 +188,10 @@ static const FunctionDecl *namedImplementation(Sema &S, Expr *Impl) {
   return Found;
 }
 
-/// Checks the implementation \p Impl (a name, or a reflection) of the macro \p Macro
-/// of form \p Form (GCC handle_macro_attribute): a dependent one is kept as
-/// it is; otherwise it must designate a 'consteval' function callable as a
-/// raw-token macro. Returns it as a ConstantExpr, or null after a
-/// diagnostic.
+/// Checks the implementation \p Impl (a name, or a reflection) of the macro \p
+/// Macro of form \p Form: a dependent one is kept as it is; otherwise it must
+/// designate a 'consteval' function callable as a raw-token macro. Returns it
+/// as a ConstantExpr, or null after a diagnostic.
 static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
                                       unsigned Form, Expr *Impl) {
   if (Impl->containsErrors())
@@ -223,7 +221,7 @@ static Expr *checkMacroImplementation(Sema &S, const FunctionDecl *Macro,
 
 void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
                                                Expr *Impl, bool AnyReceiver) {
-  // 3.10: nothing else of the name of a macro declared without '!' in the
+  // Nothing else of the name of a macro declared without '!' in the
   // same scope, a macro with '!' (named X!) included. (The declaration is not
   // visible yet.)
   auto Conflict = [&](DeclarationName Name, bool OnlyPlain) {
@@ -262,7 +260,7 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
 }
 
 void SemaTokenInjection::checkMacroRedeclaration(FunctionDecl *FD) {
-  // 3.4: two declarations of the same name with the same parameters are an
+  // Two declarations of the same name with the same parameters are an
   // error (an explicit specialization is no second declaration).
   const FunctionDecl *Prev = FD->getPreviousDecl();
   if (!Prev || FD->isFunctionTemplateSpecialization())
@@ -325,7 +323,7 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
   if (!A)
     return false;
   // The operator macro selected for the operator expression being built: the
-  // parser expands it (T2-OPER-FORM). (Another use while it is built, such as
+  // parser expands it. (Another use while it is built, such as
   // one in an instantiation it causes, is at another location.)
   if (OperatorMacroScope *Scope = InnermostOperatorMacro;
       Scope && !Scope->Selected && !Rewritten &&
@@ -334,7 +332,7 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
     Scope->Selected = const_cast<FunctionDecl *>(FD);
     return true;
   }
-  // 3.10: an expression that finds a macro declared without '!' is a
+  // An expression that finds a macro declared without '!' is a
   // dependent name that finds it only at the instantiation, or the name of
   // the macro in an expansion of itself, where it is not a call.
   if (A->getMacroForm() == TIMacroAttr::NoBangForm) {
@@ -352,7 +350,7 @@ std::optional<ExprResult>
 SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
                                      SourceRange Range,
                                      const LookupResult &Found) {
-  // 3.3, 3.10: a macro is reflected only through members_of: an operator
+  // A macro is reflected only through members_of: an operator
   // macro or one declared without '!' found by the lookup of a name (name!
   // is declared as "name!"); right after '^^' the latter is no call.
   if (!llvm::any_of(Found, isExpressionMacro))
@@ -377,7 +375,7 @@ void SemaTokenInjection::noteMacroOfName(Scope *Sc, CXXScopeSpec &SS,
 }
 
 namespace {
-/// What a macro declaration has at an argument position (3.4).
+/// What a macro declaration has at an argument position.
 enum class PositionKind { Typed, Dots, Absent };
 } // namespace
 
@@ -437,7 +435,7 @@ static bool acceptsAnyType(const NamedDecl *D, unsigned I) {
 
 /// How far the declarations \p Ds have written types (~0u: a parameter pack),
 /// and the first position where one has '...' and another a written type, if
-/// any (3.4: no mixing).
+/// any (they may not be mixed).
 static std::pair<unsigned, std::optional<unsigned>>
 typedPositions(ArrayRef<const NamedDecl *> Ds) {
   unsigned Extent = 0;
@@ -469,7 +467,7 @@ typedPositions(ArrayRef<const NamedDecl *> Ds) {
 
 /// Diagnoses the call of \p Name, whose argument position \p I is '...' in
 /// \p Dots and a written type in \p Typed (null: \p I was analyzed because
-/// ordinary lookup found nothing, 3.5).
+/// ordinary lookup found nothing).
 static void diagnoseMixedPosition(Sema &S, SourceLocation Loc,
                                   DeclarationName Name, unsigned I,
                                   const NamedDecl *Dots,
@@ -482,12 +480,12 @@ static void diagnoseMixedPosition(Sema &S, SourceLocation Loc,
 }
 
 /// The first argument of a receiver call: the expression written before '.'
-/// or '->' (3.3: '->' is only spelling).
+/// or '->' ('->' is only spelling).
 static Expr *receiverArgument(const SemaTokenInjection::MacroReceiver &R) {
   return R.Object;
 }
 
-/// As for a function ([basic.lookup.argdep]/3, spec 3.5): a class member or
+/// As for a function ([basic.lookup.argdep]/3): a class member or
 /// a block-scope declaration found by ordinary lookup turns off
 /// argument-dependent lookup.
 static bool turnsOffADL(const LookupResult &R) {
@@ -499,38 +497,14 @@ static bool turnsOffADL(const LookupResult &R) {
   });
 }
 
-/// Selects the macro declaration \p Name ("name!") called with \p Args
-/// (after the object of \p Recv) among the declarations \p R found and, if
-/// \p ADL, those argument-dependent lookup finds, with the explicit template
-/// arguments \p TemplateArgs if not null (3.4): overload resolution, a
-/// declaration being a candidate only for its own call form. Returns the
-/// selected declaration, or null after a diagnostic.
-static FunctionDecl *
-selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
-                      const TemplateArgumentListInfo *TemplateArgs,
-                      const SemaTokenInjection::MacroReceiver *Recv,
-                      ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
-                      const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
-                      ArrayRef<bool> DependentArgs = {},
-                      bool ReceiverDepends = false,
-                      bool *ChoiceDepends = nullptr,
-                      unsigned Analyzed = 0) {
-  SourceLocation Loc = R.getNameLoc();
-  DeclarationName Name = R.getLookupName();
-  SmallVector<Expr *, 8> CallArgs;
-  if (Recv) {
-    Expr *Obj = receiverArgument(*Recv);
-    if (!Obj)
-      return nullptr;
-    CallArgs.push_back(Obj);
-  }
-  CallArgs.append(Args.begin(), Args.end());
-
-  unsigned Want =
-      Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
-  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
-  F.suppressDiagnostics();
-  bool OtherForm = false;
+/// The declarations of the call form \p Want among \p R and, with \p ADL,
+/// those argument-dependent lookup finds into \p F; \p OtherForm: one of the
+/// other form was found.
+static void gatherMacroCandidates(Sema &S, LookupResult &R, bool ADL,
+                                  bool Receiver,
+                                  const SmallVectorImpl<Expr *> *ADLArgs,
+                                  ArrayRef<Expr *> CallArgs, unsigned Want,
+                                  LookupResult &F, bool &OtherForm) {
   auto Consider = [&](NamedDecl *D) {
     if (const TIMacroAttr *A = macroAttr(D); A && A->getForm() != Want) {
       OtherForm = true;
@@ -540,26 +514,27 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   };
   for (NamedDecl *D : R)
     Consider(D);
-  if (turnsOffADL(R))
-    ADL = false;
-  if (ADL) {
-    // Spec 3.5: through the receiver alone (the namespaces of its type, the
-    // friends of its class). At the definition, a receiver that depends on a
-    // template parameter brings none (\p ADLArgs leaves it out); in template
-    // code read at an instantiation, the actual type brings its own (3.7).
+  if (ADL && !turnsOffADL(R)) {
+    // Through the receiver alone (the namespaces of its type, the friends of
+    // its class). At the definition, a receiver that depends on a template
+    // parameter brings none (\p ADLArgs leaves it out); in template code read
+    // at an instantiation, the actual type brings its own.
     ADLResult Found;
-    S.ArgumentDependentLookup(
-        Name, Loc,
-        ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
-                : ArrayRef<Expr *>(CallArgs).take_front(Recv ? 1 : 0),
-        Found);
+    S.ArgumentDependentLookup(R.getLookupName(), R.getNameLoc(),
+                              ADLArgs ? ArrayRef<Expr *>(*ADLArgs)
+                                      : CallArgs.take_front(Receiver ? 1 : 0),
+                              Found);
     for (NamedDecl *D : Found)
       Consider(D);
   }
   F.resolveKind();
-  // 3.4: no declaration found for the call has '...' at a position that was
-  // analyzed (the found ones have a type there, or argument-dependent lookup
-  // needed it).
+}
+
+/// Whether no declaration of \p F has '...' at one of the first \p Analyzed
+/// positions (the found ones have a type there, or argument-dependent lookup
+/// needed it); an error otherwise, with \p Diagnose.
+static bool checkAnalyzedPositions(Sema &S, const LookupResult &F,
+                                   unsigned Analyzed, bool Diagnose) {
   for (unsigned I = 0; I != Analyzed; ++I) {
     const NamedDecl *Dots = nullptr, *Typed = nullptr;
     for (const NamedDecl *D : F) {
@@ -570,81 +545,73 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
         Typed = D;
     }
     if (Dots) {
-      if (!ChoiceDepends)
-        diagnoseMixedPosition(S, Loc, Name, I, Dots, Typed);
-      return nullptr;
+      if (Diagnose)
+        diagnoseMixedPosition(S, F.getNameLoc(), F.getLookupName(), I, Dots,
+                              Typed);
+      return false;
     }
   }
-  // Restrictive 3a.5: the macros are those found at the definition, also
-  // for a dependent receiver; with none, the choice does not wait: the
-  // caller's selection says there is no macro.
-  if (ChoiceDepends && F.empty() && !S.getLangOpts().ExperimentalMacroSupport) {
-    *ChoiceDepends = false;
-    return nullptr;
-  }
-  if (ChoiceDepends) {
-    // Spec 3a.5 (P3294 bb3efe0): the choice depends on a template parameter
-    // when a dependent argument (\p DependentArgs; the receiver, \p
-    // ReceiverDepends, is the argument in position 0 for a candidate with a
-    // 'this' parameter) meets, in some candidate, a written type ('auto' in
-    // any form included), or when there is no candidate. Only '...' takes it
-    // as plain tokens.
-    *ChoiceDepends =
-        F.empty() || llvm::any_of(F, [&](const NamedDecl *D) {
-          const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
-          if (!FD)
-            return false;
-          const TIMacroAttr *A = macroAttr(D);
-          if (ReceiverDepends && FD->getNumParams() && A &&
-              A->getForm() == TIMacroAttr::ReceiverForm)
-            return true;
-          for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
-            if (DependentArgs[I] && positionKind(D, I) == PositionKind::Typed)
-              return true;
-          return false;
-        });
-    // Restrictive 3a.5 (P3294 cfc54eb): a dependent argument at a position
-    // whose type is an unconstrained placeholder (auto, const auto&, ...) in
-    // the only declaration found that reaches it and takes the call's number
-    // of arguments accepts any type: nothing about its type decides, so the
-    // call is chosen now (the argument stands as plain tokens, as at '...').
-    // The same in both modes: the call is in a part read at the definition
-    // (with the option, a declaration part), where nothing waits.
-    if (*ChoiceDepends && !F.empty() && !ReceiverDepends) {
-      bool Binds = true;
-      for (unsigned I = 0, N = DependentArgs.size(); I != N && Binds; ++I) {
-        if (!DependentArgs[I])
-          continue;
-        const NamedDecl *Reaches = nullptr;
-        unsigned Count = 0;
-        for (const NamedDecl *D : F)
-          if (positionKind(D, I) != PositionKind::Absent &&
-              takesArguments(D, N)) {
-            Reaches = D;
-            ++Count;
-          }
-        Binds = Count == 1 &&
-                (positionKind(Reaches, I) == PositionKind::Dots ||
-                 acceptsAnyType(Reaches, I));
-      }
-      if (Binds)
-        *ChoiceDepends = false;
-    }
-    return nullptr;
-  }
-  if (F.empty() && NoneAccepts) {
-    *NoneAccepts = true;
-    return nullptr;
-  }
-  if (F.empty()) {
-    if (OtherForm)
-      S.Diag(Loc, diag::err_ti_macro_expr_other_form)
-          << Name.getAsString() << (Want == TIMacroAttr::PlainForm ? 0 : 1);
-    else
-      S.Diag(Loc, diag::err_ti_macro_undeclared) << Name;
-    return nullptr;
-  }
+  return true;
+}
 
+/// Whether the choice among \p F depends on a template parameter: a
+/// dependent argument (\p DependentArgs; the receiver, \p ReceiverDepends,
+/// is the argument in position 0 for a candidate with a 'this' parameter)
+/// meets, in some candidate, a written type ('auto' in any form included),
+/// or there is no candidate. Only '...' takes it as plain tokens.
+static bool choiceDepends(Sema &S, const LookupResult &F,
+                          ArrayRef<bool> DependentArgs, bool ReceiverDepends) {
+  // Without -fexperimental-macro-support the macros are those found at the
+  // definition, also for a dependent receiver; with none, the choice does
+  // not wait: the caller's selection says there is no macro.
+  if (F.empty())
+    return S.getLangOpts().ExperimentalMacroSupport;
+  bool Depends = llvm::any_of(F, [&](const NamedDecl *D) {
+    const FunctionDecl *FD = D->getUnderlyingDecl()->getAsFunction();
+    if (!FD)
+      return false;
+    const TIMacroAttr *A = macroAttr(D);
+    if (ReceiverDepends && FD->getNumParams() && A &&
+        A->getForm() == TIMacroAttr::ReceiverForm)
+      return true;
+    for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I)
+      if (DependentArgs[I] && positionKind(D, I) == PositionKind::Typed)
+        return true;
+    return false;
+  });
+  if (!Depends || ReceiverDepends)
+    return Depends;
+  // A dependent argument at a position whose type is an unconstrained
+  // placeholder (auto, const auto&, ...) in the only declaration found that
+  // reaches it and takes the call's number of arguments accepts any type:
+  // nothing about its type decides, so the call is chosen now (the argument
+  // stands as plain tokens, as at '...'). The same in both modes: the call
+  // is in a part read at the definition (with the option, a declaration
+  // part), where nothing waits.
+  for (unsigned I = 0, N = DependentArgs.size(); I != N; ++I) {
+    if (!DependentArgs[I])
+      continue;
+    const NamedDecl *Reaches = nullptr;
+    unsigned Count = 0;
+    for (const NamedDecl *D : F)
+      if (positionKind(D, I) != PositionKind::Absent && takesArguments(D, N)) {
+        Reaches = D;
+        ++Count;
+      }
+    if (Count != 1 || !(positionKind(Reaches, I) == PositionKind::Dots ||
+                        acceptsAnyType(Reaches, I)))
+      return true;
+  }
+  return false;
+}
+
+/// Overload resolution of the call with \p CallArgs among \p F; the macro,
+/// or null after a diagnostic (or, with \p NoneAccepts, when none is viable).
+static FunctionDecl *resolveMacroOverload(
+    Sema &S, LookupResult &F, const TemplateArgumentListInfo *TemplateArgs,
+    bool Receiver, ArrayRef<Expr *> CallArgs, bool *NoneAccepts) {
+  SourceLocation Loc = F.getNameLoc();
+  DeclarationName Name = F.getLookupName();
   OverloadCandidateSet CS(Loc, OverloadCandidateSet::CSK_Normal);
   // (The overload machinery takes the arguments as modifiable.)
   TemplateArgumentListInfo Explicit;
@@ -652,11 +619,11 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     Explicit = *TemplateArgs;
   S.AddOverloadedCallCandidates(F, TemplateArgs ? &Explicit : nullptr,
                                 CallArgs, CS);
-  // Spec 3.2: a receiver declared 'this ...' is not ranked. As for the
-  // object of a static member function ([over.match.best]/1), its conversion
-  // is neither better nor worse than any other. (A function template's
-  // candidate is deduced first: Clang defers the deduction otherwise.)
-  if (Recv) {
+  // A receiver declared 'this ...' is not ranked. As for the object of a
+  // static member function ([over.match.best]/1), its conversion is neither
+  // better nor worse than any other. (A function template's candidate is
+  // deduced first: Clang defers the deduction otherwise.)
+  if (Receiver) {
     CS.InjectNonDeducedTemplateCandidates(S);
     for (OverloadCandidate &C : CS)
       if (const TIMacroAttr *A = macroAttr(C.FoundDecl.getDecl());
@@ -666,7 +633,7 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:
-    break;
+    return Best->Function;
   case OR_Ambiguous:
     CS.NoteCandidates(
         PartialDiagnosticAt(Loc,
@@ -685,7 +652,58 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
         S, OCD_AllCandidates, CallArgs);
     return nullptr;
   }
-  return Best->Function;
+  llvm_unreachable("unknown overload result");
+}
+
+/// Selects the macro declaration \p Name ("name!") called with \p Args
+/// (after the object of \p Recv) among the declarations \p R found and, if
+/// \p ADL, those argument-dependent lookup finds, with the explicit template
+/// arguments \p TemplateArgs if not null: overload resolution, a declaration
+/// being a candidate only for its own call form. Returns the selected
+/// declaration, or null after a diagnostic. With \p ChoiceDepends, only
+/// whether the choice depends on a template parameter is decided.
+static FunctionDecl *
+selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
+            const TemplateArgumentListInfo *TemplateArgs,
+            const SemaTokenInjection::MacroReceiver *Recv,
+            ArrayRef<Expr *> Args, bool *NoneAccepts = nullptr,
+            const SmallVectorImpl<Expr *> *ADLArgs = nullptr,
+            ArrayRef<bool> DependentArgs = {}, bool ReceiverDepends = false,
+            bool *ChoiceDepends = nullptr, unsigned Analyzed = 0) {
+  SmallVector<Expr *, 8> CallArgs;
+  if (Recv) {
+    Expr *Obj = receiverArgument(*Recv);
+    if (!Obj)
+      return nullptr;
+    CallArgs.push_back(Obj);
+  }
+  CallArgs.append(Args.begin(), Args.end());
+  unsigned Want = Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
+  F.suppressDiagnostics();
+  bool OtherForm = false;
+  gatherMacroCandidates(S, R, ADL, Recv, ADLArgs, CallArgs, Want, F, OtherForm);
+  if (!checkAnalyzedPositions(S, F, Analyzed, /*Diagnose=*/!ChoiceDepends))
+    return nullptr;
+  if (ChoiceDepends) {
+    *ChoiceDepends = choiceDepends(S, F, DependentArgs, ReceiverDepends);
+    return nullptr;
+  }
+  if (F.empty() && NoneAccepts) {
+    *NoneAccepts = true;
+    return nullptr;
+  }
+  if (F.empty()) {
+    if (OtherForm)
+      S.Diag(R.getNameLoc(), diag::err_ti_macro_expr_other_form)
+          << R.getLookupName().getAsString()
+          << (Want == TIMacroAttr::PlainForm ? 0 : 1);
+    else
+      S.Diag(R.getNameLoc(), diag::err_ti_macro_undeclared)
+          << R.getLookupName();
+    return nullptr;
+  }
+  return resolveMacroOverload(S, F, TemplateArgs, Recv, CallArgs, NoneAccepts);
 }
 
 bool SemaTokenInjection::canBeMacroTemplateName(Scope *Sc,
@@ -721,7 +739,7 @@ SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
   M.suppressDiagnostics();
   if (S.LookupParsedName(M, Sc, &SS, /*ObjectType=*/QualType()))
     return MacroNameKind::ExpressionMacro;
-  // 3.10: name!(args) also calls a macro declared without '!'.
+  // name!(args) also calls a macro declared without '!'.
   if (findPlainMacro(Sc, SS, Name, NameLoc))
     return MacroNameKind::ExpressionMacro;
   return MacroNameKind::None;
@@ -738,7 +756,7 @@ FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
   R.suppressDiagnostics();
   if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
       !S.computeDeclContext(SS, /*EnteringContext=*/false)) {
-    // 3.10: a dependent qualifier (T::X) is looked up with T known in a
+    // A dependent qualifier (T::X) is looked up with T known in a
     // part read at the instantiation; at the definition it finds nothing.
     CXXScopeSpec Known(SS);
     if (!substituteKnown(Known))
@@ -813,6 +831,191 @@ static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
     }
 }
 
+void SemaTokenInjection::lookupMacroInSpecialization(LookupResult &R, Scope *Sc,
+                                                     CXXScopeSpec &SS,
+                                                     SourceLocation NameLoc) {
+  Sema &S = SemaRef;
+  auto InSpecialization = [&](DeclContext *DC) {
+    auto *RD = dyn_cast_or_null<CXXRecordDecl>(DC);
+    if (!RD || !RD->isDependentContext())
+      return false;
+    CXXRecordDecl *Spec = nullptr;
+    withKnownArguments([&] {
+      QualType T =
+          S.SubstType(S.Context.getCanonicalTagType(RD),
+                      *InnermostTemplateCode->Args, NameLoc, DeclarationName());
+      Spec = T.isNull() || T->isDependentType() ? nullptr
+                                                : T->getAsCXXRecordDecl();
+      return Spec != nullptr;
+    });
+    if (!Spec || !Spec->isCompleteDefinition())
+      return false;
+    S.LookupQualifiedName(R, Spec);
+    return !R.empty();
+  };
+  if (SS.isNotEmpty()) {
+    InSpecialization(S.computeDeclContext(SS, /*EnteringContext=*/false));
+    return;
+  }
+  for (Scope *X = Sc; X && R.empty(); X = X->getParent())
+    if (auto *DC = X->getEntity(); DC && DC->isRecord())
+      InSpecialization(DC);
+}
+
+SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
+    Scope *Sc, FunctionDecl *Plain, SourceLocation NameLoc,
+    ArrayRef<Token> Args, bool Bracketless, SourceRange Site) {
+  // name!(args) of a macro declared without '!' passes '( args )'.
+  SmallVector<Token, 16> Bracketed;
+  auto Paren = [&](tok::TokenKind K, SourceLocation Loc) {
+    Token T;
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(1);
+    return T;
+  };
+  if (!Bracketless) {
+    Bracketed.push_back(Paren(tok::l_paren, NameLoc));
+    Bracketed.append(Args.begin(), Args.end());
+    Bracketed.push_back(Paren(tok::r_paren, Site.getEnd()));
+  }
+  const ConstevalBlockDecl *Block = nullptr;
+  MacroExpansion Result{
+      expandPlainMacro(Sc, Plain, NameLoc, Bracketed, Site, &Block)};
+  Result.Block = Block;
+  return Result;
+}
+
+/// The macro declarations of the call's form (\p Receiver: the receiver
+/// form) among \p R into \p Found, and, with \p UseADL, those that
+/// argument-dependent lookup finds through the receiver; \p Limit and
+/// \p Mixed: the positions whose arguments are analyzed (typedPositions).
+static void macroCandidates(Sema &S, LookupResult &R,
+                            const SemaTokenInjection::MacroReceiver *Receiver,
+                            bool UseADL, bool UnknownReceiver,
+                            SourceLocation NameLoc,
+                            SmallVectorImpl<const NamedDecl *> &Found,
+                            unsigned &Limit, std::optional<unsigned> &Mixed) {
+  unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  for (const NamedDecl *D : R)
+    if (const TIMacroAttr *A = macroAttr(D); !A || A->getForm() == Want)
+      Found.push_back(D);
+  auto Positions = [&] {
+    std::tie(Limit, Mixed) = typedPositions(Found);
+    if (Mixed)
+      Limit = std::min(Limit, *Mixed);
+  };
+  if (!Found.empty())
+    Positions();
+  // Argument-dependent lookup only for the receiver form (and operators);
+  // name!(...) uses ordinary lookup alone. The receiver is read before the
+  // call: the candidates found through it are known now, and their typed
+  // positions are analyzed as those of the others.
+  if (!UseADL || UnknownReceiver || turnsOffADL(R))
+    return;
+  ADLResult Through;
+  S.ArgumentDependentLookup(R.getLookupName(), NameLoc, Receiver->Object,
+                            Through);
+  size_t Ordinary = Found.size();
+  for (NamedDecl *D : Through)
+    if (const TIMacroAttr *A = macroAttr(D);
+        (!A || A->getForm() == Want) &&
+        !llvm::is_contained(ArrayRef(Found).take_front(Ordinary), D))
+      Found.push_back(D);
+  if (Found.size() != Ordinary)
+    Positions();
+}
+
+/// The call of \p MacroName reaches the position \p Mixed, where one of
+/// \p Found has '...' and another a written type: ill-formed.
+static void diagnoseMixedCall(Sema &S, SourceLocation NameLoc,
+                              IdentifierInfo *MacroName, unsigned Mixed,
+                              ArrayRef<const NamedDecl *> Found) {
+  const NamedDecl *Dots = nullptr, *Typed = nullptr;
+  for (const NamedDecl *D : Found) {
+    PositionKind K = positionKind(D, Mixed);
+    if (K == PositionKind::Dots && !Dots)
+      Dots = D;
+    if (K == PositionKind::Typed && !Typed)
+      Typed = D;
+  }
+  diagnoseMixedPosition(S, NameLoc, MacroName, Mixed, Dots, Typed);
+}
+
+/// The implementation of \p Macro depends on a template parameter and the
+/// call is read once, where the template is defined (without
+/// -fexperimental-macro-support): an error.
+static void diagnoseDependentImplementation(Sema &S, FunctionDecl *Macro,
+                                            SourceLocation NameLoc) {
+  Expr *Named = Macro->getAttr<TIMacroAttr>()->getImpl();
+  const FunctionDecl *ImplFD = namedImplementation(S, Named);
+  std::string What =
+      ImplFD ? ImplFD->getQualifiedNameAsString()
+             : Lexer::getSourceText(
+                   CharSourceRange::getTokenRange(Named->getSourceRange()),
+                   S.getSourceManager(), S.getLangOpts())
+                   .str();
+  if (ImplFD)
+    if (const auto *RD = dyn_cast<CXXRecordDecl>(ImplFD->getDeclContext());
+        RD && RD->getDescribedClassTemplate()) {
+      // Box<T>::m_impl: the template with its parameters.
+      What = QualType(S.Context.getCanonicalTagType(RD))
+                 .getAsString(S.getPrintingPolicy()) +
+             "::" + ImplFD->getNameAsString();
+    }
+  S.Diag(NameLoc, diag::err_ti_macro_impl_dependent)
+      << Macro << ("'" + What + "'");
+  S.Diag(ImplFD ? ImplFD->getLocation() : Named->getExprLoc(),
+         diag::note_ti_macro_impl)
+      << Macro;
+}
+
+bool SemaTokenInjection::resolveDependentArguments(
+    Scope *Sc, LookupResult &R, bool UseADL,
+    const TemplateArgumentListInfo *TemplateArgs,
+    const MacroReceiver *&Receiver, MacroReceiver &KnownReceiver,
+    bool UnknownReceiver, const SmallVectorImpl<Expr *> &ADLArgs,
+    unsigned Analyzed, SmallVectorImpl<Expr *> &ArgExprs, bool &PackArgs) {
+  Sema &S = SemaRef;
+  SmallVector<Expr *, 4> Known;
+  if (!UnknownReceiver &&
+      substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
+    ArgExprs.assign(Known.begin(), Known.end());
+    return true;
+  }
+  if (isParsingTemplateCode())
+    return false;
+  // In a part read at the definition. If the choice depends on a template
+  // parameter (a dependent argument meets a parameter that takes its type
+  // into account, or nothing is found), the call is ill-formed
+  // (waitingCall). Otherwise the call is expanded here: a dependent
+  // argument or receiver is plain tokens, which only a parameter that
+  // accepts any type takes (an lvalue of int stands for it).
+  SmallVector<bool, 4> DependentArgs;
+  for (const Expr *E : ArgExprs)
+    DependentArgs.push_back(E->isTypeDependent());
+  bool ChoiceDepends = false;
+  if (UnknownReceiver || llvm::is_contained(DependentArgs, true))
+    selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
+                /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
+                UnknownReceiver, &ChoiceDepends, Analyzed);
+  if (ChoiceDepends)
+    return false;
+  ASTContext &Ctx = S.Context;
+  for (Expr *&E : ArgExprs)
+    if (E->isTypeDependent())
+      E = new (Ctx) OpaqueValueExpr(E->getBeginLoc(), Ctx.IntTy, VK_LValue);
+  if (UnknownReceiver) {
+    KnownReceiver.Object = new (Ctx)
+        OpaqueValueExpr(Receiver->Object->getBeginLoc(), Ctx.IntTy, VK_LValue);
+    Receiver = &KnownReceiver;
+  }
+  // The macro gets the arguments as written, packs included.
+  PackArgs = false;
+  return true;
+}
+
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -825,15 +1028,15 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // that reaches it is a tentative analysis (Sema::TentativeAnalysisScope, the
   // default-argument comma heuristic): a SFINAE trap would swallow them.
   Sema::NonSFINAEContext Reported(S);
-  // 3.5: lookup of name! finds macro declarations only; they are declared
-  // with the identifier "name!", which no other lookup names.
+  // Lookup of name! finds macro declarations only; they are declared with
+  // the identifier "name!", which no other lookup names.
   IdentifierInfo *MacroName = getMacroIdentifier(Name);
   LookupResult R(S, DeclarationNameInfo(MacroName, NameLoc),
                  Sema::LookupOrdinaryName);
   R.suppressDiagnostics();
   // In template code parsed at an instantiation, what depends on a template
   // parameter is decided with the known arguments where they decide it
-  // (substituteKnown, T3-DEPMAC); the rest waits.
+  // (substituteKnown); the rest waits.
   MacroReceiver KnownReceiver;
   bool UnknownReceiver = false;
   // What argument-dependent lookup goes through at the definition: the
@@ -850,10 +1053,10 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     else
       UnknownReceiver = true;
   }
-  // 3.7: template arguments written after the name (name<T>!) that depend
-  // on a template parameter and are not known yet: the macro cannot be
-  // chosen and run now, the call waits (once its name is found and its
-  // arguments are parsed, as a call whose arguments depend on one).
+  // Template arguments written after the name (name<T>!) that depend on a
+  // template parameter and are not known yet: the macro cannot be chosen and
+  // run now, the call waits (once its name is found and its arguments are
+  // parsed, as a call whose arguments depend on one).
   TemplateArgumentListInfo KnownTemplateArgs;
   bool UnknownTemplateArgs = false;
   if (TemplateArgs &&
@@ -866,9 +1069,9 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     else
       UnknownTemplateArgs = true;
   }
-  // 3.7: a macro name that depends on a template parameter (P::name! with a
-  // dependent P that is not the current instantiation) cannot be found
-  // where the template is defined.
+  // A macro name that depends on a template parameter (P::name! with a
+  // dependent P that is not the current instantiation) cannot be found where
+  // the template is defined.
   if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
       !S.computeDeclContext(SS, /*EnteringContext=*/false) &&
       !substituteKnown(SS)) {
@@ -879,126 +1082,41 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
       R.isAmbiguous())
     return {};
-  // 3.2, 12.4: a macro that a member's decorator declares in a class
-  // template (@std::meta::macro on a static member function) is declared in
-  // each specialization, not in the template. In template code read with
-  // the arguments known, a name the template's class does not have is
-  // looked up in the specialization, the qualifier's or, unqualified, that
-  // of each enclosing class.
-  if (R.empty() && isParsingTemplateCode()) {
-    auto InSpecialization = [&](DeclContext *DC) {
-      auto *RD = dyn_cast_or_null<CXXRecordDecl>(DC);
-      if (!RD || !RD->isDependentContext())
-        return false;
-      CXXRecordDecl *Spec = nullptr;
-      withKnownArguments([&] {
-        QualType T = S.SubstType(S.Context.getCanonicalTagType(RD),
-                                 *InnermostTemplateCode->Args, NameLoc,
-                                 DeclarationName());
-        Spec = T.isNull() || T->isDependentType() ? nullptr
-                                                   : T->getAsCXXRecordDecl();
-        return Spec != nullptr;
-      });
-      if (!Spec || !Spec->isCompleteDefinition())
-        return false;
-      S.LookupQualifiedName(R, Spec);
-      return !R.empty();
-    };
-    if (SS.isNotEmpty()) {
-      InSpecialization(S.computeDeclContext(SS, /*EnteringContext=*/false));
-    } else {
-      for (Scope *X = Sc; X && R.empty(); X = X->getParent())
-        if (auto *DC = X->getEntity(); DC && DC->isRecord())
-          InSpecialization(DC);
-    }
-  }
-
-  // 3.10: name!(args) of a macro declared without '!' passes '( args )'.
+  // A macro that a member's decorator declares in a class template
+  // (@std::meta::macro on a static member function) is declared in each
+  // specialization, not in the template. In template code read with the
+  // arguments known, a name the template's class does not have is looked up
+  // in the specialization, the qualifier's or, unqualified, that of each
+  // enclosing class.
+  if (R.empty() && isParsingTemplateCode())
+    lookupMacroInSpecialization(R, Sc, SS, NameLoc);
   if (R.empty() && !Receiver && !TemplateArgs)
-    if (FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc)) {
-      SmallVector<Token, 16> Bracketed;
-      auto Paren = [&](tok::TokenKind K, SourceLocation Loc) {
-        Token T;
-        T.startToken();
-        T.setKind(K);
-        T.setLocation(Loc);
-        T.setLength(1);
-        return T;
-      };
-      if (!Bracketless) {
-        Bracketed.push_back(Paren(tok::l_paren, NameLoc));
-        Bracketed.append(Args.begin(), Args.end());
-        Bracketed.push_back(Paren(tok::r_paren, Site.getEnd()));
-      }
-      const ConstevalBlockDecl *Block = nullptr;
-      MacroExpansion Result{
-          expandPlainMacro(Sc, Plain, NameLoc, Bracketed, Site, &Block)};
-      Result.Block = Block;
-      return Result;
-    }
-
-  // Spec 3.5: only a receiver call may still be found by argument-dependent
-  // lookup.
+    if (FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc))
+      return expandPlainMacroCall(Sc, Plain, NameLoc, Args, Bracketless, Site);
+  // Only a receiver call may still be found by argument-dependent lookup.
   if (R.empty() && (SS.isNotEmpty() || !Receiver)) {
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
     return {};
   }
-
-  // 3.4: the arguments at the positions where the declarations found have a
+  // The arguments at the positions where the declarations found have a
   // written type are analyzed where they are written, the others are not
   // looked at; where one has '...' and another a type, the call is
   // ill-formed. With nothing found (a receiver call), every argument is
-  // analyzed (for argument-dependent lookup, 3.5); with '...' everywhere,
-  // nothing is, and argument-dependent lookup adds nothing.
-  unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  // analyzed (for argument-dependent lookup); with '...' everywhere, nothing
+  // is, and argument-dependent lookup adds nothing.
+  bool UseADL = SS.isEmpty() && Receiver;
   SmallVector<const NamedDecl *, 4> Found;
-  for (const NamedDecl *D : R)
-    if (const TIMacroAttr *A = macroAttr(D); !A || A->getForm() == Want)
-      Found.push_back(D);
   unsigned Limit = ~0u;
   std::optional<unsigned> Mixed;
-  if (!Found.empty()) {
-    std::tie(Limit, Mixed) = typedPositions(Found);
-    if (Mixed)
-      Limit = std::min(Limit, *Mixed);
-  }
-  // Spec 3.5 (P3294 89891be): argument-dependent lookup only for the
-  // receiver form (and operators); name!(...) uses ordinary lookup alone.
-  // The receiver is read before the call (review [3.3]): the candidates
-  // found through it are known now, and their typed positions are analyzed
-  // as those of the others.
-  bool UseADL = SS.isEmpty() && Receiver;
-  if (UseADL && !UnknownReceiver && !turnsOffADL(R)) {
-    ADLResult Through;
-    S.ArgumentDependentLookup(R.getLookupName(), NameLoc, Receiver->Object,
-                              Through);
-    size_t Ordinary = Found.size();
-    for (NamedDecl *D : Through)
-      if (const TIMacroAttr *A = macroAttr(D);
-          (!A || A->getForm() == Want) &&
-          !llvm::is_contained(ArrayRef(Found).take_front(Ordinary), D))
-        Found.push_back(D);
-    if (Found.size() != Ordinary) {
-      std::tie(Limit, Mixed) = typedPositions(Found);
-      if (Mixed)
-        Limit = std::min(Limit, *Mixed);
-    }
-  }
+  macroCandidates(S, R, Receiver, UseADL, UnknownReceiver, NameLoc, Found,
+                  Limit, Mixed);
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
   bool More = false;
   if (!ParseArguments(Limit, ArgExprs, More, ImplArgs))
     return {};
   if (Mixed && ArgExprs.size() == *Mixed && More) {
-    const NamedDecl *Dots = nullptr, *Typed = nullptr;
-    for (const NamedDecl *D : Found) {
-      PositionKind K = positionKind(D, *Mixed);
-      if (K == PositionKind::Dots && !Dots)
-        Dots = D;
-      if (K == PositionKind::Typed && !Typed)
-        Typed = D;
-    }
-    diagnoseMixedPosition(S, NameLoc, MacroName, *Mixed, Dots, Typed);
+    diagnoseMixedCall(S, NameLoc, MacroName, *Mixed, Found);
     return {};
   }
   unsigned Analyzed = ArgExprs.size();
@@ -1010,68 +1128,31 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   Args = ImplArgs;
   if (UnknownTemplateArgs)
     return MacroExpansion::dependent(/*IsExpression=*/true);
-  // Pack arguments (T2-OPER-TMPL-PACK): in template code parsed at an
-  // instantiation, the macro receives one element token per substituted
-  // argument, pack or not, instead of the tokens as written; elsewhere the
-  // call waits.
+  // Pack arguments: in template code parsed at an instantiation, the macro
+  // receives one element token per substituted argument, pack or not,
+  // instead of the tokens as written; elsewhere the call waits.
   bool PackArgs = llvm::any_of(
       ArgExprs, [](const Expr *E) { return isa<PackExpansionExpr>(E); });
   auto Depends = [](const Expr *E) {
     return E->isTypeDependent() || E->isValueDependent() ||
            E->isInstantiationDependent();
   };
-  if (UnknownReceiver || llvm::any_of(ArgExprs, Depends)) {
-    SmallVector<Expr *, 4> Known;
-    if (!UnknownReceiver &&
-        substituteKnown(ArgExprs, Known, /*Evaluated=*/PackArgs)) {
-      ArgExprs.assign(Known.begin(), Known.end());
-    } else if (isParsingTemplateCode()) {
-      return MacroExpansion::dependent(/*IsExpression=*/true);
-    } else {
-      // 3a.5: in a part read at the definition. If the choice depends on a
-      // template parameter (a dependent argument meets a parameter that
-      // takes its type into account, or nothing is found), the call is
-      // ill-formed (waitingCall). Otherwise the call is expanded here: a
-      // dependent argument or receiver is plain tokens, which only a
-      // parameter that accepts any type takes (an lvalue of int stands for
-      // it).
-      SmallVector<bool, 4> DependentArgs;
-      for (const Expr *E : ArgExprs)
-        DependentArgs.push_back(E->isTypeDependent());
-      bool ChoiceDepends = false;
-      if (UnknownReceiver || llvm::is_contained(DependentArgs, true))
-        selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
-                    /*NoneAccepts=*/nullptr, &ADLArgs, DependentArgs,
-                    UnknownReceiver, &ChoiceDepends, Analyzed);
-      if (ChoiceDepends) {
-        return MacroExpansion::dependent(/*IsExpression=*/true);
-      }
-      ASTContext &Ctx = S.Context;
-      for (Expr *&E : ArgExprs)
-        if (E->isTypeDependent())
-          E = new (Ctx)
-              OpaqueValueExpr(E->getBeginLoc(), Ctx.IntTy, VK_LValue);
-      if (UnknownReceiver) {
-        KnownReceiver.Object = new (Ctx) OpaqueValueExpr(
-            Receiver->Object->getBeginLoc(), Ctx.IntTy, VK_LValue);
-        Receiver = &KnownReceiver;
-      }
-      // The macro gets the arguments as written, packs included.
-      PackArgs = false;
-    }
-  }
-  // 3.7: in template code parsed at an instantiation, ordinary lookup
-  // finds what was visible where the template is defined (the active lookup
-  // mark), argument-dependent lookup what the actual types bring.
+  if ((UnknownReceiver || llvm::any_of(ArgExprs, Depends)) &&
+      !resolveDependentArguments(Sc, R, UseADL, TemplateArgs, Receiver,
+                                 KnownReceiver, UnknownReceiver, ADLArgs,
+                                 Analyzed, ArgExprs, PackArgs))
+    return MacroExpansion::dependent(/*IsExpression=*/true);
+  // In template code parsed at an instantiation, ordinary lookup finds what
+  // was visible where the template is defined (the active lookup mark),
+  // argument-dependent lookup what the actual types bring.
   FunctionDecl *Macro =
       selectMacro(S, Sc, R, UseADL, TemplateArgs, Receiver, ArgExprs,
                   /*NoneAccepts=*/nullptr, /*ADLArgs=*/nullptr,
                   /*DependentArgs=*/{}, /*ReceiverDepends=*/false,
                   /*ChoiceDepends=*/nullptr, Analyzed);
-  if (Macro)
-    checkMacroAccess(S, R, Macro, NameLoc);
   if (!Macro)
     return {};
+  checkMacroAccess(S, R, Macro, NameLoc);
   // A macro of a class template whose implementation depends on a template
   // parameter (= m_impl, a member of it): known in the specialization, where
   // the call is expanded. In template code parsed at an instantiation, the
@@ -1087,31 +1168,11 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   CalledMacros[NameLoc.getRawEncoding()] = Macro;
   FunctionDecl *Impl = getMacroImplementation(Macro);
   if (!Impl && implementationDepends(Macro)) {
-    // Restrictive 3a.5: without the option the call is read once, where the
+    // Without -fexperimental-macro-support the call is read once, where the
     // template is defined; the macro depends on a template parameter, as a
     // dependent macro name does.
     if (!S.getLangOpts().ExperimentalMacroSupport) {
-      Expr *Named = Macro->getAttr<TIMacroAttr>()->getImpl();
-      const FunctionDecl *ImplFD = namedImplementation(S, Named);
-      std::string What =
-          ImplFD ? ImplFD->getQualifiedNameAsString()
-                 : Lexer::getSourceText(
-                       CharSourceRange::getTokenRange(Named->getSourceRange()),
-                       S.getSourceManager(), S.getLangOpts())
-                       .str();
-      if (ImplFD)
-        if (const auto *RD = dyn_cast<CXXRecordDecl>(ImplFD->getDeclContext());
-            RD && RD->getDescribedClassTemplate()) {
-          // Box<T>::m_impl: the template with its parameters.
-          What = QualType(S.Context.getCanonicalTagType(RD)).getAsString(
-                     S.getPrintingPolicy()) +
-                 "::" + ImplFD->getNameAsString();
-        }
-      S.Diag(NameLoc, diag::err_ti_macro_impl_dependent)
-          << Macro << ("'" + What + "'");
-      S.Diag(ImplFD ? ImplFD->getLocation() : Named->getExprLoc(),
-             diag::note_ti_macro_impl)
-          << Macro;
+      diagnoseDependentImplementation(S, Macro, NameLoc);
       return {};
     }
     return MacroExpansion::dependent(/*IsExpression=*/true);
@@ -1147,7 +1208,8 @@ const TokenSequence *SemaTokenInjection::callMacro(
     ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
     const ConstevalBlockDecl **Block) {
   Sema &S = SemaRef;
-  // Spec 3a.2 (CTAD): a call of a constructor declaration that was read at
+  // A call of a constructor declaration (for class template argument
+  // deduction) that was read at
   // the definition is not run again by a read of the member list.
   for (const ClassMemberRead &Read : llvm::reverse(ClassMemberReads))
     if (const TokenSequence *Once = Read.Once.lookup(NameLoc))
@@ -1198,7 +1260,7 @@ const TokenSequence *SemaTokenInjection::callMacroNow(
   // std::meta::macro_receiver_is_arrow() answers for this call while it is
   // evaluated (also in default arguments of the macro).
   MacroCallArrows.push_back(IsArrow);
-  // 3.1: the call means (consteval { queue_injection(impl(...)); }): the
+  // The call means (consteval { queue_injection(impl(...)); }): the
   // implementation runs as part of a consteval block of its own, so what it
   // queues itself goes to the call too, before what it returns.
   InjectionSource Source;
@@ -1221,8 +1283,8 @@ void SemaTokenInjection::addNonMemberOperatorMacros(
     OverloadCandidateSet &CandidateSet) {
   // Only for an expression the parser builds (the scope of the lookup is the
   // parser's current scope), and in the substitutions that probe which
-  // operator macro known operands select (a scope for any operator,
-  // T2-OPER-TMPL); elsewhere, such as in an instantiation, a macro is not
+  // operator macro known operands select (a scope for any operator);
+  // elsewhere, such as in an instantiation, a macro is not
   // expanded.
   if (!InnermostOperatorMacro || (InnermostOperatorMacro->OpLoc.isValid() &&
                                   InnermostOperatorMacro->OpLoc != OpLoc))
@@ -1260,7 +1322,7 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
     return nullptr;
   Expr *Args[] = {Object};
   UnresolvedSet<16> Fns, Raw;
-  // As for the other operators (3.6): unqualified lookup and
+  // As for the other operators: unqualified lookup and
   // argument-dependent lookup, never the class of the object.
   if (Scope *Sc = S.getCurScope())
     S.LookupOverloadedOperatorName(Op, Sc, Fns);
@@ -1286,7 +1348,7 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
   case OR_Success:
     return Best->Function;
   case OR_Ambiguous:
-    // 3.4: an ambiguous choice is an error.
+    // An ambiguous choice is an error.
     S.Diag(OpLoc, diag::err_ovl_ambiguous_oper_unary)
         << getOperatorSpelling(Op) << Object->getType()
         << Object->getSourceRange();
@@ -1314,7 +1376,7 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
   R.addDecl(Impl);
   R.resolveKind();
   CXXScopeSpec NoSS;
-  // 3.1, 3.4a: it runs as part of a consteval block of its own, as every
+  // It runs as part of a consteval block of its own, as every
   // macro call; its input is at the end.
   llvm::SaveAndRestore InOperator(OperatorMacroCall, true);
   const ConstevalBlockDecl *Block = nullptr;
@@ -1324,9 +1386,8 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
 }
 
 namespace {
-/// Prints an element of a function parameter pack as GCC names the
-/// instantiated parameters: name#index (display_string_of of an element
-/// token).
+/// Prints an element of a function parameter pack as name#index
+/// (display_string_of of an element token).
 class ElementPrinter : public PrinterHelper {
 public:
   bool handledStmt(Stmt *S, raw_ostream &OS) override {
@@ -1413,8 +1474,8 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   sema::TokenInjectionHandler *H = requireTokenInjectionHandler(OpLoc);
   if (!H)
     return ExprError();
-  // One expression where the substitution is, as GCC's late parse without
-  // template parameter bindings.
+  // One expression where the substitution is, parsed without template
+  // parameter bindings.
   InjectionSite At;
   At.Context = S.CurContext;
   At.Loc = OpLoc;

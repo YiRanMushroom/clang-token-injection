@@ -72,15 +72,13 @@ struct InjectionSite {
   /// The template parameter depth of declarations made by the tokens.
   unsigned TemplateDepth = 0;
   SourceLocation Loc;
-  /// For tokens of a template that wait for its instantiation (GCC "Macros
-  /// in templates round 3", rule R2): the point as of which names are looked
-  /// up at namespace scope (SemaTokenInjection::LookupMarkScope); 0 for
-  /// none.
+  /// For tokens of a template that wait for its instantiation: the point as of
+  /// which names are looked up at namespace scope
+  /// (SemaTokenInjection::LookupMarkScope); 0 for none.
   uint64_t LookupMark = 0;
   /// The tokens are parsed at an instantiation, as non-dependent code of the
-  /// specialization (T3-INST, T4-SPEC): unqualified names do not find
-  /// members of its dependent bases (spec 3a.1;
-  /// CXXBaseSpecifier::isTIDependentInTemplate).
+  /// specialization: unqualified names do not find members of its dependent
+  /// bases (CXXBaseSpecifier::isTIDependentInTemplate).
   bool AtInstantiation = false;
 
   /// Records the site of the Scope chain \p S (the parser's current scope)
@@ -120,31 +118,31 @@ enum class InjectedPosition {
   MemInitializer,
   /// An expression-list (initializer-clauses, possibly none) at the site.
   ExpressionList,
-  /// The expansion of a decorator macro (T4-DEC): decorators and
+  /// The expansion of a decorator macro: decorators and
   /// attribute-specifiers, nothing else, parsed in place where the parser
-  /// is when the decorators of InjectionContext::Owner run (GCC). The
+  /// is when the decorators of InjectionContext::Owner run. The
   /// attributes apply to Owner; the decorators are returned in
   /// InjectedResult::Exprs, as the TIDecorators attribute stores them.
   Decorators,
   /// The head of the class InjectionContext::Owner after its decorators and
   /// before its body, when a replacement gives the class a new definition in
-  /// place (spec 11.1, 12.2): decorators and attribute-specifiers (the
+  /// place: decorators and attribute-specifiers (the
   /// attributes apply to Owner, the decorators are returned in
   /// InjectedResult::Exprs), then a base-clause, which gives Owner its
   /// bases. Names are looked up in InjectionContext::Context, the scope of
   /// the class, with the frames of the site.
   ClassHead,
   /// A type-id (the type of a variable template specialization that
-  /// 'replace' declares again, spec 12.4). The result is
+  /// 'replace' declares again). The result is
   /// InjectedResult::Type.
   TypeId,
   /// An enumerator-list (its enumerators separated by commas, a trailing
   /// comma allowed), appended to the enumeration InjectionContext::Owner,
   /// which is being defined: the enumerator of a specialization that
-  /// 'replace' declares again (spec 7.5, 12.4). The enumerators are
+  /// 'replace' declares again. The enumerators are
   /// returned in InjectedResult::Decls.
   Enumerators,
-  /// The declaration of one local variable of a statement place (spec 7.5),
+  /// The declaration of one local variable of a statement place,
   /// at the site in the function being instantiated: of a for-init, an
   /// init-statement or a condition, or of a range-for whose range is parsed
   /// (InjectionContext::StatementEnd is ':'). What follows the declaration
@@ -169,8 +167,7 @@ struct InjectionContext : InjectionSite {
   AccessSpecifier Access = AS_none;
   /// DeclarationSeq: the module the declarations are attached to, if not the
   /// current one: tokens inserted at an instantiation of a template of
-  /// another module (recon/spec/behavior.md 0.3,
-  /// SemaTokenInjection::instantiationModule).
+  /// another module (SemaTokenInjection::instantiationModule).
   Module *AttachTo = nullptr;
   /// MemberSpecification: the open class Owner, which receives the fields
   /// and the late-parsed parts of the members (SemaOpenEntity.h). Null for
@@ -196,7 +193,7 @@ struct InjectionContext : InjectionSite {
   llvm::function_ref<void(ArrayRef<Stmt *>)> OnStatement;
   /// Decorators: the attribute-specifiers among the tokens are not applied
   /// to Owner but returned in InjectedResult::Attributes (the expansion of
-  /// a decorator macro: they apply after all expansions, GCC).
+  /// a decorator macro: they apply after all expansions).
   bool DeferAttributes = false;
 };
 
@@ -260,9 +257,8 @@ public:
   /// calls it once, after the specialization's completion.
   virtual void finishInjectedClass(sema::OpenClass &OC) = 0;
 
-  /// T3-INST: parses the tokens \p Seq, injected at \p Site by the
-  /// instantiation of a consteval block of a template, as GCC does at
-  /// instantiation:
+  /// Parses the tokens \p Seq, injected at \p Site by the instantiation of a
+  /// consteval block of a template:
   /// - \p Target a namespace: its declarations; a class: an error (as for a
   ///   parsed block);
   /// - otherwise into \p At.Context, the context of the instantiated block:
@@ -272,28 +268,27 @@ public:
   ///   instantiated, passed to \p OnStatement one statement after the other
   ///   as they are parsed (InjectionContext::OnStatement).
   /// The frames of \p At bind the names of the template parameters to their
-  /// arguments and name the locals visible at the block (architecture.md
-  /// 5.2, design A); the tokens are parsed as non-dependent code in Sema's
-  /// current state, the instantiation's.
+  /// arguments and name the locals visible at the block; the tokens are parsed
+  /// as non-dependent code in Sema's current state, the instantiation's.
   virtual void InjectAtInstantiation(Decl *Target, const TokenSequence *Seq,
                                      SourceRange Site, const InjectionSite &At,
                                      AccessSpecifier &Access,
                                      llvm::function_ref<void(ArrayRef<Stmt *>)>
                                          OnStatement) = 0;
 
-  /// Spec 9.2: the tokens \p Seq of a define_outside of an entity declared
+  /// The tokens \p Seq of a define_outside of an entity declared
   /// in the block being parsed, parsed there as statements, after the
   /// declaration (onBlockStatementEnd puts them after its statement).
   virtual void defineInBlock(const TokenSequence *Seq, SourceLocation Site) = 0;
 
   /// Not a parse: the end of the first declaration of the tokens \p Toks of
-  /// a replacement, after the access-specifiers before it (spec 11.1,
-  /// 11.4); \p Begin receives where the declaration begins.
+  /// a replacement, after the access-specifiers before it; \p Begin receives
+  /// where the declaration begins.
   virtual size_t replacementDeclarationEnd(ArrayRef<Token> Toks,
                                            size_t &Begin,
                                            bool InStatement = false) = 0;
 
-  /// T3-DEPMAC: parses the fixed tokens \p Seq of an InjectedTokensExpr,
+  /// Parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains
   /// it is being instantiated: in Sema's current context and state, with the
   /// names of \p At (as for InjectAtInstantiation). Invalid after an error.
@@ -301,14 +296,14 @@ public:
   InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
                                   const InjectionSite &At) = 0;
 
-  /// Spec 3a.2 (-fexperimental-macro-support): parses the kept tokens
+  /// With -fexperimental-macro-support, parses the kept tokens
   /// \p Toks of the body of the function template pattern \p Pattern (from
   /// '{', ':' or 'try') as its body, as template code with the names of
   /// \p At, where a specialization of it is being instantiated.
   virtual void ReadTemplateBodyAtInstantiation(FunctionDecl *Pattern,
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At) = 0;
-  /// Spec 3a.2: parses the kept member list \p Toks of a class template
+  /// Parses the kept member list \p Toks of a class template
   /// into \p Copy, a dependent copy of the pattern, as the member
   /// specification between \p Braces, at \p At. \p Bases: the kept base
   /// clause from its ':', if any.
@@ -317,22 +312,22 @@ public:
                                                ArrayRef<Token> Toks,
                                                const InjectionSite &At,
                                                SourceRange Braces) = 0;
-  /// Spec 3a.2 (-fexperimental-macro-support): whether the tokens \p Toks
+  /// With -fexperimental-macro-support, whether the tokens \p Toks
   /// use a macro, a block or a decorator, so that, as template code, they
   /// are kept and read for each specialization.
   virtual bool TokensUseMacros(ArrayRef<Token> Toks) = 0;
-  /// Archive spec behavior-restrictive.md 3a.1: parses the kept body \p Toks
+  /// Parses the kept body \p Toks
   /// of \p FD, a member function injected into a class template
   /// specialization, at the site \p At of the injection, now that the
   /// function is used.
   virtual void ReadInjectedBody(FunctionDecl *FD, ArrayRef<Token> Toks,
                                 const InjectionSite &At) = 0;
-  /// Spec 3a.2: parses the kept out-of-class member definition \p Toks (from
+  /// Parses the kept out-of-class member definition \p Toks (from
   /// its 'template') at \p At, a namespace.
   virtual void ReadOutOfClassDefinition(ArrayRef<Token> Toks,
                                         const InjectionSite &At) = 0;
 
-  /// Spec 3a.6 (-fexperimental-macro-support): the parse has reached a
+  /// With -fexperimental-macro-support, the parse has reached a
   /// dependent name that leaves out 'typename' or 'template', in a function
   /// template's or generic lambda's body read at its definition (one with no
   /// macro or block). That parse is dropped and the body kept, to be read at
@@ -349,7 +344,7 @@ public:
     bool Open;
   };
 
-  /// is_well_formed and try_queue_injection (spec 2.7, 2.8): between
+  /// is_well_formed and try_queue_injection: between
   /// BeginWellFormedTrials and EndWellFormedTrials, diagnostics are withheld
   /// (errors inside template instantiations are reported at the end), and
   /// each RunWellFormedTrial parses the tokens of \p Before, then those of
@@ -364,7 +359,7 @@ public:
                                              SourceRange Site) = 0;
   virtual void EndWellFormedTrials() = 0;
 
-  /// Spec 2.9: the input session of the evaluation of \p Source (0: none),
+  /// The input session of the evaluation of \p Source (0: none),
   /// and the token \p Offset tokens into the session \p Session.
   virtual unsigned inputSession(const clang::InjectionSource &Source) {
     return 0;

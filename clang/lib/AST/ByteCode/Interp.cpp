@@ -29,7 +29,6 @@
 #include "llvm/ADT/ScopeExit.h"
 #include "llvm/ADT/StringExtras.h"
 
-
 using namespace clang;
 using namespace clang::interp;
 
@@ -277,7 +276,8 @@ static bool CheckGlobal(InterpState &S, CodePtr OpPC, const Block *B) {
   return true;
 }
 
-// R10C: the what() of an uncaught exception.
+// The description of an uncaught exception: its what(), its text or its
+// value, and for a std::meta::exception the entity and place it carries.
 
 /// The member function 'what()' of \p RD or of one of its bases: no
 /// parameters, returning a pointer to a narrow character type.
@@ -291,9 +291,8 @@ static const CXXMethodDecl *findWhat(const CXXRecordDecl *RD,
     if (!MD || MD->isStatic() || MD->getNumParams() != 0)
       continue;
     QualType RT = MD->getReturnType();
-    if (RT->isPointerType() && RT->getPointeeType()->isCharType())
-      return MD;
-    if (RT->isPointerType() && RT->getPointeeType()->isChar8Type())
+    if (RT->isPointerType() && (RT->getPointeeType()->isCharType() ||
+                                RT->getPointeeType()->isChar8Type()))
       return MD;
   }
   for (const CXXBaseSpecifier &B : RD->bases())
@@ -333,8 +332,9 @@ static std::optional<std::string> readCString(const Pointer &P) {
     if (!Elem.isInitialized())
       return std::nullopt;
     char C;
-    FIXED_SIZE_INT_TYPE_SWITCH(
-        ElemT, { C = static_cast<char>(static_cast<uint32_t>(Elem.deref<T>())); });
+    FIXED_SIZE_INT_TYPE_SWITCH(ElemT, {
+      C = static_cast<char>(static_cast<uint32_t>(Elem.deref<T>()));
+    });
     if (C == 0)
       return Str;
     Str += C;
@@ -353,8 +353,8 @@ static void callAside(InterpState &S, CodePtr OpPC, const Function *Func,
   size_t StackSize = S.Stk.size();
   PushIgnoreDiags(S);
   S.Stk.push<Pointer>(This);
-  bool Success = Func->isVirtual() ? CallVirt(S, OpPC, Func, 0)
-                                   : Call(S, OpPC, Func, 0);
+  bool Success =
+      Func->isVirtual() ? CallVirt(S, OpPC, Func, 0) : Call(S, OpPC, Func, 0);
   if (Success && !S.ThrownValue && S.Stk.size() == StackSize + primSize(Result))
     Read();
   while (S.Stk.size() > StackSize)
@@ -369,8 +369,7 @@ static void callAside(InterpState &S, CodePtr OpPC, const Function *Func,
 static std::optional<std::string> callWhat(InterpState &S, CodePtr OpPC,
                                            StringRef Name = "what") {
   const auto *RD = QualType(S.ThrownValue->Ty, 0)->getAsCXXRecordDecl();
-  const CXXMethodDecl *What =
-      findWhat(RD, &S.getASTContext().Idents.get(Name));
+  const CXXMethodDecl *What = findWhat(RD, &S.getASTContext().Idents.get(Name));
   if (!What)
     return std::nullopt;
   const Function *Func = S.getContext().getOrCreateFunction(What);
@@ -492,7 +491,7 @@ static const NamedDecl *metaExceptionFrom(InterpState &S,
 }
 
 /// The place that the thrown std::meta::exception (\p Meta its
-/// std::meta::exception class) names by its where() (spec 2.1): its
+/// std::meta::exception class) names by its where(): its
 /// std::source_location, read by its line(), column() and file_name(), and
 /// the file found by that name, as the preprocessor opened it. Invalid if
 /// the library has no where(), or the file is not one this compilation read.
@@ -523,8 +522,9 @@ static SourceLocation metaExceptionWhere(InterpState &S, CodePtr OpPC,
     unsigned N = 0;
     if (T && isIntegerType(*T))
       callAside(S, OpPC, F, WherePtr, *T, [&] {
-        INT_TYPE_SWITCH(*T, { N = static_cast<unsigned>(
-                                  S.Stk.peek<T>().toAPSInt().getZExtValue()); });
+        INT_TYPE_SWITCH(*T, {
+          N = static_cast<unsigned>(S.Stk.peek<T>().toAPSInt().getZExtValue());
+        });
       });
     return N;
   };
@@ -573,7 +573,7 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
   std::string ValString;
 
-  // R10C: a class with a what() is described by it, like std::exception. Only
+  // A class with a what() is described by it, like std::exception. Only
   // for a note that is shown: a speculative evaluation (isEvaluatable, the
   // constant folding of CodeGen) runs no code for a description.
   if (!S.diagnosing()) {
@@ -606,7 +606,7 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   }
   // A std::meta::exception: its own note, at the throw, carrying the entity
   // it carries (from()) if any and the place its where() names; a consteval
-  // block or a decorator call reports it as the error there (spec 2.1).
+  // block or a decorator call reports it as the error there.
   if (const CXXRecordDecl *Meta = metaExceptionBase(UncaughtType);
       Meta && S.diagnosing()) {
     const NamedDecl *From = metaExceptionFrom(S, Meta);
@@ -1271,7 +1271,7 @@ bool CheckLocalLoad(InterpState &S, CodePtr OpPC, const Block *B) {
   // a local variable in a statement expression. Under -ftoken-injection
   // statement expressions are the block expressions of the language: the
   // lifetime of such a variable begins within the evaluation, so it may be
-  // read as in a constexpr function (T2-STMTEXPR).
+  // read as in a constexpr function.
   if (S.Current->isBottomFrame() && !BlockDesc->IsConst &&
       !BlockDesc->IsTemporary && !S.checkingPotentialConstantExpression() &&
       !S.getLangOpts().TokenInjection) {
@@ -2510,7 +2510,7 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
     // Skip to the end of the function.
     if (!S.Current->getFunction()->canThrow()) {
       S.FFDiag(S.Current->getSource(OpPC),
-                diag::note_constexpr_exception_in_noexcept_func);
+               diag::note_constexpr_exception_in_noexcept_func);
       return false;
     }
     // Jump to the end of the function. The calling function will handle
@@ -2550,8 +2550,8 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
                    CaughtType->isRecordType() && ThrownType->isRecordType();
 
   if (!NeedsCast) {
-    // We dont need to change the value at all. Just jump to the exception table
-    // entry.
+    // We don't need to change the value at all. Just jump to the exception
+    // table entry.
     S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
     S.ThrownValue->Caught = true;
     ++S.ThrownValue->Holders;
@@ -2566,9 +2566,9 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
   ++S.ThrownValue->Holders;
   // Jump to the catch handler in this function.
   S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
-
   return true;
 }
+
 bool Catch(InterpState &S, CodePtr OpPC) { return catchException(S, OpPC); }
 
 bool Throw(InterpState &S, CodePtr OpPC) {
@@ -2704,7 +2704,6 @@ bool CallVar(InterpState &S, CodePtr OpPC, const Function *Func,
   InterpStateCCOverride CCOverride(S, Func->isImmediate());
   bool Success = Interpret(S);
   S.exitFrame();
-
   return Success;
 }
 
@@ -4449,8 +4448,8 @@ PRESERVE_NONE static bool InterpNext(InterpState &S) {
 
 // -fconsteval-profile: a second set of the dispatchers, which differ from
 // the ones above only in ending in a counting InterpNext (one step per
-// instruction, recon/spec/behavior.md 19). Only an evaluation with a
-// profiler enters them, so the plain path is untouched.
+// instruction). Only an evaluation with a profiler enters them, so the plain
+// path is untouched.
 namespace profiled {
 PRESERVE_NONE static bool CountingInterpNext(InterpState &S);
 

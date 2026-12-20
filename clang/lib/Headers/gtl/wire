@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/wire: gtl::implement_wire<T>!() and gtl::implement_wire<T>!(name)
-// (recon/spec/behavior.md 4.2), at namespace scope: defines
+// gtl/wire: gtl::implement_wire<T>!() and gtl::implement_wire<T>!(name),
+// at namespace scope: defines
 // std::meta::wire<T> as @wire on T would, for a class that cannot be
 // changed (every member public). A name argument says under which qualified
 // name T is known, and declares it as an alias of T.

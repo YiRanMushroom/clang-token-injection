@@ -19,10 +19,10 @@
 // normalizeSplicedMemberDecl) and clang/lib/Sema/SemaExprMember.cpp
 // (BuildMemberReferenceExpr for a splice). Differences: a splice that does not
 // depend on a template parameter is a transparent node around the expression
-// it designates (its semantic form; splice-node-decision.md); the operand is
-// evaluated with the bytecode interpreter through sema::evaluateMandated; the
-// fork's overload-set and entity proxy kinds are not handled here. Base class subobject splices (P3293) are
-// our own (buildBaseSubobject).
+// it designates (its semantic form); the operand is evaluated with the
+// bytecode interpreter through sema::evaluateMandated; the fork's overload-set
+// and entity proxy kinds are not handled here. Base class subobject splices
+// (P3293) are our own (buildBaseSubobject).
 //
 //===----------------------------------------------------------------------===//
 
@@ -118,7 +118,7 @@ SpliceSpecifier *SemaReflection::BuildSpliceSpecifier(
                                  TemplateArgs);
 }
 
-// The operand is a constant expression the language requires (EVAL-HELPER):
+// The operand is a constant expression the language requires:
 // its effects are kept only when it is one and designates a reflection.
 bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
                                            ReflectionValue &Result) {
@@ -139,7 +139,7 @@ bool SemaReflection::evaluateSpliceOperand(const SpliceSpecifier *Splice,
     return false;
   }
   Result = Eval.Val.getReflection();
-  // Token reflections (as GCC): a function body or class definition is a
+  // Token reflections: a function body or class definition is a
   // reflection of no entity, and no splice of any form designates it.
   if (Result.isFunctionBody() || Result.isClassDefinition()) {
     Diag(Operand->getExprLoc(), diag::err_ti_splice_token_reflection)
@@ -168,7 +168,7 @@ bool SemaReflection::isExpressionTemplateSplice(const SpliceSpecifier *Splice) {
 }
 
 /// A splice of the template \p TD in an expression without 'template' before
-/// it: as GCC, a warning that the keyword is missing (in
+/// it: a warning that the keyword is missing (in
 /// -Wmissing-template-keyword) if it has template arguments or designates a
 /// function template, after which it is the splice with 'template' it would
 /// be valid as; otherwise an error. Returns false after an error.
@@ -253,7 +253,7 @@ static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
   if (!VD->isLocalVarDeclOrParm() || VD->isStaticLocal())
     return false;
   // A variable usable in constant expressions is named across the lambda
-  // without a capture, as by an id-expression (and as GCC).
+  // without a capture, as by an id-expression.
   if (VD->isUsableInConstantExpressions(S.Context))
     return false;
   if (!S.currentEvaluationContext().isPotentiallyEvaluated())
@@ -291,7 +291,7 @@ ExprResult SemaReflection::ActOnCXXSpliceExpr(SourceLocation TemplateKWLoc,
 }
 
 // A non-dependent splice is kept as a transparent node around the expression
-// it designates (splice-node-decision.md, "Refined design").
+// it designates.
 ExprResult SemaReflection::BuildCXXSpliceExpr(SourceLocation TemplateKWLoc,
                                               SpliceSpecifier *Splice,
                                               bool AllowMemberReference,
@@ -362,6 +362,159 @@ static CXXMethodDecl *designatedCDtor(ReflectionValue R) {
   return const_cast<CXXMethodDecl *>(cast<CXXMethodDecl>(D));
 }
 
+/// The template arguments written after the splice \p Splice.
+static TemplateArgumentListInfo
+spliceTemplateArguments(const SpliceSpecifier *Splice) {
+  TemplateArgumentListInfo Args(Splice->getLAngleLoc(), Splice->getRAngleLoc());
+  for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
+    Args.addArgument(Arg);
+  return Args;
+}
+
+/// A splice of the constructor or destructor \p M (\p R: of a template of
+/// it), with -fsplice-ctor-dtor: a constructor (template) only as the callee
+/// of '[: c :](args)' or '[: c :]{args}'; a destructor only as the member of
+/// 'obj.[: d :]()' (buildMemberSpliceSemantic). The semantic form of a
+/// constructor splice is the lookup of that one declaration, which
+/// BuildSplicedConstructorCall consumes.
+static ExprResult
+spliceConstructor(Sema &S, CXXMethodDecl *M, ReflectionValue R,
+                  SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
+                  bool AllowMemberReference, SpliceCallForm CallForm) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  NamedDecl *Designated = M;
+  if (R.isTemplate())
+    Designated = R.castAsTemplate().getAsTemplateDecl();
+  if (!S.getLangOpts().SpliceCtorDtor) {
+    S.Diag(Loc, diag::err_splice_cdtor_disabled) << Designated << Range;
+    return ExprError();
+  }
+  if (isa<CXXDestructorDecl>(M)) {
+    S.Diag(Loc, diag::err_splice_dtor_use) << 0 << Designated << Range;
+    return ExprError();
+  }
+  if (CallForm == SpliceCallForm::None) {
+    S.Diag(Loc, diag::err_splice_ctor_use)
+        << (AllowMemberReference ? 1 : 0) << Designated << Range;
+    return ExprError();
+  }
+  if (R.isTemplate() && TemplateKWLoc.isInvalid() &&
+      Splice->isSpecialization() &&
+      !checkMissingTemplateKeyword(S, Splice, cast<TemplateDecl>(Designated)))
+    return ExprError();
+  TemplateArgumentListInfo Args = spliceTemplateArguments(Splice);
+  UnresolvedSet<1> Set;
+  Set.addDecl(Designated, AS_public);
+  return UnresolvedLookupExpr::Create(
+      S.Context, /*NamingClass=*/M->getParent(), NestedNameSpecifierLoc(),
+      TemplateKWLoc, DeclarationNameInfo(M->getDeclName(), Loc),
+      /*RequiresADL=*/false, Splice->isSpecialization() ? &Args : nullptr,
+      Set.begin(), Set.end(), /*KnownDependent=*/false,
+      /*KnownInstantiationDependent=*/false);
+}
+
+/// A splice of the declaration \p D: the expression that names it.
+static ExprResult spliceDeclaration(Sema &S, ValueDecl *D, SourceLocation Loc,
+                                    SourceRange Range,
+                                    bool AllowMemberReference) {
+  if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
+    S.Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
+    return ExprError();
+  }
+  // Such a member is not a member of a named class, nor a variable: it
+  // cannot be spliced, also not as the operand of '&'.
+  if (isAnonUnionMemberOutsideClass(D)) {
+    S.Diag(Loc, diag::err_splice_anon_union_member) << D << Range;
+    return ExprError();
+  }
+  D = normalizeSplicedMember(D);
+  // A non-static member is designated only to form a pointer to member (no
+  // implicit 'this->', and unlike an id-expression not even in an
+  // unevaluated operand; as clang-p2996).
+  if (isNonStaticMember(D) && !AllowMemberReference) {
+    S.Diag(Loc, diag::err_splice_member_reference) << D << Range;
+    return ExprError();
+  }
+  if (auto *VD = dyn_cast<VarDecl>(D); VD && checkSpliceVar(S, VD, Range))
+    return ExprError();
+  CXXScopeSpec SS;
+  makeClassScope(S, D, Loc, SS);
+  DeclarationNameInfo NameInfo(D->getDeclName(), Loc);
+  return S.BuildDeclarationNameExpr(SS, NameInfo, D);
+}
+
+/// A splice of the template \p R reflects, with the template arguments
+/// written after it: a variable template or concept specialization, or the
+/// lookup set of exactly that function template.
+static ExprResult spliceTemplate(Sema &S, ReflectionValue R,
+                                 SourceLocation TemplateKWLoc,
+                                 SpliceSpecifier *Splice,
+                                 bool AllowMemberReference) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
+  if (!TD) {
+    S.Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
+    return ExprError();
+  }
+  if (TemplateKWLoc.isInvalid() && !checkMissingTemplateKeyword(S, Splice, TD))
+    return ExprError();
+  if (isa<ClassTemplateDecl, TypeAliasTemplateDecl, TemplateTemplateParmDecl,
+          BuiltinTemplateDecl>(TD)) {
+    S.Diag(Loc, diag::err_splice_type_template_expr)
+        << isa<TypeAliasTemplateDecl>(TD) << TD << Range;
+    return ExprError();
+  }
+  TemplateArgumentListInfo Args = spliceTemplateArguments(Splice);
+  const TemplateArgumentListInfo *ArgsPtr =
+      Splice->isSpecialization() ? &Args : nullptr;
+  CXXScopeSpec SS;
+  makeClassScope(S, TD, Loc, SS);
+  DeclarationNameInfo NameInfo(TD->getDeclName(), Loc);
+  if (auto *VTD = dyn_cast<VarTemplateDecl>(TD))
+    return S.CheckVarTemplateId(SS, NameInfo, VTD, VTD, TemplateKWLoc, ArgsPtr);
+  if (auto *CD = dyn_cast<ConceptDecl>(TD))
+    return S.CheckConceptTemplateId(SS, TemplateKWLoc, NameInfo, CD, CD,
+                                    ArgsPtr);
+  // A function template: the lookup set of exactly that template, without
+  // argument-dependent lookup.
+  if (isNonStaticMember(TD) && !AllowMemberReference) {
+    S.Diag(Loc, diag::err_splice_member_reference) << TD << Range;
+    return ExprError();
+  }
+  UnresolvedSet<1> Set;
+  Set.addDecl(TD, AS_public);
+  return UnresolvedLookupExpr::Create(
+      S.Context, /*NamingClass=*/nullptr, SS.getWithLocInContext(S.Context),
+      TemplateKWLoc, NameInfo, /*RequiresADL=*/false, ArgsPtr, Set.begin(),
+      Set.end(), /*KnownDependent=*/false,
+      /*KnownInstantiationDependent=*/false);
+}
+
+/// A splice of the parameter \p R reflects: in a body of the parameter's
+/// function (any of its declarations; also inside a lambda there), the
+/// parameter at the same position of the definition, also an unnamed one.
+static ExprResult spliceParameter(Sema &S, ReflectionValue R,
+                                  SourceLocation Loc, SourceRange Range) {
+  const ParmVarDecl *P = R.castAsParameter();
+  const auto *Fn = dyn_cast<FunctionDecl>(P->getDeclContext());
+  for (DeclContext *DC = S.CurContext; Fn && DC; DC = DC->getParent()) {
+    auto *Cur = dyn_cast<FunctionDecl>(DC);
+    if (!Cur || Cur->getCanonicalDecl() != Fn->getCanonicalDecl())
+      continue;
+    unsigned Index = P->getFunctionScopeIndex();
+    if (Index >= Cur->getNumParams())
+      break;
+    ParmVarDecl *Param = Cur->getParamDecl(Index);
+    DeclarationNameInfo NameInfo(Param->getDeclName(), Loc);
+    CXXScopeSpec SS;
+    return S.BuildDeclarationNameExpr(SS, NameInfo, Param);
+  }
+  S.Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
+  return ExprError();
+}
+
 ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
                                                SpliceSpecifier *Splice,
                                                bool AllowMemberReference,
@@ -379,150 +532,20 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
         << Splice->isSpecialization() << Range;
     return ExprError();
   }
-
-  // X5 (-fsplice-ctor-dtor): a constructor (template) only as the callee of
-  // '[: c :](args)' or '[: c :]{args}'; a destructor only as the member of
-  // 'obj.[: d :]()' (buildMemberSpliceSemantic). The semantic form of a
-  // constructor splice is the lookup of that one declaration, which
-  // BuildSplicedConstructorCall consumes.
-  if (CXXMethodDecl *M = designatedCDtor(R)) {
-    NamedDecl *Designated = M;
-    if (R.isTemplate())
-      Designated = R.castAsTemplate().getAsTemplateDecl();
-    if (!getLangOpts().SpliceCtorDtor) {
-      Diag(Loc, diag::err_splice_cdtor_disabled) << Designated << Range;
-      return ExprError();
-    }
-    if (isa<CXXDestructorDecl>(M)) {
-      Diag(Loc, diag::err_splice_dtor_use) << 0 << Designated << Range;
-      return ExprError();
-    }
-    if (CallForm == SpliceCallForm::None) {
-      Diag(Loc, diag::err_splice_ctor_use)
-          << (AllowMemberReference ? 1 : 0) << Designated << Range;
-      return ExprError();
-    }
-    if (R.isTemplate() && TemplateKWLoc.isInvalid() &&
-        Splice->isSpecialization() &&
-        !checkMissingTemplateKeyword(SemaRef, Splice,
-                                     cast<TemplateDecl>(Designated)))
-      return ExprError();
-    TemplateArgumentListInfo Args(Splice->getLAngleLoc(),
-                                  Splice->getRAngleLoc());
-    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
-      Args.addArgument(Arg);
-    UnresolvedSet<1> Set;
-    Set.addDecl(Designated, AS_public);
-    return UnresolvedLookupExpr::Create(
-        Ctx, /*NamingClass=*/M->getParent(), NestedNameSpecifierLoc(),
-        TemplateKWLoc, DeclarationNameInfo(M->getDeclName(), Loc),
-        /*RequiresADL=*/false, Splice->isSpecialization() ? &Args : nullptr,
-        Set.begin(), Set.end(), /*KnownDependent=*/false,
-        /*KnownInstantiationDependent=*/false);
-  }
+  if (CXXMethodDecl *M = designatedCDtor(R))
+    return spliceConstructor(SemaRef, M, R, TemplateKWLoc, Splice,
+                             AllowMemberReference, CallForm);
 
   switch (R.getKind()) {
-  case ReflectionKind::Declaration: {
-    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
-    if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
-      Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
-      return ExprError();
-    }
-    // Such a member is not a member of a named class, nor a variable: it
-    // cannot be spliced, also not as the operand of '&' (as GCC).
-    if (isAnonUnionMemberOutsideClass(D)) {
-      Diag(Loc, diag::err_splice_anon_union_member) << D << Range;
-      return ExprError();
-    }
-    D = normalizeSplicedMember(D);
-    // A non-static member is designated only to form a pointer to member
-    // (no implicit 'this->', and unlike an id-expression not even in an
-    // unevaluated operand; as GCC and clang-p2996).
-    if (isNonStaticMember(D) && !AllowMemberReference) {
-      Diag(Loc, diag::err_splice_member_reference) << D << Range;
-      return ExprError();
-    }
-    if (auto *VD = dyn_cast<VarDecl>(D); VD && checkSpliceVar(SemaRef, VD, Range))
-      return ExprError();
-
-    CXXScopeSpec SS;
-    makeClassScope(SemaRef, D, Loc, SS);
-    DeclarationNameInfo NameInfo(D->getDeclName(), Loc);
-    return SemaRef.BuildDeclarationNameExpr(SS, NameInfo, D);
-  }
-
-  case ReflectionKind::Template: {
-    TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
-    if (!TD) {
-      Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
-      return ExprError();
-    }
-    if (TemplateKWLoc.isInvalid() &&
-        !checkMissingTemplateKeyword(SemaRef, Splice, TD))
-      return ExprError();
-    if (isa<ClassTemplateDecl, TypeAliasTemplateDecl, TemplateTemplateParmDecl,
-            BuiltinTemplateDecl>(TD)) {
-      Diag(Loc, diag::err_splice_type_template_expr)
-          << isa<TypeAliasTemplateDecl>(TD) << TD << Range;
-      return ExprError();
-    }
-
-    TemplateArgumentListInfo Args(Splice->getLAngleLoc(),
-                                  Splice->getRAngleLoc());
-    for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
-      Args.addArgument(Arg);
-    const TemplateArgumentListInfo *ArgsPtr =
-        Splice->isSpecialization() ? &Args : nullptr;
-
-    CXXScopeSpec SS;
-    makeClassScope(SemaRef, TD, Loc, SS);
-    DeclarationNameInfo NameInfo(TD->getDeclName(), Loc);
-
-    if (auto *VTD = dyn_cast<VarTemplateDecl>(TD))
-      return SemaRef.CheckVarTemplateId(SS, NameInfo, VTD, VTD, TemplateKWLoc,
-                                        ArgsPtr);
-    if (auto *CD = dyn_cast<ConceptDecl>(TD))
-      return SemaRef.CheckConceptTemplateId(SS, TemplateKWLoc, NameInfo, CD,
-                                            CD, ArgsPtr);
-
-    // A function template: the lookup set of exactly that template, without
-    // argument-dependent lookup.
-    if (isNonStaticMember(TD) && !AllowMemberReference) {
-      Diag(Loc, diag::err_splice_member_reference) << TD << Range;
-      return ExprError();
-    }
-    UnresolvedSet<1> Set;
-    Set.addDecl(TD, AS_public);
-    return UnresolvedLookupExpr::Create(
-        Ctx, /*NamingClass=*/nullptr, SS.getWithLocInContext(Ctx),
-        TemplateKWLoc, NameInfo, /*RequiresADL=*/false, ArgsPtr, Set.begin(),
-        Set.end(), /*KnownDependent=*/false,
-        /*KnownInstantiationDependent=*/false);
-  }
-
-  case ReflectionKind::Parameter: {
-    // Spec 10.4: in a body of the parameter's function (any of its
-    // declarations; also inside a lambda there), the splice names the
-    // parameter at the same position of the definition, also an unnamed one.
-    const ParmVarDecl *P = R.castAsParameter();
-    const auto *Fn = dyn_cast<FunctionDecl>(P->getDeclContext());
-    for (DeclContext *DC = SemaRef.CurContext; Fn && DC;
-         DC = DC->getParent()) {
-      auto *Cur = dyn_cast<FunctionDecl>(DC);
-      if (!Cur || Cur->getCanonicalDecl() != Fn->getCanonicalDecl())
-        continue;
-      unsigned Index = P->getFunctionScopeIndex();
-      if (Index >= Cur->getNumParams())
-        break;
-      ParmVarDecl *Param = Cur->getParamDecl(Index);
-      DeclarationNameInfo NameInfo(Param->getDeclName(), Loc);
-      CXXScopeSpec SS;
-      return SemaRef.BuildDeclarationNameExpr(SS, NameInfo, Param);
-    }
-    Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
-    return ExprError();
-  }
-
+  case ReflectionKind::Declaration:
+    return spliceDeclaration(SemaRef,
+                             const_cast<ValueDecl *>(R.castAsDeclaration()),
+                             Loc, Range, AllowMemberReference);
+  case ReflectionKind::Template:
+    return spliceTemplate(SemaRef, R, TemplateKWLoc, Splice,
+                          AllowMemberReference);
+  case ReflectionKind::Parameter:
+    return spliceParameter(SemaRef, R, Loc, Range);
   case ReflectionKind::Value:
   case ReflectionKind::Object: {
     // A value is spliced as a prvalue, an object as an lvalue designating it.
@@ -531,7 +554,6 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
     auto *OVE = new (Ctx) OpaqueValueExpr(Loc, C->getType(), VK);
     return ConstantExpr::Create(Ctx, OVE, C->getValue());
   }
-
   default:
     // (A base-specifier is spliced only after '.' or '->': BuildMemberSpliceExpr.)
     Diag(Loc, diag::err_splice_expr_kind) << kindName(R) << Range;
@@ -545,11 +567,11 @@ ExprResult SemaReflection::buildSpliceSemantic(SourceLocation TemplateKWLoc,
 
 /// P3293: 'obj.[: b :]' where b designates the direct base class relationship
 /// (D, B) is the B subobject of obj through exactly that base-specifier. obj
-/// is of class D or of a class unambiguously derived from D (GCC accepts only
-/// D, and crashes on a derived class; member splices accept derived classes,
-/// so base splices do too). As for member splices, nothing is looked up, so
-/// nothing is access-checked. \p Base is the object expression, or for '->' a
-/// pointer prvalue to it; \p ObjectType is the (cv-qualified) class type.
+/// is of class D or of a class unambiguously derived from D (member splices
+/// accept derived classes, so base splices do too). As for member splices,
+/// nothing is looked up, so nothing is access-checked. \p Base is the object
+/// expression, or for '->' a pointer prvalue to it; \p ObjectType is the
+/// (cv-qualified) class type.
 static ExprResult buildBaseSubobject(Sema &S, Expr *Base, bool IsArrow,
                                      QualType ObjectType,
                                      CXXRecordDecl *ObjectRD,
@@ -620,6 +642,111 @@ ExprResult SemaReflection::BuildMemberSpliceExpr(Expr *Base,
                                      Splice, CallForm, Semantic.get());
 }
 
+/// What the member splice \p Splice of \p R designates: a member (into
+/// \p Member) or a direct base class relationship (into \p BaseSpec, its
+/// derived class into \p MemberRD); false after a diagnostic.
+static bool designatedMember(Sema &S, ReflectionValue R,
+                             SourceLocation TemplateKWLoc,
+                             SpliceSpecifier *Splice, NamedDecl *&Member,
+                             const CXXBaseSpecifier *&BaseSpec,
+                             CXXRecordDecl *&MemberRD) {
+  SourceLocation Loc = Splice->getBeginLoc();
+  SourceRange Range = Splice->getSourceRange();
+  bool WantsTemplate = TemplateKWLoc.isValid() || Splice->isSpecialization();
+  if ((R.isBaseSpecifier() || R.isDeclaration()) && WantsTemplate) {
+    S.Diag(Loc, diag::err_splice_template_requires_template)
+        << Splice->isSpecialization() << Range;
+    return false;
+  }
+  if (R.isBaseSpecifier()) {
+    BaseSpec = R.castAsBaseSpecifier()->getBaseSpecifier();
+    MemberRD =
+        const_cast<CXXRecordDecl *>(R.castAsBaseSpecifier()->getDerived());
+    return true;
+  }
+  if (R.isDeclaration()) {
+    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
+    if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
+      S.Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
+      return false;
+    }
+    Member = normalizeSplicedMember(D);
+    return true;
+  }
+  if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl()) {
+    auto *TD = R.castAsTemplate().getAsTemplateDecl();
+    Member = TD;
+    return TemplateKWLoc.isValid() ||
+           checkMissingTemplateKeyword(S, Splice, TD);
+  }
+  S.Diag(Loc, diag::err_member_splice_not_member)
+      << ("a " + kindName(R) + " reflection").str() << Range;
+  return false;
+}
+
+/// With -fsplice-ctor-dtor, only 'obj.[: d :]()' for a destructor d: whether
+/// the member splice of \p R (designating \p Member) is not of a constructor
+/// or destructor used otherwise; an error otherwise.
+static bool checkMemberCDtor(Sema &S, ReflectionValue R, NamedDecl *Member,
+                             SpliceCallForm CallForm, SourceLocation Loc,
+                             SourceRange Range) {
+  CXXMethodDecl *M = designatedCDtor(R);
+  if (!M)
+    return true;
+  unsigned Error = 0;
+  if (!S.getLangOpts().SpliceCtorDtor)
+    Error = diag::err_splice_cdtor_disabled;
+  else if (isa<CXXConstructorDecl>(M) || CallForm == SpliceCallForm::None)
+    Error = isa<CXXConstructorDecl>(M) ? diag::err_splice_ctor_use
+                                       : diag::err_splice_dtor_use;
+  if (Error == diag::err_splice_cdtor_disabled) {
+    S.Diag(Loc, Error) << Member << Range;
+    return false;
+  }
+  if (Error) {
+    S.Diag(Loc, Error) << (isa<CXXConstructorDecl>(M) ? 2 : 1) << Member
+                       << Range;
+    return false;
+  }
+  return true;
+}
+
+/// The object expression \p Base of a member splice: a complete class, or a
+/// pointer to one for '->' (as LookupMemberExpr does for a named member:
+/// '->' takes a pointer prvalue, so an array decays). Its class type into
+/// \p ObjectType and \p ObjectRD; false after a diagnostic.
+static bool memberSpliceObject(Sema &S, Expr *&Base, SourceLocation OpLoc,
+                               bool IsArrow, SourceRange Range,
+                               QualType &ObjectType, CXXRecordDecl *&ObjectRD) {
+  if (IsArrow &&
+      (Base->getType()->isPointerType() || Base->getType()->isArrayType())) {
+    ExprResult Converted = S.PerformMemberExprBaseConversion(Base, true);
+    if (Converted.isInvalid())
+      return false;
+    Base = Converted.get();
+  }
+  ObjectType = Base->getType();
+  bool IsPointer = false;
+  if (const auto *PT = ObjectType->getAs<PointerType>()) {
+    IsPointer = true;
+    ObjectType = PT->getPointeeType();
+  }
+  ObjectRD = ObjectType->getAsCXXRecordDecl();
+  if (ObjectRD && IsPointer != IsArrow) {
+    S.Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
+        << Base->getType() << int(IsArrow) << Base->getSourceRange()
+        << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
+    return false;
+  }
+  if (!ObjectRD || IsPointer != IsArrow) {
+    S.Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
+        << Base->getType() << Base->getSourceRange() << Range;
+    return false;
+  }
+  return !S.RequireCompleteType(OpLoc, ObjectType,
+                                diag::err_incomplete_member_access);
+}
+
 ExprResult SemaReflection::buildMemberSpliceSemantic(
     Expr *Base, SourceLocation OpLoc, bool IsArrow,
     SourceLocation TemplateKWLoc, SpliceSpecifier *Splice,
@@ -627,64 +754,16 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
   ReflectionValue R;
   if (!evaluateSpliceOperand(Splice, R))
     return ExprError();
-
   SourceLocation Loc = Splice->getBeginLoc();
   SourceRange Range = Splice->getSourceRange();
-  bool WantsTemplate = TemplateKWLoc.isValid() || Splice->isSpecialization();
-
-  // The member designated, or the direct base class relationship (P3293).
+  // The member designated, or the direct base class relationship.
   NamedDecl *Member = nullptr;
   const CXXBaseSpecifier *BaseSpec = nullptr;
   CXXRecordDecl *MemberRD = nullptr;
-  if (R.isBaseSpecifier()) {
-    if (WantsTemplate) {
-      Diag(Loc, diag::err_splice_template_requires_template)
-          << Splice->isSpecialization() << Range;
-      return ExprError();
-    }
-    BaseSpec = R.castAsBaseSpecifier()->getBaseSpecifier();
-    MemberRD = const_cast<CXXRecordDecl *>(R.castAsBaseSpecifier()->getDerived());
-  } else if (R.isDeclaration()) {
-    if (WantsTemplate) {
-      Diag(Loc, diag::err_splice_template_requires_template)
-          << Splice->isSpecialization() << Range;
-      return ExprError();
-    }
-    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
-    if (auto *FD = dyn_cast<FieldDecl>(D); FD && FD->isUnnamedBitField()) {
-      Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
-      return ExprError();
-    }
-    Member = normalizeSplicedMember(D);
-  } else if (R.isTemplate() && R.castAsTemplate().getAsTemplateDecl()) {
-    auto *TD = R.castAsTemplate().getAsTemplateDecl();
-    Member = TD;
-    if (TemplateKWLoc.isInvalid() &&
-        !checkMissingTemplateKeyword(SemaRef, Splice, TD))
-      return ExprError();
-  } else {
-    Diag(Loc, diag::err_member_splice_not_member)
-        << ("a " + kindName(R) + " reflection").str() << Range;
+  if (!designatedMember(SemaRef, R, TemplateKWLoc, Splice, Member, BaseSpec,
+                        MemberRD) ||
+      !checkMemberCDtor(SemaRef, R, Member, CallForm, Loc, Range))
     return ExprError();
-  }
-  // X5 (-fsplice-ctor-dtor): only 'obj.[: d :]()' for a destructor d.
-  if (CXXMethodDecl *M = designatedCDtor(R)) {
-    unsigned Error = 0;
-    if (!getLangOpts().SpliceCtorDtor)
-      Error = diag::err_splice_cdtor_disabled;
-    else if (isa<CXXConstructorDecl>(M) || CallForm == SpliceCallForm::None)
-      Error = isa<CXXConstructorDecl>(M) ? diag::err_splice_ctor_use
-                                         : diag::err_splice_dtor_use;
-    if (Error == diag::err_splice_cdtor_disabled) {
-      Diag(Loc, Error) << Member << Range;
-      return ExprError();
-    }
-    if (Error) {
-      Diag(Loc, Error) << (isa<CXXConstructorDecl>(M) ? 2 : 1) << Member
-                       << Range;
-      return ExprError();
-    }
-  }
   if (!BaseSpec) {
     MemberRD =
         dyn_cast<CXXRecordDecl>(Member->getDeclContext()->getRedeclContext());
@@ -693,37 +772,10 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
       return ExprError();
     }
   }
-
-  // The object expression: a class, or a pointer to a class for '->' (as
-  // LookupMemberExpr does for a named member: '->' takes a pointer prvalue,
-  // so an array decays).
-  if (IsArrow &&
-      (Base->getType()->isPointerType() || Base->getType()->isArrayType())) {
-    ExprResult Converted = SemaRef.PerformMemberExprBaseConversion(Base, true);
-    if (Converted.isInvalid())
-      return ExprError();
-    Base = Converted.get();
-  }
-  QualType ObjectType = Base->getType();
-  bool IsPointer = false;
-  if (const auto *PT = ObjectType->getAs<PointerType>()) {
-    IsPointer = true;
-    ObjectType = PT->getPointeeType();
-  }
-  CXXRecordDecl *ObjectRD = ObjectType->getAsCXXRecordDecl();
-  if (ObjectRD && IsPointer != IsArrow) {
-    Diag(OpLoc, diag::err_typecheck_member_reference_suggestion)
-        << Base->getType() << int(IsArrow) << Base->getSourceRange()
-        << FixItHint::CreateReplacement(OpLoc, IsArrow ? "." : "->");
-    return ExprError();
-  }
-  if (!ObjectRD || IsPointer != IsArrow) {
-    Diag(OpLoc, diag::err_typecheck_member_reference_struct_union)
-        << Base->getType() << Base->getSourceRange() << Range;
-    return ExprError();
-  }
-  if (SemaRef.RequireCompleteType(OpLoc, ObjectType,
-                                  diag::err_incomplete_member_access))
+  QualType ObjectType;
+  CXXRecordDecl *ObjectRD = nullptr;
+  if (!memberSpliceObject(SemaRef, Base, OpLoc, IsArrow, Range, ObjectType,
+                          ObjectRD))
     return ExprError();
   if (BaseSpec)
     return buildBaseSubobject(SemaRef, Base, IsArrow, ObjectType, ObjectRD,
@@ -731,11 +783,10 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
   if (ObjectRD->getCanonicalDecl() != MemberRD->getCanonicalDecl() &&
       !SemaRef.IsDerivedFrom(OpLoc, ObjectRD, MemberRD)) {
     Diag(Loc, diag::err_member_splice_not_derived)
-        << Member << ObjectType << SourceRange(Base->getBeginLoc(),
-                                               Range.getEnd());
+        << Member << ObjectType
+        << SourceRange(Base->getBeginLoc(), Range.getEnd());
     return ExprError();
   }
-
   // A splice names the member directly: there is no lookup of its name here,
   // hence no access check (whoever formed the reflection had the access).
   // Record the member as found with public access so that no later step
@@ -744,11 +795,7 @@ ExprResult SemaReflection::buildMemberSpliceSemantic(
   LookupResult Found(SemaRef, NameInfo, Sema::LookupMemberName);
   Found.addDecl(Member, AS_public);
   Found.resolveKind();
-
-  TemplateArgumentListInfo Args(Splice->getLAngleLoc(), Splice->getRAngleLoc());
-  for (const TemplateArgumentLoc &Arg : Splice->template_arguments())
-    Args.addArgument(Arg);
-
+  TemplateArgumentListInfo Args = spliceTemplateArguments(Splice);
   CXXScopeSpec SS;
   return SemaRef.BuildMemberReferenceExpr(
       Base, Base->getType(), OpLoc, IsArrow, SS, TemplateKWLoc,
@@ -928,7 +975,7 @@ bool SemaReflection::BuildSpliceScopeSpecifier(CXXScopeSpec &SS,
 // 'namespace A = [: r :];' and 'using namespace [: r :];': the splice
 // designates a namespace or namespace alias other than the global namespace
 // ([namespace.alias], [namespace.udir]). A dependent splice in a
-// using-directive is ill-formed, as in GCC (the names it would make visible
+// using-directive is ill-formed (the names it would make visible
 // are unknown while the template is parsed); in an alias it makes a
 // dependent alias (Sema::ActOnNamespaceAliasDef), not handled here.
 NamespaceBaseDecl *SemaReflection::BuildSpliceNamespace(SpliceSpecifier *Splice,
@@ -968,8 +1015,8 @@ bool SemaReflection::spliceDesignatesTemplate(SpliceSpecifier *Splice) {
          R.isTemplate() && R.castAsTemplate().getAsTemplateDecl();
 }
 
-// 'TT<[: r :]>': GCC accepts a non-dependent splice designating a template
-// and rejects every other unparenthesized splice as a template argument.
+// 'TT<[: r :]>': a non-dependent splice designating a template is accepted;
+// every other unparenthesized splice as a template argument is rejected.
 TemplateName
 SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
   SourceLocation Loc = Splice->getBeginLoc();
@@ -988,7 +1035,7 @@ SemaReflection::BuildSpliceTemplateArgument(SpliceSpecifier *Splice) {
 }
 
 //===----------------------------------------------------------------------===//
-// X5 constructor splices (-fsplice-ctor-dtor)
+// Constructor splices (-fsplice-ctor-dtor)
 //===----------------------------------------------------------------------===//
 
 UnresolvedLookupExpr *SemaReflection::getSplicedConstructor(const Expr *E) {
@@ -1053,7 +1100,7 @@ ExprResult SemaReflection::BuildSplicedConstructorCall(
       Callee->getBeginLoc(), SourceRange(LParenLoc, RParenLoc), Args, Braces);
 }
 
-// As GCC (build_spliced_ctor_call): direct-initialization of a prvalue by
+// Direct-initialization of a prvalue by
 // that constructor alone. Overload resolution has the one candidate
 // (deduction for a template), access is not checked, explicit constructors
 // may be used, and '()' value-initializes, so that an implicit or defaulted
@@ -1107,7 +1154,7 @@ ExprResult SemaReflection::RebuildSplicedConstruction(CXXConstructExpr *E,
                                   Args, E->isListInitialization());
 }
 
-// As GCC (build_new_spliced_ctor): 'new [: c :](args)' is 'new C(prvalue)',
+// 'new [: c :](args)' is 'new C(prvalue)',
 // the prvalue being '[: c :](args)', so the object is initialized in place
 // by that constructor; the allocation function is chosen as for 'new C'.
 // 'new [: c :][n]' initializes every element as '[: c :]()' does, and needs
@@ -1139,7 +1186,7 @@ ExprResult SemaReflection::BuildSplicedConstructorNew(
                         : Initializer || IsArray ? SpliceCallForm::Parens
                                                  : SpliceCallForm::None;
   // In a new-expression a template argument list after the splice needs no
-  // 'template' (as GCC): the splice is built as if it were written.
+  // 'template': the splice is built as if it were written.
   ExprResult Callee = BuildCXXSpliceExpr(
       Splice->isSpecialization() ? Splice->getBeginLoc() : SourceLocation(),
       Splice, /*AllowMemberReference=*/false, Form);

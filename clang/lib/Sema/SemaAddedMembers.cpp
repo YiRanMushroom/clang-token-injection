@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The content tags of added members (T4-HASH): a member that metaprogramming adds to
-// a class attached to the global module keeps its external linkage, but its
+// The content tags of added members: a member that metaprogramming adds to a
+// class attached to the global module keeps its external linkage, but its
 // name carries the ABI tag "inj" followed by 16 hex digits of the FNV-1a 64
 // hash of the canonical spellings of the tokens of the added
 // member-declaration, joined by single spaces. The parser finds the added
@@ -32,12 +32,11 @@
 
 using namespace clang;
 
-/// Whether the members added to \p RD carry the content tag (GCC
-/// cp_added_tagged_class_p): a named class with external linkage, not
-/// attached to a named module (defined once there; an importer calls the
-/// added members). A local class, a class in an unnamed namespace or inside
-/// an unnamed class is left alone before its linkage is computed (an unnamed
-/// class may get a name for linkage purposes later).
+/// Whether the members added to \p RD carry the content tag: a named class with
+/// external linkage, not attached to a named module (defined once there; an
+/// importer calls the added members). A local class, a class in an unnamed
+/// namespace or inside an unnamed class is left alone before its linkage is
+/// computed (an unnamed class may get a name for linkage purposes later).
 static bool isTaggedClass(const CXXRecordDecl *RD) {
   for (const DeclContext *DC = RD; DC; DC = DC->getParent()) {
     if (DC->isFunctionOrMethod())
@@ -51,8 +50,8 @@ static bool isTaggedClass(const CXXRecordDecl *RD) {
   return !RD->isInNamedModule() && RD->isExternallyVisible();
 }
 
-/// The declaration made by \p D that carries the content tag, if any (GCC
-/// cp_added_tag_target): non-virtual member functions other than
+/// The declaration made by \p D that carries the content tag, if any:
+/// non-virtual member functions other than
 /// constructors, destructors and copy and move assignment operators (member
 /// function templates by their templated declaration, which their
 /// specializations copy), static data members, nested classes and
@@ -161,100 +160,118 @@ std::string SemaTokenInjection::onAddedMemberDeclaration(
   return Tag;
 }
 
+/// Appends '#' and the <template-arg> of the constant \p V of type \p T
+/// (Itanium; floating values as the bits of the target format).
+static void appendConstant(ItaniumMangleContext &MC, std::string &Out,
+                           QualType T, const APValue &V) {
+  llvm::raw_string_ostream OS(Out);
+  OS << '#';
+  MC.mangleTemplateArgValue(T, V, OS);
+}
+
+/// Appends a token bound to \p CE: for an entity token, '^^' and the Itanium
+/// <reflection> of the entity (the operand of 'L' 'Dm' ... 'E'); for a value
+/// token, its <template-arg>.
+static void appendBoundToken(ItaniumMangleContext &MC, std::string &Out,
+                             const ConstantExpr *CE, bool IsEntity) {
+  if (!IsEntity) {
+    appendConstant(MC, Out, CE->getType(), CE->getAPValueResult());
+    return;
+  }
+  std::string M;
+  llvm::raw_string_ostream OS(M);
+  MC.mangleTemplateArgValue(CE->getType(), CE->getAPValueResult(), OS);
+  StringRef R(M);
+  R.consume_front("LDm");
+  R.consume_back("E");
+  Out += "^^";
+  Out += R;
+}
+
+/// Appends the character literal \p Tok, spelled \p Spelling: '#' and the
+/// <expr-primary> of the character, then the ud-suffix. False, appending
+/// nothing, if the literal is not valid (it was diagnosed when it was lexed).
+static bool appendCharLiteral(ASTContext &C, Preprocessor &PP,
+                              ItaniumMangleContext &MC, std::string &Out,
+                              const Token &Tok, StringRef Spelling) {
+  DiagnosticsEngine &Diags = C.getDiagnostics();
+  bool Suppressed = Diags.getSuppressAllDiagnostics();
+  Diags.setSuppressAllDiagnostics(true);
+  CharLiteralParser L(Spelling.begin(), Spelling.end(), Tok.getLocation(), PP,
+                      Tok.getKind());
+  Diags.setSuppressAllDiagnostics(Suppressed);
+  if (L.hadError())
+    return false;
+  QualType T = L.isWide()    ? C.WideCharTy
+               : L.isUTF8()  ? (C.getLangOpts().Char8 ? C.Char8Ty : C.CharTy)
+               : L.isUTF16() ? C.Char16Ty
+               : L.isUTF32() ? C.Char32Ty
+               : L.isMultiChar() ? C.IntTy
+                                 : C.CharTy;
+  llvm::APSInt V(llvm::APInt(C.getIntWidth(T), L.getValue(),
+                             /*isSigned=*/true),
+                 T->isUnsignedIntegerType());
+  appendConstant(MC, Out, T, APValue(V));
+  Out += L.getUDSuffix();
+  return true;
+}
+
+/// Appends the canonical spelling of the token \p Tok, which is not bound to
+/// a value or entity.
+static void appendTokenSpelling(ASTContext &C, Preprocessor &PP,
+                                ItaniumMangleContext &MC, std::string &Out,
+                                const Token &Tok) {
+  if (Tok.isAnnotation()) {
+    // An element: as printed (not compiler-independent).
+    llvm::raw_string_ostream OS(Out);
+    TokenSequence::create(C, Tok)->print(OS, C);
+    return;
+  }
+  bool Invalid = false;
+  SmallString<64> Buf;
+  StringRef Spelling = PP.getSpelling(Tok, Buf, &Invalid);
+  if (Tok.is(tok::numeric_constant)) {
+    // By type and value, '#' and the <expr-primary> (42, 0x2a: #Li42E); a
+    // user-defined literal as written.
+    QualType T;
+    APValue V;
+    if (!Invalid && TokenSequence::getNumericLiteralValue(C, Spelling, T, V))
+      appendConstant(MC, Out, T, V);
+    else
+      Out += Spelling;
+    return;
+  }
+  if (Tok.isOneOf(tok::char_constant, tok::wide_char_constant,
+                  tok::utf8_char_constant, tok::utf16_char_constant,
+                  tok::utf32_char_constant)) {
+    if (Invalid || !appendCharLiteral(C, PP, MC, Out, Tok, Spelling))
+      Out += Spelling;
+    return;
+  }
+  // A punctuator by its primary spelling (digraphs, 'and', 'bitor', ...);
+  // identifiers, keywords and string literals as written.
+  if (const char *P = tok::getPunctuatorSpelling(Tok.getKind()))
+    Out += P;
+  else if (const IdentifierInfo *II = Tok.getIdentifierInfo())
+    Out += II->getName();
+  else
+    Out += Spelling;
+}
+
 std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
   ASTContext &C = getASTContext();
   Preprocessor &PP = SemaRef.getPreprocessor();
   std::unique_ptr<ItaniumMangleContext> MC(
       ItaniumMangleContext::create(C, C.getDiagnostics()));
-  // '#' and the <template-arg> of a constant (Itanium; floating values as
-  // the bits of the target format).
-  auto AppendConstant = [&](std::string &Out, QualType T, const APValue &V) {
-    llvm::raw_string_ostream OS(Out);
-    OS << '#';
-    MC->mangleTemplateArgValue(T, V, OS);
-  };
-
   std::string Bytes;
-  SmallString<64> Buf;
   for (const Token &Tok : Toks) {
     if (!Bytes.empty())
       Bytes += ' ';
-    // An entity token: '^^' and the Itanium <reflection> of the entity (the
-    // operand of 'L' 'Dm' ... 'E'); a value token: its <template-arg>.
-    if (const ConstantExpr *CE = TokenSequence::getBoundValue(Tok)) {
-      if (TokenSequence::isEntityToken(Tok)) {
-        std::string M;
-        llvm::raw_string_ostream OS(M);
-        MC->mangleTemplateArgValue(CE->getType(), CE->getAPValueResult(), OS);
-        StringRef R(M);
-        R.consume_front("LDm");
-        R.consume_back("E");
-        Bytes += "^^";
-        Bytes += R;
-      } else {
-        AppendConstant(Bytes, CE->getType(), CE->getAPValueResult());
-      }
-      continue;
-    }
-    if (Tok.isAnnotation()) {
-      // An element: as printed (not compiler-independent).
-      llvm::raw_string_ostream OS(Bytes);
-      TokenSequence::create(C, Tok)->print(OS, C);
-      continue;
-    }
-    bool Invalid = false;
-    Buf.clear();
-    StringRef Spelling = PP.getSpelling(Tok, Buf, &Invalid);
-    if (Tok.is(tok::numeric_constant)) {
-      // By type and value, '#' and the <expr-primary> (42, 0x2a: #Li42E); a
-      // user-defined literal as written.
-      QualType T;
-      APValue V;
-      if (!Invalid && TokenSequence::getNumericLiteralValue(C, Spelling, T, V))
-        AppendConstant(Bytes, T, V);
-      else
-        Bytes += Spelling;
-      continue;
-    }
-    if (Tok.isOneOf(tok::char_constant, tok::wide_char_constant,
-                    tok::utf8_char_constant, tok::utf16_char_constant,
-                    tok::utf32_char_constant) &&
-        !Invalid) {
-      // '#' and the <expr-primary> of the character, then the ud-suffix.
-      // The literal was diagnosed when it was lexed.
-      DiagnosticsEngine &Diags = C.getDiagnostics();
-      bool Suppressed = Diags.getSuppressAllDiagnostics();
-      Diags.setSuppressAllDiagnostics(true);
-      CharLiteralParser L(Spelling.begin(), Spelling.end(), Tok.getLocation(),
-                          PP, Tok.getKind());
-      Diags.setSuppressAllDiagnostics(Suppressed);
-      if (L.hadError()) {
-        Bytes += Spelling;
-        continue;
-      }
-      QualType T = L.isWide()    ? C.WideCharTy
-                   : L.isUTF8()  ? (C.getLangOpts().Char8 ? C.Char8Ty : C.CharTy)
-                   : L.isUTF16() ? C.Char16Ty
-                   : L.isUTF32() ? C.Char32Ty
-                   : L.isMultiChar() ? C.IntTy
-                                     : C.CharTy;
-      llvm::APSInt V(llvm::APInt(C.getIntWidth(T), L.getValue(),
-                                 /*isSigned=*/true),
-                     T->isUnsignedIntegerType());
-      AppendConstant(Bytes, T, APValue(V));
-      Bytes += L.getUDSuffix();
-      continue;
-    }
-    // A punctuator by its primary spelling (digraphs, 'and', 'bitor', ...);
-    // identifiers, keywords and string literals as written.
-    if (const char *P = tok::getPunctuatorSpelling(Tok.getKind()))
-      Bytes += P;
-    else if (const IdentifierInfo *II = Tok.getIdentifierInfo())
-      Bytes += II->getName();
+    if (const ConstantExpr *CE = TokenSequence::getBoundValue(Tok))
+      appendBoundToken(*MC, Bytes, CE, TokenSequence::isEntityToken(Tok));
     else
-      Bytes += Spelling;
+      appendTokenSpelling(C, PP, *MC, Bytes, Tok);
   }
-
   // FNV-1a 64.
   uint64_t H = 0xcbf29ce484222325ULL;
   for (unsigned char B : Bytes) {

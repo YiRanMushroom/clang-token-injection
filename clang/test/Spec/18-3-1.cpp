@@ -110,15 +110,18 @@ int plain() { return 1; }   // nothing generated: not printed
 // FMT-NEXT:int made = 3;
 // FMT-NEXT:} // namespace ns
 
-// Beside the file, the line of each declaration it shows as generated or changed (clangd's go-to-definition).
+// Beside the file, the line of each declaration it shows as generated or changed (clangd's go-to-definition),
+// and with '~' of each other member of a class it shows (for the names of the view).
 // RUN: FileCheck %s --check-prefix=LINES --match-full-lines < %t/gen/a.cpp.gen.cpp.lines
 // LINES:5 widget
+// LINES-NEXT:6 ~widget::name
 // LINES-NEXT:8 widget::id
 // LINES-NEXT:9 widget::twice int (void) const
 // LINES-NEXT:9 30 =widget::id
 // LINES-NEXT:12 box<double>
 // LINES-NEXT:14 box<double>::value
 // LINES-NEXT:17 ref<circle>
+// LINES-NEXT:17 26 =circle
 // LINES-NEXT:19 ref<circle>::area int (void) const
 // LINES-NEXT:21 ref<circle>::unused int (void) const
 // LINES-NEXT:25 sq int (int)

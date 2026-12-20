@@ -8,8 +8,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the substitute, extract and reflect_constant metafunction builtins
-// (G6): the checks of their calls and the MetaSemaImpl services the group
+// Sema for the substitute, extract and reflect_constant metafunction
+// builtins: the checks of their calls and the MetaSemaImpl services the group
 // uses.
 //
 // The MetaSemaImpl substitution services are adapted from bloomberg/clang-p2996,

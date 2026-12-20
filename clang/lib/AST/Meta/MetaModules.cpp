@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Modules (recon/spec/behavior.md 5.2-5.4): __builtin_ti_module and
+// Modules: __builtin_ti_module and
 // __builtin_ti_module_query (BuiltinsTokenInjection.td), for the <meta>
 // functions of clang/lib/Headers/cxx/__meta/modules.h. Routed from the
 // TokenInjection group (MetaTokens.cpp).
@@ -18,9 +18,9 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/TokenInjectionSema.h"
 #include "clang/AST/TokenSequence.h"
-#include "clang/Basic/TokenKinds.h"
 #include "clang/Basic/DiagnosticMeta.h"
 #include "clang/Basic/Module.h"
+#include "clang/Basic/TokenKinds.h"
 
 using namespace clang;
 using namespace clang::meta;
@@ -109,6 +109,52 @@ static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
   return true;
 }
 
+/// What add_module_export of \p Which (a module, or an entity) gave:
+/// nothing, or the error, \p NotExportable if it cannot be exported.
+static bool moduleExportResult(MetaContext &Ctx,
+                               TokenInjectionSema::ModuleExportResult Which,
+                               const char *NotExportable, APValue &Result) {
+  switch (Which) {
+  case TokenInjectionSema::ModuleExportResult::Exported:
+    Result = APValue(ReflectionValue());
+    return true;
+  case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
+    Ctx.fail(diag::note_meta_library_error)
+        << "add_module_export: this translation unit is not a module "
+           "interface unit";
+    return false;
+  case TokenInjectionSema::ModuleExportResult::NotExportable:
+    Ctx.fail(diag::note_meta_library_error) << NotExportable;
+    return false;
+  }
+  llvm_unreachable("unknown module export result");
+}
+
+/// add_module_export(r): a module as `export import`, a using-declaration
+/// or another entity as `export using`.
+static bool addModuleExport(MetaContext &Ctx, TokenInjectionSema &TIS,
+                            ReflectionValue R, APValue &Result) {
+  if (R.isModule())
+    return moduleExportResult(
+        Ctx,
+        TIS.addModuleReexport(R.castAsModule(), Ctx.getMetafunctionCallRange()),
+        "add_module_export: not a module this translation unit imports",
+        Result);
+  const Decl *D = R.isUsingDeclaration()
+                      ? R.castAsUsingDeclaration()
+                      : getExportableEntity(Ctx, R, "add_module_export",
+                                            /*AllowNamespace=*/true);
+  if (!D)
+    return false;
+  return moduleExportResult(
+      Ctx,
+      TIS.addModuleExport(const_cast<Decl *>(D),
+                          Ctx.getMetafunctionCallRange()),
+      "add_module_export: not a namespace-scope entity of this module that "
+      "can be exported",
+      Result);
+}
+
 /// 0 (): current_module. 1 (s): the module named by the tokens s, which must
 /// be imported (reflect_module!). 2 (r): add_module_export.
 bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
@@ -139,51 +185,8 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
     Result = APValue(ReflectionValue::makeModule(M));
     return true;
   }
-  if (Op == 2 && Args[1].getReflection().isModule()) {
-    // A module: as `export import` (behavior.md 5.3).
-    switch (TIS->addModuleReexport(Args[1].getReflection().castAsModule(),
-                                   Ctx.getMetafunctionCallRange())) {
-    case TokenInjectionSema::ModuleExportResult::Exported:
-      Result = APValue(ReflectionValue());
-      return true;
-    case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
-      Ctx.fail(diag::note_meta_library_error)
-          << "add_module_export: this translation unit is not a module "
-             "interface unit";
-      return false;
-    case TokenInjectionSema::ModuleExportResult::NotExportable:
-      Ctx.fail(diag::note_meta_library_error)
-          << "add_module_export: not a module this translation unit imports";
-      return false;
-    }
-  }
-  if (Op == 2) {
-    // A using-declaration: as `export using` (behavior.md 5.4a).
-    const Decl *D =
-        Args[1].getReflection().isUsingDeclaration()
-            ? Args[1].getReflection().castAsUsingDeclaration()
-            : getExportableEntity(Ctx, Args[1].getReflection(),
-                                  "add_module_export",
-                                  /*AllowNamespace=*/true);
-    if (!D)
-      return false;
-    switch (TIS->addModuleExport(const_cast<Decl *>(D),
-                                 Ctx.getMetafunctionCallRange())) {
-    case TokenInjectionSema::ModuleExportResult::Exported:
-      Result = APValue(ReflectionValue());
-      return true;
-    case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
-      Ctx.fail(diag::note_meta_library_error)
-          << "add_module_export: this translation unit is not a module "
-             "interface unit";
-      return false;
-    case TokenInjectionSema::ModuleExportResult::NotExportable:
-      Ctx.fail(diag::note_meta_library_error)
-          << "add_module_export: not a namespace-scope entity of this module "
-             "that can be exported";
-      return false;
-    }
-  }
+  if (Op == 2)
+    return addModuleExport(Ctx, *TIS, Args[1].getReflection(), Result);
   Ctx.failHard(diag::note_meta_library_error)
       << "unknown operation of __builtin_ti_module";
   return false;
@@ -192,14 +195,13 @@ bool meta::evaluateModule(MetaContext &Ctx, ArrayRef<MetaArg> Args,
 /// 0 (r): is_exported.
 bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
                                APValue &Result) {
-  // is_native_module (recon/spec/behavior.md 4.5): whether this is the
-  // native build.
+  // is_native_module: whether this is the native build.
   if (Args[0].getInt().getSExtValue() == 1) {
     Result = Ctx.makeInt(Ctx.getLangOpts().GcppNativeBuild ? 1 : 0);
     return true;
   }
   // A using-declaration: whether it is exported (written with export, or
-  // after add_module_export), as an entity is (behavior.md 5.4a).
+  // after add_module_export), as an entity is.
   const ReflectionValue &R = Args[1].getReflection();
   const Decl *D = R.isUsingDeclaration()
                       ? R.castAsUsingDeclaration()

@@ -2691,6 +2691,8 @@ printTo(raw_ostream &OS, ArrayRef<TA> Args, const PrintingPolicy &Policy,
     // Print the argument into a string.
     SmallString<128> Buf;
     llvm::raw_svector_ostream ArgOS(Buf);
+    if (Policy.Callbacks)
+      Policy.Callbacks->startedTemporary(ArgOS);
     const TemplateArgument &Argument = getArgument(Arg);
     if (Argument.getKind() == TemplateArgument::Pack) {
       if (Argument.pack_size() && !FirstArg)
@@ -2713,6 +2715,8 @@ printTo(raw_ostream &OS, ArrayRef<TA> Args, const PrintingPolicy &Policy,
     if (FirstArg && ArgString.starts_with(":"))
       OS << ' ';
 
+    if (Policy.Callbacks)
+      Policy.Callbacks->movedTemporary(ArgOS, OS, OS.tell());
     OS << ArgString;
 
     // If the last character of our string is '>', add another space to

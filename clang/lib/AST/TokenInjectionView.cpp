@@ -46,9 +46,9 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   llvm::DenseSet<const CXXRecordDecl *> Printed;
   /// Where each generated or changed declaration is (printGeneratedView).
   SmallVectorImpl<ViewEntry> *Entries = nullptr;
-  void entry(const Decl *X) {
+  void entry(const Decl *X, ViewEntry::EntryKind Kind = ViewEntry::Changed) {
     if (Entries)
-      Entries->push_back({Out.tell(), viewKey(X)});
+      Entries->push_back({Out.tell(), viewKey(X), Kind});
   }
   /// The namespaces open, outermost first: declarations of one namespace
   /// that follow each other share them.
@@ -122,11 +122,44 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   /// Blocks and macro declarations are not printed again.
   bool commentUnnameable() const override { return true; }
 
-  /// Where each name the view writes is: names written into a temporary
-  /// string (a function's declarator, template arguments) have no place.
+  /// The names written into the temporary streams the printers announce
+  /// (startedTemporary), by stream, at their offsets there.
+  mutable llvm::DenseMap<const raw_ostream *, SmallVector<ViewEntry, 2>>
+      Temporaries;
+
+  /// Where each name the view writes is: a name written into a temporary
+  /// stream has its place once its text is written to the view (template
+  /// arguments); names written into a temporary string no printer announces
+  /// (a function's declarator) have none.
   void printingName(raw_ostream &OS, const NamedDecl *ND) const override {
-    if (Entries && &OS == &Out)
-      Entries->push_back({Out.tell(), viewKey(ND), /*Reference=*/true});
+    if (!Entries)
+      return;
+    if (&OS == &Out)
+      Entries->push_back({Out.tell(), viewKey(ND), ViewEntry::Reference});
+    else if (auto It = Temporaries.find(&OS); It != Temporaries.end())
+      It->second.push_back({OS.tell(), viewKey(ND), ViewEntry::Reference});
+  }
+
+  void startedTemporary(const raw_ostream &Temp) const override {
+    if (Entries)
+      Temporaries[&Temp].clear();
+  }
+
+  void movedTemporary(const raw_ostream &Temp, raw_ostream &To,
+                      uint64_t At) const override {
+    auto It = Temporaries.find(&Temp);
+    if (It == Temporaries.end())
+      return;
+    SmallVector<ViewEntry, 2> Moved = std::move(It->second);
+    Temporaries.erase(It);
+    auto Outer = Temporaries.find(&To);
+    for (ViewEntry &E : Moved) {
+      E.Offset += At;
+      if (&To == &Out)
+        Entries->push_back(std::move(E));
+      else if (Outer != Temporaries.end())
+        Outer->second.push_back(std::move(E));
+    }
   }
 
   bool skipDecl(const Decl *X) const override {
@@ -447,8 +480,10 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       // A member a block or decorator injected has its body, used or not.
       bool DeclarationOnly = Note.empty() && declarationOnly(Class, M);
       uninstantiatedComment(M, DeclarationOnly);
-      if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
-        entry(M);
+      // A member written in the class has its place too, for the names of
+      // the view: it is not shown as generated.
+      bool Changed = !Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced);
+      entry(M, Changed ? ViewEntry::Changed : ViewEntry::Shown);
       printDecl(M, Policy, DeclarationOnly);
     }
     Flush();

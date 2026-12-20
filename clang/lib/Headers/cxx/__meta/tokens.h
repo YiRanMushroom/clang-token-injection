@@ -251,7 +251,7 @@ consteval token_sequence tokenize(const _Ts &...__pieces) {
 }
 
 #if __has_include(<string_view>)
-/// Where the text of tokenize comes from (spec 1.3): it starts at
+/// Where the text of tokenize comes from: it starts at
 /// file:line:column (1-based), and positions go on from there, a newline
 /// starting the next line at column 1. Diagnostics on the tokens use them.
 struct text_origin {
@@ -379,7 +379,7 @@ consteval __token_text identifier_of(token __t) {
 /// The primary spelling of a punctuator.
 // A template, so that in native code std::meta::native::symbol_of (found
 // along with this one by argument-dependent lookup on the enumeration) is
-// chosen (4.4).
+// chosen.
 template <class = void> consteval __token_text symbol_of(punctuator __p) {
   return __token_text(__builtin_ti_token_text(3, static_cast<int>(__p)));
 }

@@ -6,7 +6,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Asking the compiler from native code (recon/spec/behavior.md 4.4).
+ * Asking the compiler from native code.
  *
  * Native side: namespace std::meta::native. A query is a wire_data list
  *   { name, argument... }
@@ -88,7 +88,7 @@ namespace meta {
 
 enum class class_key; // token-reflections.h
 
-/// A reflection crosses as a handle of the native call (4.4): the program
+/// A reflection crosses as a handle of the native call: the program
 /// passes ^^T, native code gets a std::meta::native::info.
 template <class _Tp>
   requires same_as<_Tp, info>
@@ -101,7 +101,7 @@ struct wire<_Tp> {
     return __builtin_ti_native_type(1, __d.template as<unsigned long long>());
   }
 };
-// The native code has native::info where the program has info (4.4): a
+// The native code has native::info where the program has info: a
 // reflection crosses both ways (wire<info> has to and from), so this is not
 // translate_wire (only for types without from, 4.2), but the same spelling
 // mechanism.
@@ -119,7 +119,7 @@ struct wire<_Tp> {
   }
 };
 
-// ---- program side: token sequences in native code (4.4) -----------------
+// ---- program side: token sequences in native code -----------------
 // A native::token_sequence is a handle of the reflection that the program's
 // token_sequence holds (wire<token_sequence>).
 
@@ -462,14 +462,14 @@ __lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
   return __query(__name, __a...);
 }
 
-// ---- values of structural types (4.4) ------------------------------------
+// ---- values of structural types ------------------------------------
 // extract, reflect_constant and reflect_constant_array read and build a value
 // by what the language says about its type, as the compiler does
 // (SemaNativeQuery.cpp, LibraryValues): scalars, enumerations, info, token
 // sequences, arrays, classes whose bases and non-static data members are all
 // public and none mutable (the list of the bases, then the members, in
-// order), and a type structural through its structural_interface (chapter
-// 16) as its r: to_structural and from_structural run here.
+// order), and a type structural through its structural_interface
+// as its r: to_structural and from_structural run here.
 
 class token_sequence;
 
@@ -622,14 +622,14 @@ template <class _Tp> _Tp extract(info __r) {
   }
 }
 
-// ---- token sequences in native code (4.4) -------------------------------
+// ---- token sequences in native code -------------------------------
 
 class token;
 class token_sequence;
 template <class _Dp = void> wire_data __arg(const token &__t);
 template <class _Dp = void> wire_data __arg(const token_sequence &__s);
 
-/// A token in native code (4.4), valid only during the native call that
+/// A token in native code, valid only during the native call that
 /// obtained it: a handle of the program's token.
 class token {
   info __r_;
@@ -639,7 +639,7 @@ public:
   constexpr info __info() const noexcept { return __r_; }
 };
 
-/// A token sequence in native code (4.4), valid only during the native call
+/// A token sequence in native code, valid only during the native call
 /// that obtained it; token_sequence{} is the empty sequence. The operations
 /// are those of std::meta::token_sequence, answered by the compiler.
 class token_sequence {
@@ -819,7 +819,7 @@ template <class... _Ts> token str_lit(const _Ts &...__pieces) {
 template <class... _Ts> token_sequence tokenize(const _Ts &...__pieces) {
   return __result_tokens(__query("tokenize", __pieces...));
 }
-/// Where the text of tokenize comes from (spec 1.3), as in std::meta: the
+/// Where the text of tokenize comes from, as in std::meta: the
 /// text starts at file:line:column (1-based). A type of its own, so that
 /// tokenize(text_origin{...}, ...) in native code finds only this tokenize.
 struct text_origin {
@@ -876,7 +876,7 @@ bool is_value_token(const token &__t) {
   return __result_bool(__lquery<_Dp>("is_value_token", __t));
 }
 /// Whether __t and the token after it were written with no space between
-/// them (1.5).
+/// them.
 template <class _Dp = void>
 bool is_joint(const token &__t) {
   return __result_bool(__lquery<_Dp>("is_joint", __t));
@@ -890,7 +890,7 @@ template <class _Dp = void>::std::string spelling_of(const token &__t) {
 template <class _Dp = void> info literal_of(const token &__t) {
   return __result_info(__lquery<_Dp>("literal_of", __t));
 }
-/// gtl::literal_value<_Tp>(__t) (17.1): the value of the literal token __t
+/// gtl::literal_value<_Tp>(__t): the value of the literal token __t
 /// as the compiler reads it, converted to _Tp (arithmetic) there by the rules
 /// of the compile-time literal_value; __literal_text: the text of an
 /// ordinary or UTF-8 string literal.
@@ -969,7 +969,7 @@ class_key class_key_of(info __d) {
   return static_cast<class_key>(__lquery<_Dp>("class_key_of", __d)[1].template as<long long>());
 }
 /// One entry per mem-initializer of the function-body \p __b: what it
-/// initializes and its initializer (1.6).
+/// initializes and its initializer.
 template <class _Dp = void>
 ::std::vector<::std::pair<info, token_sequence>>
 member_initializers_of(info __b) {
@@ -981,7 +981,7 @@ member_initializers_of(info __b) {
   return __r;
 }
 #endif
-/// One pair per macro of \p __d: its name and its replacement list (3.9).
+/// One pair per macro of \p __d: its name and its replacement list.
 template <class _Dp = void>
 ::std::vector<::std::pair<::std::string, ::std::string>>
 preprocessor_definitions(info __d) {
@@ -1228,7 +1228,7 @@ template <class _Dp = void> info current_namespace() {
 
 } // namespace native
 
-// A token sequence crosses as a handle of the native call (4.4), both ways:
+// A token sequence crosses as a handle of the native call, both ways:
 // the program passes ^^{ ... }, native code gets a native::token_sequence;
 // native code returns one, the program gets a token_sequence it can inject.
 template <class _Tp>

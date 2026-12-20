@@ -20,21 +20,20 @@
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclContextInternals.h"
 #include "clang/AST/DeclFriend.h"
+#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/AST/TokenSequence.h"
 #include "clang/Basic/Module.h"
 #include "clang/Lex/HeaderSearch.h"
 #include "clang/Lex/Preprocessor.h"
-#include "clang/Sema/EffectJournal.h"
-#include "clang/AST/ReflectionPreprocessor.h"
 #include "clang/Lex/Token.h"
+#include "clang/Sema/EffectJournal.h"
+#include "clang/Sema/Scope.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "clang/Lex/Token.h"
-#include "clang/Sema/Scope.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include <functional>
 
@@ -143,9 +142,8 @@ private:
 } // namespace
 
 void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
-                                   const TokenSequence *Seq,
-                                   SourceRange Call) {
-  // Spec 0.3a: the tokens are located at the construct that inserted them,
+                                   const TokenSequence *Seq, SourceRange Call) {
+  // The tokens are located at the construct that inserted them,
   // the block, wherever the call is and wherever the tokens go.
   SourceRange Site = Call;
   if (Source.Block && Source.Block->getLocation().isValid())
@@ -158,7 +156,7 @@ void EffectJournal::queueInjection(InjectionSource Source, Decl *Target,
 SmallVector<PendingInjection, 2>
 EffectJournal::takePendingInjections(InjectionSource Source) {
   // The evaluation has ended: what queue_meta_function queued for it is
-  // applied now (behavior.md 15.3), in the order of the calls.
+  // applied now, in the order of the calls.
   SmallVector<PendingMetaFunction, 2> Apply;
   llvm::erase_if(MetaFunctions, [&](const PendingMetaFunction &M) {
     if (M.Source != Source)
@@ -179,8 +177,8 @@ EffectJournal::takePendingInjections(InjectionSource Source) {
   return Taken;
 }
 
-const ReflectedPreprocessorPart *
-EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
+const ReflectedPreprocessorPart *EffectJournal::inputPlace(unsigned Session,
+                                                           unsigned Offset) {
   const ReflectedPreprocessorPart *&P = InputPlaces[{Session, Offset}];
   if (!P) {
     Token Tok;
@@ -195,7 +193,7 @@ EffectJournal::inputPlace(unsigned Session, unsigned Offset) {
 
 const ReflectedPreprocessorPart *
 EffectJournal::currentInput(InjectionSource Source) {
-  // An operator macro's input is at the end (spec 3.4a): session 0.
+  // An operator macro's input is at the end: session 0.
   if (S.TokenInjection().isOperatorMacroBlock(Source.Block))
     return inputPlace(0, 0);
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
@@ -281,8 +279,7 @@ void EffectJournal::dropAtRuntimeOfMembers(const Decl *Replaced) {
     return false;
   };
   llvm::erase_if(AtRuntime, [&](const std::pair<PendingInjection, bool> &E) {
-    return IsMember(E.first.Source.Decorated) ||
-           IsMember(E.first.Source.Block);
+    return IsMember(E.first.Source.Decorated) || IsMember(E.first.Source.Block);
   });
 }
 
@@ -335,7 +332,7 @@ public:
       return;
     // The members it added are the last ones (what joined later was undone
     // first): taken out in time proportional to their number, not to the
-    // class's (FIX-A5-CLASS-TRIAL).
+    // class's.
     S.OpenEntity().removeTrailingMembers(*OC, LastBefore);
     // Also a field that redeclares a member, laid out but no member.
     OC->truncateFields(FieldsBefore);
@@ -391,8 +388,7 @@ private:
 
 bool EffectJournal::sameAnnotation(ASTContext &C, const CXX26AnnotationAttr *A,
                                    const CXX26AnnotationAttr *B) {
-  if (!C.hasSameUnqualifiedType(A->getArg()->getType(),
-                                B->getArg()->getType()))
+  if (!C.hasSameUnqualifiedType(A->getArg()->getType(), B->getArg()->getType()))
     return false;
   llvm::FoldingSetNodeID IA, IB;
   A->getValue().Profile(IA);
@@ -407,7 +403,7 @@ bool EffectJournal::annotate(Decl *Entity, ReflectionValue Value,
   if (!New)
     return false;
   // An equal annotation on any declaration of the entity, written or added
-  // (GCC: annotations are a set unless duplicates are allowed).
+  // (annotations are a set unless duplicates are allowed).
   if (!AllowDuplicates)
     for (const Decl *R : Entity->redecls())
       for (const auto *Old : R->specific_attrs<CXX26AnnotationAttr>())
@@ -468,8 +464,8 @@ bool EffectJournal::setBody(const FunctionDecl *FD, const TokenSequence *Body,
   return true;
 }
 
-bool EffectJournal::nativeDecorate(bool Implementation, Decl *D,
-                                   StringRef Name, SourceRange Site) {
+bool EffectJournal::nativeDecorate(bool Implementation, Decl *D, StringRef Name,
+                                   SourceRange Site) {
   return S.TokenInjection().native().decorate(Implementation, D, Name, Site);
 }
 
@@ -511,7 +507,7 @@ bool EffectJournal::nativeLookup(const APValue &Scope, StringRef Name,
 }
 
 void EffectJournal::nativeDependsOn(StringRef Path) {
-  // Spec 2.7: the dependency output is outside the compiler, so the record
+  // The dependency output is outside the compiler, so the record
   // waits until the evaluation commits; an undone one (an is_well_formed
   // trial) leaves none.
   struct DependsOn final : JournalEntry {
@@ -549,7 +545,7 @@ void EffectJournal::nativeRequestPolicy(unsigned Policy, SourceLocation Loc) {
 }
 
 void EffectJournal::recordCounter() {
-  // Spec 2.7: a trial gives back the values of __COUNTER__ it took.
+  // A trial gives back the values of __COUNTER__ it took.
   struct Counter final : JournalEntry {
     unsigned Value;
     Counter(unsigned Value) : Value(Value) {}
@@ -574,7 +570,7 @@ namespace {
 class ExportedEntity final : public JournalEntry {
 public:
   void undo(Sema &) override {
-    for (auto [D, Kind] : Old) {
+    for (auto [D, Kind] : llvm::reverse(Old)) {
       D->setModuleOwnershipKind(Kind);
       if (auto *ND = dyn_cast<NamedDecl>(D))
         ND->invalidateCachedLinkage();
@@ -590,154 +586,200 @@ public:
 };
 } // namespace
 
-TokenInjectionSema::ModuleExportResult
-EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
-  Module *Cur = S.Context.getCurrentNamedModule();
-  if (!Cur || !Cur->isInterfaceOrPartition())
-    return ModuleExportResult::NotInterfaceUnit;
-  // A namespace-scope entity attached to this module, outside an unnamed
-  // namespace (where export cannot be written either); an entity of another
-  // module is not exportable here even if that module exports it.
-  Module *Owner = D->getOwningModule();
+/// Whether add_module_export may export \p D from the module interface
+/// \p Cur: a namespace-scope entity attached to this module, outside an
+/// unnamed namespace (where export cannot be written either), that export
+/// can be written on. An entity of another module is not exportable here
+/// even if that module exports it.
+static bool isExportable(const Decl *D, const Module *Cur) {
+  const Module *Owner = D->getOwningModule();
   if (!Owner || Owner->getTopLevelModule() != Cur->getTopLevelModule() ||
       Owner->isGlobalModule() || Owner->isPrivateModule() ||
       D->isFromASTFile() ||
       !D->getDeclContext()->getRedeclContext()->isFileContext() ||
       D->isInAnonymousNamespace())
-    return ModuleExportResult::NotExportable;
+    return false;
   // export cannot be written on an enumerator (an unscoped enum's is in the
   // enclosing namespace's scope, but declared by the enum), nor on a name
   // with internal linkage.
   if (isa<EnumConstantDecl>(D))
-    return ModuleExportResult::NotExportable;
-  if (const auto *ND = dyn_cast<NamedDecl>(D);
-      ND && !isa<NamespaceDecl>(ND) &&
-      ND->getFormalLinkage() == Linkage::Internal)
-    return ModuleExportResult::NotExportable;
-  if (isExportedEntity(D))
-    return ModuleExportResult::Exported;
-  auto Entry = std::make_unique<ExportedEntity>();
-  auto Export = [&](Decl *E) {
-    for (Decl *R : E->redecls()) {
+    return false;
+  const auto *ND = dyn_cast<NamedDecl>(D);
+  return !ND || isa<NamespaceDecl>(ND) ||
+         ND->getFormalLinkage() != Linkage::Internal;
+}
+
+namespace {
+/// Makes declarations exported for add_module_export, recording their old
+/// module ownership in an ExportedEntity.
+class EntityExporter {
+public:
+  /// \p DeferredSet: Sema's namespaces exported when their definitions end.
+  EntityExporter(Sema &S, Module *Cur, ExportedEntity &Entry,
+                 llvm::SmallPtrSetImpl<const NamespaceDecl *> &DeferredSet)
+      : S(S), Cur(Cur), Entry(Entry), DeferredSet(DeferredSet) {}
+
+  /// Every declaration of \p D.
+  void exportRedecls(Decl *D) {
+    for (Decl *R : D->redecls()) {
       if (R->isFromASTFile())
         continue;
-      Entry->Old.push_back({R, R->getModuleOwnershipKind()});
+      Entry.Old.push_back({R, R->getModuleOwnershipKind()});
       R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
       if (auto *ND = dyn_cast<NamedDecl>(R))
         ND->invalidateCachedLinkage();
     }
-  };
-  Export(D);
-  // A using-declaration: also the names it brings in (a using enum's
-  // enumerators), as export using would (behavior.md 5.4a).
-  if (auto *UD = dyn_cast<BaseUsingDecl>(D))
-    for (UsingShadowDecl *Shadow : UD->shadows())
-      Export(Shadow);
-  // As with a written export, the namespaces around the entity are exported
-  // too, so that lookup reaches it: their definitions in this module. A
-  // definition still open is exported where it ends (as for a written
-  // export, Sema::ActOnStartExportDecl's DeferredExportedNamespaces): exported
-  // now, it would export every declaration that follows in it.
-  auto IsOpen = [&](const NamespaceDecl *R) {
-    for (const DeclContext *C = S.CurContext; C; C = C->getLexicalParent())
-      if (C == R)
-        return true;
-    return false;
-  };
-  for (DeclContext *DC = D->getDeclContext()->getRedeclContext();
-       auto *NS = dyn_cast<NamespaceDecl>(DC);
-       DC = NS->getParent()->getRedeclContext())
-    for (NamespaceDecl *R : NS->redecls()) {
-      Module *M = R->getOwningModule();
-      if (R->isFromASTFile() || !M ||
-          M->getTopLevelModule() != Cur->getTopLevelModule() ||
-          R->getModuleOwnershipKind() ==
-              Decl::ModuleOwnershipKind::VisibleWhenImported)
-        continue;
-      if (IsOpen(R)) {
-        if (S.DeferredExportedNamespaces.insert(R).second) {
-          Entry->Deferred.push_back(R);
-          Entry->DeferredSet = &S.DeferredExportedNamespaces;
-        }
-        continue;
-      }
-      Entry->Old.push_back({R, R->getModuleOwnershipKind()});
-      R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
-    }
-  if (auto *TD = dyn_cast<TemplateDecl>(D))
-    if (Decl *Pattern = TD->getTemplatedDecl())
-      Export(Pattern);
-  // A using-declaration: the names it brings in (export using).
-  if (auto *UD = dyn_cast<UsingDecl>(D))
-    for (UsingShadowDecl *Shadow : UD->shadows())
-      Export(Shadow);
-  // The enumerators of an unscoped enum are found unqualified as if export
-  // had been written on the enum.
-  if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
-    if (EnumDecl *Def = ED->getDefinition())
-      for (EnumConstantDecl *E : Def->enumerators())
-        Export(E);
-  // A namespace (behavior.md 5.3): every declaration in it that export could
-  // be written on, nested namespaces included, as if declared inside export
-  // namespace; the others are left as they are.
-  std::function<void(DeclContext *)> ExportMembers = [&](DeclContext *DC) {
+  }
+
+  /// What export written on the member \p D of a namespace exports with
+  /// it: the pattern of a template, the names a using-declaration brings in,
+  /// and the enumerators of an unscoped enum, which are found unqualified.
+  void exportParts(Decl *D) {
+    if (auto *TD = dyn_cast<TemplateDecl>(D))
+      if (Decl *Pattern = TD->getTemplatedDecl())
+        exportRedecls(Pattern);
+    if (auto *UD = dyn_cast<UsingDecl>(D))
+      for (UsingShadowDecl *Shadow : UD->shadows())
+        exportRedecls(Shadow);
+    if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
+      if (EnumDecl *Def = ED->getDefinition())
+        for (EnumConstantDecl *E : Def->enumerators())
+          exportRedecls(E);
+  }
+
+  /// As with a written export, the namespaces around \p D are exported too,
+  /// so that lookup reaches it: their definitions in this module. A
+  /// definition still open is exported where it ends (as for a written
+  /// export, Sema::ActOnStartExportDecl's DeferredExportedNamespaces):
+  /// exported now, it would export every declaration that follows in it.
+  void exportEnclosingNamespaces(Decl *D) {
+    for (DeclContext *DC = D->getDeclContext()->getRedeclContext();
+         auto *NS = dyn_cast<NamespaceDecl>(DC);
+         DC = NS->getParent()->getRedeclContext())
+      for (NamespaceDecl *R : NS->redecls())
+        exportEnclosingNamespace(R);
+  }
+
+  /// A namespace: every declaration in \p DC that export could be written
+  /// on, nested namespaces included, as if declared inside export namespace;
+  /// the others are left as they are.
+  void exportMembers(DeclContext *DC) {
     for (Decl *M : DC->decls()) {
       // extern "C++" { } and export { } blocks: their declarations.
       if (isa<LinkageSpecDecl, ExportDecl>(M)) {
-        ExportMembers(cast<DeclContext>(M));
+        exportMembers(cast<DeclContext>(M));
         continue;
       }
       auto *ND = dyn_cast<NamedDecl>(M);
       if (!ND || ND->isImplicit() || ND->isFromASTFile() ||
-          !ND->getDeclName() || isa<EnumConstantDecl>(ND))
-        continue;
-      // Attached to this module, or declared in it within extern "C++" (the
-      // implicit global module), where export can be written too.
-      Module *MO = ND->getOwningModule();
-      if (!MO || MO->isPrivateModule() || MO->isExplicitGlobalModule() ||
-          (!MO->isImplicitGlobalModule() &&
-           MO->getTopLevelModule() != Cur->getTopLevelModule()))
+          !ND->getDeclName() || isa<EnumConstantDecl>(ND) ||
+          !isInThisModule(ND))
         continue;
       if (auto *NS = dyn_cast<NamespaceDecl>(ND)) {
         if (NS->isAnonymousNamespace())
           continue;
         if (NS->getModuleOwnershipKind() !=
             Decl::ModuleOwnershipKind::VisibleWhenImported) {
-          Entry->Old.push_back({NS, NS->getModuleOwnershipKind()});
+          Entry.Old.push_back({NS, NS->getModuleOwnershipKind()});
           NS->setModuleOwnershipKind(
               Decl::ModuleOwnershipKind::VisibleWhenImported);
         }
-        ExportMembers(NS);
+        exportMembers(NS);
         continue;
       }
-      // Not a declaration export can be written on: an explicit
-      // specialization, a name with internal linkage.
-      if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(ND))
+      if (!canExportMember(ND) || isExportedEntity(ND))
         continue;
-      if (auto *FD = dyn_cast<FunctionDecl>(ND);
-          FD && FD->getTemplateSpecializationKind() != TSK_Undeclared)
-        continue;
-      if (!isa<UsingDecl>(ND) && ND->getFormalLinkage() == Linkage::Internal)
-        continue;
-      if (isExportedEntity(ND))
-        continue;
-      Export(ND);
-      if (auto *TD = dyn_cast<TemplateDecl>(ND))
-        if (Decl *Pattern = TD->getTemplatedDecl())
-          Export(Pattern);
-      if (auto *UD = dyn_cast<UsingDecl>(ND))
-        for (UsingShadowDecl *Shadow : UD->shadows())
-          Export(Shadow);
-      if (auto *ED = dyn_cast<EnumDecl>(ND); ED && !ED->isScoped())
-        if (EnumDecl *Def = ED->getDefinition())
-          for (EnumConstantDecl *E : Def->enumerators())
-            Export(E);
+      exportRedecls(ND);
+      exportParts(ND);
     }
-  };
+  }
+
+private:
+  void exportEnclosingNamespace(NamespaceDecl *R) {
+    Module *M = R->getOwningModule();
+    if (R->isFromASTFile() || !M ||
+        M->getTopLevelModule() != Cur->getTopLevelModule() ||
+        R->getModuleOwnershipKind() ==
+            Decl::ModuleOwnershipKind::VisibleWhenImported)
+      return;
+    if (isOpen(R)) {
+      if (DeferredSet.insert(R).second) {
+        Entry.Deferred.push_back(R);
+        Entry.DeferredSet = &DeferredSet;
+      }
+      return;
+    }
+    Entry.Old.push_back({R, R->getModuleOwnershipKind()});
+    R->setModuleOwnershipKind(Decl::ModuleOwnershipKind::VisibleWhenImported);
+  }
+
+  /// Whether the namespace definition \p R is being parsed.
+  bool isOpen(const NamespaceDecl *R) const {
+    for (const DeclContext *C = S.CurContext; C; C = C->getLexicalParent())
+      if (C == R)
+        return true;
+    return false;
+  }
+
+  /// Whether \p ND is attached to this module, or declared in it within
+  /// extern "C++" (the implicit global module), where export can be written
+  /// too.
+  bool isInThisModule(const NamedDecl *ND) const {
+    const Module *MO = ND->getOwningModule();
+    return MO && !MO->isPrivateModule() && !MO->isExplicitGlobalModule() &&
+           (MO->isImplicitGlobalModule() ||
+            MO->getTopLevelModule() == Cur->getTopLevelModule());
+  }
+
+  /// Whether export can be written on the member \p ND: not an explicit
+  /// specialization, not a name with internal linkage.
+  static bool canExportMember(const NamedDecl *ND) {
+    if (isa<ClassTemplateSpecializationDecl, VarTemplateSpecializationDecl>(ND))
+      return false;
+    if (const auto *FD = dyn_cast<FunctionDecl>(ND);
+        FD && FD->getTemplateSpecializationKind() != TSK_Undeclared)
+      return false;
+    return isa<UsingDecl>(ND) || ND->getFormalLinkage() != Linkage::Internal;
+  }
+
+  Sema &S;
+  Module *Cur;
+  ExportedEntity &Entry;
+  llvm::SmallPtrSetImpl<const NamespaceDecl *> &DeferredSet;
+};
+} // namespace
+
+TokenInjectionSema::ModuleExportResult
+EffectJournal::addModuleExport(Decl *D, SourceRange Site) {
+  Module *Cur = S.Context.getCurrentNamedModule();
+  if (!Cur || !Cur->isInterfaceOrPartition())
+    return ModuleExportResult::NotInterfaceUnit;
+  if (!isExportable(D, Cur))
+    return ModuleExportResult::NotExportable;
+  if (isExportedEntity(D))
+    return ModuleExportResult::Exported;
+  auto Entry = std::make_unique<ExportedEntity>();
+  EntityExporter Exporter(S, Cur, *Entry, S.DeferredExportedNamespaces);
+  Exporter.exportRedecls(D);
+  // A using-declaration: also the names it brings in (a using enum's
+  // enumerators), as export using would.
+  if (auto *UD = dyn_cast<BaseUsingDecl>(D))
+    for (UsingShadowDecl *Shadow : UD->shadows())
+      Exporter.exportRedecls(Shadow);
+  Exporter.exportEnclosingNamespaces(D);
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    if (Decl *Pattern = TD->getTemplatedDecl())
+      Exporter.exportRedecls(Pattern);
+  // The enumerators of an unscoped enum are found unqualified as if export
+  // had been written on the enum.
+  if (auto *ED = dyn_cast<EnumDecl>(D); ED && !ED->isScoped())
+    if (EnumDecl *Def = ED->getDefinition())
+      for (EnumConstantDecl *E : Def->enumerators())
+        Exporter.exportRedecls(E);
   if (auto *NS = dyn_cast<NamespaceDecl>(D))
     for (NamespaceDecl *R : NS->redecls())
       if (!R->isFromASTFile())
-        ExportMembers(R);
+        Exporter.exportMembers(R);
   record(std::move(Entry));
   return ModuleExportResult::Exported;
 }
@@ -829,12 +871,12 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
     record(std::move(Entry));
   if (!OK)
     return AddBaseResult::Failed;
-  // Spec 3a.1: as a written base that depends on a template parameter.
+  // As a written base that depends on a template parameter.
   if (S.TokenInjection().addedBaseIsDependent(RD, Calls)) {
     const_cast<CXXBaseSpecifier &>(RD->bases_begin()[Before])
         .setTIDependentInTemplate();
   }
-  // Spec 3a.2: a member list read for a specialization is read into a copy
+  // A member list read for a specialization is read into a copy
   // of the pattern; the copy has the base too, so that what is read after
   // the block, and the bodies read later, find its members as the
   // specialization's members do.
@@ -843,8 +885,9 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
           S.TokenInjection().classMembersBeingRead(RD, Bound)) {
     ASTContext &C = S.Context;
     TypeSourceInfo *TInfo = C.getTrivialTypeSourceInfo(Base, Site.getBegin());
-    if (CXXBaseSpecifier *Spec = S.CheckBaseSpecifier(
-            Copy, Site, Virtual, Access, TInfo, /*EllipsisLoc=*/SourceLocation())) {
+    if (CXXBaseSpecifier *Spec =
+            S.CheckBaseSpecifier(Copy, Site, Virtual, Access, TInfo,
+                                 /*EllipsisLoc=*/SourceLocation())) {
       const CXXBaseSpecifier &Added = RD->bases_begin()[Before];
       Spec->setAttrs(C, SmallVector<const Attr *, 2>(Added.attrs()));
       Spec->setTIDependentInTemplate(Added.isTIDependentInTemplate());
@@ -864,7 +907,7 @@ EffectJournal::addBase(CXXRecordDecl *RD, QualType Base, AccessSpecifier Access,
 
 namespace {
 /// The declarations an is_well_formed parse added to a namespace or a
-/// function (spec 2.7), taken out again: from the scopes, the identifier
+/// function, taken out again: from the scopes, the identifier
 /// chains and the lookup tables, and marked as discarded so that nothing of
 /// them is emitted. A declaration they redeclared is found again.
 class AddedDecls final : public JournalEntry {
@@ -957,8 +1000,8 @@ private:
         remove(S, X);
     }
     auto *ND = dyn_cast<NamedDecl>(D);
-    auto *Prev = ND ? dyn_cast_or_null<NamedDecl>(D->getPreviousDecl())
-                    : nullptr;
+    auto *Prev =
+        ND ? dyn_cast_or_null<NamedDecl>(D->getPreviousDecl()) : nullptr;
     if (ND)
       for (Scope *Sc = S.getCurScope(); Sc; Sc = Sc->getParent()) {
         if (!Sc->isDeclScope(ND))
@@ -983,7 +1026,8 @@ private:
       DeclContext *Sem =
           Prev->getDeclContext()->getRedeclContext()->getPrimaryContext();
       StoredDeclsMap *Map = Sem->getLookupPtr();
-      auto Pos = Map ? Map->find(Prev->getDeclName()) : StoredDeclsMap::iterator();
+      auto Pos =
+          Map ? Map->find(Prev->getDeclName()) : StoredDeclsMap::iterator();
       if (Map && Pos != Map->end())
         Pos->second.addOrReplaceDecl(Prev);
       else if (Map)
@@ -1009,7 +1053,7 @@ DeclContext *
 EffectJournal::injectionPlace(InjectionSource Source,
                               SmallVectorImpl<PendingInjection> &Before) {
   // Where queue_injection would put tokens: after a consteval block, in its
-  // scope; from a decorator, where define_outside puts them (spec 9.2): in
+  // scope; from a decorator, where define_outside puts them: in
   // the block of a local class, else in the namespace of the outermost
   // class.
   auto *Place = const_cast<DeclContext *>(Source.getPlace());
@@ -1090,8 +1134,12 @@ bool EffectJournal::beginTryQueue(InjectionSource Source, SourceRange Site) {
     return false;
   SmallVector<PendingInjection, 4> Before;
   DeclContext *Place = injectionPlace(Source, Before);
-  TryQueueSession T{Source, Place, Frames.back().Entries.size(),
-                    /*Fast=*/true, /*BeforeBad=*/false, {}};
+  TryQueueSession T{Source,
+                    Place,
+                    Frames.back().Entries.size(),
+                    /*Fast=*/true,
+                    /*BeforeBad=*/false,
+                    {}};
   recordCounter();
   H->BeginWellFormedTrials(Source, Place, Site);
   // What was queued before: parsed once, kept as context.
@@ -1137,7 +1185,8 @@ std::optional<bool> EffectJournal::tryQueueItem(InjectionSource Source,
   TokenInjectionHandler *H = S.TokenInjection().getTokenInjectionHandler();
   size_t Mark = Frames.back().Entries.size();
   unsigned Index = recordAddedAt(T.Place, Site.getBegin());
-  TokenInjectionHandler::WellFormedTrial R = H->RunWellFormedTrial({}, Seq, Site);
+  TokenInjectionHandler::WellFormedTrial R =
+      H->RunWellFormedTrial({}, Seq, Site);
   collectAddedAt(T.Place, Index);
   if (!R.OK) {
     undoTo(Mark);
@@ -1170,8 +1219,8 @@ bool EffectJournal::testAddMembers(CXXRecordDecl *RD, const Expr *Tokens,
   Site.Context = RD;
   Site.Loc = Loc;
   unsigned Index = record(std::make_unique<AddedMembers>(RD, OC));
-  bool OK = S.OpenEntity().addMembers(
-      *OC, Toks, Site, RD->isClass() ? AS_private : AS_public);
+  bool OK = S.OpenEntity().addMembers(*OC, Toks, Site,
+                                      RD->isClass() ? AS_private : AS_public);
   static_cast<AddedMembers &>(getEntry(Index)).collectAdded();
   return OK;
 }

@@ -741,7 +741,7 @@ bool Parser::ParseTopLevelDecl(DeclGroupPtrTy &Result,
 
     // The statements queued by std::meta::at_runtime, also by the
     // specializations instantiated at the end of the translation unit, and
-    // by those the statements need (recon/spec/behavior.md 14). A PCH is not
+    // by those the statements need. A PCH is not
     // the end of the translation unit: instantiations wait for the TU that
     // uses it, as without token injection (-fpch-instantiate-templates aside).
     if (TokenInjection && getLangOpts().TokenInjection &&
@@ -794,7 +794,7 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
   DestroyTemplateIdAnnotationsRAIIObj CleanupRAII(*this);
   ParenBraceBracketBalancer BalancerRAIIObj(*this);
   // After the declaration: what waits for final entities, also for one
-  // defined here without decorators (spec 9.3, on_definition); this
+  // defined here without decorators (on_definition); this
   // flushes what waits.
   llvm::scope_exit FlushDecorators([&] {
     if (getLangOpts().Decorators && ClassStack.empty())
@@ -832,7 +832,7 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
       return nullptr;
   }
 
-  // A static block (spec 16d): the declaration of its variable.
+  // A static block: the declaration of its variable.
   switch (TokenInjection->tryEnterStaticBlock(
       TokenInjectionParser::StaticBlockSite::Namespace)) {
   case TokenInjectionParser::StaticBlock::None:
@@ -847,7 +847,7 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
   }
   }
 
-  // Decorators '@d declaration' (T4-DEC): pending until the declaration
+  // Decorators '@d declaration': pending until the declaration
   // takes them or ends.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
   if (TokenInjection->atDecorator())
@@ -1361,7 +1361,7 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
         Diag(AL.getLoc(), diag::warn_attribute_on_function_definition) << AL;
   }
 
-  // Spec 3a.2 (-fexperimental-macro-support): the body of a function
+  // With -fexperimental-macro-support, the body of a function
   // template that uses macros or blocks is read at each instantiation, as
   // template code with the arguments known (macros needing a template
   // parameter run then, once per specialization); it is kept as tokens.
@@ -1500,7 +1500,7 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
                                                   ? *TemplateInfo.TemplateParams
                                                   : MultiTemplateParamsArg(),
                                               &SkipBody, BodyKind);
-  // Spec 3a.6: the body read as if at the instantiation ends here.
+  // The body read as if at the instantiation ends here.
   llvm::scope_exit FinishAsIf([&] {
     if (Stored == TokenInjectionParser::StoredBody::AsIf)
       TokenInjection->finishAsIfBody(Res);
@@ -1533,8 +1533,8 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
   D.getMutableDeclSpec().abort();
 
   if (BodyKind != Sema::FnBodyKind::Other) {
-    // '= delete' and '= default' are the body: the decorators run before it
-    // (T4-DEC); a body they give, or a replacement, takes its place.
+    // '= delete' and '= default' are the body: the decorators run before
+    // it; a body they give, or a replacement, takes its place.
     if (getLangOpts().Decorators && TokenInjection->onDeletedOrDefaulted(Res)) {
       FunctionDecl *FD = Res ? Res->getAsFunction() : nullptr;
       CachedTokens Given;
@@ -1592,7 +1592,7 @@ Decl *Parser::ParseFunctionDefinition(ParsingDeclarator &D,
     ParseLexedAttributeList(*LateParsedAttrs, Res, /*EnterScope=*/false,
                             /*OnDefinition=*/true);
 
-  // The decorators of the declaration run before the body (T4-DEC); they
+  // The decorators of the declaration run before the body; they
   // read the written body and may replace it (std::meta::set_body): it is
   // then parsed from the tokens they leave.
   CachedTokens DecoratedBody;
@@ -2133,8 +2133,8 @@ bool Parser::TryAnnotateTypeOrScopeToken(
     if (NextToken().isNot(tok::coloncolon))
       return TypeOnly ? AnnotateTypeSplice(SourceLocation()) : false;
     // The splice of a splice-scope-specifier is not itself in a type-only
-    // context: template arguments after it need 'template' (as GCC; the
-    // parse goes on as if it were written).
+    // context: template arguments after it need 'template' (the parse goes
+    // on as if it were written).
     if (ParsedHere && getSpliceAnnotation(Tok)->isSpecialization())
       Diag(Tok.getLocation(), diag::err_splice_scope_requires_template)
           << FixItHint::CreateInsertion(Tok.getLocation(), "template ");
@@ -2166,8 +2166,8 @@ bool Parser::TryAnnotateTypeOrScopeToken(
     //            simple-template-id
     SourceLocation TypenameLoc = ConsumeToken();
 
-    // C++26 splice-type-specifier: 'typename [: r :]', 'typename [: r :]<args>'.
-    // Before '::' the splice is a splice-scope-specifier (R2B-NNS).
+    // C++26 splice-type-specifier: 'typename [: r :]', 'typename [: r
+    // :]<args>'. Before '::' the splice is a splice-scope-specifier.
     if (Tok.isOneOf(tok::l_splice, tok::annot_splice)) {
       if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
         return true;
@@ -2369,7 +2369,7 @@ bool Parser::TryAnnotateTypeOrScopeTokenAfterScopeSpec(
       AnnotateTemplateIdTokenAsType(SS, AllowImplicitTypename);
       return false;
     }
-    // Spec 3a.6: in template code read with the arguments known, a
+    // In template code read with the arguments known, a
     // dependent template-id is a type if the known scope has a class or
     // alias template of that name; 'typename' may be left out.
     bool IsTypeTemplate = false;
@@ -2646,7 +2646,7 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
   Sema::ModuleDeclKind MDK = TryConsumeToken(tok::kw_export)
                                  ? Sema::ModuleDeclKind::Interface
                                  : Sema::ModuleDeclKind::Implementation;
-  // native module m;  native target module m;  (recon/spec/behavior.md 4.5)
+  // native module m;  native target module m;
   ModuleVersionWords Words = ParseModuleVersionWords();
 
   assert(Tok.is(tok::kw_module) && "not a module declaration");
@@ -2660,7 +2660,7 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
   // Parse a global-module-fragment, if present.
   if (getLangOpts().CPlusPlusModules && Tok.is(tok::semi)) {
     SourceLocation SemiLoc = ConsumeToken();
-    // A unit outside this build is empty (recon/spec/behavior.md 4.5): the
+    // A unit outside this build is empty: the
     // preprocessor stopped after this line.
     if (PP.isUnitOutsideBuild())
       return nullptr;
@@ -2732,7 +2732,7 @@ Parser::ParseModuleDecl(Sema::ModuleImportState &ImportState) {
                            tok::getKeywordSpelling(tok::kw_module)))
     SkipUntil(tok::semi);
 
-  // A unit outside this build is empty (recon/spec/behavior.md 4.5): the
+  // A unit outside this build is empty: the
   // preprocessor stopped after this declaration.
   if (PP.isUnitOutsideBuild())
     return nullptr;
@@ -2749,7 +2749,7 @@ Decl *Parser::ParseModuleImport(SourceLocation AtLoc,
 
   SourceLocation ExportLoc;
   TryConsumeToken(tok::kw_export, ExportLoc);
-  // native import m;  (recon/spec/behavior.md 4.5)
+  // native import m;
   bool NativeImport = false;
   if (AtLoc.isInvalid())
     NativeImport = ParseModuleVersionWords().Native;
@@ -2987,7 +2987,7 @@ static bool isIntroducedToken(const SourceManager &SM, SourceLocation Loc) {
 }
 
 void BalancedDelimiterTracker::checkIntroducedPair() {
-  // Spec 2.5: a bracket introduced by a consteval block or a macro may only
+  // A bracket introduced by a consteval block or a macro may only
   // pair with another introduced bracket; a bracket written in the source
   // only with one written in the source. (Ill-formed, no diagnostic
   // required; this is the case the parser sees.)

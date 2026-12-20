@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/text (recon/spec/behavior.md 17.3): constexpr text, where
+// gtl/text: constexpr text, where
 // std::to_string and std::format are not.
 //
 //   gtl::to_string(v)   an integer in decimal; a floating value in the
