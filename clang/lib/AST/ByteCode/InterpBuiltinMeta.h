@@ -36,7 +36,7 @@ bool InterpretMetaBuiltin(InterpState &S, CodePtr OpPC, const CallExpr *Call,
 TokenInjectionSema *getEffectsHost(const InterpState &S);
 
 /// Evaluates \p E, a constant expression on its own, as an evaluation nested
-/// in the running evaluation \p Parent (G6-NESTED): a separate state on the
+/// in the running evaluation \p Parent: a separate state on the
 /// same Context, with the parent's Sema proxy if the parent may have effects.
 /// Its failure notes become the parent's. Only values that are constant
 /// expression results cross: \p E cannot refer to objects of the parent.

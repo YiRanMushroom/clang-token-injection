@@ -125,7 +125,7 @@ UnsignedOrNone Program::createGlobal(const ValueDecl *VD, const Expr *Init,
       // Declarations merged from several modules can share one block through
       // different indices (one of them not among these redeclarations yet
       // when it was given the block); otherwise one of them would keep the
-      // destroyed block (FIX-R13-STORED-VALUES-MULTIMOD).
+      // destroyed block.
       for (Block *&G : Globals)
         if (G == RedeclBlock)
           G = NewGlobal;

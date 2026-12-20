@@ -3415,7 +3415,7 @@ bool FunctionDecl::isImmediateEscalating() const {
   // Destructors are not immediate escalating.
   if (isa<CXXDestructorDecl>(this))
     return false;
-  // gcpp (spec 6a): nor are virtual functions (a consteval function may not
+  // gcpp: nor are virtual functions (a consteval function may not
   // override, or be overridden by, one that is not); a consteval call in one
   // that is not a constant expression is the usual error.
   if (const auto *MD = dyn_cast<CXXMethodDecl>(this); MD && MD->isVirtual())
@@ -3427,11 +3427,10 @@ bool FunctionDecl::isImmediateEscalating() const {
   if (TK != TK_NonTemplate && TK != TK_DependentNonTemplate &&
       isConstexprSpecified())
     return true;
-  // gcpp (recon/spec/behavior.md 6a): also every other function the user
-  // declared constexpr; one whose body needs it is an immediate function.
-  // Not the functions the compiler declares (a lambda's conversion to a
-  // function pointer): those of a consteval lambda give a pointer that must
-  // not reach run time.
+  // gcpp: also every other function the user declared constexpr; one whose body
+  // needs it is an immediate function. Not the functions the compiler declares
+  // (a lambda's conversion to a function pointer): those of a consteval lambda
+  // give a pointer that must not reach run time.
   return isConstexprSpecified() && !isImplicit();
 }
 

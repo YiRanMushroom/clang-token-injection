@@ -18,7 +18,7 @@
 // meta::evaluate asks the groups listed in clang/AST/MetaGroups.def in turn
 // (evaluateMeta<Group>, one file Meta<Group>.cpp each).
 //
-// Calling convention of the builtins (c++26-milestone.md section 5.2):
+// Calling convention of the builtins:
 //   - info, bool, integers, enums: passed and returned directly;
 //   - strings and arrays as arguments: (const T *, size_t), read through
 //     MetaContext::readElement / readArray / readString;
