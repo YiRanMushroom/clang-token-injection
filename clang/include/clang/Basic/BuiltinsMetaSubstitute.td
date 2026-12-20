@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The substitute, extract and reflect_constant metafunction builtins (G6). Evaluated by
+// The substitute, extract and reflect_constant metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaSubstitute.cpp; calls checked by
 // clang/lib/Sema/SemaMetaSubstitute.cpp.
 //

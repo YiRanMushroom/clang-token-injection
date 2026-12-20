@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// -fconsteval-profile (recon/spec/behavior.md 19): where the constant
+/// -fconsteval-profile: where the constant
 /// evaluations of a translation unit spend their steps (instructions of the
 /// bytecode interpreter) and their time, per evaluation and per function.
 ///
@@ -47,9 +47,9 @@ public:
   enum class EntryKind : uint8_t {
     /// A function run by the interpreter.
     Function,
-    /// A builtin: the std::meta and gtl built-ins (17.6) among them.
+    /// A builtin: the std::meta and gtl built-ins among them.
     Builtin,
-    /// A native call (4.4): the time the call took.
+    /// A native call: the time the call took.
     Native,
     /// What a native call runs being compiled and loaded (once).
     NativeLoad,
@@ -101,7 +101,7 @@ public:
   unsigned beginSplicedParse();
   void endSplicedParse(unsigned Splice);
 
-  /// The plain-text report (spec 19): the evaluations, then the functions,
+  /// The plain-text report: the evaluations, then the functions,
   /// each sorted by cost, highest first, cut at \p Limit lines (0: all).
   /// \p Source names the translation unit.
   void writeReport(raw_ostream &OS, StringRef Source, unsigned Limit) const;

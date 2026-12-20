@@ -155,7 +155,7 @@ def SpliceSpecifierRef : RefPropertyType<"SpliceSpecifier"> {
 def TokenSequenceRef : RefPropertyType<"TokenSequence"> {
   let ConstWhenWriting = 1;
 }
-// A preprocessor context or part (recon/spec/behavior.md 3.9).
+// A preprocessor context or part.
 def PreprocessorPartRef : RefPropertyType<"ReflectedPreprocessorPart"> {
   let ConstWhenWriting = 1;
 }

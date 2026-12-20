@@ -58,7 +58,7 @@ void renderDebugInfoCompressionArgs(const llvm::opt::ArgList &Args,
 /// between DWARF sections.
 bool useMachORelocatableDwarf(const llvm::Triple &T, unsigned DwarfVersion);
 
-/// Spec 4.5: whether a native build for another target than the program's
+/// Whether a native build for another target than the program's
 /// drops this option of the program's: it chooses the target machine, its
 /// system or its runtime. Every other option stays, -O and -g included.
 bool isNativeTargetChoice(const llvm::opt::Arg &A);

@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The predicates on reflections metafunction builtins (G2). Evaluated by
+// The predicates on reflections metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaPredicates.cpp; calls checked by
 // clang/lib/Sema/SemaMetaPredicates.cpp.
 //
@@ -169,17 +169,16 @@ def MetaHasDefinition : CXXMetaBuiltin<"has_definition",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsInline : CXXMetaBuiltin<"is_inline",
     "bool(std::meta::info)", [NoThrow]>;
-// Whether the reflection is of a macro declaration (recon/spec/behavior.md
-// 5.4a: members_of gives them).
+// Whether the reflection is of a macro declaration (members_of gives them).
 def MetaIsMacro : CXXMetaBuiltin<"is_macro",
     "bool(std::meta::info)", [NoThrow]>;
-// Spec 16e: a function or variable declared constexpr (or consteval), and a
+// A function or variable declared constexpr (or consteval), and a
 // function that is immediate (consteval, or escalated, 6a).
 def MetaIsConstexpr : CXXMetaBuiltin<"is_constexpr",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsImmediateFunction : CXXMetaBuiltin<"is_immediate_function",
     "bool(std::meta::info)", [NoThrow]>;
-// Whether the reflection is of a using-declaration (recon/spec/behavior.md
-// 5.4a: members_of of a namespace gives them).
+// Whether the reflection is of a using-declaration (members_of of a namespace
+// gives them).
 def MetaIsUsingDeclaration : CXXMetaBuiltin<"is_using_declaration",
     "bool(std::meta::info)", [NoThrow]>;

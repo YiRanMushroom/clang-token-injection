@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 //
 // The text of std::meta::tokenize given a std::meta::text_origin
-// (recon/spec/behavior.md 1.3) is lexed in a buffer of its own, included at
+// is lexed in a buffer of its own, included at
 // the tokenize call, whose line note names the origin: diagnostics on its
 // tokens are reported at the origin, with one note at the call
 // (DiagnosticsEngine::ProcessDiag).

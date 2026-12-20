@@ -50,10 +50,10 @@ class QualType;
 
 /// The value of an annot_ti_parsed_operand token: an expression that exists
 /// before the tokens that contain the token are parsed.
-/// - A piece of the parse cache (T2-OPER-CACHE): an operand of a macro call
+/// - A piece of the parse cache: an operand of a macro call
 ///   parsed before the macro ran, at a place in its expansion where its
 ///   tokens appear whole (TokenInjectionParser::prepareInjectedTokens).
-/// - An element token (T2-OPER-TMPL-PACK, GCC cp_macro_element_token): an
+/// - An element token: an
 ///   operand of a macro call made at a substitution (an element of a pack,
 ///   an operand of a fold step), which exists only as an expression; the
 ///   macro receives it as one token (TokenSequence::makeElementToken).
@@ -113,7 +113,7 @@ public:
   /// element tokens is ordinary tokens for size, indexing, split_commas and
   /// interpolation; source_text_of fails for it (no source text);
   /// display_string_of shows \p Text. An element used several times is the
-  /// same expression each time (GCC).
+  /// same expression each time.
   ///@{
   static Token makeElementToken(const ASTContext &C, Expr *E, StringRef Text,
                                 SourceLocation Loc);
@@ -189,7 +189,7 @@ public:
   /// by spelling.
   void print(raw_ostream &OS, const ASTContext &C) const;
 
-  /// The text of the one token \p T in print(OS, C) (GCC print_token).
+  /// The text of the one token \p T in print(OS, C).
   static std::string printToken(const Token &T, const ASTContext &C);
 
   /// What print(OS, C, Flags) adds to the display_string_of form.

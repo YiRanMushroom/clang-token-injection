@@ -561,8 +561,7 @@ public:
   /// Path which stores the output files for -ftime-trace
   std::string TimeTracePath;
 
-  /// -fconsteval-profile: profile constant evaluation
-  /// (recon/spec/behavior.md 19).
+  /// -fconsteval-profile: profile constant evaluation.
   bool ConstevalProfile = false;
 
   /// -fconsteval-profile=: the report's file (also turns it on).

@@ -1,4 +1,4 @@
-//===- GcppPlan.h - The plan of a gcpp build (spec 4.6) ---------*- C++ -*-===//
+//===- GcppPlan.h - The plan of a gcpp build ---------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 4.6: what the plan step (clang-scan-deps
+// What the plan step (clang-scan-deps
 // -format=gcpp-plan), the driver and the front end agree on: the logical
 // names of the three compiles of a unit and how the plan names files.
 //
@@ -24,7 +24,7 @@
 namespace clang {
 namespace gcpp {
 
-/// The suffix of a logical name (spec 4.6): `@native` for the native
+/// The suffix of a logical name: `@native` for the native
 /// version (compiled for the native machine), `@for-native` for the target
 /// version compiled for the native machine, none for the program's compile.
 inline llvm::StringRef nameSuffix(bool NativeVersion, bool NativeMachine) {

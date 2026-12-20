@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The function parameters (P3096) metafunction builtins (R8). Evaluated by
+// The function parameters (P3096) metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaParams.cpp; calls checked by
 // clang/lib/Sema/SemaMetaParams.cpp.
 //
@@ -14,7 +14,7 @@
 
 // [meta.reflection.queries]: the parameter queries. parameters_of is a query
 // of the native gather (meta::MemberQuery::Parameters, BuiltinsMetaMembers.td
-// members_gather); has_ellipsis_parameter is is_vararg_function (G2) in C++26.
+// members_gather); has_ellipsis_parameter is is_vararg_function in C++26.
 def MetaHasDefaultArgument : CXXMetaBuiltin<"has_default_argument",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsExplicitObjectParameter

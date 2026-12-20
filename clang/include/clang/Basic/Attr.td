@@ -1086,7 +1086,7 @@ def TIDecorators : Attr {
 // (CXXRecordDecl::hasUnknownMembers).
 // Token injection: what the decorators did to a declaration, kept with it in
 // an AST file (a PCH, a preamble, a module) so that an importer sees it when
-// it reads the declaration (review D1, D2, O18). Implicit; added once and
+// it reads the declaration. Implicit; added once and
 // never changed (SemaDecorator::mark), and not given to instantiations.
 //
 // The decorators of a specialization (canonical) ran.

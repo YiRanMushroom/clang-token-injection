@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The annotations (P3394) metafunction builtins (R7). Evaluated by
+// The annotations (P3394) metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaAnnotations.cpp; calls checked by
 // clang/lib/Sema/SemaMetaAnnotations.cpp.
 //

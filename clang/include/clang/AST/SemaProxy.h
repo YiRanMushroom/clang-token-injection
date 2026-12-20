@@ -29,7 +29,7 @@ class TokenInjectionSema;
 /// What an evaluation that may queue injections is (token injection): the
 /// evaluation of a consteval block, the run of a decorator on the
 /// declaration it decorates (T4), or the run of a decorator that takes the
-/// tokens of a declaration not parsed yet (spec 13.2). All null for any
+/// tokens of a declaration not parsed yet. All null for any
 /// other evaluation.
 struct InjectionSource {
   /// The consteval block (C++26 [dcl.pre]) being evaluated.
@@ -86,8 +86,7 @@ public:
   /// Whether the compiler only tries this evaluation, to learn whether
   /// something happens to be a constant (the constant-initialization check of
   /// a variable that is not constexpr or constinit, a narrowing check): it
-  /// runs no native call, which is not a constant expression there
-  /// (recon/spec/behavior.md 4.3).
+  /// runs no native call, which is not a constant expression there.
   virtual bool isTried() const { return false; }
 
   /// The consteval block (C++26 [dcl.pre]) whose evaluation this is, or null

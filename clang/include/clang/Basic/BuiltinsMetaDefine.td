@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The define_aggregate and define_static_* metafunction builtins (R5). Evaluated by
+// The define_aggregate and define_static_* metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaDefine.cpp; calls checked by
 // clang/lib/Sema/SemaMetaDefine.cpp.
 //

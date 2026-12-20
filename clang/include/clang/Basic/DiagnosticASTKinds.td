@@ -47,7 +47,7 @@ def note_constexpr_bpf_preserve_ai_enumerator : Note<
 def note_constexpr_invalid_inhctor : Note<
   "constructor inherited from base class %0 cannot be used in a "
   "constant expression; derived class cannot be implicitly initialized">;
-// P2758 (R12): messages of __builtin_constexpr_diag (std::constexpr_print_str,
+// P2758: messages of __builtin_constexpr_diag (std::constexpr_print_str,
 // constexpr_warning_str, constexpr_error_str, consteval_error_str), emitted by the constant
 // evaluator when the call is manifestly constant-evaluated.
 // note_constexpr_erroneous marks an evaluation that ended at an error message,
@@ -64,7 +64,7 @@ def warn_constexpr_message_tag : Warning<
   InGroup<ConstexprMessages>, ShowInSystemHeader;
 def err_constexpr_message : Error<"constexpr message: %0">;
 // The errors <meta> and gtl raise themselves (__builtin_constexpr_diag kind
-// | 32), written as the compiler writes its own (spec 20): the text as given.
+// | 32), written as the compiler writes its own: the text as given.
 def err_meta_library : Error<"%0">;
 def note_meta_library : Note<"%0">;
 def err_constexpr_message_tag : Error<

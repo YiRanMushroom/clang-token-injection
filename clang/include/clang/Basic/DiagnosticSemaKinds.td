@@ -8723,7 +8723,7 @@ def err_reflect_local_requires_param : Error<
 def err_reflect_intervening_lambda : Error<
   "cannot take the reflection of a local entity for which there is an "
   "intervening lambda expression">;
-// C++26 splices (R2).
+// C++26 splices.
 def err_splice_operand_not_constant : Error<
   "splice operand is not a constant expression">;
 def err_splice_operand_not_info : Error<
@@ -11496,7 +11496,7 @@ def err_block_returning_array_function : Error<
   "block cannot return %select{array|function}0 type %1">;
 
 // Builtin annotation
-// P2758 (R12): __builtin_constexpr_diag. Adapted from
+// P2758: __builtin_constexpr_diag. Adapted from
 // brevzin/llvm-project@386ef2ef (DiagnosticSemaKinds.td).
 def err_builtin_constexpr_diag_arg_count : Error<
   "'__builtin_constexpr_diag' takes 3 or 5 arguments, not %0">;

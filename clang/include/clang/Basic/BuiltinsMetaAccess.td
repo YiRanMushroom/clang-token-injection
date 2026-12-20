@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The access contexts metafunction builtins (G4). Evaluated by
+// The access contexts metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaAccess.cpp; calls checked by
 // clang/lib/Sema/SemaMetaAccess.cpp.
 //

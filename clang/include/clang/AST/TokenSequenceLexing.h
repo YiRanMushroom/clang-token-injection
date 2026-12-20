@@ -62,7 +62,7 @@ bool lexTokenText(ASTContext &C, StringRef Text, StringRef BufferName,
                   SourceLocation IncludeLoc, SmallVectorImpl<Token> &Out,
                   llvm::function_ref<bool(const StrayToken &)> OnStray);
 
-/// Where the text of tokenize comes from (std::meta::text_origin, spec 1.3):
+/// Where the text of tokenize comes from (std::meta::text_origin):
 /// it starts at File:Line:Column, 1-based.
 struct TextOrigin {
   std::string File;

@@ -373,7 +373,7 @@ enum ControlRecordTypes {
   MODULE_DIRECTORY_DEPENDENCIES,
 
   /// The names the native implementations of this module are known under
-  /// (gcpp, recon/spec/behavior.md 4.3), each ended by a NUL, in the blob.
+  /// (gcpp), each ended by a NUL, in the blob.
   /// Only emitted when non-empty.
   NATIVE_IMPLEMENTATIONS,
 };
@@ -770,8 +770,8 @@ enum ASTRecordTypes {
   TOKEN_REFLECTIONS = 83,
 
   /// Record code for what values of types structural by their
-  /// std::meta::structural_interface stand for (r and the display; chapter
-  /// 16 of recon/spec/behavior.md): for printing them.
+  /// std::meta::structural_interface stand for (r and the display): for
+  /// printing them.
   STRUCTURAL_INTERFACE_VALUES = 84,
 
   /// Record code (empty) for an AST file in which an operator macro is
@@ -797,12 +797,12 @@ enum ASTRecordTypes {
   TI_DECL_ORDERS = 88,
 
   /// Where the native calls of this module run, as its interface asks
-  /// (std::meta::native::request_execution_policy, recon/spec/behavior.md
-  /// 4.1): [policy (0 in_process, 1 isolated), location].
+  /// (std::meta::native::request_execution_policy): [policy (0 in_process, 1
+  /// isolated), location].
   NATIVE_EXECUTION_POLICY = 89,
 
   /// The enumerators of templates whose values, computed by their first
-  /// instantiation here, ran a native call (recon/spec/behavior.md 4.3):
+  /// instantiation here, ran a native call:
   /// [enumerator of the template, enumerator of the instantiation]...
   NATIVE_TEMPLATE_ENUMERATORS = 90,
 };

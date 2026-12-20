@@ -11096,7 +11096,7 @@ ASTNodeImporter::ImportAPValue(const APValue &FromValue) {
       break;
     }
     case ReflectionKind::TokenSequence:
-      // Extension hook (H1): token injection imports token sequences.
+      // Extension hook: token injection imports token sequences.
       return llvm::make_error<ASTImportError>(
           ASTImportError::UnsupportedConstruct);
     case ReflectionKind::UsingDeclaration: {

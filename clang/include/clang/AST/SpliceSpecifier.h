@@ -56,7 +56,7 @@ enum class SpliceCallForm : unsigned char {
 /// Splice-specifiers are allocated in the ASTContext and are immutable once
 /// built; the parser carries one in a tok::annot_splice token, and the users
 /// of a splice (expressions here, types, nested-name-specifiers and namespace
-/// names in R2B) hold a pointer to it.
+/// names) hold a pointer to it.
 class alignas(void *) SpliceSpecifier {
   SourceLocation LSpliceLoc;
   SourceLocation RSpliceLoc;
