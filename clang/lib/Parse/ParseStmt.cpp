@@ -2630,6 +2630,7 @@ ForInit:
 StmtResult Parser::ParseGotoStatement() {
   assert(Tok.is(tok::kw_goto) && "Not a goto stmt!");
   SourceLocation GotoLoc = ConsumeToken();  // eat the 'goto'.
+  TokenInjection->spliceMacroCallsAtName();
 
   StmtResult Res;
   if (Tok.is(tok::identifier)) {

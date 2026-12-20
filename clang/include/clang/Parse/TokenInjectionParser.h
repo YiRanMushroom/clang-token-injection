@@ -951,6 +951,7 @@ public:
     DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
     CastExpression,    ///< ParseCastExpression
     BinaryOperator,    ///< ParseRHSOfBinaryExpression
+    Name,              ///< spliceMacroCallsAtName()
   };
 
   /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
@@ -985,6 +986,13 @@ public:
     while (trySpliceMacroCall(Site))
       ;
   }
+
+  /// Expands the macro calls at the current token where the parser is about
+  /// to read a name, a contextual keyword, or what follows a declarator, or
+  /// an item of a list that is not an expression (a mem-initializer, a
+  /// capture, a template parameter, an attribute). Nothing stands for an
+  /// erroneous call there.
+  void spliceMacroCallsAtName() { spliceMacroCalls(MacroCallSite::Name); }
 
   /// The start of a decl-specifier-seq in the context \p DSC
   /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration

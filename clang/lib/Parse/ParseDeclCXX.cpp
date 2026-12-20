@@ -69,6 +69,7 @@ Parser::DeclGroupPtrTy Parser::ParseNamespace(DeclaratorContext Context,
       ParseCXX11Attributes(attrs);
     }
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   if (Tok.is(tok::identifier)) {
     Ident = Tok.getIdentifierInfo();
@@ -480,6 +481,7 @@ Parser::DeclGroupPtrTy Parser::ParseUsingDirectiveOrDeclaration(
 
   // Eat 'using'.
   SourceLocation UsingLoc = ConsumeToken();
+  TokenInjection->spliceMacroCallsAtName();
 
   if (Tok.is(tok::code_completion)) {
     cutOffParsing();
@@ -1850,6 +1852,7 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
     }
     break;
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   // Source location used by FIXIT to insert misplaced
   // C++11 attributes
@@ -2098,6 +2101,9 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
 
   // If there are attributes after class name, parse them.
   MaybeParseCXX11Attributes(Attributes);
+  // A macro call after the class-head-name brings what follows it
+  // ('final', the base-clause, the member-specification).
+  TokenInjection->spliceMacroCallsAtName();
 
   const PrintingPolicy &Policy = Actions.getASTContext().getPrintingPolicy();
   TagUseKind TUK;
@@ -4210,6 +4216,7 @@ void Parser::ParseConstructorInitializer(Decl *ConstructorDecl) {
   bool AnyErrors = false;
 
   do {
+    TokenInjection->spliceMacroCallsAtName();
     if (Tok.is(tok::code_completion)) {
       cutOffParsing();
       Actions.CodeCompletion().CodeCompleteConstructorInitializer(
@@ -5158,6 +5165,7 @@ void Parser::ParseCXX11AttributeSpecifierInternal(ParsedAttributes &Attrs,
       continue;
     }
 
+    TokenInjection->spliceMacroCallsAtName();
     AttrName = TryParseCXX11AttributeIdentifier(
         AttrLoc, SemaCodeCompletion::AttributeCompletion::Attribute,
         CommonScopeName);
