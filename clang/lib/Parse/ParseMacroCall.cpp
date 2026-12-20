@@ -2715,12 +2715,15 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
       (P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
           !P.Actions.TokenInjection().isParsingTemplateCode());
+  SourceLocation OuterParenBlock =
+      std::exchange(ParenBlockLoc, P.NextToken().getLocation());
   P.ConsumeParen();
   SourceLocation DeclEnd;
   InParenBlock = true;
   ParenBlockTokens.clear();
   unsigned Errors = P.PP.getDiagnostics().getNumErrors();
   P.ParseConstevalBlockDeclaration(DeclEnd);
+  ParenBlockLoc = OuterParenBlock;
   // An invalid block does not reach onAfterConstevalBlock.
   InParenBlock = false;
   SmallVector<Token, 32> Expansion = std::move(ParenBlockTokens);

@@ -1394,6 +1394,9 @@ private:
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
   bool InParenBlock = false;
+  /// The 'consteval' of the innermost (consteval { }) whose block is being
+  /// parsed or run: is_well_formed there checks an expression.
+  SourceLocation ParenBlockLoc;
   /// A block in a substatement whose statements, in braces, follow it
   /// (onAfterConstevalBlock): onStatementEnd parses them as its compound
   /// statement.
