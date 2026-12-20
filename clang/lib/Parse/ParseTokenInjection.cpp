@@ -2977,7 +2977,8 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
           Pos == InjectedPosition::StatementSeq ||
           Pos == InjectedPosition::Expression) ==
              (Pos != InjectedPosition::Decorators) &&
-         "only sequences and trial expressions are parsed in place; decorators always are");
+         "only sequences and trial expressions are parsed in place; "
+         "decorators always are");
   // Injected tokens never declare the entity of a decorated declaration
   // being parsed around them (a hook of on_substitution that runs while its
   // declarator is parsed, say); decorators parsed for it are its own.

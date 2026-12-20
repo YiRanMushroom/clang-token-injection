@@ -8,9 +8,9 @@ using namespace std::meta;
 
 // (1) An anonymous union added to a complete class is rejected; the union
 // itself is complete and is only removed.
-consteval void add_union(info c) { queue_injection(c, ^^{ union { int u; }; }); }   // expected-error {{cannot add a non-static data member to the complete class 'C1'}}
+consteval void add_union(info c) { queue_injection(c, ^^{ union { int u; }; }); }
 consteval decorator_result fin(info) { return on_finalize(^^add_union); }
-@fin struct C1 { int a; };
+@fin struct C1 { int a; }; // expected-error {{cannot add a non-static data member to the complete class 'C1'}}
 static_assert(sizeof(C1) == sizeof(int));
 
 // (2) A decorator replaces a static data member that has an initializer:

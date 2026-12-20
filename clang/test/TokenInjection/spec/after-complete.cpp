@@ -52,19 +52,25 @@ consteval decorator_result plain(info) { return keep(); }
 consteval { queue_injection(^^K, ^^{ void more(); }); }   // OK: from anywhere (spec 15.1)
 
 consteval void bad(info c) {
-  queue_injection(c, ^^{ int y; });                           // expected-error {{cannot add a non-static data member to the complete class}}
-  queue_injection(c, ^^{ virtual void v(); });                // expected-error {{cannot add a virtual function to the complete class}}
-  queue_injection(c, ^^{ \(id(identifier_of(c)))(int); });    // expected-error {{cannot add a constructor to the complete class}}
-  queue_injection(c, ^^{ ~\(id(identifier_of(c)))(); });      // expected-error {{cannot add a destructor to the complete class}}
-  queue_injection(c, ^^{ \(id(identifier_of(c)))& operator=(const \(id(identifier_of(c)))&); }); // expected-error {{cannot add a copy assignment operator to the complete class}}
+  queue_injection(c, ^^{ int y; });
+  queue_injection(c, ^^{ virtual void v(); });
+  queue_injection(c, ^^{ \(id(identifier_of(c)))(int); });
+  queue_injection(c, ^^{ ~\(id(identifier_of(c)))(); });
+  queue_injection(c, ^^{ \(id(identifier_of(c)))& operator=(const \(id(identifier_of(c)))&); });
 }
 consteval decorator_result dbad(info) { return on_finalize(^^bad); }
-@dbad struct B { };
+// The members are where the decorator that runs bad is (each error's
+// note shows its line in bad).
+@dbad struct B { }; // expected-error {{cannot add a non-static data member to the complete class}} \
+                    // expected-error {{cannot add a virtual function to the complete class}} \
+                    // expected-error {{cannot add a constructor to the complete class}} \
+                    // expected-error {{cannot add a destructor to the complete class}} \
+                    // expected-error {{cannot add a copy assignment operator to the complete class}}
 
 struct V { virtual int f() { return 0; } };
-consteval void ov(info c) { queue_injection(c, ^^{ int f() { return 1; } }); }  // expected-error {{cannot add a function that overrides a virtual function to the complete class}}
+consteval void ov(info c) { queue_injection(c, ^^{ int f() { return 1; } }); }
 consteval decorator_result dov(info) { return on_finalize(^^ov); }
-@dov struct W : V { };
+@dov struct W : V { }; // expected-error {{cannot add a function that overrides a virtual function to the complete class}}
 #endif
 
 // 15.2: added members have external linkage and carry a hash of the added

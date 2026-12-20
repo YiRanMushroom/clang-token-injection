@@ -149,11 +149,11 @@ struct M4 {
 static_assert(M4::late_s == 1);
 
 // The same, adding a non-static data member: an error (15.1).
-consteval void add_field(info c) { queue_injection(c, ^^{ int extra; }); } // expected-error {{non-static data member}}
+consteval void add_field(info c) { queue_injection(c, ^^{ int extra; }); }
 consteval decorator_result mcl2(info) { return on_class_completing(^^add_field); }
 consteval decorator_result mfin2(info) { return on_finalize(^^mcl2); }
 struct M5 {
-  @mfin2 int z;
+  @mfin2 int z; // expected-error {{non-static data member}}
 };
 
 // A member decorator may not replace its class (8.4): only add to it.
