@@ -1653,6 +1653,17 @@ private:
   /// The macro declared without '!' whose expansion the tokens of a FileID
   /// are (expandPlainCall).
   llvm::DenseMap<FileID, const IdentifierInfo *> PlainExpansions;
+  using PlainMacroNames = llvm::SmallPtrSet<const IdentifierInfo *, 4>;
+  /// Records \p Own, the relocated tokens that the macro declared without
+  /// '!' named \p Name at \p NameLoc returned, as its expansion. Returns the
+  /// macros that are not calls again in them, as in C: the macro, and those
+  /// whose expansion its call is in.
+  PlainMacroNames notePlainExpansion(const IdentifierInfo *Name,
+                                     SourceLocation NameLoc,
+                                     ArrayRef<Token> Own);
+  /// Marks the uses of \p Macros in \p Toks as not to be expanded.
+  static void disablePlainMacros(MutableArrayRef<Token> Toks,
+                                 const PlainMacroNames &Macros);
   /// Appends the parser's current token to the tokens of a call's arguments:
   /// a token of the parse cache gives the tokens it stands for, and a
   /// materialized entity token (\p EntityLoc: the last one given) the
