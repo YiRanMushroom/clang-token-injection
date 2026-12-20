@@ -157,8 +157,7 @@ bool Module::isUnimportable(const LangOptions &LangOpts,
 // products containing the module map or avoid finding the system installed
 // modulemap for that library.
 bool Module::isForBuilding(const LangOptions &LangOpts) const {
-  // The other version of a module of the program is another module
-  // (recon/spec/behavior.md 4.5).
+  // The other version of a module of the program is another module.
   if (isNamedModule() && isNativeVersion() != LangOpts.GcppNativeBuild)
     return false;
   StringRef TopLevelName = getTopLevelModuleName();

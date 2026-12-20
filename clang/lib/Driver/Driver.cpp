@@ -1572,7 +1572,7 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
 static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
                                        StringRef DefaultTriple) {
   SmallVector<std::string, 8> Extra;
-  // Spec 4.6: a module file named by its logical name (the build system's
+  // A module file named by its logical name (the build system's
   // module map: -fmodule-file=m@native=<file>) is a module file of the
   // version the suffix names; one of the other version is given to the
   // compile as such.
@@ -1703,7 +1703,7 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
     }
     // Native code is loaded into the compiler and passes C++ objects to the
     // units the compiler generates (one heap): for an MSVC target it uses the
-    // DLL C runtime of the program's kind, release or debug (4.5): the
+    // DLL C runtime of the program's kind, release or debug: the
     // driver's -fms-runtime-lib=static[_dbg] and CMake's -Xclang
     // --dependent-lib=libcmt[d] become the DLL ones; without a choice (the
     // driver's default is static), -fms-runtime-lib=dll.
@@ -1752,7 +1752,7 @@ static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
       Extra.push_back("-fPIC");
     // A compile for the native machine keeps the native libraries it is
     // given: native code may call @native_consteval functions of the
-    // targets it links in constant evaluation (4.6).
+    // targets it links in constant evaluation.
     for (unsigned O : {unsigned(options::OPT_fnative_machine),
                        unsigned(options::OPT_fnative_target_EQ)})
       Args.eraseArg(O);

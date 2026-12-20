@@ -85,7 +85,7 @@ enum class ScanningOutputFormat {
   /// format.
   P1689,
 
-  /// The plan of a gcpp build (recon/spec/behavior.md 4.6).
+  /// The plan of a gcpp build.
   GcppPlan,
 };
 
@@ -928,7 +928,7 @@ int clang_scan_deps_main(int argc, char **argv, const llvm::ToolContext &) {
     Compilations = inferToolLocation(std::move(Compilations));
   }
 
-  // The plan step (4.6) reads the commands as they are now, response files
+  // The plan step reads the commands as they are now, response files
   // expanded and target and driver mode inferred, not the preprocessor-only
   // ones below.
   std::vector<tooling::CompileCommand> PlanCommands;

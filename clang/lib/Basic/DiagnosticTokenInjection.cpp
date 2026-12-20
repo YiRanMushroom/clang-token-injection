@@ -8,7 +8,7 @@
 //
 // The part of DiagnosticsEngine::ProcessDiag that token injection adds: a
 // diagnostic on tokens of tokenize with a text_origin is reported at the
-// origin with one note at the tokenize call (recon/spec/behavior.md 1.3);
+// origin with one note at the tokenize call;
 // any other diagnostic in injected code is followed by a note per level of
 // its injection.
 //
@@ -60,7 +60,7 @@ static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
 
 /// Where a diagnostic at \p Loc, spelled in a text origin buffer, goes: the
 /// position in the origin, in the file itself if it can be opened, else in
-/// the buffer, which presumes that position (spec 1.3).
+/// the buffer, which presumes that position.
 static SourceLocation textOriginLoc(SourceManager &SM, SourceLocation Loc) {
   PresumedLoc P = SM.getPresumedLoc(Loc);
   if (P.isInvalid())
@@ -93,7 +93,7 @@ void DiagnosticsEngine::reportTokenInjectionNotes(Level DiagLevel,
                                                   unsigned DiagID,
                                                   SourceLocation Loc,
                                                   SourceLocation TokenizeCall) {
-  // The tokenize call: once for a diagnostic and its notes (spec 1.3).
+  // The tokenize call: once for a diagnostic and its notes.
   if (DiagLevel != Note)
     NotedTokenizeCall = SourceLocation();
   if (TokenizeCall.isValid()) {

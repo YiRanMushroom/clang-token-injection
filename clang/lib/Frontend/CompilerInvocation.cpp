@@ -637,11 +637,11 @@ static bool FixupInvocation(CompilerInvocation &Invocation,
   if (LangOpts.ProcMacro || LangOpts.TokenReflections || LangOpts.Decorators ||
       LangOpts.TokenInjectionTestHooks || LangOpts.ExperimentalMacroSupport)
     LangOpts.TokenInjection = true;
-  // Macros (spec chapter 3) are part of token injection; -fproc-macro is an
+  // Macros are part of token injection; -fproc-macro is an
   // alias of -ftoken-injection.
   if (LangOpts.TokenInjection)
     LangOpts.ProcMacro = true;
-  // So are decorators (spec chapters 7-13); -fdecorators is an alias of
+  // So are decorators; -fdecorators is an alias of
   // -ftoken-injection. In Objective-C '@' keeps its meaning.
   if (LangOpts.TokenInjection && !LangOpts.ObjC)
     LangOpts.Decorators = true;
@@ -5273,8 +5273,8 @@ bool CompilerInvocation::CreateFromArgsImpl(
           frontend::GenerateModuleInterface) {
     Res.getHeaderSearchOpts().ModulesSkipDiagnosticOptions = true;
     // Token injection: the header search paths stay in the module file. A
-    // translation unit that imports it as native code (-fnative-module-file=,
-    // recon/spec/behavior.md 4.1) is compiled for the machine that compiles,
+    // translation unit that imports it as native code (-fnative-module-file=)
+    // is compiled for the machine that compiles,
     // whatever the program's target, and finds its headers where the module
     // found them (they are in the unhashed control block, not checked on
     // import).

@@ -142,7 +142,7 @@ void ASTStmtWriter::VisitCompoundStmt(CompoundStmt *S) {
   VisitStmt(S);
 
   Record.push_back(S->size());
-  // Flags: stored FP features; spec 16a, a tail at the end.
+  // Flags: stored FP features; whether a tail ends the block.
   Record.push_back(S->hasStoredFPFeatures() | (S->endsWithTail() << 1));
 
   for (auto *CS : S->body())
