@@ -1299,7 +1299,6 @@ const TokenSequence *SemaTokenInjection::callMacro(
     ArrayRef<Token> ReceiverTokens, bool IsArrow,
     ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
     const ConstevalBlockDecl **Block) {
-  Sema &S = SemaRef;
   // A call of a constructor declaration (for class template argument
   // deduction) that was read at
   // the definition is not run again by a read of the member list.

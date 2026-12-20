@@ -8,7 +8,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the members, scopes and templates metafunction builtins (G3): the checks of their calls
+// Sema for the members, scopes and templates metafunction builtins: the checks of their calls
 // and the MetaSemaImpl services the group uses.
 //
 // The services are adapted from MetaActionsImpl in bloomberg/clang-p2996,

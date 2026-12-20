@@ -1501,7 +1501,7 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
   if (!LogInjected)
     return;
   unsigned Entry = InjectedLog.size();
-  InjectedLog.push_back({SmallVector<Token, 0>(Toks.begin(), Toks.end()), {}});
+  InjectedLog.emplace_back().Tokens.assign(Toks.begin(), Toks.end());
   // -fdump-lang-class-final: who made them and where, by the expansion the
   // newest relocated tokens are in (tokens re-injected from an earlier
   // expansion keep theirs).
@@ -2828,6 +2828,10 @@ static Token makeRewriteToken(Preprocessor &PP, tok::TokenKind K,
 ///   friend_opt consteval name ( ... ) = impl ;
 /// A deleted declaration has 'delete' for impl.
 struct TokenInjectionParser::MacroDeclarationRewriter {
+  MacroDeclarationRewriter(TokenInjectionParser &TIP, Parser &P,
+                           Parser::DeclSpecContext DSC)
+      : TIP(TIP), P(P), DSC(DSC) {}
+
   TokenInjectionParser &TIP;
   Parser &P;
   Parser::DeclSpecContext DSC;
@@ -3226,7 +3230,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   if (DSC != Ctx::DSC_normal && DSC != Ctx::DSC_class &&
       DSC != Ctx::DSC_top_level)
     return;
-  MacroDeclarationRewriter{*this, P, DSC}.run(DS);
+  MacroDeclarationRewriter(*this, P, DSC).run(DS);
 }
 
 /// Whether \p D, or a member of the class \p D, at any depth, has decorators
