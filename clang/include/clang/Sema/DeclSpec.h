@@ -504,7 +504,7 @@ private:
 
   ObjCDeclSpec *ObjCQualifiers;
 
-  /// Token injection (T2-OPER): the declaration is an expression or operator
+  /// Token injection: the declaration is an expression or operator
   /// macro, 'consteval name!(params) = impl;' or 'consteval
   /// operator@(params) = impl;', which the parser rewrote to an ordinary
   /// function declaration: the form (TIMacroAttr::MacroForm; 0 if it is no
@@ -931,7 +931,7 @@ public:
     ConstexprLoc = SourceLocation();
   }
 
-  /// Token injection (T2-OPER): see TIMacroForm.
+  /// Token injection: see TIMacroForm.
   unsigned getTIMacroForm() const { return TIMacroForm; }
   Expr *getTIMacroImpl() const { return TIMacroImpl; }
   bool getTIMacroAnyReceiver() const { return TIMacroAnyReceiver; }

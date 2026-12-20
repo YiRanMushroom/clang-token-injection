@@ -6416,7 +6416,7 @@ public:
   /// operator function (C++2d [over.inc.default]p3).
   void DefineDefaultedPostfixOperator(SourceLocation Loc, FunctionDecl *FD,
                                       PostfixOperatorKind Kind);
-  /// Synthesize the body of a defaulted 'operator return void' (spec 16c):
+  /// Synthesize the body of a defaulted 'operator return void':
   /// return T();
   void DefineDefaultedReturnVoid(SourceLocation Loc, FunctionDecl *FD);
 
@@ -7397,7 +7397,7 @@ public:
   /// \p E is an operand whose value is used only by constant evaluation (the
   /// operand of a token-sequence interpolation): mark its potential results
   /// that are variables usable in constant expressions as non-odr-uses, also
-  /// for class types (the value is taken, as GCC does).
+  /// for class types (the value is taken).
   ExprResult CheckConstantValueOperand(Expr *E);
   void CleanupVarDeclMarking();
 
@@ -10312,7 +10312,7 @@ public:
   /// \param Path The module toplevel name as an access path.
   /// \param IsPartition If the name is for a partition.
   /// \param NativeImport If it was written `native import`: it imports the
-  ///        native version of the module (recon/spec/behavior.md 4.5).
+  ///        native version of the module.
   DeclResult ActOnModuleImport(SourceLocation StartLoc,
                                SourceLocation ExportLoc,
                                SourceLocation ImportLoc, ModuleIdPath Path,
@@ -10372,8 +10372,7 @@ private:
   /// [module.global.frag].
   clang::Module *TheGlobalModuleFragment = nullptr;
 
-  /// The version words of the global module fragment's introducer
-  /// (recon/spec/behavior.md 4.5).
+  /// The version words of the global module fragment's introducer.
   ModuleVersionWords GlobalModuleFragmentWords;
 
   /// Loads the version of the named module \p Name that this build does not
@@ -11998,8 +11997,7 @@ public:
   /// \return \c true if an error was produced.
   bool RequireStructuralType(QualType T, SourceLocation Loc);
 
-  /// std::meta::structural_interface (recon/spec/behavior.md chapter 16;
-  /// SemaStructuralInterface.cpp).
+  /// std::meta::structural_interface (SemaStructuralInterface.cpp).
   struct StructuralInterfaceInfo {
     CXXRecordDecl *Spec = nullptr;
     /// The return type of to_structural.
@@ -12385,7 +12383,7 @@ public:
   /// An explicit specialization of the member template \p Prev of a class
   /// template specialization (template <> template <...> ... X<A>::M) must
   /// come before any of M's specializations is instantiated, which would have
-  /// used it (C++ [temp.expl.spec]p7; diagnosed by this fork, recon/spec 12.5).
+  /// used it (C++ [temp.expl.spec]p7; diagnosed by this fork).
   /// \returns true after diagnosing such a specialization.
   bool CheckMemberTemplateSpecializedAfterUse(RedeclarableTemplateDecl *Prev,
                                               SourceLocation NewLoc);

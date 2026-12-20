@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// std::meta::native (recon/spec/behavior.md 4.4): native code asks the
+// std::meta::native: native code asks the
 // compiler through the host table of the process it runs in. Every clang
 // executable exports it as __gcpp_native_host (NativeHost.cpp, added to each
 // one by add_clang_executable), and so do the libraries a program embeds the
