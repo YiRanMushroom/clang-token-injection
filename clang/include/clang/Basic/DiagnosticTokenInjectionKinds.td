@@ -511,8 +511,13 @@ def err_ti_decorator_both_kinds : Error<
 def err_ti_decorator_no_declaration : Error<
   "a decorator must be followed by a declaration">;
 def err_ti_decorator_on_parameter : Error<
-  "a decorator %select{that takes the tokens of the declaration|macro}0 is "
-  "not supported on a parameter">;
+  "a %select{decorator that takes tokens|macro}0 on a parameter of a function "
+  "in a template is not supported yet">;
+def err_ti_parameter_rewrite_of_template : Error<
+  "cannot apply a %select{token decorator|macro}0 to a parameter of "
+  "%select{function template %2|a generic lambda}1">;
+def note_ti_parameter_rewrite_of_template : Note<
+  "template argument deduction uses the parameters of the template">;
 def err_ti_decorator_function_type_parameter : Error<
   "cannot decorate a parameter of a function type">;
 def note_ti_decorator_function_type_parameter : Note<

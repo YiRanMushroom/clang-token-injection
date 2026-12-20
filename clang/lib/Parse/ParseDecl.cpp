@@ -7922,7 +7922,7 @@ void Parser::ParseParameterDeclarationClause(
     SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
     SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration,
     LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs,
-    bool OfFunction) {
+    Declarator *Function) {
 
   // Avoid exceeding the maximum function scope depth.
   // See https://bugs.llvm.org/show_bug.cgi?id=19607
@@ -7963,6 +7963,7 @@ void Parser::ParseParameterDeclarationClause(
   LateParsedAttrList LateParamAttrs(
       /*PSoon=*/true,
       /*LateAttrParseExperimentalExtOnly=*/!OuterLateParamAttrs);
+  TokenInjectionParser::ParameterRewrites Rewrites;
 
   do {
     // FIXME: Issue a diagnostic if we parsed an attribute-specifier-seq
@@ -7981,7 +7982,8 @@ void Parser::ParseParameterDeclarationClause(
     // attributes.
     TokenInjectionParser::ParameterDecorators ParamDecorators;
     if (getLangOpts().Decorators)
-      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
+      TokenInjection->parseParameterDecorators(ParamDecorators, Function,
+                                               Rewrites);
 
     if (FirstArgAttrs.Range.isValid()) {
       // If the caller parsed attributes for the first argument, add them now.
@@ -7997,7 +7999,16 @@ void Parser::ParseParameterDeclarationClause(
       MaybeParseMicrosoftAttributes(ArgDeclSpecAttrs);
     }
     if (getLangOpts().Decorators)
-      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
+      TokenInjection->parseParameterDecorators(ParamDecorators, Function,
+                                               Rewrites);
+
+    // A decorator rewrote the parameter into none: the comma after it goes
+    // with it.
+    if (ParamDecorators.Discarded) {
+      if (Tok.is(tok::r_paren))
+        break;
+      continue;
+    }
 
     SourceLocation DSStart = Tok.getLocation();
 
@@ -8259,6 +8270,9 @@ void Parser::ParseParameterDeclarationClause(
 
     // If the next token is a comma, consume it and keep reading arguments.
   } while (TryConsumeToken(tok::comma));
+
+  if (Function && getLangOpts().Decorators)
+    TokenInjection->checkParameterRewrites(*Function, Rewrites);
 
   // Split the attributes of the declared parameters into those with a decl,
   // which go to the caller, and those without, which are parsed and diagnosed

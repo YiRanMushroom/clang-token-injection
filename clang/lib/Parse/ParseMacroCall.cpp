@@ -341,6 +341,14 @@ public:
     parseArguments();
   }
 
+  /// Parses the call as parseFromName does and consumes it, without
+  /// evaluating it.
+  void skipFromName() {
+    parseFromName();
+    if (!KeepCurrent)
+      P.ConsumeAnyToken();
+  }
+
   /// A receiver call: the current token is the '.' or '->' after the
   /// receiver, which starts with the token at \p Start, and \p Object is
   /// the parsed receiver. Parses the call; if the receiver is valid,
@@ -1407,6 +1415,17 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
 
 bool TokenInjectionParser::decoratorMacroAhead() {
   return macroCallName(P, 0, /*Bracketless=*/true) || namesDecoratorMacro();
+}
+
+void TokenInjectionParser::skipDecoratorMacro() {
+  std::optional<MacroCallShape> Shape =
+      macroCallName(P, 0, /*Bracketless=*/true);
+  if (Shape && Shape->Name != 0 && P.Tok.isNot(tok::annot_cxxscope))
+    P.TryAnnotateCXXScopeToken();
+  MacroCallParser Call(*this);
+  if (!Shape)
+    Call.setImplicitBang();
+  Call.skipFromName();
 }
 
 bool TokenInjectionParser::spliceDecoratorMacro() {

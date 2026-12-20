@@ -21,9 +21,11 @@
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -144,15 +146,15 @@ ExprResult TokenInjectionParser::parseNamedDecorator(bool &Stop) {
 bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
                                           bool OnParameter) {
   Token &Tok = P.Tok;
-  P.ConsumeToken(); // '@'
+  SourceLocation AtLoc = P.ConsumeToken(); // '@'
   // A macro of the name after '@' is looked for first; its call is
   // expanded in front of the declaration and adds no decorator itself.
-  if (OnParameter && decoratorMacroAhead()) {
-    P.Diag(Tok, diag::err_ti_decorator_on_parameter) << /*macro=*/1;
-    skipBadDecorator(P, Tok);
-    return false;
+  if (OnParameter && decoratorMacroAhead() &&
+      !canRewriteParameter(AtLoc, /*ByMacro=*/true)) {
+    skipDecoratorMacro();
+    return true;
   }
-  if (!OnParameter && spliceDecoratorMacro())
+  if (spliceDecoratorMacro())
     return true;
   SourceLocation Start = Tok.getLocation();
   // The decorator is called in a constant evaluation (SemaDecorator::call):
@@ -193,30 +195,151 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
     return false;
   }
   if (OnParameter &&
-      P.Actions.TokenInjection().decorators().takesTokens(E.get())) {
-    P.Diag(Start, diag::err_ti_decorator_on_parameter)
-        << /*takes tokens=*/0 << E.get()->getSourceRange();
+      P.Actions.TokenInjection().decorators().takesTokens(E.get()) &&
+      !canRewriteParameter(AtLoc, /*ByMacro=*/false))
     return true;
-  }
   Out.push_back(E.get());
   return true;
 }
 
-void TokenInjectionParser::parseParameterDecorators(ParameterDecorators &Out,
-                                                    bool OfFunction) {
+//===----------------------------------------------------------------------===//
+// Decorated parameters
+//===----------------------------------------------------------------------===//
+
+void TokenInjectionParser::parseParameterDecorators(
+    ParameterDecorators &Out, Declarator *Function,
+    ParameterRewrites &Rewrites) {
   if (P.Tok.isNot(tok::at))
     return;
   SourceLocation AtLoc = P.Tok.getLocation();
   if (Out.AtLoc.isInvalid())
     Out.AtLoc = AtLoc;
+  if (!Function) {
+    while (P.Tok.is(tok::at))
+      if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
+        break;
+    P.Diag(AtLoc, diag::err_ti_decorator_function_type_parameter);
+    P.Diag(AtLoc, diag::note_ti_decorator_function_type_parameter);
+    Out.Callables.clear();
+    return;
+  }
+  ParameterSite Site{*Function, Rewrites, parameterRewriteMode(*Function)};
+  llvm::SaveAndRestore SiteRAII(CurParameter, &Site);
   while (P.Tok.is(tok::at))
     if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
       break;
-  if (OfFunction)
-    return;
-  P.Diag(AtLoc, diag::err_ti_decorator_function_type_parameter);
-  P.Diag(AtLoc, diag::note_ti_decorator_function_type_parameter);
-  Out.Callables.clear();
+  // Those that take tokens run now, in the order written; the others run
+  // on the parameter once the function is declared.
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SmallVector<Expr *, 2> Work;
+  llvm::erase_if(Out.Callables, [&](Expr *E) {
+    if (!SD.takesTokens(E))
+      return false;
+    Work.push_back(E);
+    return true;
+  });
+  if (!Work.empty())
+    rewriteParameter(Work, Out);
+}
+
+bool TokenInjectionParser::declaresTemplate(const Declarator &Function) {
+  if (Function.getContext() == DeclaratorContext::LambdaExpr)
+    return !P.Actions.getCurLambda()->TemplateParams.empty();
+  return !P.Actions.InventedParameterInfos.back().TemplateParams.empty();
+}
+
+TokenInjectionParser::ParameterRewrite
+TokenInjectionParser::parameterRewriteMode(const Declarator &Function) {
+  if (declaresTemplate(Function))
+    return ParameterRewrite::OfTemplate;
+  if (P.TemplateParameterDepth != 0 ||
+      P.Actions.CurContext->isDependentContext())
+    return ParameterRewrite::PerSpecialization;
+  return ParameterRewrite::Now;
+}
+
+bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
+                                               bool ByMacro) {
+  // A parameter of a function type: the decorators are an error there, and
+  // a macro is not expanded.
+  if (!CurParameter)
+    return !ByMacro;
+  switch (CurParameter->Mode) {
+  case ParameterRewrite::Now:
+    if (CurParameter->Rewrites.At.isInvalid())
+      CurParameter->Rewrites = {At, ByMacro};
+    return true;
+  case ParameterRewrite::PerSpecialization:
+    P.Diag(At, diag::err_ti_decorator_on_parameter) << ByMacro;
+    return false;
+  case ParameterRewrite::OfTemplate:
+    diagnoseParameterRewriteOfTemplate(CurParameter->Function, At, ByMacro);
+    return false;
+  }
+  llvm_unreachable("unknown parameter rewrite");
+}
+
+void TokenInjectionParser::diagnoseParameterRewriteOfTemplate(
+    Declarator &Function, SourceLocation At, bool ByMacro) {
+  bool Lambda = Function.getContext() == DeclaratorContext::LambdaExpr;
+  DeclarationName Name;
+  if (!Lambda)
+    Name = P.Actions.GetNameForDeclarator(Function).getName();
+  P.Diag(At, diag::err_ti_parameter_rewrite_of_template)
+      << ByMacro << Lambda << Name;
+  P.Diag(At, diag::note_ti_parameter_rewrite_of_template);
+}
+
+void TokenInjectionParser::checkParameterRewrites(
+    Declarator &Function, const ParameterRewrites &Rewrites) {
+  if (Rewrites.At.isValid() && declaresTemplate(Function))
+    diagnoseParameterRewriteOfTemplate(Function, Rewrites.At,
+                                       Rewrites.ByMacro);
+}
+
+void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
+                                            ParameterDecorators &Out) {
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SourceLocation First = P.Tok.getLocation();
+  // The extent of a default argument is found as Clang finds it.
+  CachedTokens Written;
+  P.ConsumeAndStoreInitializer(Written, CachedInitKind::DefaultArgument);
+  SmallVector<Token, 16> Toks(Written.begin(), Written.end());
+  SourceRange WrittenRange(First, P.PrevTokLocation);
+  bool Replaced = false, Discarded = false;
+  for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
+    SmallVector<SemaDecorator::Operation, 4> Ops;
+    if (!SD.callOnTokens(Work[I], Toks, Work[I]->getBeginLoc(), Ops))
+      break;
+    SmallVector<Expr *, 2> Next;
+    for (const SemaDecorator::Operation &Op : Ops) {
+      if (Op.Kind == SemaDecorator::ReplaceKind) {
+        Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+        Replaced = true;
+      } else if (Op.Kind == SemaDecorator::DiscardKind) {
+        Discarded = true;
+      } else if (Op.Kind == SemaDecorator::ThenKind) {
+        // At once on the tokens, or on the parameter.
+        if (Expr *E = SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn,
+                                            Op.Site))
+          (SD.takesTokens(Op.Metafn) ? Next : Out.Callables).push_back(E);
+      }
+    }
+    Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
+  }
+  // No tokens are no parameter: the comma after it goes too.
+  if (Discarded || (Replaced && Toks.empty())) {
+    Toks.clear();
+    Out.Callables.clear();
+    Out.Discarded = true;
+  } else if (Replaced) {
+    P.PP.relocateInjectedTokens(Toks, WrittenRange,
+                                SrcMgr::ExpansionKind::Injection);
+    prepareInjectedTokens(Toks);
+  }
+  Toks.push_back(P.Tok);
+  spliceTokens(Begin, Toks);
 }
 
 void TokenInjectionParser::attachParameterDecorators(
