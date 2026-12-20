@@ -113,6 +113,13 @@ template <class... Ts> constexpr int pack(@count Ts... xs) {
 }
 static_assert(pack(1, 2L, 3u) == 6);
 static_assert(counted() == 11);
+// A block-scope function declaration's, with the template code around it.
+template <class T> constexpr int local_decl() {
+  int local(@count T x);
+  return 0;
+}
+static_assert(local_decl<int>() + local_decl<long>() + local_decl<int>() == 0);
+static_assert(counted() == 13);
 // A specialization's default arguments are those of its template.
 consteval decorator_result late_dflt(info p) {
   set_initializer(p, ^^{ = 5 }); // expected-note {{in call to}}
