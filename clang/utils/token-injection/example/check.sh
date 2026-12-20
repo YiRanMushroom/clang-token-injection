@@ -23,6 +23,14 @@ CMAKE=${GCPP_CMAKE:-cmake} # GCPP_CMAKE: another CMake
 # shellcheck disable=SC2086 # GCPP_CMAKE_ARGS is a list of options
 "$CMAKE" -G "$G" -DCMAKE_CXX_COMPILER="$CXX" -Dgcpp_DIR="$GCPP_DIR" ${GCPP_CMAKE_ARGS:-} \
   -S "$SRC" -B "$B" >/dev/null
+# Fails when a build with nothing changed runs a compile, a scan or a link
+# (the compiler stamp and the native step always run).
+nothing_to_do() {
+  if "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"; then
+    echo "check.sh: nothing changed, and the build ran the steps above" >&2
+    exit 1
+  fi
+}
 if [ "$G" = "Ninja Multi-Config" ]; then
   C="--config Release"
   APP="$B/Release/app"
@@ -30,7 +38,15 @@ else
   C=""
   APP="$B/app"
 fi
-"$CMAKE" --build "$B" $C
+"$CMAKE" --build "$B" $C > "$B/first.log" 2>&1 || { cat "$B/first.log"; exit 1; }
+cat "$B/first.log"
+# geo's module interfaces are compiled once, not again for app, which imports
+# them (CMake 4.4 and later would for a target with other options, and names
+# such a copy geo@synth_<n>).
+if grep -q "geo@synth" "$B/first.log"; then
+  echo "check.sh: geo's module interfaces were compiled again for app" >&2
+  exit 1
+fi
 if [ -n "${GCPP_UPGRADE:-}" ]; then
   echo "upgraded $(date +%s)" > "$GCPP_UPGRADE"
   "$CMAKE" --build "$B" $C
@@ -40,15 +56,13 @@ fi
 # plan step wrote the load files after CMake's module scans read them, so
 # those scans may run again.
 "$CMAKE" --build "$B" $C
-# Nothing changed: no compile, scan or link runs (only the compiler stamp and
-# the native step, which always run).
-! "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"
+nothing_to_do
 if [ -n "${GCPP_EDIT:-}" ]; then
   # A body of native code changes, not what it exports: built once, then
   # nothing is left to do, in the native step either.
   echo "// edited" >> "$SRC/geo.cppm"
   "$CMAKE" --build "$B" $C
-  ! "$CMAKE" --build "$B" $C | grep -E "Building|Scanning|Linking"
+  nothing_to_do
   "${CMAKE_MAKE_PROGRAM:-ninja}" -f "$B/gcpp/native.ninja" -n | grep -q "no work to do"
 fi
 if [ "${GCPP_RUN:-1}" != 0 ]; then

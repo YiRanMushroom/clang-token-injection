@@ -11,20 +11,19 @@
 #   target_native_compile_options(), target_native_compile_definitions(),
 #   target_native_include_directories()
 #                             usage requirements of the native code only
-#                             (recon/spec/behavior.md 4.1)
 #
 # It is found as <package>/lib/cmake/gcpp: with the package's bin directory on
 # the PATH, CMAKE_PREFIX_PATH=<package> or gcpp_DIR=<package>/lib/cmake/gcpp.
 #
-# The build follows recon/spec/behavior.md 4.6 and uses only its interface.
+# The build uses only the compiler's documented interface for build systems.
 # At the end of the configuration the package writes <build>/gcpp/targets.json
 # (<build>/gcpp/<config>/ in Ninja Multi-Config). One custom command runs the
 # plan step (clang-scan-deps -format=gcpp-plan) on compile_commands.json and
 # targets.json, then the converter gcppNinja.cmake, which writes native.ninja
 # and one response file per target from plan.json. The custom target
 # gcpp-native runs the nested Ninja on every build (-j${GCPP_NATIVE_JOBS} when
-# set). Every target that uses gcpp gets @<dir>/load/<t>.rsp, what its
-# compiles load, and is ordered after gcpp-native. Native code needs a Ninja
+# set). Every target that uses gcpp is ordered after gcpp-native, and its
+# C++ sources get @<dir>/load/<t>.rsp, what its compiles load. Native code needs a Ninja
 # generator. The custom target gcpp-compiler keeps <build>/gcpp/compiler, the
 # compiler's version (gcppCompiler.cmake); every compile, the plan step and
 # the native step depend on it, so a new compiler rebuilds what the old one
@@ -35,8 +34,8 @@ include_guard(GLOBAL)
 if(NOT CMAKE_GENERATOR MATCHES "^Ninja")
   message(FATAL_ERROR
     "gcpp: a gcpp project is built with a Ninja generator (Ninja or Ninja "
-    "Multi-Config): CMake builds C++ modules with Clang only there "
-    "(recon/spec/behavior.md 4.6). This build uses '${CMAKE_GENERATOR}'.")
+    "Multi-Config): CMake builds C++ modules with Clang only there. This "
+    "build uses '${CMAKE_GENERATOR}'.")
 endif()
 
 # The target of native code (-fnative-target=), per target, initialized from
@@ -51,7 +50,7 @@ define_property(TARGET PROPERTY GCPP_NATIVE_TARGET
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 set(GCPP_COMPILE_OPTIONS -std=c++26 -freflection -ftoken-injection -fdecorators)
-# The macro mode (4.6), for the whole build, since every module file must be
+# The macro mode, for the whole build, since every module file must be
 # built in the same mode: gcpp::gcpp gives it to every gcpp target,
 # gcpp::std_all and gcpp::gtl, and the native versions. Set before
 # find_package(gcpp) or with -DGCPP_EXPERIMENTAL_MACRO_SUPPORT=ON.
@@ -62,7 +61,7 @@ endif()
 if(GCPP_EXPERIMENTAL_MACRO_SUPPORT)
   list(APPEND GCPP_COMPILE_OPTIONS -fexperimental-macro-support)
 endif()
-# The generated view (18.3): every translation unit of a gcpp target writes
+# The generated view: every translation unit of a gcpp target writes
 # ${CMAKE_BINARY_DIR}/gcpp/generated/<source relative to the source
 # directory>.gen.cpp (_gcpp_print_generated).
 if(NOT DEFINED GCPP_PRINT_GENERATED)
@@ -72,7 +71,7 @@ endif()
 set_property(GLOBAL PROPERTY GCPP_PACKAGE_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
 # The compiler that implements gcpp: the C++ compiler, or with Emscripten
-# (em++, a driver that runs a clang: spec 4.6, EM_LLVM_ROOT=<package>/bin)
+# (em++, a driver that runs a clang: EM_LLVM_ROOT=<package>/bin)
 # the package's clang++, which the plan step and the native builds run.
 function(_gcpp_cxx out)
   if(EMSCRIPTEN)
@@ -156,7 +155,7 @@ if(NOT TARGET gcpp::gcpp)
     INTERFACE_COMPILE_FEATURES cxx_std_26)
 endif()
 
-# gcpp::gtl: the gtl headers as named modules (spec 17), import gtl.syntax; and
+# gcpp::gtl: the gtl headers as named modules, import gtl.syntax; and
 # the like. As for import std;, the package ships their sources,
 # <package>/share/gtl/<module>.cppm, beside the compiler's bin directory, and
 # CMake compiles them in the consumer's build: an imported target with a
@@ -183,7 +182,7 @@ if(NOT TARGET gcpp::gtl)
   unset(_gcpp_gtl_modules)
 endif()
 
-# gcpp::std_all: the module std.all (spec 5.5), the whole standard library and
+# gcpp::std_all: the module std.all, the whole standard library and
 # what the implementation adds to it. Its source, <package>/share/gcpp/
 # std.all.cppm, lists no names: a consteval block in it exports what the
 # standard library of the consumer's build declares.
@@ -362,7 +361,7 @@ function(_gcpp_program_flags out)
   set(${out} "${f}" PARENT_SCOPE)
 endfunction()
 
-# runtime-path (4.6) for the compiles of <t>, found at configure time with
+# runtime-path for the compiles of <t>, found at configure time with
 # the plan step's driver query: the native options (the program's target
 # flags and <t>'s native target), -fnative-machine, -print-file-name= of the
 # runtime. The directory of the native machine's C++ runtime when it is not
@@ -675,7 +674,7 @@ function(_gcpp_usage x listed opts_out link_out lopts_out targets_out)
   endif()
 endfunction()
 
-# <t>'s entry of targets.json (4.6).
+# <t>'s entry of targets.json.
 function(_gcpp_target_json t listed out)
   get_target_property(type ${t} TYPE)
   if(type STREQUAL "EXECUTABLE")
@@ -829,6 +828,60 @@ function(_gcpp_target_json t listed out)
     }" PARENT_SCOPE)
 endfunction()
 
+# The C++ sources of <t> with full paths: its sources and the files of its C++
+# module sets. One given by a generator expression is not among them.
+function(_gcpp_cxx_sources t out)
+  get_target_property(dir ${t} SOURCE_DIR)
+  get_target_property(srcs ${t} SOURCES)
+  if(NOT srcs)
+    set(srcs "")
+  endif()
+  get_target_property(sets ${t} CXX_MODULE_SETS)
+  foreach(s IN LISTS sets)
+    get_target_property(files ${t} CXX_MODULE_SET_${s})
+    if(files)
+      list(APPEND srcs ${files})
+    endif()
+  endforeach()
+  list(REMOVE_DUPLICATES srcs)
+  set(found "")
+  foreach(s IN LISTS srcs)
+    if(s MATCHES "^\\$<")
+      continue()
+    endif()
+    get_filename_component(ext "${s}" LAST_EXT)
+    string(SUBSTRING "${ext}" 1 -1 ext)
+    if(NOT ext IN_LIST CMAKE_CXX_SOURCE_FILE_EXTENSIONS AND
+       NOT ext MATCHES "^(cppm|ixx|mpp|cxxm|c\\+\\+m|ccm)$")
+      continue()
+    endif()
+    get_filename_component(abs "${s}" ABSOLUTE BASE_DIR "${dir}")
+    list(APPEND found "${abs}")
+  endforeach()
+  set(${out} "${found}" PARENT_SCOPE)
+endfunction()
+
+# Gives the C++ sources of <t> what its compiles load, @<dir>/load/<t>.rsp,
+# and names that file in their dependency files, so a change in what the
+# target loads reruns them. These are options of the sources, not of the
+# target: CMake (4.4 and later) compiles a module interface once more for
+# every importing target whose options differ from its own target's, and an
+# option that names the target differs for all of them. The name is the
+# compiling target's, so a source of two targets loads each one's; in such a
+# copy of a module interface (<t>@synth_<n>) it is the interface's own target.
+function(_gcpp_load_arguments t dir)
+  set(rsp "${dir}/load/$<LIST:TRANSFORM,$<TARGET_PROPERTY:NAME>,REPLACE,@synth_[0-9a-f]+$,>.rsp")
+  _gcpp_cxx_sources(${t} srcs)
+  foreach(s IN LISTS srcs)
+    get_property(given SOURCE "${s}" TARGET_DIRECTORY ${t} PROPERTY _GCPP_LOAD)
+    if(NOT given)
+      set_property(SOURCE "${s}" TARGET_DIRECTORY ${t} PROPERTY _GCPP_LOAD TRUE)
+      set_property(SOURCE "${s}" TARGET_DIRECTORY ${t} APPEND PROPERTY
+        COMPILE_OPTIONS "@${rsp}" "-Xclang=-fdepfile-entry=${rsp}")
+    endif()
+  endforeach()
+endfunction()
+
 # GCPP_PRINT_GENERATED: each C++ source of the targets <users> writes its
 # view with -fprint-generated (a property of the source in the target's
 # directory), and gcpp/generated/.clangd keeps clangd's diagnostics off the
@@ -845,30 +898,8 @@ function(_gcpp_print_generated users)
     if(type STREQUAL "INTERFACE_LIBRARY")
       continue()
     endif()
-    get_target_property(dir ${t} SOURCE_DIR)
-    get_target_property(srcs ${t} SOURCES)
-    if(NOT srcs)
-      set(srcs "")
-    endif()
-    get_target_property(sets ${t} CXX_MODULE_SETS)
-    foreach(s IN LISTS sets)
-      get_target_property(files ${t} CXX_MODULE_SET_${s})
-      if(files)
-        list(APPEND srcs ${files})
-      endif()
-    endforeach()
-    list(REMOVE_DUPLICATES srcs)
-    foreach(s IN LISTS srcs)
-      if(s MATCHES "^\\$<")
-        continue()
-      endif()
-      get_filename_component(ext "${s}" LAST_EXT)
-      string(SUBSTRING "${ext}" 1 -1 ext)
-      if(NOT ext IN_LIST CMAKE_CXX_SOURCE_FILE_EXTENSIONS AND
-         NOT ext MATCHES "^(cppm|ixx|mpp|cxxm|c\\+\\+m|ccm)$")
-        continue()
-      endif()
-      get_filename_component(abs "${s}" ABSOLUTE BASE_DIR "${dir}")
+    _gcpp_cxx_sources(${t} srcs)
+    foreach(abs IN LISTS srcs)
       file(RELATIVE_PATH rel "${CMAKE_SOURCE_DIR}" "${abs}")
       string(REPLACE "../" "__/" rel "${rel}")
       set_property(SOURCE "${abs}" TARGET_DIRECTORY ${t} APPEND PROPERTY
@@ -877,7 +908,7 @@ function(_gcpp_print_generated users)
   endforeach()
 endfunction()
 
-# The native side of the build (4.6), made at the end of the configuration:
+# The native side of the build, made at the end of the configuration:
 # targets.json, the plan step and the converter, the native step, and for
 # each target that uses gcpp its load arguments and its order after the
 # native step.
@@ -932,7 +963,7 @@ function(_gcpp_setup)
   endforeach()
   list(JOIN entries ",\n" entries_j)
   # A compiler driver that runs clang (em++): the plan step reads its
-  # commands as the clang's, with the flags it adds (4.6).
+  # commands as the clang's, with the flags it adds.
   set(wrapper_j "")
   if(EMSCRIPTEN)
     _gcpp_cxx(cxx)
@@ -998,9 +1029,25 @@ function(_gcpp_setup)
     get_filename_component(bin "${cxx}" DIRECTORY)
     set(scan "${bin}/clang-scan-deps")
   endif()
+  # One response file per target and configuration. They exist from configure
+  # on, empty until the plan step writes them: a compile that does not wait
+  # for the plan step finds its file, such as the copy of a module interface
+  # that CMake compiles for an importing target with other options.
   set(rsps "")
   foreach(t IN LISTS listed)
     list(APPEND rsps "${dir}/load/${t}.rsp")
+    if(multi)
+      list(TRANSFORM CMAKE_CONFIGURATION_TYPES
+           REPLACE "(.+)" "${CMAKE_BINARY_DIR}/gcpp/\\1/load/${t}.rsp"
+           OUTPUT_VARIABLE now)
+    else()
+      set(now "${dir}/load/${t}.rsp")
+    endif()
+    foreach(f IN LISTS now)
+      if(NOT EXISTS "${f}")
+        file(WRITE "${f}" "")
+      endif()
+    endforeach()
   endforeach()
   add_custom_command(
     OUTPUT "${dir}/plan.json"
@@ -1038,7 +1085,7 @@ function(_gcpp_setup)
     endif()
   endforeach()
   # Holding ${dir}/build.lock, which clangd takes when it builds native code
-  # after a save (18.3).
+  # after a save.
   add_custom_target(gcpp-native
     COMMAND "${CMAKE_COMMAND}" "-DGCPP_LOCK=${dir}/build.lock"
             "-DGCPP_COMMAND=${CMAKE_MAKE_PROGRAM};-f;${dir}/native.ninja;${jobs}"
@@ -1048,9 +1095,14 @@ function(_gcpp_setup)
     COMMENT "gcpp: building native code"
     USES_TERMINAL
     VERBATIM)
+  # What links gcpp::gcpp waits for the native step. This reaches the copy of
+  # a module interface that CMake compiles for an importing target with other
+  # options: the copy takes what its target links, not the dependencies added
+  # to the target below.
+  add_dependencies(gcpp::gcpp gcpp-native)
   # After the targets whose files native links use, also those an imported
   # target brings. A target that uses gcpp waits for the native step itself:
-  # native links use its native copy (4.6), built in the step.
+  # native links use its native copy, built in the step.
   foreach(t IN LISTS listed)
     _gcpp_native_reqs(${t} LINK_LIBRARIES reqs)
     foreach(l IN LISTS reqs)
@@ -1077,26 +1129,7 @@ function(_gcpp_setup)
       continue()
     endif()
     add_dependencies(${t} gcpp-native)
-    # The file exists from configure on (empty until the plan step writes
-    # it): other compiles may copy the target's options and run before the
-    # plan step, such as the scan of CMake 4.5's synthesized std module
-    # targets (@cmake_cxx_std@synth_N). One per configuration.
-    set(empty "${dir}/load/${t}.rsp")
-    if(multi)
-      set(empty "")
-      foreach(c IN LISTS CMAKE_CONFIGURATION_TYPES)
-        list(APPEND empty "${CMAKE_BINARY_DIR}/gcpp/${c}/load/${t}.rsp")
-      endforeach()
-    endif()
-    foreach(f IN LISTS empty)
-      if(NOT EXISTS "${f}")
-        file(WRITE "${f}" "")
-      endif()
-    endforeach()
-    # A change in what the target loads reruns its compiles: the file is in
-    # their dependency files.
-    target_compile_options(${t} PRIVATE "@${dir}/load/${t}.rsp"
-      "-Xclang=-fdepfile-entry=${dir}/load/${t}.rsp")
+    _gcpp_load_arguments(${t} "${dir}")
     _gcpp_runtime_env(${t} env)
     if(env)
       get_target_property(l ${t} CXX_COMPILER_LAUNCHER)
