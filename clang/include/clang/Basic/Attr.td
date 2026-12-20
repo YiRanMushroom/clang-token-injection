@@ -1190,8 +1190,9 @@ def TIGainsMembers : Attr {
 
 // A declaration a static block is made into
 // (TokenInjectionParser::enterStaticBlock): the variable whose initializer
-// runs the block, or the static member function whose body is the block; in
-// a class, the variable that calls that function is the Runner.
+// runs the block, the static member function or the lambda call operator
+// whose body is the block; in a class, the variable that calls that function
+// is the Runner.
 def TIStaticBlock : Attr {
   let Spellings = [];
   let Args = [BoolArgument<"Runner">];

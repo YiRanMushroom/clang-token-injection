@@ -5416,6 +5416,14 @@ private:
   /// error (diagnosed).
   bool AnnotateTypeSplice(SourceLocation TypenameKWLoc);
 
+  /// In the class-head of an explicit or partial specialization, the current
+  /// token being '[:', tok::annot_splice or 'typename' before one of them: a
+  /// splice of a class template followed by '<' (an entity token of token
+  /// injection is read as 'typename [: r :]' there) is the template-name of
+  /// the simple-template-id, which is replaced by a tok::annot_template_id
+  /// token. Returns true on error (diagnosed).
+  bool ParseSplicedClassHeadName();
+
   static SpliceSpecifier *getSpliceAnnotation(const Token &Tok) {
     return static_cast<SpliceSpecifier *>(Tok.getAnnotationValue());
   }
