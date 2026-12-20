@@ -101,3 +101,12 @@ consteval seq nd_impl(seq, seq) { return ^^{ nodiscard }; }
 consteval nd!(...) = nd_impl;
 [[nd!()]] int h();
 [[maybe_unused, nd!()]] int h2();
+
+// A concept name, the target of a namespace alias, a designator.
+template <class T> concept nm!(Small) = sizeof(T) == 1;
+static_assert(Small<char> && !Small<int>);
+namespace nsa = nm!(ns);
+static_assert(nsa::k == 5);
+struct Agg { int first, second; };
+constexpr Agg agg{.nm!(first) = 1, .nm!(second) = 2};
+static_assert(agg.first == 1 && agg.second == 2);
