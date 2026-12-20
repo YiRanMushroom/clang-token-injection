@@ -198,6 +198,7 @@ private:
   void createFileSymbols();
   void setWeakDefaultNames();
   void assignSectionNumbers();
+  const COFFSection *associatedSection(const COFFSection &Section);
   void assignFileOffsets();
 };
 
@@ -756,15 +757,52 @@ void WinCOFFWriter::assignSectionNumbers() {
     ++I;
   };
 
+  // Sections are numbered in the order they were made: the linker keeps
+  // that order for sections of one name, so the .CRT$XCU entries of dynamic
+  // initializers run as they were emitted (an inline variable's, in an
+  // associative section, before a later variable's in the plain one).
   // Although it is not explicitly requested by the Microsoft COFF spec,
   // we should avoid emitting forward associative section references,
-  // because MSVC link.exe as of 2017 cannot handle that.
-  for (const std::unique_ptr<COFFSection> &Section : Sections)
-    if (!isAssociative(*Section))
+  // because MSVC link.exe as of 2017 cannot handle that: an associative
+  // section made before its leader waits for it.
+  DenseMap<const COFFSection *, SmallVector<COFFSection *, 1>> Waiting;
+  SmallVector<COFFSection *, 4> Ready;
+  auto AssignWithFollowers = [&](COFFSection &First) {
+    Ready.push_back(&First);
+    while (!Ready.empty()) {
+      COFFSection *Section = Ready.pop_back_val();
       Assign(*Section);
-  for (const std::unique_ptr<COFFSection> &Section : Sections)
+      if (auto It = Waiting.find(Section); It != Waiting.end()) {
+        Ready.append(It->second.rbegin(), It->second.rend());
+        Waiting.erase(It);
+      }
+    }
+  };
+  for (const std::unique_ptr<COFFSection> &Section : Sections) {
+    const COFFSection *Leader = nullptr;
     if (isAssociative(*Section))
+      Leader = associatedSection(*Section);
+    if (Leader && !Leader->Number)
+      Waiting[Leader].push_back(Section.get());
+    else
+      AssignWithFollowers(*Section);
+  }
+  // Sections whose leader is not numbered (an error, reported later).
+  for (const std::unique_ptr<COFFSection> &Section : Sections)
+    if (!Section->Number)
       Assign(*Section);
+}
+
+/// The section that the associative section \p Section is associated with,
+/// or null if its COMDAT symbol has none here.
+const COFFSection *
+WinCOFFWriter::associatedSection(const COFFSection &Section) {
+  const MCSymbol *AssocMCSym = Section.MCSection->getCOMDATSymbol();
+  if (!AssocMCSym || !AssocMCSym->isInSection())
+    return nullptr;
+  const auto *AssocMCSec =
+      static_cast<const MCSectionCOFF *>(&AssocMCSym->getSection());
+  return SectionMap.lookup(AssocMCSec);
 }
 
 // Assign file offsets to COFF object file structures.
