@@ -178,7 +178,7 @@ class CXXBaseSpecifier {
   LLVM_PREFERRED_TYPE(bool)
   unsigned InheritConstructors : 1;
 
-  /// Token injection (spec 3a.1): the base depends on a template parameter
+  /// Token injection: the base depends on a template parameter
   /// in the template it is a base of a specialization of (instantiated from
   /// a dependent base-specifier, or added there by add_base with a dependent
   /// argument), so unqualified names are not looked up in it.
@@ -235,7 +235,7 @@ public:
   }
 
   /// Token injection: whether the base depends on a template parameter in
-  /// the template (spec 3a.1).
+  /// the template.
   bool isTIDependentInTemplate() const { return TIDependentInTemplate; }
   void setTIDependentInTemplate(bool Dependent = true) {
     TIDependentInTemplate = Dependent;
