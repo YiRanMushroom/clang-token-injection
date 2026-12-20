@@ -6888,6 +6888,11 @@ Sema::EvaluateConvertedConstantExpression(Expr *E, QualType T, APValue &Value,
   if (Eval.alreadyDiagnosed())
     return ExprError();
 
+  // An exception of the library that escaped is reported as itself
+  // (SemaTokenInjection::diagnoseEscapedMetaException).
+  if (TokenInjection().diagnoseEscapedMetaException(Notes, E->getBeginLoc()))
+    return ExprError();
+
   // It's not a constant expression. Produce an appropriate diagnostic.
   if (Notes.size() == 1 &&
       Notes[0].second.getDiagID() == diag::note_invalid_subexpr_in_const_expr) {

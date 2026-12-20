@@ -1695,7 +1695,8 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;
     } else if (!Result.alreadyDiagnosed() &&
                !diagnoseEscapedMetaException(Result.Notes, NameLoc,
-                                             /*AtCall=*/true)) {
+                                             /*AtCall=*/true) &&
+               !diagnoseLibraryFailure(Result.Notes, NameLoc)) {
       Diag(NameLoc, diag::err_ti_macro_not_constant) << Name << Site;
       for (const PartialDiagnosticAt &Note : Result.Notes)
         Diag(Note.first, Note.second);

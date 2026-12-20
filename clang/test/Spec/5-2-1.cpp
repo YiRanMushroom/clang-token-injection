@@ -22,7 +22,7 @@ using namespace std::meta;
 import a.b;
 import c.d;
 constexpr auto r = reflect_module!(a.b);     // OK: the reflection of module a.b
-constexpr auto q = reflect_module!(x.y);     // expected-error {{expansion of macro 'reflect_module!' is not a constant expression}}
+constexpr auto q = reflect_module!(x.y);     // expected-error {{module x.y is not imported by this translation unit}}
 // expected-note@*:* 0+ {{}}
 
 constexpr auto here = current_module();      // the module this translation unit belongs to;
