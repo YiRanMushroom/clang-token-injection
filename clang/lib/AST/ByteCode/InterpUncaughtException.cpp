@@ -328,6 +328,7 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   assert(S.ThrownValue);
   QualType UncaughtType = QualType(S.ThrownValue->Ty, 0);
   std::string ValString;
+  bool DescribedByWhat = false;
 
   // A class with a what() is described by it, like std::exception. Only
   // for a note that is shown: a speculative evaluation (isEvaluatable, the
@@ -336,6 +337,7 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
     // No description.
   } else if (std::optional<std::string> What = callWhat(S, OpPC)) {
     ValString = std::move(*What);
+    DescribedByWhat = true;
   } else if (std::optional<std::string> Text;
              isStdString(UncaughtType) && (Text = callWhat(S, OpPC, "c_str"))) {
     // A thrown std::string is described by its text.
@@ -362,20 +364,25 @@ bool diagnoseUncaughtException(InterpState &S, CodePtr OpPC) {
   }
   // A std::meta::exception: its own note, at the throw, carrying the entity
   // it carries (from()) if any, the place its where() names and whether
-  // that place is in the function that threw (the default where()); a
-  // consteval block, a decorator call or a macro reports it as the error.
-  if (const CXXRecordDecl *Meta = metaExceptionBase(UncaughtType);
-      Meta && S.diagnosing()) {
-    const NamedDecl *From = metaExceptionFrom(S, Meta);
-    SourceLocation Where = metaExceptionWhere(S, OpPC, Meta);
+  // that place is in the function that threw (the default where()); the
+  // required constant evaluation reports it as the error. So is another
+  // exception of the library: a class described by its what(), as
+  // std::exception and the classes derived from it are, thrown in a system
+  // header; it carries no entity or place.
+  const SourceManager &SM = S.getASTContext().getSourceManager();
+  const CXXRecordDecl *Meta = metaExceptionBase(UncaughtType);
+  bool Library =
+      Meta || (DescribedByWhat && SM.isInSystemHeader(S.ThrownValue->Loc));
+  if (Library && S.diagnosing()) {
+    const NamedDecl *From = Meta ? metaExceptionFrom(S, Meta) : nullptr;
+    SourceLocation Where =
+        Meta ? metaExceptionWhere(S, OpPC, Meta) : SourceLocation();
     bool InThrower = false;
     if (const FunctionDecl *Thrower = S.ThrownValue->Thrower;
-        Thrower && Where.isValid()) {
-      const SourceManager &SM = S.getASTContext().getSourceManager();
+        Thrower && Where.isValid())
       InThrower = SM.isPointWithin(SM.getExpansionLoc(Where),
                                    SM.getExpansionLoc(Thrower->getBeginLoc()),
                                    SM.getExpansionLoc(Thrower->getEndLoc()));
-    }
     S.FFDiag(S.ThrownValue->Loc, diag::note_ti_uncaught_meta_exception)
         << UncaughtType << ValString << From << Where.getRawEncoding()
         << InThrower;

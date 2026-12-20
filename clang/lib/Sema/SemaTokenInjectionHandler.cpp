@@ -1022,21 +1022,63 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
                       : InUserCode(Where)   ? Where
                       : InUserCode(FromLoc) ? FromLoc
                                             : UserCall;
+  if (reportedBefore(Fallback, It->first))
+    return true;
   SemaRef.Diag(At, diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
   if (ThrowNote && InUserCode(It->first))
     SemaRef.Diag(It->first, diag::note_ti_meta_exception_thrown);
   if (InUserCode(FromLoc) && FromLoc != At)
     SemaRef.Diag(FromLoc, diag::note_ti_meta_exception_from) << From;
+  noteUserCalls(Notes, It);
+  return true;
+}
+
+bool SemaTokenInjection::diagnoseLibraryFailure(
+    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation At) {
+  // The first note is the reason the library function gave, at its call in
+  // a system header (std::meta::queue_resume_at), not a call frame.
+  SourceManager &SM = SemaRef.getSourceManager();
+  if (Notes.empty() ||
+      Notes.front().second.getDiagID() == diag::note_constexpr_call_here ||
+      !Notes.front().first.isValid() ||
+      !SM.isInSystemHeader(SM.getExpansionLoc(Notes.front().first)))
+    return false;
+  if (reportedBefore(At, Notes.front().first))
+    return true;
+  SmallString<128> Reason;
+  Notes.front().second.EmitToString(SemaRef.getDiagnostics(), Reason);
+  SemaRef.Diag(At, diag::err_ti_meta_exception_escaped) << Reason.str();
+  noteUserCalls(Notes, Notes.begin());
+  return true;
+}
+
+bool SemaTokenInjection::reportedBefore(SourceLocation Evaluated,
+                                        SourceLocation Thrown) {
+  // An expression can be evaluated twice for one requirement: an array bound
+  // that calls a consteval function is checked as a bound and as an
+  // immediate invocation.
+  SourceLocation Instantiation;
+  if (!SemaRef.CodeSynthesisContexts.empty())
+    Instantiation = SemaRef.CodeSynthesisContexts.back().PointOfInstantiation;
+  return !ReportedEscapes
+              .insert({Evaluated.getRawEncoding(), Thrown.getRawEncoding(),
+                       Instantiation.getRawEncoding()})
+              .second;
+}
+
+void SemaTokenInjection::noteUserCalls(ArrayRef<PartialDiagnosticAt> Notes,
+                                       const PartialDiagnosticAt *Reported) {
   // The call stack: each call at its caret only, its long arguments capped
-  // (the message it was building is the error above); not the calls made in
+  // (the message it was building is the error); not the calls made in
   // system headers (<meta>, gtl): their internal helpers.
+  SourceManager &SM = SemaRef.getSourceManager();
   for (const PartialDiagnosticAt &N : Notes) {
-    if (&N == It)
+    if (&N == Reported)
       continue;
     const DiagnosticStorage *NS = N.second.getStorage();
     if (N.second.getDiagID() == diag::note_constexpr_call_here &&
-        N.first.isValid() && !InUserCode(N.first))
+        N.first.isValid() && SM.isInSystemHeader(SM.getExpansionLoc(N.first)))
       continue;
     if (N.second.getDiagID() == diag::note_constexpr_call_here && NS &&
         NS->NumDiagArgs == 1 &&
@@ -1047,7 +1089,6 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
     }
     SemaRef.Diag(N.first, N.second);
   }
-  return true;
 }
 
 void SemaTokenInjection::noteTemplatedClassEnd(const CXXRecordDecl *RD) {

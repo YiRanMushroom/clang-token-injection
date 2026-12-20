@@ -958,6 +958,19 @@ private:
   llvm::DenseSet<const Decl *> InstantiatedInRead;
   /// noteSourceLocationOf.
   llvm::DenseMap<SourceLocation, SourceLocation> ExpansionLocationsOf;
+  /// The notes of \p Notes other than \p Reported, without the calls made
+  /// in system headers.
+  void noteUserCalls(ArrayRef<PartialDiagnosticAt> Notes,
+                     const PartialDiagnosticAt *Reported);
+  /// Whether the exception thrown at \p Thrown has been reported for the
+  /// evaluation of the expression at \p Evaluated in the current
+  /// instantiation; records it if not.
+  bool reportedBefore(SourceLocation Evaluated, SourceLocation Thrown);
+  /// The escaped exceptions reported: the evaluated expression's place, the
+  /// throw and the point of instantiation.
+  llvm::DenseSet<std::tuple<SourceLocation::UIntTy, SourceLocation::UIntTy,
+                            SourceLocation::UIntTy>>
+      ReportedEscapes;
 
 public:
   /// Whether a kept member list of a class template, or a kept out-of-class
@@ -1027,6 +1040,12 @@ public:
   bool diagnoseEscapedMetaException(ArrayRef<PartialDiagnosticAt> Notes,
                                     SourceLocation Fallback,
                                     bool AtCall = false);
+  /// If the first of \p Notes, those of an evaluation that failed, is the
+  /// reason a library function gave at its call in a system header
+  /// (std::meta::queue_resume_at), reports it as the error at \p At,
+  /// followed by the notes of the calls in user code, and returns true.
+  bool diagnoseLibraryFailure(ArrayRef<PartialDiagnosticAt> Notes,
+                              SourceLocation At);
   /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A
   /// mark applies only at the level of instantiation it was made active at:
   /// instantiations that the parse causes look up as usual. Declarations

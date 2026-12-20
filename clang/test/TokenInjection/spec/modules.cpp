@@ -123,7 +123,7 @@ constexpr auto r = reflect_module!(m);
 static_assert(r == reflect_module!(m));
 static_assert(r != reflect_module!(lib));
 static_assert(display_string_of(r) == "m");
-constexpr auto q = reflect_module!(x.y);        // expected-error {{expansion of macro 'reflect_module!' is not a constant expression}}
+constexpr auto q = reflect_module!(x.y);        // expected-error {{module x.y is not imported by this translation unit}}
 static_assert(current_module() == info{});     // outside a module unit: null
 
 //--- user2.cpp
