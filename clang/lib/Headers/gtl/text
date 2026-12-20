@@ -110,119 +110,142 @@ struct __big {
   }
 };
 
+/// A positive finite value as __f * 2^__e exactly, __f an integer of at most
+/// __digits<_Tp> bits; __lower_closer when the gap to the value below is half
+/// the gap to the value above (__f is the least normal significand).
+struct __binary {
+  __detail::__u128 __f;
+  int __e;
+  bool __lower_closer;
+};
+
+template <class _Tp> constexpr __binary __to_binary(_Tp __v) {
+  constexpr int __p = __detail::__digits<_Tp>;
+  // The least exponent of the significand as an integer: subnormals have it.
+  constexpr int __emin = __detail::__min_exponent<_Tp> - __p;
+  // Scaling by 2 is exact.
+  int __e = 0;
+  _Tp __top = _Tp(1);
+  for (int __i = 1; __i < __p; ++__i)
+    __top *= 2; // 2^(p-1)
+  while (__v >= __top * 2) {
+    __v /= 2;
+    ++__e;
+  }
+  while (__v < __top && __e > __emin) {
+    __v *= 2;
+    --__e;
+  }
+  // __v is an integer below 2^p: its bits, from the top.
+  __detail::__u128 __f = 0;
+  _Tp __bit = __top;
+  for (int __i = __p - 1; __i >= 0; --__i, __bit /= 2)
+    if (__v >= __bit) {
+      __v -= __bit;
+      __f |= (__detail::__u128)1 << __i;
+    }
+  return {__f, __e, __f == ((__detail::__u128)1 << (__p - 1)) && __e > __emin};
+}
+
+/// About the decimal exponent of __b: (e + its bits) * log10(2), which
+/// __fractions::__scale corrects.
+constexpr int __estimate_exponent(const __binary &__b) {
+  int __bits = 0;
+  for (__detail::__u128 __t = __b.__f; __t; __t >>= 1)
+    ++__bits;
+  return int((long(__b.__e + __bits) * 30103L) / 100000L);
+}
+
+/// The value and the halfway points to its neighbors as fractions over one
+/// denominator: v = r / s, the points (r - m-) / s and (r + m+) / s. With an
+/// even significand a halfway point reads back to the value, so it counts as
+/// reached.
+struct __fractions {
+  __big __r, __s, __mp, __mm;
+  bool __even;
+
+  constexpr explicit __fractions(const __binary &__b)
+      : __r(__b.__f), __s(1), __mp(1), __mm(1), __even(!(__b.__f & 1)) {
+    unsigned __half = __b.__lower_closer ? 2 : 1;
+    __r.__shl(__half);
+    __s.__shl(__half);
+    if (__b.__lower_closer)
+      __mp.__shl(1);
+    if (__b.__e >= 0) {
+      __r.__shl(unsigned(__b.__e));
+      __mp.__shl(unsigned(__b.__e));
+      __mm.__shl(unsigned(__b.__e));
+    } else {
+      __s.__shl(unsigned(-__b.__e));
+    }
+  }
+
+  /// Whether a comparison with a halfway point, __c, reaches it.
+  constexpr bool __reaches(int __c) const {
+    return __even ? __c >= 0 : __c > 0;
+  }
+
+  /// Whether __times * (r + m+) / s reaches 1.
+  constexpr bool __high_reaches_one(std::uint32_t __times) const {
+    __big __t = __sum(__r, __mp);
+    __t.__mul(__times);
+    return __reaches(__cmp(__t, __s));
+  }
+
+  /// r, m+ and m- times 10.
+  constexpr void __times_ten() {
+    __r.__mul(10);
+    __mp.__mul(10);
+    __mm.__mul(10);
+  }
+
+  /// Scales by 10^-k so that 0.1 <= (r + m+) / s < 1 (as __reaches counts the
+  /// bounds), from __est, about k; returns k.
+  constexpr int __scale(int __est) {
+    for (int __i = 0; __i < __est; ++__i)
+      __s.__mul(10);
+    for (int __i = __est; __i < 0; ++__i)
+      __times_ten();
+    int __k = __est;
+    for (; __high_reaches_one(1); ++__k)
+      __s.__mul(10);
+    for (; !__high_reaches_one(10); --__k)
+      __times_ten();
+    return __k;
+  }
+
+  /// Appends the next digit to __out; returns whether it is the last: the
+  /// digits so far, rounded down or up, reach a halfway point.
+  constexpr bool __next_digit(std::string &__out) {
+    __times_ten();
+    int __d = 0;
+    for (; __cmp(__r, __s) >= 0; ++__d)
+      __r.__sub(__s);
+    bool __low = __reaches(__cmp(__mm, __r));
+    bool __high = __reaches(__cmp(__sum(__r, __mp), __s));
+    if (__low && __high) {
+      // Both read back: the nearer, on a tie the even one.
+      __big __twice = __r;
+      __twice.__shl(1);
+      int __c = __cmp(__twice, __s);
+      __d += __c > 0 || (__c == 0 && (__d & 1));
+    } else {
+      __d += __high;
+    }
+    __out += char('0' + __d);
+    return __low || __high;
+  }
+};
+
 /// The shortest decimal digits of the positive finite value __v and the
 /// position of the decimal point: __v reads back from 0.__digits * 10^__k.
 template <class _Tp>
 constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
-  constexpr int __p = __detail::__digits<_Tp>;
-  // The least exponent of the significand as an integer: subnormals have it.
-  constexpr int __emin = __detail::__min_exponent<_Tp> - __p;
-  // __v = __f * 2^__e, __f an integer of at most __p bits, exactly (scaling
-  // by 2 is exact).
-  int __e = 0;
-  _Tp __x = __v;
-  _Tp __top = _Tp(1);
-  for (int __i = 1; __i < __p; ++__i)
-    __top *= 2; // 2^(p-1)
-  while (__x >= __top * 2) {
-    __x /= 2;
-    ++__e;
-  }
-  while (__x < __top && __e > __emin) {
-    __x *= 2;
-    --__e;
-  }
-  __detail::__u128 __f = 0;
-  {
-    // __x is an integer below 2^p: its bits, from the top.
-    _Tp __bit = __top;
-    for (int __i = __p - 1; __i >= 0; --__i, __bit /= 2)
-      if (__x >= __bit) {
-        __x -= __bit;
-        __f |= (__detail::__u128)1 << __i;
-      }
-  }
-  bool __even = !(__f & 1);
-  bool __lower_closer = __f == ((__detail::__u128)1 << (__p - 1)) &&
-                        __e > __emin; // the gap below is half the gap above
-  // v = r / s; the halfway points to the neighbors are (r - m-)/s and
-  // (r + m+)/s.
-  __big __r(__f), __s(1), __mp(1), __mm(1);
-  __r.__shl(__lower_closer ? 2 : 1);
-  __s.__shl(__lower_closer ? 2 : 1);
-  if (__lower_closer)
-    __mp.__shl(1);
-  if (__e >= 0) {
-    __r.__shl(unsigned(__e));
-    __mp.__shl(unsigned(__e));
-    __mm.__shl(unsigned(__e));
-  } else {
-    __s.__shl(unsigned(-__e));
-  }
-  // Scale by 10^-k so that 0.1 <= (r + m+)/s < 1 (<= 1 when even).
-  // Estimate k from the binary exponent, then correct it.
-  int __bits = 0;
-  for (__detail::__u128 __t = __f; __t; __t >>= 1)
-    ++__bits;
-  long __est = ((long)(__e + __bits) * 30103L) / 100000L; // log10(2)
-  __k = int(__est);
-  for (long __i = 0; __i < __est; ++__i)
-    __s.__mul(10);
-  for (long __i = __est; __i < 0; ++__i) {
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-  }
-  auto __too_big = [&] {
-    int __c = __cmp(__sum(__r, __mp), __s);
-    return __even ? __c >= 0 : __c > 0;
-  };
-  while (__too_big()) {
-    __s.__mul(10);
-    ++__k;
-  }
-  while (true) {
-    __big __t = __sum(__r, __mp);
-    __t.__mul(10);
-    int __c = __cmp(__t, __s);
-    if (__even ? __c >= 0 : __c > 0)
-      break;
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-    --__k;
-  }
-  // The digits: each step takes the next one; stop as soon as the digits so
-  // far, rounded down or up, are within the halfway points.
+  __binary __b = __to_binary(__v);
+  __fractions __q(__b);
+  __k = __q.__scale(__estimate_exponent(__b));
   __digits.clear();
-  while (true) {
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-    int __d = 0;
-    while (__cmp(__r, __s) >= 0) {
-      __r.__sub(__s);
-      ++__d;
-    }
-    int __lo = __cmp(__r, __mm);
-    int __hi = __cmp(__sum(__r, __mp), __s);
-    bool __low = __even ? __lo <= 0 : __lo < 0;
-    bool __high = __even ? __hi >= 0 : __hi > 0;
-    if (!__low && !__high) {
-      __digits += char('0' + __d);
-      continue;
-    }
-    if (__low && __high) {
-      __big __twice = __r;
-      __twice.__shl(1);
-      int __c = __cmp(__twice, __s);
-      if (__c > 0 || (__c == 0 && (__d & 1)))
-        ++__d;
-    } else if (__high) {
-      ++__d;
-    }
-    __digits += char('0' + __d);
-    break;
+  while (!__q.__next_digit(__digits)) {
   }
 }
 
