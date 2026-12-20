@@ -4373,7 +4373,7 @@ bool Sema::InstantiateClassImpl(
     if (InjectionScope)
       InjectionScope->noteInstantiatedMember(Member, NewMember);
     bool Decorated = getLangOpts().Decorators &&
-                     SemaDecorator::atClassInstantiation(Member);
+                     SemaDecorator::decoratedAtClassInstantiation(Member);
     if (Decorated)
       DecoratedMembers.emplace_back(Member, NewMember);
     if (NewMember) {
