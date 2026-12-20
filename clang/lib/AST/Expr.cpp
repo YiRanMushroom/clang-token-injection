@@ -2322,6 +2322,22 @@ StringRef SourceLocExpr::getBuiltinStr() const {
   llvm_unreachable("unexpected IdentKind!");
 }
 
+/// The place in a file that a source location builtin at \p Loc reports. A
+/// token of a preprocessor macro's expansion is where the macro's use ends.
+/// A token that token injection inserted is where the construct that
+/// inserted it begins: the name of a macro call, not its closing bracket.
+static SourceLocation getReportedFileLoc(const SourceManager &SM,
+                                         SourceLocation Loc) {
+  while (Loc.isMacroID()) {
+    const SrcMgr::ExpansionInfo &Expansion =
+        SM.getSLocEntry(SM.getFileID(Loc)).getExpansion();
+    Loc = Expansion.isTokenInjectionExpansion()
+              ? Expansion.getExpansionLocStart()
+              : SM.getImmediateExpansionRange(Loc).getEnd();
+  }
+  return Loc;
+}
+
 APValue SourceLocExpr::EvaluateInContext(const ASTContext &Ctx,
                                          const Expr *DefaultExpr) const {
   SourceLocation Loc;
@@ -2349,7 +2365,7 @@ APValue SourceLocExpr::EvaluateInContext(const ASTContext &Ctx,
     Context = D->getParent()->getParent();
 
   PresumedLoc PLoc = Ctx.getSourceManager().getPresumedLoc(
-      Ctx.getSourceManager().getExpansionRange(Loc).getEnd());
+      getReportedFileLoc(Ctx.getSourceManager(), Loc));
 
   auto MakeStringLiteral = [&](StringRef Tmp) {
     using LValuePathEntry = APValue::LValuePathEntry;
