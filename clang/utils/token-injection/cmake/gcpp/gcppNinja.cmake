@@ -1,6 +1,6 @@
-# gcppNinja.cmake: the gcpp CMake package's converter (recon/spec/behavior.md
-# 4.6). It turns plan.json, the build-system-neutral output of the plan step,
-# into a Ninja file for the native side and one response file per target:
+# gcppNinja.cmake: the gcpp CMake package's converter. It turns plan.json,
+# the build-system-neutral output of the plan step, into a Ninja file for the
+# native side and one response file per target:
 #
 #   cmake -DGCPP_PLAN=<dir>/plan.json [-DGCPP_STAMP=<file>] -P gcppNinja.cmake
 #
@@ -232,7 +232,7 @@ function(gcpp_edge rule e)
   else()
     gcpp_words(cmd CMD env_prefix command)
   endif()
-  # A compile's native libraries are order-only (4.6 `order`): its depfile
+  # A compile's native libraries are order-only (`order`): its depfile
   # names the ones it loaded, which alone rerun it.
   gcpp_array(order "${e}" order)
   if(stamp)

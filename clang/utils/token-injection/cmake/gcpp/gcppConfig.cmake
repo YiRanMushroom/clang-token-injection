@@ -555,7 +555,7 @@ endfunction()
 # The runtime file of an imported shared library target that is not the
 # file it links with (a DLL beside its import library, IMPORTED_LOCATION and
 # IMPORTED_IMPLIB), per configuration, or nothing: native-link names it so
-# that the compiler finds it (4.6, -fnative-library-dir=).
+# that the compiler finds it (-fnative-library-dir=).
 function(_gcpp_runtime_file x out)
   set(${out} "" PARENT_SCOPE)
   get_target_property(type ${x} TYPE)
@@ -689,8 +689,8 @@ function(_gcpp_target_json t listed out)
     set(kind interface)
   endif()
 
-  # Units: the target's objects, without their files (4.6: the plan step
-  # finds each one's database entry by its object).
+  # Units: the target's objects, without their files (the plan step finds
+  # each one's database entry by its object).
   set(sources "")
   if(NOT kind STREQUAL "interface")
     set(objs "$<TARGET_OBJECTS:${t}>")
@@ -1068,8 +1068,8 @@ function(_gcpp_setup)
   if(GCPP_NATIVE_JOBS)
     set(jobs "-j${GCPP_NATIVE_JOBS}")
   endif()
-  # The native libraries the step may write (4.6: <dir>/native/lib<name>.
-  # native.so, .dylib, <name>.native.dll), named as its byproducts: the
+  # The native libraries the step may write (<dir>/native/lib<name>.native.so,
+  # .dylib, <name>.native.dll), named as its byproducts: the
   # program's compiles that load one list it in their dependency files, and
   # Ninja looks at it again after the step only when an edge of this build
   # writes it. Otherwise a relinked library leaves those compiles out of date

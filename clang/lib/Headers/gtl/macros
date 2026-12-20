@@ -90,7 +90,7 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
 }
 
 /// What a use of a macro made by __plain_macro gives: the preprocessor macro
-/// __name of __defs followed by the arguments of the use (3.10: the brackets
+/// __name of __defs followed by the arguments of the use (the brackets
 /// included, or nothing), preprocessed with the translation unit and the
 /// place of the use __user; qualified names of the other imported macros in
 /// the arguments as plain ones (__plain_names).
