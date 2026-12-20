@@ -11,7 +11,7 @@
 // This file implements parsing of C++26 splice-specifiers ('[: r :]',
 // '[: r :]<args>') and of the splice-expressions built from them. The other
 // uses of a splice-specifier (types, nested-name-specifiers, namespace names)
-// read the same tok::annot_splice token (R2B).
+// read the same tok::annot_splice token.
 //
 // Adapted from Bloomberg's clang-p2996 fork as rebased onto trunk by Barry
 // Revzin (brevzin/llvm-project, branch compiler-explorer/barry, commit
@@ -118,6 +118,96 @@ bool Parser::AnnotateTypeSplice(SourceLocation TypenameKWLoc) {
     Tok.setLocation(TypenameKWLoc);
   PP.AnnotateCachedTokens(Tok);
   return false;
+}
+
+/// Parses a C++26 splice-scope-specifier ([basic.lookup.qual.general]) into
+/// \p SS:
+///   splice-specifier '::'
+///   'template'[opt] splice-specialization-specifier '::'
+/// A '<' after a splice starts a template argument list only after
+/// 'template' or 'typename' ([temp.names]/3); a type splice in a type-only
+/// context has its arguments parsed already (TryAnnotateTypeOrScopeToken).
+/// Sets \p HasScopeSpecifier when the splice is followed by '::'; otherwise
+/// the splice is left as a tok::annot_splice. Returns true on error.
+///
+/// Adapted from brevzin/llvm-project@954c3dae (branch compiler-explorer/barry,
+/// clang/lib/Parse/ParseExprCXX.cpp, ParseOptionalCXXScopeSpecifier, the
+/// 'template [:' and '[:' branches; Copyright 2024 Bloomberg Finance L.P.):
+/// one function for both forms; the semantic side builds ordinary
+/// nested-name-specifiers (SemaReflection::ActOnSpliceScopeSpecifier).
+bool Parser::ParseSpliceScopeSpecifier(CXXScopeSpec &SS, bool IsTypename,
+                                       bool &HasScopeSpecifier) {
+  Token TemplateTok;
+  SourceLocation TemplateKWLoc;
+  if (Tok.is(tok::kw_template)) {
+    TemplateTok = Tok;
+    TemplateKWLoc = ConsumeToken();
+  }
+  if (ParseSpliceSpecifier(
+          /*TryParseSpecialization=*/TemplateKWLoc.isValid() || IsTypename))
+    return true;
+  if (NextToken().isNot(tok::coloncolon)) {
+    // Not a nested-name-specifier: a splice-expression or a type splice,
+    // left as a tok::annot_splice (after 'template', which the caller sees
+    // again).
+    if (TemplateKWLoc.isValid())
+      UnconsumeToken(TemplateTok);
+    return false;
+  }
+  SpliceSpecifier *Splice = getSpliceAnnotation(Tok);
+  SourceLocation BeginLoc =
+      TemplateKWLoc.isValid() ? TemplateKWLoc : Tok.getLocation();
+  ConsumeAnnotationToken();
+  SourceLocation CCLoc = ConsumeToken();
+  if (Actions.Reflection().ActOnSpliceScopeSpecifier(SS, TemplateKWLoc, Splice,
+                                                     CCLoc))
+    SS.SetInvalid(SourceRange(BeginLoc, CCLoc));
+  HasScopeSpecifier = true;
+  return false;
+}
+
+/// Parses what begins with 'template', '[:' or a splice where a
+/// cast-expression is expected. A splice-expression ('[: r :]',
+/// 'template [: r :]<args>') is parsed into \p Res; a splice-scope-specifier
+/// is annotated for the caller to parse the expression again.
+Parser::SplicePrimaryKind
+Parser::ParseCXXSplicePrimaryExpression(bool IsAddressOfOperand,
+                                        ExprResult &Res) {
+  if (Tok.is(tok::kw_template)) {
+    if (!getLangOpts().Reflection ||
+        !NextToken().isOneOf(tok::l_splice, tok::annot_splice))
+      return SplicePrimaryKind::NotExpression;
+    SourceLocation TemplateKWLoc = ConsumeToken();
+    if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+      return SplicePrimaryKind::Invalid;
+    if (NextToken().isNot(tok::coloncolon)) {
+      Res = ParseCXXSpliceAsExpr(TemplateKWLoc, IsAddressOfOperand);
+      return SplicePrimaryKind::Expression;
+    }
+    // 'template [: r :]<args>::': a splice-scope-specifier (below).
+  }
+  if (ParseSpliceSpecifier())
+    return SplicePrimaryKind::Invalid;
+  // A '<' after a splice of a function, variable or concept template starts
+  // its template argument list also without 'template' (Sema warns that the
+  // keyword is missing).
+  if (NextToken().is(tok::less) &&
+      Actions.Reflection().isExpressionTemplateSplice(
+          getSpliceAnnotation(Tok)) &&
+      ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
+    return SplicePrimaryKind::Invalid;
+  if (NextToken().is(tok::coloncolon)) {
+    // '[: r :]::': a qualified-id (or a type, for a functional cast).
+    if (TryAnnotateTypeOrScopeToken())
+      return SplicePrimaryKind::Invalid;
+    if (Tok.is(tok::annot_splice)) {
+      Diag(Tok, diag::err_expected_expression);
+      return SplicePrimaryKind::Invalid;
+    }
+    return SplicePrimaryKind::ScopeSpecifier;
+  }
+  Res = ParseCXXSpliceAsExpr(SourceLocation(), IsAddressOfOperand);
+  return SplicePrimaryKind::Expression;
 }
 
 ExprResult Parser::ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
