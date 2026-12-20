@@ -76,16 +76,6 @@ private:
   const ScopeKind VarScope;
 };
 
-static bool blockEndsInReturn(const Stmt *S) {
-  if (isa<ReturnStmt>(S))
-    return true;
-
-  if (const auto *CS = dyn_cast<CompoundStmt>(S); CS && !CS->body_empty())
-    return isa<ReturnStmt>(CS->body_back());
-
-  return false;
-}
-
 /// Scope chain managing the variable lifetimes.
 template <class Emitter> class VariableScope {
 public:
@@ -255,7 +245,8 @@ private:
 };
 
 /// A regular LocalScope that additionally destroys the exception object.
-template <class Emitter> class CatchExceptionScope : LocalScope<Emitter> {
+template <class Emitter>
+class CatchExceptionScope final : public LocalScope<Emitter> {
 public:
   CatchExceptionScope(Compiler<Emitter> *Ctx)
       : LocalScope<Emitter>(Ctx, ScopeKind::Catch) {}
@@ -3956,6 +3947,18 @@ bool Compiler<Emitter>::VisitCXXThrowExpr(const CXXThrowExpr *E) {
   return this->emitExceptionExitCleanup(E) && this->emitThrow(E);
 }
 
+/// Whether the handler block \p S ends in a return, so that no jump to the
+/// end of the handlers follows it.
+static bool blockEndsInReturn(const Stmt *S) {
+  if (isa<ReturnStmt>(S))
+    return true;
+
+  if (const auto *CS = dyn_cast<CompoundStmt>(S); CS && !CS->body_empty())
+    return isa<ReturnStmt>(CS->body_back());
+
+  return false;
+}
+
 template <class Emitter>
 bool Compiler<Emitter>::emitCatchHandlers(const CXXTryStmt *S,
                                           unsigned TryBlockStart,
@@ -4065,6 +4068,17 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
   if (this->InStmtExpr)
     return this->emitUnsupported(S);
 
+  return this->emitTryStmt(
+      S, [&](const CompoundStmt *TryBlock) { return visitStmt(TryBlock); });
+}
+
+/// The try statement \p S, whose try block \p EmitTryBlock emits, in a scope
+/// of its own; then its handlers.
+template <class Emitter>
+bool Compiler<Emitter>::emitTryStmt(
+    const CXXTryStmt *S,
+    llvm::function_ref<bool(const CompoundStmt *)> EmitTryBlock,
+    bool IsFunctionTryBlock) {
   // When an exception is thrown in the middle of a try{} block, we use this
   // throw trap to pop all values from the stack that have been added during
   // the try block before the throw.
@@ -4078,15 +4092,15 @@ bool Compiler<Emitter>::visitCXXTryStmt(const CXXTryStmt *S) {
   unsigned TryBlockStart = this->currentCodeSize();
   {
     LocalScope<Emitter> Scope(this, ScopeKind::Try);
-    const auto *TryBlock = cast<CompoundStmt>(S->getTryBlock());
-    if (!this->visitStmt(TryBlock))
+    if (!EmitTryBlock(cast<CompoundStmt>(S->getTryBlock())))
       return false;
     if (!Scope.destroyLocals())
       return false;
   }
   unsigned TryBlockEnd = this->currentCodeSize();
 
-  return this->emitCatchHandlers(S, TryBlockStart, TryBlockEnd);
+  return this->emitCatchHandlers(S, TryBlockStart, TryBlockEnd,
+                                 IsFunctionTryBlock);
 }
 
 template <class Emitter>
@@ -5710,15 +5724,10 @@ bool Compiler<Emitter>::visitDefaultInitMetaInfo(const Descriptor *D,
                                                  const Expr *E) {
   if (D->isRecord())
     return this->visitDefaultInitMetaInfo(D->ElemRecord, E);
-  if (D->isPrimitiveArray()) {
-    for (unsigned I = 0, N = D->getNumElems(); I != N; ++I) {
-      if (!this->visitZeroInitializer(PT_Reflect, D->getElemQualType(), E))
-        return false;
-      if (!this->emitInitElem(PT_Reflect, I, E))
-        return false;
-    }
-    return true;
-  }
+  if (D->isPrimitiveArray())
+    return D->getNumElems() == 0 ||
+           (this->visitZeroInitializer(PT_Reflect, D->getElemQualType(), E) &&
+            this->emitInitElems(PT_Reflect, 0, E));
   assert(D->isCompositeArray());
   for (unsigned I = 0, N = D->getNumElems(); I != N; ++I) {
     if (!this->emitConstUint32(I, E))
@@ -8410,18 +8419,8 @@ bool Compiler<Emitter>::compileConstructorBody(const CXXConstructorDecl *Ctor,
         return false;
     }
 
-    if (isa<CompoundStmt>(Body)) {
-      if (!visitStmt(Body))
-        return false;
-    } else {
-      // A function-try-block with exceptions disabled (compileTryConstructor
-      // takes it otherwise): the try block in a scope of its own.
-      LocalScope<Emitter> Scope(this);
-      if (!visitStmt(Body))
-        return false;
-      if (!Scope.destroyLocals())
-        return false;
-    }
+    if (!visitFunctionBody(Body))
+      return false;
   }
 
   return true;
@@ -8446,24 +8445,12 @@ bool Compiler<Emitter>::compileTryConstructor(const CXXConstructorDecl *Ctor) {
   assert(Ctx.ExceptionsEnabled);
   assert(!this->InStmtExpr);
 
-  const CXXTryStmt *S = cast<CXXTryStmt>(Ctor->getBody());
-  if (!this->emitThrowTrap(S))
-    return false;
-  unsigned TryBlockStart = this->currentCodeSize();
-  {
-    LocalScope<Emitter> Scope(this, ScopeKind::Try);
-    const auto *TryBlock = cast<CompoundStmt>(S->getTryBlock());
-    if (!this->compileConstructorBody(Ctor, TryBlock))
-      return false;
-    if (!Scope.destroyLocals())
-      return false;
-  }
-  unsigned TryBlockEnd = this->currentCodeSize();
-
-  if (!this->emitCatchHandlers(S, TryBlockStart, TryBlockEnd,
-                               /*IsFunctionTryBlock=*/true))
-    return false;
-  return this->emitFunctionReturn(Ctor, ReturnType);
+  auto EmitTryBlock = [&](const CompoundStmt *TryBlock) {
+    return compileConstructorBody(Ctor, TryBlock);
+  };
+  return this->emitTryStmt(cast<CXXTryStmt>(Ctor->getBody()), EmitTryBlock,
+                           /*IsFunctionTryBlock=*/true) &&
+         this->emitFunctionReturn(Ctor, ReturnType);
 }
 
 template <class Emitter>
@@ -8561,24 +8548,12 @@ bool Compiler<Emitter>::compileTryDestructor(const CXXDestructorDecl *Dtor) {
   assert(Ctx.ExceptionsEnabled);
   assert(!this->InStmtExpr);
 
-  const CXXTryStmt *S = cast<CXXTryStmt>(Dtor->getBody());
-  if (!this->emitThrowTrap(S))
-    return false;
-  unsigned TryBlockStart = this->currentCodeSize();
-  {
-    LocalScope<Emitter> Scope(this, ScopeKind::Try);
-    const auto *TryBlock = cast<CompoundStmt>(S->getTryBlock());
-    if (!this->compileDestructorBody(Dtor, TryBlock))
-      return false;
-    if (!Scope.destroyLocals())
-      return false;
-  }
-  unsigned TryBlockEnd = this->currentCodeSize();
-
-  if (!this->emitCatchHandlers(S, TryBlockStart, TryBlockEnd,
-                               /*IsFunctionTryBlock=*/true))
-    return false;
-  return this->emitFunctionReturn(Dtor, ReturnType);
+  auto EmitTryBlock = [&](const CompoundStmt *TryBlock) {
+    return compileDestructorBody(Dtor, TryBlock);
+  };
+  return this->emitTryStmt(cast<CXXTryStmt>(Dtor->getBody()), EmitTryBlock,
+                           /*IsFunctionTryBlock=*/true) &&
+         this->emitFunctionReturn(Dtor, ReturnType);
 }
 
 template <class Emitter>
@@ -8627,33 +8602,26 @@ bool Compiler<Emitter>::visitFunc(const FunctionDecl *F) {
   }
 
   // Regular functions.
-  if (const auto *Body = F->getBody()) {
-    if (isa<CompoundStmt>(Body)) {
-      if (!visitStmt(Body))
-        return false;
-    } else {
-      // A function-try-block with exceptions disabled: the try block in a
-      // scope of its own.
-      LocalScope<Emitter> Scope(this);
-      if (!visitStmt(Body))
-        return false;
-      if (!Scope.destroyLocals())
-        return false;
-    }
-  }
+  if (const auto *Body = F->getBody())
+    if (!visitFunctionBody(Body))
+      return false;
 
   // Emit a guard return to protect against a code path missing one.
-  if (F->getReturnType()->isVoidType()) {
-    if (!this->emitRetVoid(SourceInfo{}))
-      return false;
-  } else if (!this->emitNoRet(SourceInfo{})) {
+  if (F->getReturnType()->isVoidType() ? !this->emitRetVoid(SourceInfo{})
+                                       : !this->emitNoRet(SourceInfo{}))
     return false;
-  }
+  return this->emitThrowingExit(F, SourceInfo{});
+}
 
-  if (Ctx.ExceptionsEnabled &&
-      Function::mayThrow(F->getType()->castAs<FunctionProtoType>()))
-    return this->emitAfterRet(SourceInfo{});
-  return true;
+/// A function body: a function-try-block when exceptions are disabled
+/// (compileTryConstructor and the others take it otherwise) is its try block,
+/// in a scope of its own.
+template <class Emitter>
+bool Compiler<Emitter>::visitFunctionBody(const Stmt *Body) {
+  if (isa<CompoundStmt>(Body))
+    return visitStmt(Body);
+  LocalScope<Emitter> Scope(this);
+  return visitStmt(Body) && Scope.destroyLocals();
 }
 
 static uint32_t getBitWidth(const Expr *E) {
@@ -9796,11 +9764,17 @@ bool Compiler<Emitter>::emitFunctionReturn(const FunctionDecl *FD,
                                            OptPrimType ReturnType) {
   if (ReturnType ? !this->emitRet(*ReturnType, FD) : !this->emitRetVoid(FD))
     return false;
-  // A function that may throw ends with the code that leaves it by an
-  // exception.
+  return this->emitThrowingExit(FD, FD);
+}
+
+/// A function that may throw ends with the code that leaves it by an
+/// exception (after its returns).
+template <class Emitter>
+bool Compiler<Emitter>::emitThrowingExit(const FunctionDecl *FD,
+                                         SourceInfo Loc) {
   if (Ctx.ExceptionsEnabled &&
       Function::mayThrow(FD->getType()->castAs<FunctionProtoType>()))
-    return this->emitAfterRet(FD);
+    return this->emitAfterRet(Loc);
   return true;
 }
 
