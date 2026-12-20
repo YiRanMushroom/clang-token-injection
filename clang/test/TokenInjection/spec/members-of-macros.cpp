@@ -77,9 +77,9 @@ struct C {
 static_assert(kinds(^^C).starts_with("-:x M:show "));
 
 // Every other query throws.
-constexpr auto t = type_of(nth_macro(^^n, 0));   // expected-error {{must be initialized by a constant expression}}
+constexpr auto t = type_of(nth_macro(^^n, 0));   // expected-error {{reflection does not have a type}}
 // expected-note@* 1+ {{}}
-constexpr auto p = parent_of(nth_macro(^^n, 0)); // expected-error {{must be initialized by a constant expression}}
+constexpr auto p = parent_of(nth_macro(^^n, 0)); // expected-error {{reflection does not represent an entity with parent}}
 
 //--- m.cppm
 module;

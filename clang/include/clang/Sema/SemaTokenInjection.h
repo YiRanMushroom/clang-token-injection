@@ -1017,9 +1017,11 @@ public:
   /// declared by the whole definition of the template.
   void noteTemplatedClassEnd(const CXXRecordDecl *RD);
   /// If \p Notes (of an evaluation that failed) say that a
-  /// std::meta::exception escaped, reports its message as the error, at the
-  /// declaration of the entity the exception carries or else at
-  /// \p Fallback, followed by the other notes; false otherwise (M9).
+  /// std::meta::exception escaped, reports its message as the error, at its
+  /// where() in user code, else at the declaration of the entity the
+  /// exception carries, else at the user's call that reached the library,
+  /// else at \p Fallback; followed by the notes of the calls in user code.
+  /// False otherwise.
   bool diagnoseEscapedMetaException(ArrayRef<PartialDiagnosticAt> Notes,
                                     SourceLocation Fallback);
   /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A

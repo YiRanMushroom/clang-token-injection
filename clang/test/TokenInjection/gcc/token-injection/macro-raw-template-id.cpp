@@ -20,7 +20,7 @@ namespace lib
   declare_size (seq, seq args)
   {
     if (!std::meta::is_class_type (^^T))
-      throw std::meta::exception ("not a class", ^^T);
+      throw std::meta::exception ("not a class", ^^T); // #notclass
     return ^^{ constexpr std::size_t \(args) = sizeof (\(^^T)); };
   } template <class T> consteval declare_size!(...) = declare_size<T>; template <class T> consteval declare_size!(this auto&&, ...) = declare_size<T>;
 
@@ -67,6 +67,6 @@ static_assert (!g);
 // clang: Clang's wording; the reasons (template argument mismatch, the
 // uncaught exception) are notes.
 lib::declare_size<42>!(bad1);          // expected-error {{no matching macro for call to 'declare_size!'}}
-lib::declare_size<int>!(bad2);         // expected-error {{expansion of macro 'declare_size!' is not a constant expression}}
+lib::declare_size<int>!(bad2);         // expected-error@#notclass {{not a class}}
 int bad3 = lib::two<int>!();           // expected-error {{no matching macro for call to 'two!'}}
 // dg2lit: was { dg-prune-output "uncaught exception" }

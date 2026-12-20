@@ -74,8 +74,8 @@ static_assert(inits_throw(^^S));
 
 // clang: an escaping exception is the error of the constant expression (the
 // initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto t = function_body_of(^^declared_only);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
-constexpr auto v = body_tokens_of(^^defined);           // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto t = function_body_of(^^declared_only);   // expected-error {{function has no body written in this translation unit}}
+constexpr auto v = body_tokens_of(^^defined);           // expected-error {{reflection does not represent a function body}}
 
 // A body cannot be spliced.
 int w = [: function_body_of(^^defined) :];              // expected-error {{cannot splice}}

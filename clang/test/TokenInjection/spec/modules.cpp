@@ -96,9 +96,8 @@ consteval { add_module_export(^^S::f); }            // expected-error {{cannot e
 consteval { add_module_export(^^std::vector); }     // expected-error {{cannot export 'std::vector': it is not a namespace-scope entity of this module}}
 consteval { add_module_export(^^from_other); }      // expected-error {{cannot export 'from_other': it is not a namespace-scope entity of this module}}
 consteval { add_module_export(current_module()); }  // expected-error {{cannot export module 'errors': this translation unit does not import it}}
-constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
+constexpr bool e1 = is_exported(^^ns);       // expected-error {{is_exported: a namespace or namespace alias cannot be asked}}
 constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'is_exported: a namespace or namespace alias cannot be asked'}}
 
 //--- user.cpp
 #include <meta>
@@ -148,8 +147,7 @@ module;
 export module lib2:p;
 using namespace std::meta;
 static_assert(display_string_of(current_module()) == "lib2:p");
-constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection with has_identifier false'}}
+constexpr auto n = identifier_of(current_module());   // expected-error {{reflection with has_identifier false}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

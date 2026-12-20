@@ -54,4 +54,4 @@ static_assert(!throws(function_body_of(the_ctor())));
 
 // clang: an escaping exception is the error of the constant expression (the
 // initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto t = member_initializers_of(^^D::f);   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto t = member_initializers_of(^^D::f);   // expected-error {{reflection does not represent a function body}}

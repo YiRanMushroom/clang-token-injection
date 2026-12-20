@@ -11,7 +11,7 @@
 
 #include <meta>
 
-namespace N {}
+namespace N {} // #nsN
 
 consteval bool same(const char *a, const char *b) {
   while (*a && *a == *b)
@@ -30,7 +30,7 @@ consteval const char8_t *text(const char8_t *p) { return p; }
 #endif
 
 // Stands for a metafunction of <meta>: it calls the builtin.
-consteval std::meta::info checked(std::meta::info r) {
+consteval std::meta::info checked(std::meta::info r) { // #checked
   return __builtin_meta_test_info(r); // #builtin exc-note {{in call to '__throw_meta_exception(}}
 }
 
@@ -82,8 +82,8 @@ constexpr std::meta::info via(std::meta::info r) {
   }
   return r;
 }
-constexpr std::meta::info r1 = via(^^N); // expected-error {{constexpr variable 'r1' must be initialized by a constant expression}} exc-note {{in call to 'via(}}
-// exc-note@__meta/exception.h:* {{uncaught exception of type 'std::meta::exception': 'expected a reflection of a type or a declaration, but got a namespace'}}
+constexpr std::meta::info r1 = via(^^N); // noexc-error {{constexpr variable 'r1' must be initialized by a constant expression}} exc-note {{in call to 'via(}}
+// exc-error@#checked {{expected a reflection of a type or a declaration, but got a namespace}}
 // noexc-note@#builtin {{expected a reflection of a type or a declaration, but got a namespace}}
 // noexc-note-re@#via {{in call to 'checked({{.*}})'}}
 // noexc-note-re@-4 {{in call to 'via({{.*}})'}}
@@ -118,8 +118,8 @@ constexpr int throw_user() {
   }
   return 0;
 }
-constexpr int uncaught_user = throw_user(); // expected-error {{constexpr variable 'uncaught_user' must be initialized by a constant expression}} exc-note {{in call to 'throw_user(}}
-// exc-note@#throwUser {{uncaught exception of type 'std::meta::exception': 'oops'}}
+constexpr int uncaught_user = throw_user(); // noexc-error {{constexpr variable 'uncaught_user' must be initialized by a constant expression}} exc-note {{in call to 'throw_user(}}
+// exc-error@#nsN {{oops}}
 
 // A metafunction error caught: what() is the text of the note, from() the
 // metafunction.

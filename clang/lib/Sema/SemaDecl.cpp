@@ -15564,6 +15564,11 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       // P4101: a variable that is not constexpr shall not be initialized with
       // a consteval-only value; with constant initialization, its value tells.
       checkConstevalOnlyVariable(*this, var);
+    } else if (var->isConstexpr() &&
+               TokenInjection().diagnoseEscapedMetaException(
+                   Notes, var->getLocation())) {
+      // A std::meta::exception escaped: reported as its own error, without
+      // the frames in system headers.
     } else if (var->isConstexpr()) {
       SourceLocation DiagLoc = var->getLocation();
       // If the note doesn't add any useful information other than a source

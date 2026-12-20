@@ -81,8 +81,8 @@ static_assert(body_tokens_throw(class_definition_of(^^Defined)));
 
 // clang: an escaping exception is the error of the constant expression (the
 // initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto t = class_definition_of(^^Declared);              // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
-constexpr auto v = member_specification_tokens_of(^^Defined);    // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto t = class_definition_of(^^Declared);              // expected-error {{class has no definition written in this translation unit}}
+constexpr auto v = member_specification_tokens_of(^^Defined);    // expected-error {{reflection does not represent a class definition}}
 
 // A class definition cannot be spliced.
 int w = [: class_definition_of(^^Defined) :];                    // expected-error {{cannot splice}}

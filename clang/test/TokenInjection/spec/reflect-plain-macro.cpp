@@ -10,10 +10,10 @@ using seq = std::meta::token_sequence;
 consteval seq one(seq, seq) { return ^^{ 1 }; }
 consteval GL_Y(...) = one;
 namespace gl { consteval GL_Z(...) = one; }
-constexpr auto rr = ^^GL_Y;            // expected-error {{cannot take the reflection of a macro}}
+constexpr auto rr = ^^GL_Y;            // expected-error {{cannot take the reflection of macro 'GL_Y'}}
 constexpr int q = gl::GL_Z;            // a call
 static_assert(q == 1);
-template <class T> constexpr auto rt = ^^GL_Y;   // expected-error {{cannot take the reflection of a macro}}
+template <class T> constexpr auto rt = ^^GL_Y;   // expected-error {{cannot take the reflection of macro 'GL_Y'}}
 constexpr auto rti = rt<int>;   // (P checks the template here)
 consteval {
   auto m = std::meta::members_of(^^gl, std::meta::access_context::unchecked());

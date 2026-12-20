@@ -111,7 +111,7 @@ static_assert(ops() == ^^{ + - });
 static_assert(__is_same(std::meta::decorator_result, decltype(std::meta::keep())));
 constexpr std::meta::token_sequence il = {^^{ a }[0], ^^{ b }[0]};   // OK: tokens in braces
 static_assert(il == ^^{ a b });
-constexpr auto t = ^^{ a }[5]; // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'token_sequence index out of range'}} expected-note@*:* 3 {{in call to}}
+constexpr auto t = ^^{ a }[5]; // expected-error {{token_sequence index out of range}} expected-note@*:* {{in call to}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t

@@ -1006,9 +1006,18 @@ bool SemaTokenInjection::diagnoseEscapedMetaException(
     if (auto Known = ExpansionLocationsOf.find(Where);
         Known != ExpansionLocationsOf.end())
       Where = Known->second;
+  // The user's call that reached the library: the innermost call in user
+  // code.
+  SourceLocation UserCall = Fallback;
+  for (const PartialDiagnosticAt &N : Notes)
+    if (N.second.getDiagID() == diag::note_constexpr_call_here &&
+        InUserCode(N.first)) {
+      UserCall = N.first;
+      break;
+    }
   SourceLocation At = InUserCode(Where)     ? Where
                       : InUserCode(FromLoc) ? FromLoc
-                                            : Fallback;
+                                            : UserCall;
   SemaRef.Diag(At, diag::err_ti_meta_exception_escaped)
       << St->DiagArgumentsStr[1];
   if (InUserCode(FromLoc) && FromLoc != At)

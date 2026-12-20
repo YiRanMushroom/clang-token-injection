@@ -476,7 +476,7 @@ def note_ti_macro_impl : Note<
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter">;
 def err_ti_macro_reflected : Error<
-  "cannot take the reflection of a macro">;
+  "cannot take the reflection of macro %0">;
 def note_ti_macro_of_name : Note<
   "%0 is a macro">;
 

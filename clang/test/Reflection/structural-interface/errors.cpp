@@ -25,10 +25,8 @@ struct std::meta::structural_interface<Odd> {
 template <Odd O> struct X {}; // expected-note 2{{template parameter is declared here}}
 X<Odd(1)> x;      // expected-error {{for a template argument of type 'Odd', to_structural(from_structural(1)) is 2, not 1}}
 X<Odd(5)> x5;     // expected-error {{to_structural(from_structural(5)) is 6, not 5}}
-constexpr auto r = std::meta::reflect_constant(Odd(1)); // expected-error {{must be initialized by a constant expression}} \
+constexpr auto r = std::meta::reflect_constant(Odd(1)); // expected-error {{for a value of type 'Odd', to_structural(from_structural(1)) is 2, not 1}} \
   // expected-note {{in call to 'reflect_constant<Odd>({1})'}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'for a value of type 'Odd', to_structural(from_structural(1)) is 2, not 1'}}
-// expected-note@*:* {{in call to '__throw_meta_exception(}}
 
 // The object is a constant object: no memory allocated at compile time.
 template <>
