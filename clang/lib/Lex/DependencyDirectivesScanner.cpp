@@ -735,9 +735,9 @@ bool Scanner::lexModule(const char *&First, const char *const End) {
     Id = *NextId;
   }
 
-  // Version words before `module`, and `native` before `import`
-  // (recon/spec/behavior.md 4.5). They stay tokens of the directive: the
-  // preprocessor decides from them, with the language options of the scan.
+  // Version words before `module`, and `native` before `import`. They stay
+  // tokens of the directive: the preprocessor decides from them, with the
+  // language options of the scan.
   bool NativeWord = false, TargetWord = false;
   LastModuleVersionWords = 0;
   while (Id == "native" || Id == "target") {

@@ -1016,7 +1016,7 @@ Module *ModuleMap::createModule(StringRef Name, Module *Parent,
       Module(ModuleConstructorTag{}, Name, SourceLocation(), Parent,
              IsFramework, IsExplicit, NumCreatedModules++);
   if (!Parent && InOtherVersion) {
-    // The other version of a module (recon/spec/behavior.md 4.5).
+    // The other version of a module.
     Modules[getOtherVersionKey(Name)] = Result;
     ModuleScopeIDs[Result] = CurrentModuleScopeID;
   } else if (!Parent) {

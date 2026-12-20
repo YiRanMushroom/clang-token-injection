@@ -4200,7 +4200,7 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
   llvm::SaveAndRestore<bool> SaveImportingCXXModules(
       this->ImportingCXXNamedModules, true);
   // `native import m;` imports the native version of m, `import m;` the
-  // target version (recon/spec/behavior.md 4.5); the callbacks see every
+  // target version; the callbacks see every
   // import, with its version (isNativeImportDirective).
   bool NativeImport = LastVersionWord.is(tok::identifier);
 
@@ -4322,10 +4322,10 @@ void Preprocessor::HandleCXXImportDirective(Token ImportTok) {
 }
 
 /// The module declaration of a unit, read line by line from its source
-/// without preprocessing (recon/spec/behavior.md 4.5, 4.6: a unit outside
-/// the build stops after its first module directive, yet it provides its
-/// name): `[export] [native|target]... module <name>[:<partition>];`, not
-/// `module;`. Comments before it on its line are not handled.
+/// without preprocessing (a unit outside the build stops after its first
+/// module directive, yet it provides its name): `[export] [native|target]...
+/// module <name>[:<partition>];`, not `module;`. Comments before it on its line
+/// are not handled.
 static Preprocessor::OutsideModuleDecl readOutsideModuleDecl(StringRef Text) {
   Preprocessor::OutsideModuleDecl D;
   while (!Text.empty()) {
@@ -4481,8 +4481,8 @@ void Preprocessor::HandleCXXModuleDirective(Token ModuleTok) {
         << SourceRange(StartLoc, End);
   }
 
-  // The first module directive of the unit decides which builds compile it
-  // (recon/spec/behavior.md 4.5): in the other build the unit is empty, so
+  // The first module directive of the unit decides which builds compile it:
+  // in the other build the unit is empty, so
   // nothing after the directive is preprocessed (a native unit includes
   // headers that exist only where the compiler runs). The directive itself
   // reaches the parser, which leaves the unit empty.
