@@ -665,6 +665,18 @@ public:
   /// emitted (and instantiated with a specialization) though not used.
   void finishStaticBlock(Decl *D);
 
+  /// Where an external declaration starts: expands the raw-token macro calls
+  /// there and parses a static block. Returns the result of the declaration
+  /// when it ends here (the static block's variable, or none when the calls
+  /// left no declaration), std::nullopt when the caller parses the
+  /// declaration from the current token.
+  std::optional<Parser::DeclGroupPtrTy>
+  parseAtExternalDeclaration(ParsedAttributes &Attrs,
+                             ParsedAttributes &DeclSpecAttrs,
+                             ParsingDeclSpec *DS);
+  /// Whether the current token begins a module or import declaration.
+  bool atModuleOrImportDeclaration();
+
   /// Whether the current token begins decorators, or the first declaration
   /// of the tokens of a replacement (parseReplacement), which is parsed as a
   /// decorated declaration also without decorators.
