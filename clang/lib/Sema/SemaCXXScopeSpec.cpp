@@ -42,7 +42,7 @@ static CXXRecordDecl *getCurrentInstantiationOf(QualType T,
   return nullptr;
 }
 
-/// Token injection (spec 3a.2): while a kept member list of \p RD is read,
+/// Token injection: while a kept member list of \p RD is read,
 /// the class is its copy. (The option first: a fast path for every dependent
 /// scope; a copy exists only with it.)
 static CXXRecordDecl *readCopyOf(Sema &S, CXXRecordDecl *RD) {

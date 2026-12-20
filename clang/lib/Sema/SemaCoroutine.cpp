@@ -196,7 +196,7 @@ static bool isValidCoroutineContext(Sema &S, SourceLocation Loc,
                     : diag::err_coroutine_outside_function) << Keyword;
     return false;
   }
-  // Spec 16d: in a static block, it would act on the enclosing function.
+  // In a static block, it would act on the enclosing function.
   if (S.getLangOpts().TokenInjection &&
       S.TokenInjection().isStaticBlockFunction(FD)) {
     S.Diag(Loc, diag::err_ti_static_block_jump) << Keyword;
@@ -1080,7 +1080,7 @@ StmtResult Sema::BuildCoreturnStmt(SourceLocation Loc, Expr *E,
   }
 
   VarDecl *Promise = FSI->CoroutinePromise;
-  // Spec 16c: with no return_void, 'co_return;' is
+  // With no return_void, 'co_return;' is
   // 'co_return V::operator return void();', V the type of return_value's
   // parameter.
   if (!E && getLangOpts().TokenInjection && !Promise->getType()->isDependentType())
@@ -1780,7 +1780,7 @@ bool CoroutineStmtBuilder::makeNewAndDeleteExpr() {
   return true;
 }
 
-/// Spec 16c: the type V (cv and references removed) of the parameter of the
+/// The type V (cv and references removed) of the parameter of the
 /// promise's return_value, a single non-template function, when the promise
 /// has no return_void and V has operator return void; else null. Silent: also
 /// null if the call T::operator return void() would be an error.
@@ -1847,7 +1847,7 @@ bool CoroutineStmtBuilder::makeOnFallthrough() {
   LookupResult LRValue =
       lookupMember(S, "return_value", PromiseRecordDecl, Loc, HasRValue);
 
-  // Spec 16c: a promise may have both; flowing off the end is 'co_return;'.
+  // A promise may have both; flowing off the end is 'co_return;'.
   // With return_value alone, 'co_return;' may still have a value (see
   // BuildCoreturnStmt).
   if (S.getLangOpts().TokenInjection &&

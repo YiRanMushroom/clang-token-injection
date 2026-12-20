@@ -10599,7 +10599,7 @@ QualType Sema::DeduceTemplateSpecializationFromInitializer(
       auto *RD = cast<CXXRecordDecl>(Pattern->getTemplatedDecl());
       if (!(RD->getDefinition() && RD->isAggregate()))
         return;
-      // Token injection (spec 3a.2): a member list read at each
+      // Token injection: a member list read at each
       // instantiation is not known here, so there is no aggregate deduction.
       if (RD->hasAttr<TIKeptMembersAttr>())
         return;

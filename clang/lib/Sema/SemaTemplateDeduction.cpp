@@ -4068,8 +4068,7 @@ TemplateDeductionResult Sema::FinishTemplateArgumentDeduction(
   if (!Specialization || Specialization->isInvalidDecl())
     return TemplateDeductionResult::SubstitutionFailure;
 
-  // A specialization is formed, also only to try it (spec 12.3,
-  // on_substitution).
+  // A specialization is formed, also only to try it (on_substitution).
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().hasSubstitutionHooks() &&
       Specialization->getTemplateSpecializationKind() !=
