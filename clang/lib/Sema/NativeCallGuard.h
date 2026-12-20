@@ -1,4 +1,5 @@
-//===--- NativeCallGuard.h - Calling native code in the compiler -*- C++ -*-===//
+//===--- NativeCallGuard.h - Calling native code in the compiler -*- C++
+//-*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,8 +7,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The in-process call of native compile-time code (-fnative-calls=in-process,
-// recon/spec/behavior.md 4.3), private to SemaNative.cpp.
+// The in-process call of native compile-time code (-fnative-calls=in-process),
+// private to SemaNative.cpp.
 //
 //===----------------------------------------------------------------------===//
 

@@ -1,4 +1,5 @@
-//===- TokenSequenceLiteralTracker.h - Tokens of a literal, or code? -*- C++ -*-===//
+//===- TokenSequenceLiteralTracker.h - Tokens of a literal, or code? -*- C++
+//-*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +7,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Token injection (recon/spec/behavior.md 1.1, 1.3): the tokens between the
+// Token injection: the tokens between the
 // braces of a token sequence literal ^^{ ... } are data: nothing in them is
 // parsed or looked up where the literal is written. The operand of an
 // interpolation \( ... ) that the literal being read fills in is code again.

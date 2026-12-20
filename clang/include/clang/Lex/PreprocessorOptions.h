@@ -97,11 +97,11 @@ public:
   std::vector<std::string> NativeCompileArgs;
   /// The other driver options of the program's command line (target, code
   /// generation, libraries, toolchain; -fnative-program-arg=): native builds
-  /// get them only when they are for the program's target (4.5).
+  /// get them only when they are for the program's target.
   std::vector<std::string> NativeProgramArgs;
   /// The preprocessor options of the program's command line (-D, -U,
   /// include directories; -fnative-preprocessor-arg=): the modules the
-  /// compiler builds natively get them whatever their target (4.5).
+  /// compiler builds natively get them whatever their target.
   std::vector<std::string> NativePreprocessorArgs;
   /// The target of native builds (-fnative-target=); empty: the program's
   /// target if it runs on the machine that compiles, else that machine's.
@@ -114,10 +114,10 @@ public:
   std::vector<std::string> NativeLibraryDirs;
   /// How native calls are run (-fnative-calls=): "in-process" (the
   /// compiler's default), "isolated" (in a separate process,
-  /// clang-native-helper; clangd's default) or "none" (spec 4.4).
+  /// clang-native-helper; clangd's default) or "none".
   std::string NativeCalls = "in-process";
   /// What a native module's own request of where its calls run may change
-  /// (-fnative-calls-override=, spec 4.1): "default" (only from in-process
+  /// (-fnative-calls-override=): "default" (only from in-process
   /// to isolated) or "permissive" (also to in-process under "isolated").
   std::string NativeCallsOverride = "default";
   /// -fnative-helper-optional (clangd's default mode): "isolated" without
@@ -125,7 +125,7 @@ public:
   bool NativeHelperOptional = false;
   /// -fgcpp-generated-native-unit: a unit the compiler generates to call
   /// native code; it may import native versions (`native import`), which
-  /// written code never can (4.5).
+  /// written code never can.
   bool GcppGeneratedNativeUnit = false;
 
   /// For each module file, as read by the front end: the target triple it
@@ -146,8 +146,8 @@ public:
     bool DebugRuntime = false;
     std::vector<std::pair<std::string, std::string>> HeaderOptions;
     bool Libcxx = false;
-    /// The file is of a native version (compiled with -fgcpp-native-build,
-    /// recon/spec/behavior.md 4.5): native code imports it with
+    /// The file is of a native version (compiled with -fgcpp-native-build):
+    /// native code imports it with
     /// `native import`, else with `import`.
     bool NativeVersion = false;
     /// The names its native implementations are known under.

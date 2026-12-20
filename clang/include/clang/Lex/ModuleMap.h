@@ -97,7 +97,7 @@ class ModuleMap {
   llvm::SmallVector<Module *, 8> PendingSubmodules;
 
   /// The top-level modules that are known. The version of a module that
-  /// this build does not compile (recon/spec/behavior.md 4.5) is under
+  /// this build does not compile is under
   /// getOtherVersionKey of its name.
   llvm::StringMap<Module *> Modules;
 
@@ -527,7 +527,7 @@ public:
   /// \returns The named module, if loaded; otherwise, returns null.
   Module *findModule(StringRef Name) const;
 
-  /// Native modules (recon/spec/behavior.md 4.5): the native version
+  /// Native modules: the native version
   /// (\p Native) or the target version of the named module \p Name, if
   /// loaded. This build's version is the one findModule finds.
   Module *findModuleVersion(StringRef Name, bool Native) const;

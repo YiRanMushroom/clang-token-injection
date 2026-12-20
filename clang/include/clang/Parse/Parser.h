@@ -1148,7 +1148,7 @@ private:
   /// \endverbatim
   DeclGroupPtrTy ParseModuleDecl(Sema::ModuleImportState &ImportState);
 
-  /// Native modules (recon/spec/behavior.md 4.5): if the tokens from the
+  /// Native modules: if the tokens from the
   /// \p N th lookahead token on are version words (`native`, `target`)
   /// followed by `module` or `import`, the kind of that keyword; otherwise
   /// tok::unknown. The preprocessor made the keyword a module or import
@@ -1354,7 +1354,7 @@ private:
     CachedTokens Toks;
 
     /// The token after the initializer as written (',' or ';'), the end of
-    /// its input for token injection (2.9); tok::unknown if none.
+    /// its input for token injection; tok::unknown if none.
     Token After = [] { Token T; T.startToken(); return T; }();
   };
 
@@ -1792,7 +1792,7 @@ private:
     ExprResult RangeExpr;
     SmallVector<MaterializeTemporaryExpr *, 8> LifetimeExtendTemps;
     CXXExpansionStmtDecl *ExpansionStmt = nullptr;
-    /// Token injection (spec 7.5): RangeExpr was parsed for a decorated
+    /// Token injection: RangeExpr was parsed for a decorated
     /// declaration that was replaced; the replacement takes it.
     bool RangeParsed = false;
     bool ParsedForRangeDecl() { return !ColonLoc.isInvalid(); }
@@ -3906,7 +3906,7 @@ private:
   /// just a regular sub-expression.
   SourceLocation ExprStatementTokLoc;
 
-  /// Spec 16a: the scopes the block expressions being parsed begin in, and
+  /// The scopes the block expressions being parsed begin in, and
   /// the tails read in them (expressions, and return, break, continue,
   /// written last in a block without ';') not given to a value yet.
   SmallVector<Scope *, 2> BlockExprScopes;
@@ -3921,12 +3921,12 @@ private:
   /// expression of the function being parsed.
   bool inBlockExpression();
   /// Whether the current token ends a tail in a block expression: '}', or a
-  /// case or default label that ends a case group (spec 16a).
+  /// case or default label that ends a case group.
   bool atTailEnd();
   /// 'return' at \p Loc is in a block expression outside a function: the
   /// error.
   bool returnHasNoFunction(SourceLocation Loc);
-  /// return, break, continue as an expression (spec 16a).
+  /// return, break, continue as an expression.
   ExprResult ParseJumpExpression();
   /// ( { ... } ) outside a function: put in a function called at once.
   bool wrapBlockExpression();
