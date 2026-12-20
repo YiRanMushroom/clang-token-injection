@@ -49,7 +49,7 @@ void MetaSemaImpl::deduceReturnType(SourceLocation Loc, FunctionDecl *FD) {
   if (!FD->getReturnType()->isUndeducedType())
     return;
   // A function being defined (the evaluation is in its body) is deduced at
-  // its first return, not here (recon/spec/behavior.md 3.3a).
+  // its first return, not here.
   const FunctionDecl *Callee = FD;
   if (isLambdaConversionOperator(FD))
     Callee = cast<CXXMethodDecl>(FD)->getParent()->getLambdaCallOperator();
