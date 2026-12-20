@@ -1724,14 +1724,16 @@ TokenInjectionParser::operatorReplacement(const OperatorSite &Site) {
 
 SmallVector<Token, 32> TokenInjectionParser::operatorExpansion(
     const TokenSequence *Seq, const OperatorSite &Site,
-    ArrayRef<Token> Receiver, ArrayRef<Token> Args, SourceRange Range) {
+    ArrayRef<Token> Receiver, ArrayRef<Token> Args, SourceRange Range,
+    ParsedPieces &Pieces, SmallVectorImpl<ParsedRun> &Runs) {
   // The parse cache: the operands as parsed.
-  ParsedPieces Pieces;
   noteParsedPiece(Pieces, Receiver, Site.ReceiverExpr);
   noteParsedPiece(Pieces, Args, Site.ArgsExpr);
   // The tokens stand for the operator expression as one operand, as if in
   // parentheses; the operators around it apply to the whole of it. The
-  // parentheses are introduced by the macro, as its tokens are.
+  // parentheses are what an operator macro around the expression receives
+  // with the tokens; the parser reads the tokens without them
+  // (parseOperatorExpansion).
   auto Paren = [&](tok::TokenKind K) {
     Token T;
     T.startToken();
@@ -1743,14 +1745,46 @@ SmallVector<Token, 32> TokenInjectionParser::operatorExpansion(
   Expansion.push_back(Paren(tok::l_paren));
   Expansion.append(Seq->tokens().begin(), Seq->tokens().end());
   Expansion.push_back(Paren(tok::r_paren));
-  SmallVector<ParsedRun, 4> Runs;
-  findParsedRuns(Expansion, 0, Pieces, Runs);
+  findParsedRuns(ArrayRef<Token>(Expansion).drop_front().drop_back(), 0, Pieces,
+                 Runs);
   P.PP.relocateInjectedTokens(Expansion, Range,
                               SrcMgr::ExpansionKind::MacroCall);
   SmallVector<SourceLocation, 4> CopyLocs;
   separateCopies(Expansion, Range, {}, CopyLocs);
-  prepareInjectedTokens(Expansion, Runs);
   return Expansion;
+}
+
+Token TokenInjectionParser::parsedOperatorExpansion(const FunctionDecl *Macro,
+                                                    SourceLocation OpLoc,
+                                                    ArrayRef<Token> Expansion,
+                                                    ArrayRef<ParsedRun> Runs) {
+  SourceLocation LParenLoc = Expansion.front().getLocation();
+  SourceLocation RParenLoc = Expansion.back().getLocation();
+  ExprResult E = parseOperatorExpansion(
+      Macro, OpLoc, Expansion.drop_front().drop_back(), Runs);
+  if (E.isUsable())
+    E = P.Actions.ActOnParenExpr(LParenLoc, RParenLoc, E.get());
+  Token Operand;
+  Operand.startToken();
+  Operand.setKind(E.isUsable() ? tok::annot_ti_parsed_operand
+                               : tok::annot_primary_expr);
+  Operand.setLocation(LParenLoc);
+  Operand.setAnnotationEndLoc(RParenLoc);
+  if (!E.isUsable()) {
+    // An invalid expression, so that the error does not cascade.
+    Parser::setExprAnnotation(Operand, ExprError());
+    return Operand;
+  }
+  // The expression stands where it was parsed; a parse of the tokens at
+  // another place (after backtracking into another kind of context) reads
+  // them in their parentheses.
+  auto *PO = new (P.Actions.Context) ParsedOperand;
+  PO->Tokens = Expansion.copy(P.Actions.Context);
+  PO->E = E.get();
+  PO->Context = P.Actions.CurContext;
+  PO->Unevaluated = P.Actions.isUnevaluatedContext();
+  Operand.setAnnotationValue(PO);
+  return Operand;
 }
 
 bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
@@ -1795,15 +1829,25 @@ bool TokenInjectionParser::buildOperator(const OperatorSite &Site,
       SourceRange(R.Start->Loc, Last));
   if (!Seq)
     return false;
+  ParsedPieces Pieces;
+  SmallVector<ParsedRun, 4> Runs;
   SmallVector<Token, 32> Expansion = operatorExpansion(
-      Seq, Site, Receiver, Args, SourceRange(Site.OpLoc, Last));
-  // The stream goes on after the last replaced token.
+      Seq, Site, Receiver, Args, SourceRange(Site.OpLoc, Last), Pieces, Runs);
+  // The tokens in their parentheses are what an operator around the
+  // expression takes as its operand; the stream goes on after the last
+  // replaced token.
+  logInjectedTokens(Expansion);
   if (!InjectedLog.empty())
     InjectedLog.back().ReplacedEnd = Last;
-  // The current token follows the expression: it stays after the expansion.
+  // The tokens are parsed on their own, as one expression, and one token
+  // that stands for it replaces the operator expression. The current token
+  // follows the expression: it stays after that token.
+  SmallVector<Token, 2> Replacement;
+  Replacement.push_back(
+      parsedOperatorExpansion(Macro, Site.OpLoc, Expansion, Runs));
   if (!R.ReplacesCurrent)
-    Expansion.push_back(P.Tok);
-  spliceTokens(R.Start->Mark, Expansion);
+    Replacement.push_back(P.Tok);
+  spliceTokens(R.Start->Mark, Replacement);
   if (R.Scope) {
     R.Scope->Restarted = true;
     Result = R.Scope->Restart();

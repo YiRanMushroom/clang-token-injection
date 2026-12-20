@@ -57,9 +57,9 @@ public:
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
                                    bool InStatement = false) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
-  ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
-                                             SourceRange Site,
-                                             const InjectionSite &At) override;
+  ExprResult InjectExpressionAtInstantiation(
+      const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
+      const FunctionDecl *OperatorMacro = nullptr) override;
   /// The class template whose kept member list an out-of-class definition
   /// at \p SS (with \p TemplateInfo) belongs to, or null.
   CXXRecordDecl *keptOutOfClassTarget(
@@ -1084,14 +1084,26 @@ private:
     bool ReplacesCurrent = false;
   };
   OperatorReplacement operatorReplacement(const OperatorSite &Site);
-  /// The tokens that replace the operator expression \p Site: \p Seq, the
-  /// macro's result, in parentheses, relocated into \p Range, with the
-  /// operands \p Receiver and \p Args as parsed standing for themselves.
-  SmallVector<Token, 32> operatorExpansion(const TokenSequence *Seq,
-                                           const OperatorSite &Site,
-                                           ArrayRef<Token> Receiver,
-                                           ArrayRef<Token> Args,
-                                           SourceRange Range);
+  /// The tokens that stand for the operator expression \p Site: \p Seq, the
+  /// macro's result, in parentheses, relocated into \p Range. \p Runs: where
+  /// the operands \p Receiver and \p Args as parsed (\p Pieces) stand in the
+  /// tokens between the parentheses.
+  SmallVector<Token, 32>
+  operatorExpansion(const TokenSequence *Seq, const OperatorSite &Site,
+                    ArrayRef<Token> Receiver, ArrayRef<Token> Args,
+                    SourceRange Range, ParsedPieces &Pieces,
+                    SmallVectorImpl<ParsedRun> &Runs);
+  /// Parses \p Expansion (operatorExpansion()), the result of the operator
+  /// macro \p Macro selected at \p OpLoc, and returns the one token that
+  /// stands for the parenthesized expression in the token stream.
+  Token parsedOperatorExpansion(const FunctionDecl *Macro, SourceLocation OpLoc,
+                                ArrayRef<Token> Expansion,
+                                ArrayRef<ParsedRun> Runs);
+  /// Parses \p Toks, what the operator macro \p Macro selected at \p OpLoc
+  /// returned, where the parser is (ParseTokenInjection.cpp).
+  ExprResult parseOperatorExpansion(const FunctionDecl *Macro,
+                                    SourceLocation OpLoc, ArrayRef<Token> Toks,
+                                    ArrayRef<ParsedRun> Runs);
 
   /// The bracketed arguments of a macro call (also of a decorator macro),
   /// from the opening bracket, the current token, on: appends the tokens
@@ -1219,6 +1231,13 @@ private:
                                  bool ReachConsumerWithEnclosing);
   void parseExpression(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
+  /// Parses the tokens entered in \p IPS, what the operator macro \p Macro
+  /// selected at \p OpLoc returned: on their own, as one expression that
+  /// uses them up. Anything else is an error at the operator
+  /// (ParseTokenInjection.cpp).
+  ExprResult parseOperatorResult(InjectedParseScope &IPS,
+                                 const FunctionDecl *Macro,
+                                 SourceLocation OpLoc);
   void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx,
                          bool ReachConsumerWithEnclosing);
