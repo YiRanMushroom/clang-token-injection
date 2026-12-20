@@ -498,11 +498,16 @@ private:
   bool refersToUnion(const Expr *E);
 
   bool emitFunctionReturn(const FunctionDecl *FD, OptPrimType ReturnType);
+  bool emitThrowingExit(const FunctionDecl *FD, SourceInfo Loc);
+  bool visitFunctionBody(const Stmt *Body);
 
   bool call(const Function *Func, SourceInfo Loc);
   // Exception stuff.
   bool emitCallCatchEpilog(SourceInfo Loc, bool DestroyScopes = true);
   bool emitExceptionExitCleanup(SourceInfo Loc);
+  bool emitTryStmt(const CXXTryStmt *S,
+                   llvm::function_ref<bool(const CompoundStmt *)> EmitTryBlock,
+                   bool IsFunctionTryBlock = false);
   bool emitCatchHandlers(const CXXTryStmt *S, unsigned TryBlockStart,
                          unsigned TryBlockEnd, bool IsFunctionTryBlock = false);
   bool initCatchVariable(const CXXCatchStmt *Handler, const CXXTryStmt *S);
