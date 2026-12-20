@@ -216,6 +216,78 @@ bool SemaReflection::isSameNamespaceUsing(const UsingShadowDecl *USD) {
   return Using->isFileContext() && Using->InEnclosingNamespaceSetOf(Target);
 }
 
+/// Canonicalizes the template arguments of an alias template specialization
+/// that is the operand of '^^'.
+///
+/// A parsed TST retains template arguments as written. It is rebuilt with the
+/// canonical template declaration and normalized arguments, so that
+/// equivalent alias specializations have the same reflection identity.
+///
+/// The arguments as written are not kept: ^^A<1+2> is ^^A<3>, which is what
+/// makes the two compare equal.
+/// Returns null on error.
+static TypeSourceInfo *canonicalizeAliasSpecialization(Sema &S,
+                                                       TypeSourceInfo *TSI) {
+  QualType QT = TSI->getType();
+  const auto *T = dyn_cast<TemplateSpecializationType>(QT.getTypePtr());
+  if (!T || !isTypeAliasAsReflectionName(QT))
+    return TSI;
+  auto TL = TSI->getTypeLoc().castAs<TemplateSpecializationTypeLoc>();
+  TemplateArgumentListInfo Args(TL.getLAngleLoc(), TL.getRAngleLoc());
+  for (unsigned I = 0; I != TL.getNumArgs(); ++I)
+    Args.addArgument(TL.getArgLoc(I));
+  auto [Name, DefaultArgs] =
+      T->getTemplateName().getTemplateDeclAndDefaultArgs();
+  auto *TD = cast<TypeAliasTemplateDecl>(Name.getAsTemplateDecl());
+  Sema::CheckTemplateArgumentInfo CTAI;
+  if (S.CheckTemplateArgumentList(TD, TL.getTemplateNameLoc(), Args,
+                                  DefaultArgs, /*PartialTemplateArgs=*/false,
+                                  CTAI))
+    return nullptr;
+
+  for (auto &Arg : CTAI.CanonicalConverted)
+    Arg.setIsDefaulted(false);
+  QT = S.Context.getTemplateSpecializationType(
+      ElaboratedTypeKeyword::None, TemplateName(TD->getCanonicalDecl()),
+      CTAI.CanonicalConverted, /*CanonicalArgs=*/{}, T->getAliasedType());
+  return S.Context.getTrivialTypeSourceInfo(QT,
+                                            TSI->getTypeLoc().getBeginLoc());
+}
+
+TypeSourceInfo *SemaReflection::CheckReflectedType(TypeSourceInfo *TSI) {
+  SourceLocation TypeLoc = TSI->getTypeLoc().getBeginLoc();
+
+  // Don't bother supporting VLAs here.
+  if (TSI->getType()->isVariablyModifiedType()) {
+    Diag(TypeLoc, diag::err_reflect_variably_modified_type) << TSI->getType();
+    return nullptr;
+  }
+
+  TSI = canonicalizeAliasSpecialization(SemaRef, TSI);
+  if (!TSI)
+    return nullptr;
+  QualType QT = TSI->getType();
+
+  // [expr.reflect]/5.1 makes reflection-names found through using-declarations
+  // ill-formed. A cv-qualified or elaborated type-id instead reflects its type.
+  // A using-declaration in the entity's own namespace is transparent.
+  if (const auto *UT = dyn_cast<UsingType>(QT.getTypePtr())) {
+    if (!QT.hasLocalQualifiers() &&
+        UT->getKeyword() == ElaboratedTypeKeyword::None) {
+      if (!isSameNamespaceUsing(UT->getDecl())) {
+        Diag(TypeLoc, diag::err_reflect_using_declaration);
+        Diag(UT->getDecl()->getIntroducer()->getLocation(),
+             diag::note_using_decl)
+            << 0;
+        return nullptr;
+      }
+      QT = UT->desugar();
+      TSI = SemaRef.Context.getTrivialTypeSourceInfo(QT, TypeLoc);
+    }
+  }
+  return TSI;
+}
+
 /// Reflecting a variable counts as reading it for -Wunused-but-set-variable
 /// (it is not an odr-use); the variables tracked as in
 /// DoMarkVarDeclReferenced.
