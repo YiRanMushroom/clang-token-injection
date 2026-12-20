@@ -585,6 +585,53 @@ void TokenInjectionParser::finishStaticBlock(Decl *D) {
   }
 }
 
+bool TokenInjectionParser::atModuleOrImportDeclaration() {
+  if (P.Tok.isOneOf(tok::kw_module, tok::kw_import))
+    return true;
+  if (P.Tok.is(tok::kw_export))
+    return P.NextToken().isOneOf(tok::kw_module, tok::kw_import) ||
+           (P.NextToken().is(tok::identifier) &&
+            P.getModuleKeywordAfterVersionWords(1) != tok::unknown);
+  return P.Tok.is(tok::identifier) &&
+         P.getModuleKeywordAfterVersionWords(0) != tok::unknown;
+}
+
+std::optional<Parser::DeclGroupPtrTy>
+TokenInjectionParser::parseAtExternalDeclaration(
+    ParsedAttributes &Attrs, ParsedAttributes &DeclSpecAttrs,
+    ParsingDeclSpec *DS) {
+  // What raw-token macro calls leave may be the end of the file or of the
+  // enclosing braces (a namespace, a linkage specification, an export
+  // block), or, at the end of a header of a global module fragment, the
+  // module declaration: an empty expansion, what queue_resume_at removed.
+  // There is no declaration here then, and the caller goes on.
+  bool Spliced = false;
+  while (trySpliceMacroCall(MacroCallSite::Declaration))
+    Spliced = true;
+  if (Spliced) {
+    bool AtTop = P.Actions.CurContext->isTranslationUnit();
+    if (P.Tok.is(tok::eof) || (P.Tok.is(tok::r_brace) && !AtTop) ||
+        (AtTop && atModuleOrImportDeclaration()))
+      return Parser::DeclGroupPtrTy();
+  }
+
+  // A static block: the declaration of its variable.
+  switch (tryEnterStaticBlock(StaticBlockSite::Namespace)) {
+  case StaticBlock::None:
+    return std::nullopt;
+  case StaticBlock::Dropped:
+    return Parser::DeclGroupPtrTy();
+  case StaticBlock::Entered: {
+    Parser::DeclGroupPtrTy G =
+        P.ParseExternalDeclaration(Attrs, DeclSpecAttrs, DS);
+    if (G && G.get().isSingleDecl())
+      finishStaticBlock(G.get().getSingleDecl());
+    return G;
+  }
+  }
+  llvm_unreachable("unknown result of tryEnterStaticBlock");
+}
+
 void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
                                          SourceLocation Site) {
   SmallVector<Token, 32> Toks(Seq->tokens());
