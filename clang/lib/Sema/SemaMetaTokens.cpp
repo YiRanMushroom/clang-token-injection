@@ -232,6 +232,37 @@ static bool preprocessorShape(int64_t Op, ShapeList &Out) {
   return true;
 }
 
+static bool tokenReflectionShape(int64_t Op, ShapeList &Out) {
+  using S = ArgShape;
+  if (Op < 0 || Op > 11)
+    return false;
+  if (Op == 4 || Op == 5 || Op == 11) // (b, i), (r, f)
+    Out.assign({S::Info, S::Integer});
+  else
+    Out.assign({S::Info});
+  return true;
+}
+
+static bool moduleShape(int64_t Op, ShapeList &Out) {
+  if (Op == 0)
+    Out.clear(); // current_module ()
+  else if (Op == 1 || Op == 2)
+    Out.assign({ArgShape::Info}); // reflect_module (s), add_module_export (r)
+  else
+    return false;
+  return true;
+}
+
+static bool moduleQueryShape(int64_t Op, ShapeList &Out) {
+  if (Op == 0)
+    Out.assign({ArgShape::Info}); // is_exported (r)
+  else if (Op == 1)
+    Out.clear(); // is_native_module ()
+  else
+    return false;
+  return true;
+}
+
 /// The arguments operation \p Op of \p BuiltinID takes after the operation:
 /// fixed shapes in \p Out, or, if \p Variadic, any number of arguments of
 /// the last shape after the fixed ones. False if there is no such operation.
@@ -263,13 +294,7 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op, ShapeList &Out,
     return editShape(Op, Out);
   // Token reflections (MetaTokenReflections.cpp).
   case Builtin::BI__builtin_ti_token_reflection:
-    if (Op < 0 || Op > 11)
-      return false;
-    if (Op == 4 || Op == 5 || Op == 11) // (b, i), (r, f)
-      Out.assign({S::Info, S::Integer});
-    else
-      Out.assign({S::Info});
-    return true;
+    return tokenReflectionShape(Op, Out);
   case Builtin::BI__builtin_ti_token_reflection_query:
     if (Op < 0 || Op > 3)
       return false;
@@ -281,21 +306,9 @@ static bool getOperationShape(unsigned BuiltinID, int64_t Op, ShapeList &Out,
     return nativeTypeShape(Op, Out);
   // Modules (MetaModules.cpp).
   case Builtin::BI__builtin_ti_module:
-    if (Op == 0)
-      Out.clear(); // current_module ()
-    else if (Op == 1 || Op == 2)
-      Out.assign({S::Info}); // reflect_module (s), add_module_export (r)
-    else
-      return false;
-    return true;
+    return moduleShape(Op, Out);
   case Builtin::BI__builtin_ti_module_query:
-    if (Op == 0)
-      Out.assign({S::Info}); // is_exported (r)
-    else if (Op == 1)
-      Out.clear(); // is_native_module ()
-    else
-      return false;
-    return true;
+    return moduleQueryShape(Op, Out);
   case Builtin::BI__builtin_ti_preprocessor:
     return preprocessorShape(Op, Out);
   case Builtin::BI__builtin_ti_preprocessor_query:
