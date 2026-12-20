@@ -3779,7 +3779,7 @@ StmtResult Sema::ActOnCapScopeReturnStmt(SourceLocation ReturnLoc,
   bool HasDeducedReturnType =
       CurLambda && hasDeducedReturnType(CurLambda->CallOperator);
 
-  // Spec 16c: 'return;' is 'return T::operator return void();'. While T is
+  // 'return;' is 'return T::operator return void();'. While T is
   // to be deduced it waits for the end of the body.
   if (!RetValExp && CurLambda && getLangOpts().TokenInjection &&
       !ExprEvalContexts.back().isDiscardedStatementContext()) {
@@ -4131,7 +4131,7 @@ Sema::ActOnReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
   if (RetVal.isInvalid())
     return StmtError();
 
-  // Spec 16d: a return in a static block would leave the block.
+  // A return in a static block would leave the block.
   if (getLangOpts().TokenInjection &&
       TokenInjection().isStaticBlockFunction(
           getCurFunctionDecl(/*AllowLambda=*/true)))
@@ -4269,7 +4269,7 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
     }
   }
 
-  // Spec 16c: 'return;' is 'return T::operator return void();'. While T is
+  // 'return;' is 'return T::operator return void();'. While T is
   // to be deduced it waits for the end of the body.
   if (!RetValExp && getLangOpts().TokenInjection && FD &&
       !ExprEvalContexts.back().isDiscardedStatementContext()) {

@@ -1311,7 +1311,7 @@ void Sema::ActOnEndOfTranslationUnit() {
   // If code completion is enabled, don't perform any end-of-translation-unit
   // work.
   if (PP.isCodeCompletionEnabled()) {
-    // Token injection (spec 3a.2): except for a kept function body that
+    // Token injection: except for a kept function body that
     // holds the completion point and that nothing has read yet.
     if (getLangOpts().ExperimentalMacroSupport && !PP.isCodeCompletionReached())
       TokenInjection().completeInKeptBody();
@@ -1423,7 +1423,7 @@ void Sema::ActOnEndOfTranslationUnit() {
   }
 
   // A global-module-fragment is only permitted within a module unit.
-  // A unit outside this build is empty (recon/spec/behavior.md 4.5); the
+  // A unit outside this build is empty; the
   // fragment the preprocessor introduced for the implicit inputs ends
   // with it.
   if (!ModuleScopes.empty() &&
@@ -1434,8 +1434,7 @@ void Sema::ActOnEndOfTranslationUnit() {
          diag::err_module_declaration_missing_after_global_module_introducer);
   } else if (getLangOpts().getCompilingModule() ==
                  LangOptions::CMK_ModuleInterface &&
-             // A unit outside this build is empty (recon/spec/behavior.md
-             // 4.5).
+             // A unit outside this build is empty.
              !PP.isUnitOutsideBuild() &&
              // We can't use ModuleScopes here since ModuleScopes is always
              // empty if we're compiling the BMI.

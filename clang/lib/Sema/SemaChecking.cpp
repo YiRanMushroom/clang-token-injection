@@ -238,9 +238,10 @@ static const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
   return nullptr;
 }
 
-/// __builtin_constexpr_diag (P2758, R12), the engine of std::constexpr_print_str,
-/// constexpr_warning_str and consteval_error_str, in two forms:
-///   (kind, tag, msg): GCC's; tag and msg are string literals or objects with
+/// __builtin_constexpr_diag (P2758, R12), the engine of
+/// std::constexpr_print_str, constexpr_warning_str and consteval_error_str, in
+/// two forms:
+///   (kind, tag, msg): tag and msg are string literals or objects with
 ///     data() and size() (string_view, u8string_view), read when evaluated;
 ///   (kind, tag, tag_len, msg, msg_len): pointers and lengths.
 /// The tag is char, the message char or char8_t.
@@ -290,7 +291,8 @@ static bool BuiltinConstexprDiag(Sema &S, CallExpr *TheCall) {
       return false;
     return Fail(I, AllowChar8 ? 2 : 1);
   };
-  // GCC form: a string literal, or an object with data() and size().
+  // The three-argument form: a string literal, or an object with data() and
+  // size().
   auto CheckString = [&](unsigned I, bool AllowChar8) {
     Expr *Arg = TheCall->getArg(I);
     if (Arg->isTypeDependent())

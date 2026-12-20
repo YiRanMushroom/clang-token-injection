@@ -1912,7 +1912,7 @@ static void handleRestrictAttr(Sema &S, Decl *D, const ParsedAttr &AL) {
 
   // [[gnu::malloc(deallocator)]] with args specifies a deallocator function.
   // The argument is an expression: a splice designating the deallocator is
-  // accepted (as GCC; unlike 'cleanup', whose argument names a declaration).
+  // accepted (unlike 'cleanup', whose argument names a declaration).
   Expr *DeallocE = IgnoreSplices(AL.getArgAsExpr(0));
   SourceLocation DeallocLoc = DeallocE->getExprLoc();
   FunctionDecl *DeallocFD = nullptr;

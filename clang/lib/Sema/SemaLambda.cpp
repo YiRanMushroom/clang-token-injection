@@ -1168,7 +1168,7 @@ void Sema::ActOnLambdaExpressionAfterIntroducer(LambdaIntroducer &Intro,
       CXXRecordDecl::LDK_Unknown;
   if (getLangOpts().TokenInjection &&
       TokenInjection().isParsingDefinitionBlock()) {
-    // recon/spec/behavior.md 2.6: a '(consteval { })' block of a template
+    // A '(consteval { })' block of a template
     // runs where the template is defined.
     LambdaDependencyKind = CXXRecordDecl::LDK_NeverDependent;
   } else if (CurScope->getTemplateParamParent() != nullptr) {
@@ -2345,7 +2345,7 @@ ExprResult Sema::BuildLambdaExpr(SourceLocation StartLoc,
 
     // Form the initializer for the capture field.
     ExprResult Init = BuildCaptureInit(From, ImplicitCaptureLoc);
-    // Token injection (spec 3a.2): a body kept to be read later captured
+    // Token injection: a body kept to be read later captured
     // what its tokens name.
     if (Init.isInvalid() && IsImplicit && From.isVariableCapture() &&
         TokenInjection().keptTemplateBody(CallOperator))

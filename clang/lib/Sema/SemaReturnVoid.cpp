@@ -6,10 +6,10 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 16c: 'static T operator return void();' in class T
+// 'static T operator return void();' in class T
 // is the value of a function returning T that returns none: falling off the
 // end and 'return;' mean 'return T::operator return void();'. The same call
-// is the missing arm of a valued if or switch (16a) and the value of a
+// is the missing arm of a valued if or switch and the value of a
 // coroutine's 'co_return;' when the promise has only return_value
 // (SemaBlockExpr.cpp, SemaCoroutine.cpp).
 //

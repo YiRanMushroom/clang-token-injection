@@ -21,7 +21,7 @@
 //         a first frame (template-params), the others in a second frame
 //         (break continue).
 //
-// __builtin_ti_test_generic2(^^e [, fallback]) (G6-NESTED): the value of the
+// __builtin_ti_test_generic2(^^e [, fallback]): the value of the
 // initializer of the integer variable e, or of the call e() of the function e
 // without parameters, evaluated as an evaluation nested in the running one
 // (interp::evaluateNested); if that fails, fallback if given; bytecode
@@ -55,7 +55,7 @@ ExprResult clang::checkTokenInjectionNodeTestHook(Sema &S, CallExpr *Call) {
     return ExprError();
   };
 
-  // __builtin_ti_test_generic2(^^e [, fallback]) (G6-NESTED): evaluated by
+  // __builtin_ti_test_generic2(^^e [, fallback]): evaluated by
   // the bytecode interpreter (interp::interpretNestedEvaluationTestHook); a
   // reflection and an optional integer.
   if (Call->getBuiltinCallee() == Builtin::BI__builtin_ti_test_generic2) {

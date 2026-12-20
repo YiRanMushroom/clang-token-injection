@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 3.9: the macro definitions of preprocessor contexts
+// The macro definitions of preprocessor contexts
 // for the AST (PreprocessorDefinitionsSource) and the macros std::meta::
 // preprocess replaces with (SemaPreprocessorMacros.cpp).
 //
