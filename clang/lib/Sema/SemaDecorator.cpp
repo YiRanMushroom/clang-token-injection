@@ -572,7 +572,7 @@ bool SemaDecorator::callOnTokens(Expr *Callable, ArrayRef<Token> Toks,
     return false;
   Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start, [&] {
-    return queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Ops);
+    return queuedOperations(/*D=*/nullptr, Queued, Mode::Decorator, Loc, Ops);
   });
 }
 
@@ -2699,7 +2699,7 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
     return false;
   Dumped.operations(ArrayRef(Ops).drop_front(Start));
   return queuedFirst(Ops, Start,
-                     [&] { return queuedOperations(D, Queued, M, Ops); });
+                     [&] { return queuedOperations(D, Queued, M, Loc, Ops); });
 }
 
 /// The class that \p D is or is a member of; null for anything else.
@@ -2713,7 +2713,8 @@ static CXXRecordDecl *classOf(Decl *D) {
 
 bool SemaDecorator::queuedOperations(Decl *D,
                                      ArrayRef<sema::PendingInjection> Queued,
-                                     Mode M, SmallVectorImpl<Operation> &Ops) {
+                                     Mode M, SourceLocation Site,
+                                     SmallVectorImpl<Operation> &Ops) {
   // What the decorator queued with queue_injection (queuedFirst puts it
   // before the operations of its result): queue_injection(ts) and
   // queue_injection(ns, ts) are define_outside, queue_injection(c, ts) of
@@ -2725,7 +2726,7 @@ bool SemaDecorator::queuedOperations(Decl *D,
       continue;
     Operation Op;
     Op.Tokens = P.Seq;
-    Op.Site = P.Site.getBegin();
+    Op.Site = Site;
     if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(P.Target)) {
       // A decorator taking tokens (no D yet) decorates a member of the class
       // being parsed, if any.

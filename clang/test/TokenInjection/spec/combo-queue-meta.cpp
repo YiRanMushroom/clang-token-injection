@@ -37,10 +37,10 @@ consteval { queue_meta_function(^^C2, ^^hooks); }
 static_assert(C2::via_cc == 2 && C2::via_fin == 3 && C2::via_def == 4);
 
 // (3) A passed hook that adds a non-static data member: an error.
-consteval void field(info c) { queue_injection(c, ^^{ int f; }); } // expected-error {{non-static data member}}
+consteval void field(info c) { queue_injection(c, ^^{ int f; }); }
 consteval decorator_result cc_field(info) { return on_class_completing(^^field); }
 struct C3 { };
-consteval { queue_meta_function(^^C3, ^^cc_field); }
+consteval { queue_meta_function(^^C3, ^^cc_field); } // expected-error {{non-static data member}}
 
 // (4) fn returns then() of another info metafunction: it runs next, also on
 // the complete class.

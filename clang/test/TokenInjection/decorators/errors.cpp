@@ -63,7 +63,7 @@ consteval decorator_result other(info) {
   queue_injection(^^Other, ^^{ int z; });
   return keep();
 }
-@other struct B5 { }; // expected-error@-3 {{cannot inject declarations into class 'Other'}}
+@other struct B5 { }; // expected-error {{cannot inject declarations into class 'Other'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Xclang -fdecorators -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

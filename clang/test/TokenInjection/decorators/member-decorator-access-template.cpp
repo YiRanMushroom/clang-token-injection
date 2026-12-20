@@ -16,12 +16,12 @@ consteval decorator_result twin(info m) {
 template <class T> struct TG { @twin T a; T b; };
 static_assert(offsetof(TG<int>, a) == 0 && offsetof(TG<int>, a2) == 4 && offsetof(TG<int>, b) == 8);
 consteval decorator_result priv(info m) {
-  queue_injection(parent_of(m), ^^{ private: int \(id(identifier_of(m), "_p")); }); // #privinj
+  queue_injection(parent_of(m), ^^{ private: int \(id(identifier_of(m), "_p")); });
   return keep();
 }
 struct H { @priv int a; int b; };
 int hb = H{}.b;
-template <class T> struct TH { @priv T a; T b; };
+template <class T> struct TH { @priv T a; T b; }; // #privinj
 int thb = TH<int>{}.b;
 int thp = TH<int>{}.a_p; // expected-error {{'a_p' is a private member of 'TH<int>'}}
                          // expected-note@* {{declared private here}}

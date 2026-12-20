@@ -1003,9 +1003,12 @@ private:
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);
   /// The operations of what a decorator (or decorator macro, or metafunction
   /// for \p M) of \p D queued with queue_injection, \p Queued, appended to
-  /// \p Ops: false after a diagnostic.
+  /// \p Ops, located at \p Site (the decorator, or the call of the
+  /// metafunction), as the operations of its result are: false after a
+  /// diagnostic.
   bool queuedOperations(Decl *D, ArrayRef<sema::PendingInjection> Queued,
-                        Mode M, SmallVectorImpl<Operation> &Ops);
+                        Mode M, SourceLocation Site,
+                        SmallVectorImpl<Operation> &Ops);
   /// Reads the chain of the decorator result \p V (of type \p RD) into
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,

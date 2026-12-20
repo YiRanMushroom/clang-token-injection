@@ -16,10 +16,10 @@ A<int> a;
 int use_injected_global = injected_global;
 
 consteval void member_fin(info cls) {
-  queue_injection(cls, ^^{ int extra; });  // expected-error-re {{cannot add a non-static data member to the complete class {{.}}B<int>{{.}}}}
+  queue_injection(cls, ^^{ int extra; });
 }
 consteval std::meta::decorator_result member(std::meta::info) { return std::meta::on_finalize(^^member_fin); }
-template <class T> @member struct B { T v; };  // expected-note {{complete since it was instantiated}}
+template <class T> @member struct B { T v; };  // expected-note {{complete since it was instantiated}} expected-error-re {{cannot add a non-static data member to the complete class {{.}}B<int>{{.}}}}
 B<int> b;
 
 struct Other { };
