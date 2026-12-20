@@ -33,6 +33,12 @@ static_assert(gtl::to_string(1e-7) == "1e-07");
 static_assert(gtl::to_string(123456.789) == "123456.789");
 static_assert(gtl::to_string(1.5e300) == "1.5e+300");
 static_assert(gtl::to_string(9007199254740992.0) == "9007199254740992");   // 2^53
+// A whole number in fixed form beyond its shortest digits: all of them, as
+// std::to_chars writes them.
+static_assert(gtl::to_string(0x1p60) == "1152921504606846976");
+static_assert(gtl::to_string(1742267765724840960.0) == "1742267765724840960");
+static_assert(gtl::to_string(-5267145897839137792.0) == "-5267145897839137792");
+static_assert(gtl::to_string(190944592.0f) == "190944592");
 static_assert(gtl::to_string(std::numeric_limits<double>::max()) ==
               "1.7976931348623157e+308");
 static_assert(gtl::to_string(std::numeric_limits<double>::min()) ==

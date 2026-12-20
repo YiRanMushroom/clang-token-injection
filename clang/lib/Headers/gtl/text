@@ -9,10 +9,12 @@
 // gtl/text: constexpr text, where
 // std::to_string and std::format are not.
 //
-//   gtl::to_string(v)   an integer in decimal; a floating value in the
-//                       shortest form that reads back the same (as
-//                       std::to_chars without a format: fixed or scientific,
-//                       whichever is shorter, fixed on a tie; "inf", "nan")
+//   gtl::to_string(v)   an integer in decimal; a floating value as the same
+//                       characters as std::to_chars without a format (the
+//                       shortest form that reads back the same, fixed or
+//                       scientific, whichever is shorter, fixed on a tie; a
+//                       whole number in fixed form with its exact digits;
+//                       "inf", "nan")
 //   gtl::cat(a...)      strings, string views, character pointers,
 //                       characters and arithmetic values, joined
 
@@ -84,6 +86,17 @@ struct __big {
     }
     if (__c)
       __l.push_back(std::uint32_t(__c));
+  }
+  /// *this /= __m; returns the remainder.
+  constexpr std::uint32_t __div(std::uint32_t __m) {
+    std::uint64_t __r = 0;
+    for (std::size_t __i = __l.size(); __i-- > 0;) {
+      std::uint64_t __cur = (__r << 32) | __l[__i];
+      __l[__i] = std::uint32_t(__cur / __m);
+      __r = __cur % __m;
+    }
+    __trim();
+    return std::uint32_t(__r);
   }
   /// *this -= __o; *this >= __o.
   constexpr void __sub(const __big &__o) {
@@ -237,6 +250,23 @@ struct __fractions {
   }
 };
 
+/// The decimal digits of the whole number __b, exactly.
+constexpr std::string __whole_digits(const __binary &__b) {
+  __big __x(__b.__e >= 0 ? __b.__f : __b.__f >> -__b.__e);
+  if (__b.__e > 0)
+    __x.__shl(unsigned(__b.__e));
+  // Nine digits at a time, the least significant first.
+  std::string __rev;
+  do {
+    std::uint32_t __chunk = __x.__div(1000000000u);
+    for (int __i = 0; __i != 9; ++__i, __chunk /= 10)
+      __rev += char('0' + __chunk % 10);
+  } while (!__x.__l.empty());
+  while (__rev.size() > 1 && __rev.back() == '0')
+    __rev.pop_back();
+  return std::string(__rev.rbegin(), __rev.rend());
+}
+
 /// The shortest decimal digits of the positive finite value __v and the
 /// position of the decimal point: __v reads back from 0.__digits * 10^__k.
 template <class _Tp>
@@ -270,8 +300,10 @@ template <class _Tp> constexpr std::string __floating(_Tp __v) {
     __fixed = "0." + std::string(std::size_t(-__k), '0') + __d;
   else if (__k < __n)
     __fixed = __d.substr(0, std::size_t(__k)) + "." + __d.substr(std::size_t(__k));
-  else
-    __fixed = __d + std::string(std::size_t(__k - __n), '0');
+  else if (__k == __n)
+    __fixed = __d;
+  else // a whole number beyond its shortest digits: all of them
+    __fixed = __whole_digits(__to_binary(__v));
   int __x = __k - 1;
   std::string __sci = __d.substr(0, 1);
   if (__n > 1)

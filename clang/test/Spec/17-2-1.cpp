@@ -37,6 +37,7 @@ static_assert(gtl::decl_name(^^P) == "P");
 
 #include <gtl/text>
 static_assert(gtl::to_string(-42) == "-42");
-static_assert(gtl::to_string(2.5) == "2.5");                 // shortest form that reads back the same
+static_assert(gtl::to_string(2.5) == "2.5");                 // as std::to_chars: shortest form that reads back
+static_assert(gtl::to_string(0x1p60) == "1152921504606846976"); // a whole number in fixed form: exact digits
 static_assert(gtl::cat("line ", 7, ": ", std::string_view("bad")) == "line 7: bad");
 static_assert(std::same_as<decltype(gtl::cat("a", 'b', 1)), std::string>);
