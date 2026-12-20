@@ -62,32 +62,57 @@ static std::string macroHead(StringRef Name, const MacroInfo &MI) {
   return Out;
 }
 
+namespace {
+/// A definition in effect and where it stands in this translation unit: a
+/// header unit's where the unit is imported, in the unit's own order there.
+struct DefinitionInEffect {
+  const IdentifierInfo *II;
+  const MacroInfo *MI;
+  SourceLocation Place;
+};
+} // namespace
+
+/// Where the definition \p MD of a macro stands in this translation unit.
+static SourceLocation placeOf(Preprocessor &PP, const MacroDefinition &MD) {
+  for (const ModuleMacro *MM : MD.getModuleMacros())
+    if (MM->getMacroInfo() == MD.getMacroInfo())
+      if (SourceLocation Import = PP.getModuleImportLoc(MM->getOwningModule());
+          Import.isValid())
+        return Import;
+  return MD.getMacroInfo()->getDefinitionLoc();
+}
+
 void PreprocessorMacros::getDefinitionsAt(
     SourceLocation Point, SmallVectorImpl<Part::Definition> &Out) {
   Preprocessor &PP = S.getPreprocessor();
   ASTContext &C = S.getASTContext();
-  SmallVector<std::pair<const IdentifierInfo *, const MacroInfo *>, 0> InEffect;
+  SmallVector<DefinitionInEffect, 0> InEffect;
   for (const auto &Entry : PP.macros(/*IncludeExternalMacros=*/true)) {
     const IdentifierInfo *II = Entry.first;
     MacroDefinition MD = PP.getMacroDefinitionAtLoc(II, Point);
     const MacroInfo *MI = MD.getMacroInfo();
     // The macros whose value the implementation computes are not listed.
     if (MI && !MI->isBuiltinMacro())
-      InEffect.push_back({II, MI});
+      InEffect.push_back({II, MI, placeOf(PP, MD)});
   }
   // In the order the definitions stand in the translation unit: the
   // preprocessor's table has none (it is keyed by address).
   SourceManager &SM = S.getSourceManager();
-  llvm::sort(InEffect, [&SM](const auto &A, const auto &B) {
-    SourceLocation LA = A.second->getDefinitionLoc();
-    SourceLocation LB = B.second->getDefinitionLoc();
-    if (LA.isValid() != LB.isValid())
-      return LA.isInvalid();
-    if (LA.isValid() && LA != LB)
-      return SM.isBeforeInTranslationUnit(LA, LB);
-    return A.first->getName() < B.first->getName();
+  auto Before = [&SM](SourceLocation A, SourceLocation B) {
+    if (A.isValid() != B.isValid())
+      return A.isInvalid();
+    return A.isValid() && A != B && SM.isBeforeInTranslationUnit(A, B);
+  };
+  llvm::sort(InEffect, [&](const DefinitionInEffect &A,
+                           const DefinitionInEffect &B) {
+    if (A.Place != B.Place)
+      return Before(A.Place, B.Place);
+    SourceLocation LA = A.MI->getDefinitionLoc(), LB = B.MI->getDefinitionLoc();
+    if (LA != LB)
+      return Before(LA, LB);
+    return A.II->getName() < B.II->getName();
   });
-  for (const auto &[II, MI] : InEffect) {
+  for (const auto &[II, MI, Place] : InEffect) {
     std::string Body;
     for (const Token &T : MI->tokens()) {
       if (!Body.empty())
