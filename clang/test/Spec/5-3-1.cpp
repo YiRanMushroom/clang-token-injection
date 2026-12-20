@@ -24,9 +24,9 @@ static_assert(is_exported(^^internal_fn));
 #ifndef IMPORTED
 namespace { int d(); }
 struct S { void f(); };
-consteval { add_module_export(^^d); }               // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^S::f); }            // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^std::vector); }     // expected-error {{add_module_export: not a namespace-scope entity of this module}}
+consteval { add_module_export(^^d); }               // expected-error {{cannot export '(anonymous namespace)::d': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^S::f); }            // expected-error {{cannot export 'S::f': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^std::vector); }     // expected-error {{cannot export 'std::vector': it is not a namespace-scope entity of this module}}
 // expected-note@*:* 0+ {{}}
 #endif
 
@@ -35,7 +35,7 @@ consteval { add_module_export(^^std::vector); }     // expected-error {{add_modu
 #include <meta>
 using namespace std::meta;
 int f();
-consteval { add_module_export(^^f); }               // expected-error {{add_module_export: this translation unit is not a module interface unit}}
+consteval { add_module_export(^^f); }               // expected-error {{cannot export from this translation unit: it is not a module interface unit}}
 // expected-note@*:* 0+ {{}}
 
 //--- user.cpp

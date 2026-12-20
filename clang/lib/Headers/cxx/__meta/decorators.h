@@ -154,7 +154,8 @@ enum class access_kind { public_, protected_, private_ };
 consteval access_kind current_access() {
   long __a = __builtin_ti_token_query(6, 0);
   if (__a < 0)
-    __library_error("current_access: the consteval block is not in a class body");
+    __library_error("cannot get the current access: the consteval block is not "
+                    "in a class body");
   return static_cast<access_kind>(__a);
 }
 

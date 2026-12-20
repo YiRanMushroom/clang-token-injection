@@ -74,7 +74,7 @@ static bool preprocess(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   ReflectionValue Seq = Args[4].getReflection();
   if (!Seq.isTokenSequence()) {
     Ctx.failHard(diag::note_meta_library_error)
-        << "preprocess: the tokens are not a token sequence";
+        << "cannot preprocess a reflection that is not a token sequence";
     return false;
   }
   // Nothing can be replaced: the tokens as they are.
@@ -184,7 +184,7 @@ bool meta::evaluatePreprocessorText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   int64_t I = Args[2].getInt().getSExtValue();
   if (I < 0 || static_cast<uint64_t>(I) >= All.size()) {
     Ctx.failHard(diag::note_meta_library_error)
-        << "preprocessor_definitions: index out of range";
+        << "preprocessor definition index out of range";
     return false;
   }
   Result = Ctx.makeStaticString(Op == 0 ? All[I].Name : All[I].Replacement,

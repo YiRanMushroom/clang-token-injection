@@ -1528,7 +1528,8 @@ void addTokenBindings(llvm::StringMap<Binding> &M) {
       selected(TQ, {3}, RK::enum_, NonNegative, "token is not a punctuator");
   M["current_access"] =
       selected(TQ, {6, 0}, RK::enum_, NonNegative,
-               "current_access: the consteval block is not in a class body");
+               "cannot get the current access: the consteval block is not in "
+               "a class body");
   M["pretty_string_of"] = selected(TT, {1}, RK::text);
   M["source_text_of"] =
       selected(TT, {4}, RK::text, nullptr,
