@@ -1141,6 +1141,18 @@ def TIParameterRewrite : Attr {
   let Documentation = [InternalOnly];
 }
 
+// The parameter-declarations of a member function that a decorator taking
+// tokens or a macro rewrites, as written from the '@' to the ',' or ')' that
+// ends each, one after the other with a ',' between them: a definition of the
+// function outside its class writes the same tokens.
+def TIWrittenParameters : Attr {
+  let Spellings = [];
+  let Args = [TokenSequenceArgument<"Tokens">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 // The body as written of a member function defined in its class template
 // whose parameters a TIParameterRewrite rewrites: a specialization whose
 // parameters changed reads it again, with its own parameters.

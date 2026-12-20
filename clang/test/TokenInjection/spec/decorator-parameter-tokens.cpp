@@ -100,3 +100,20 @@ struct M {
 // An explicit specialization is not a template.
 template <class T> void sp(T);
 template <> void sp<int>(@same int x);
+
+// A definition outside the class writes the rewritten parameters with the
+// tokens of the declaration, the decorator included, and is rewritten in the
+// same way; anything else is an error.
+consteval decorator_result with_n(seq p) { return replace(^^{ \(p), int n }); }
+struct OC { // expected-note {{defined here}}
+  int f(@with_n int v);
+  int g(@with_n int v); // expected-note {{the declaration rewrites these parameters}}
+  int k(@with_n int v);
+  int m(@with_n int v); // expected-note {{the declaration rewrites these parameters}}
+  int h(int v);         // expected-note {{the declaration rewrites no parameter}}
+};
+int OC::f(@with_n int v) { return v + n; }
+int OC::g(int v, int n) { return n; } // expected-error {{the definition of 'g' outside its class does not write the rewritten parameters with the tokens of its declaration}}
+int OC::k(int v) { return v; } // expected-error {{out-of-line definition of 'k' does not match any declaration in 'OC'}}
+int OC::m(@with_n int w) { return w; } // expected-error {{the definition of 'm' outside its class does not write the rewritten parameters with the tokens of its declaration}}
+int OC::h(@same int v) { return v; } // expected-error {{the definition of 'h' outside its class does not write the rewritten parameters with the tokens of its declaration}}

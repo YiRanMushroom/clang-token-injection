@@ -1930,17 +1930,11 @@ bool SemaDecorator::rewriteInstantiatedParameters(
       Then.push_back({New.front(), Info});
     Params.append(New.begin(), New.end());
   }
-  // The body as written in the class, read with the specialization's
-  // parameters; without one, a changed specialization has no definition to
-  // instantiate.
-  const FunctionDecl *Def = nullptr;
-  if (Pattern->isDefined(Def) && Def->hasAttr<TIWrittenBodyAttr>()) {
-    const auto *B = Def->getAttr<TIWrittenBodyAttr>();
-    GivenCode Old;
-    give(givenKey(FD), B->getTokens(), B->getLocation(), Old);
-  } else if (Changed) {
+  // The body as written, in the class or in a definition outside it, read
+  // with the specialization's parameters; a definition outside the class may
+  // come after this.
+  if (!giveWrittenBody(Pattern, FD) && Changed)
     RewrittenWithoutBody.insert(FD->getCanonicalDecl());
-  }
   if (Changed) {
     setParameters(FD, Params);
     // The decorators written on the new parameters, before their default
@@ -1957,6 +1951,51 @@ bool SemaDecorator::rewriteInstantiatedParameters(
   if (!Changed)
     Places.clear();
   return Changed;
+}
+
+bool SemaDecorator::giveWrittenBody(const FunctionDecl *Pattern,
+                                    FunctionDecl *FD) {
+  const FunctionDecl *Def = nullptr;
+  if (!Pattern->isDefined(Def) || !Def->hasAttr<TIWrittenBodyAttr>())
+    return false;
+  const auto *B = Def->getAttr<TIWrittenBodyAttr>();
+  GivenCode Old;
+  give(givenKey(FD), B->getTokens(), B->getLocation(), Old);
+  return true;
+}
+
+void SemaDecorator::noteWrittenParameters(const Declarator &D,
+                                          const TokenSequence *Written) {
+  PendingWrittenParameters = {&D, D.getIdentifierLoc(), Written};
+}
+
+void SemaDecorator::takeWrittenParameters(const Declarator &D,
+                                          FunctionDecl *FD) {
+  PendingWritten P = std::exchange(PendingWrittenParameters, {});
+  // A declarator noted but not declared leaves its note behind; the name's
+  // location tells it from a later declarator at the same address.
+  if (P.D != &D || P.NameLoc != D.getIdentifierLoc())
+    return;
+  FD->addAttr(TIWrittenParametersAttr::CreateImplicit(
+      S.Context, P.Written,
+      SourceRange(P.Written->tokens().front().getLocation())));
+}
+
+void SemaDecorator::checkWrittenParameters(FunctionDecl *FD) {
+  const FunctionDecl *Prev = FD->getPreviousDecl();
+  if (!FD->isOutOfLine() || !Prev || !Prev->getLexicalDeclContext()->isRecord())
+    return;
+  const auto *New = FD->getAttr<TIWrittenParametersAttr>();
+  const auto *Old = Prev->getAttr<TIWrittenParametersAttr>();
+  if (!New && !Old)
+    return;
+  if (New && Old && New->getTokens()->isIdentical(*Old->getTokens()))
+    return;
+  S.Diag(FD->getLocation(), diag::err_ti_written_parameters_mismatch) << FD;
+  S.Diag(Old ? Old->getLocation() : Prev->getLocation(),
+         diag::note_ti_written_parameters)
+      << !Old;
+  FD->setInvalidDecl();
 }
 
 bool SemaDecorator::rewriteInstantiatedParameter(
@@ -2508,17 +2547,15 @@ void SemaDecorator::instantiationHookCallees(const Decl *Pattern, Decl *D,
 }
 
 bool SemaDecorator::defineSpecializationFromSetBody(FunctionDecl *FD) {
-  std::optional<GivenCode> G = getSetBody(FD);
-  if (!G && RewrittenWithoutBody.contains(FD->getCanonicalDecl())) {
-    // A definition outside the class has the parameters as written.
-    S.Diag(FD->getLocation(), diag::err_ti_decorator_on_parameter)
-        << /*macro=*/0;
-    return true;
-  }
-  if (!G)
-    return false;
   const FunctionDecl *Pattern = FD->getTemplateInstantiationPattern(
       /*ForDefinition=*/false);
+  // A specialization whose parameters were rewritten before the definition
+  // outside the class was read: its written body now.
+  if (Pattern && RewrittenWithoutBody.erase(FD->getCanonicalDecl()))
+    giveWrittenBody(Pattern, FD);
+  std::optional<GivenCode> G = getSetBody(FD);
+  if (!G)
+    return false;
   if (!Pattern)
     return true;
   // The body of the specialization, with the names of the template
