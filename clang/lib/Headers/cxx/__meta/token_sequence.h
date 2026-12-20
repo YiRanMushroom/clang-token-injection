@@ -6,8 +6,8 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * std::meta::token_sequence is a built-in type, like std::meta::info
- * (recon/spec/behavior.md 1.2): the compiler includes this header in every
+ * std::meta::token_sequence is a built-in type, like std::meta::info. The
+ * compiler includes this header in every
  * translation unit with -ftoken-injection (clang/lib/Frontend/
  * InitPreprocessor.cpp), so a literal ^^{ ... }, an interpolation, a macro
  * call and the type with its own operations need no #include <meta>; nor do
@@ -82,7 +82,7 @@ public:
 
   consteval __ti_info __info() const { return __r_; }
 
-  /// No token: what token_at gives at the end of the input (spec 2.9).
+  /// No token: what token_at gives at the end of the input.
   consteval bool is_empty() const {
     return __builtin_ti_token_query(0, __r_) == 0;
   }
@@ -485,7 +485,7 @@ __interp_comma(const _Ts &...__vs __attribute__((__ti_constant_value))) {
   return __interp_join(__punctuator::comma, __vs...);
 }
 
-// Implicitly declared, like the global operator new (spec 1.2): both
+// Implicitly declared, like the global operator new: both
 // overloads of queue_injection and the macro std::meta::macro; <meta>
 // has the same entities.
 
@@ -557,7 +557,7 @@ consteval __decorator_result __define_outside(token_sequence __ts,
                           {}, {}, __ns};
 }
 
-/// std::meta::macro (spec 3.2): a macro used after '@' on a consteval
+/// std::meta::macro: a macro used after '@' on a consteval
 /// function that takes two token sequences and returns one; it declares the
 /// macro of the same name implemented by that function. Its argument says
 /// the call forms: none both, 'true' the receiver form, 'false' the plain

@@ -310,7 +310,7 @@ consteval void __throw_meta_exception(const char8_t *__what,
 /// Throws std::meta::exception whose from() is the function the program
 /// called (the first call on the evaluation's stack made from outside system
 /// headers) and whose where() is that call's location, as <meta>'s own
-/// checks do (recon/spec/behavior.md 17).
+/// checks do.
 [[noreturn]] consteval void library_error(::std::string_view __what) {
   (void)__builtin_meta_library_error(__what.data(), __what.size());
   __builtin_unreachable();

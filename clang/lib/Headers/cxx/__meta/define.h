@@ -11,7 +11,7 @@
  * [meta.reflection.define.aggregate] data_member_options, data_member_spec,
  * define_aggregate; [meta.string.literal] is_string_literal;
  * [meta.define.static] reflect_constant_string, reflect_constant_array,
- * define_static_string, define_static_array, define_static_object (R5).
+ * define_static_string, define_static_array, define_static_object.
  *
  * Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942
  * (libcxx/include/meta:2335-2363 data_member_options, 2422-2516
