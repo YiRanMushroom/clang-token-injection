@@ -6309,10 +6309,13 @@ void ASTWriter::WriteSpecialDeclRecords(Sema &SemaRef) {
       Stream.EmitRecord(TOKEN_REFLECTIONS, Rec);
     }
 
-  // Operator macros are declared here or in what this file includes or
-  // imports: importers probe operators for them.
-  if (SemaRef.TokenInjection().mayHaveOperatorMacros())
-    Stream.EmitRecord(OPERATOR_MACROS, RecordData());
+  // The kinds of macros declared here or in what this file includes or
+  // imports: importers look for their calls.
+  if (const SemaTokenInjection &TI = SemaRef.TokenInjection();
+      TI.mayHaveOperatorMacros() || TI.getMacroKinds()) {
+    RecordData Kinds = {TI.mayHaveOperatorMacros(), TI.getMacroKinds()};
+    Stream.EmitRecord(MACRO_KINDS, Kinds);
+  }
 
   // The enumerators of templates that keep values of native calls.
   if (const auto &Own = SemaRef.TokenInjection().native().OwnKeptEnumerators;

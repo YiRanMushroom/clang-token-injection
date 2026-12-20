@@ -4596,8 +4596,9 @@ llvm::Error ASTReader::ReadASTBlock(ModuleFile &F,
       PendingTokenReflections.push_back({&F, Record});
       break;
 
-    case OPERATOR_MACROS:
-      PendingOperatorMacros = true;
+    case MACRO_KINDS:
+      PendingOperatorMacros |= Record[0];
+      PendingMacroKinds |= Record[1];
       break;
 
     case NATIVE_EXECUTION_POLICY: {
@@ -9683,10 +9684,12 @@ void ASTReader::UpdateSema() {
   }
   PendingTokenReflections.clear();
 
-  // An AST file declares an operator macro.
+  // The kinds of macros the AST files declare.
   if (PendingOperatorMacros)
     SemaObj->TokenInjection().noteOperatorMacro();
+  SemaObj->TokenInjection().noteMacros(PendingMacroKinds);
   PendingOperatorMacros = false;
+  PendingMacroKinds = 0;
 
   // Where the native calls of the modules read run, as they ask.
   auto Policies = std::move(PendingNativePolicies);

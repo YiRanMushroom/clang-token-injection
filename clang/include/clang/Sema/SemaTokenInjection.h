@@ -1201,6 +1201,31 @@ public:
   /// probes for them are skipped: code without operator macros pays nothing.
   bool mayHaveOperatorMacros() const { return OperatorMacros; }
   void noteOperatorMacro() { OperatorMacros = true; }
+
+  /// Kinds of macros whose calls the parser looks for only once a macro of
+  /// the kind is declared in this translation unit or in an AST file it
+  /// reads (a macro is declared before its calls). Until then a call of the
+  /// kind cannot be valid, and code without such macros pays nothing for
+  /// them.
+  enum MacroKind : unsigned {
+    /// Declared without '!', called by their name alone.
+    PlainMacros = 1 << 0,
+    /// Declared in a class: named through a qualifier, which may have
+    /// template arguments.
+    MemberMacros = 1 << 1,
+    /// With a receiver (obj.name!(args)).
+    ReceiverMacros = 1 << 2,
+    /// Named by a keyword (kw!(args)).
+    KeywordMacros = 1 << 3,
+  };
+  bool mayHaveMacros(MacroKind K) const { return MacroKinds & K; }
+  unsigned getMacroKinds() const { return MacroKinds; }
+  void noteMacros(unsigned Kinds) { MacroKinds |= Kinds; }
+  /// The kinds of the macro \p FD declared in the form \p Form
+  /// (TIMacroAttr::MacroForm), with a receiver of any type if
+  /// \p AnyReceiver.
+  unsigned macroKinds(const FunctionDecl *FD, unsigned Form,
+                      bool AnyReceiver) const;
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (as
   /// Sema::getTypeName).
@@ -1336,6 +1361,8 @@ private:
   std::shared_ptr<TokenRecorder> Recorder;
   /// See mayHaveOperatorMacros.
   bool OperatorMacros = false;
+  /// See mayHaveMacros.
+  unsigned MacroKinds = 0;
   /// See noteStaticBlock.
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
   /// For each macro call being evaluated, innermost last: whether it is

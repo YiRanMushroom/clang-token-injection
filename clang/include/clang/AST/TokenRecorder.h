@@ -84,17 +84,27 @@ public:
   void record(const Token &Tok) {
     if (Tok.isAnnotation() || Tok.isOneOf(tok::eof, tok::eod))
       return;
-    if (Tok.getLocation().isValid())
-      Index.try_emplace(Tok.getLocation().getRawEncoding(), Tokens.size());
     Tokens.push_back(Tok);
   }
 
   /// The index of the recorded token that starts at \p Loc, if any.
   std::optional<unsigned> find(SourceLocation Loc) const {
+    indexNewTokens();
     auto It = Index.find(Loc.getRawEncoding());
     if (It == Index.end())
       return std::nullopt;
     return It->second;
+  }
+
+  /// The index of the last recorded token that starts at \p Loc, at the
+  /// index \p From or after it, searched from the end: for a token recorded
+  /// a short while ago, without the index find() builds.
+  std::optional<unsigned> findRecent(SourceLocation Loc,
+                                     unsigned From = 0) const {
+    for (unsigned I = Tokens.size(); I > From; --I)
+      if (Tokens[I - 1].getLocation() == Loc)
+        return I - 1;
+    return std::nullopt;
   }
 
   ArrayRef<Token> tokens() const { return Tokens; }
@@ -108,11 +118,7 @@ public:
   /// first. Their ranges are relative to it.
   unsigned appendImported(ArrayRef<Token> Toks) {
     unsigned Offset = Tokens.size();
-    for (const Token &Tok : Toks) {
-      if (Tok.getLocation().isValid())
-        Index.try_emplace(Tok.getLocation().getRawEncoding(), Tokens.size());
-      Tokens.push_back(Tok);
-    }
+    Tokens.insert(Tokens.end(), Toks.begin(), Toks.end());
     Imported.push_back({Offset, static_cast<unsigned>(Tokens.size())});
     return Offset;
   }
@@ -158,9 +164,19 @@ public:
   }
 
 private:
+  /// Adds the tokens recorded since the last call to Index: it is only read
+  /// by the features that ask for tokens, so recording does not build it.
+  void indexNewTokens() const {
+    for (; Indexed != Tokens.size(); ++Indexed)
+      if (SourceLocation Loc = Tokens[Indexed].getLocation(); Loc.isValid())
+        Index.try_emplace(Loc.getRawEncoding(), Indexed);
+  }
+
   std::vector<Token> Tokens;
-  /// The index of the token that starts at each source location.
-  llvm::DenseMap<SourceLocation::UIntTy, unsigned> Index;
+  /// The index of the first token that starts at each source location, for
+  /// the first Indexed tokens.
+  mutable llvm::DenseMap<SourceLocation::UIntTy, unsigned> Index;
+  mutable unsigned Indexed = 0;
   llvm::DenseMap<std::pair<const Decl *, unsigned>, Range> Parts;
   /// The [begin, end) index ranges of the tokens read from AST files.
   std::vector<std::pair<unsigned, unsigned>> Imported;
