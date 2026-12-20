@@ -1391,7 +1391,7 @@ void AggExprEmitter::VisitAbstractConditionalOperator(
   isExternallyDestructed |= destructNonTrivialCStruct;
   Dest.setExternallyDestructed(isExternallyDestructed);
 
-  // A branch that never yields a value (spec 16a: a void statement
+  // A branch that never yields a value (a void statement
   // expression that ends with throw, return, break or continue) is emitted
   // for its effects, not into the result; the block it leaves from ends.
   auto VisitBranch = [&](const Expr *Branch) {

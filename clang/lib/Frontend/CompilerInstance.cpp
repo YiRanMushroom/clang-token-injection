@@ -599,7 +599,7 @@ public:
 };
 } // namespace
 
-/// Native compile-time code (token injection, recon/spec/behavior.md 4.1):
+/// Native compile-time code (token injection):
 /// the names of the modules of the -fnative-module-file= files, which the
 /// generated translation unit imports ("" for a file that cannot be read;
 /// Sema reports it when native code is first needed).
@@ -2230,8 +2230,8 @@ ModuleLoadResult CompilerInstance::findOrCompileModuleAndReadAST(
             getASTReader()->getModuleManager().makeKey(ModuleFilename))
       return M;
 
-    // The file has the other version of the module (recon/spec/behavior.md
-    // 4.5): the native version in the program's build, or the reverse.
+    // The file has the other version of the module: the native version in
+    // the program's build, or the reverse.
     bool NativeBuild = getLangOpts().GcppNativeBuild;
     if (Module *Other = PP->getHeaderSearchInfo().getModuleMap()
                             .findModuleVersion(ModuleName, !NativeBuild);

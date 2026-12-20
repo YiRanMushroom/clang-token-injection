@@ -123,7 +123,7 @@ Module *CXX20ModulesGenerator::getEmittingModule(ASTContext &Ctx) {
 
 void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
   // A unit of the version this build does not compile is empty: nothing is
-  // generated for it (recon/spec/behavior.md 4.5).
+  // generated for it.
   if (getPreprocessor().isUnitOutsideBuild()) {
     // An empty unit (4.5: of the version this compile is not; 4.6: one the
     // plan does not need) writes a marker: the module, the versions it has,
@@ -164,7 +164,7 @@ void CXX20ModulesGenerator::HandleTranslationUnit(ASTContext &Ctx) {
   *OS << getBufferPtr()->Data;
   OS->flush();
 
-  // The copy in the native module directory (recon/spec/behavior.md 4.6).
+  // The copy in the native module directory.
   const std::string &Dir =
       getPreprocessor().getPreprocessorOpts().GcppNativeModuleCopy;
   if (Dir.empty())

@@ -66,7 +66,7 @@ ModuleFile *ModuleManager::lookupByModuleName(StringRef Name,
                                               bool Native) const {
   const ModuleMap &Map = HeaderSearchInfo.getModuleMap();
   const Module *Mod = Map.findModuleVersion(Name, Native);
-  // Only named modules have versions (recon/spec/behavior.md 4.5).
+  // Only named modules have versions.
   if (!Mod && !Native)
     Mod = Map.findModule(Name);
   if (Mod)

@@ -6,9 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The dependency scanner's part of building gcpp programs
-// (recon/spec/behavior.md 4.6): the logical names of a compile's version
-// and machine, and the plan step.
+// The dependency scanner's part of building gcpp programs: the logical names
+// of a compile's version and machine, and the plan step.
 //
 //===----------------------------------------------------------------------===//
 
@@ -33,7 +32,7 @@ inline bool isModuleMap(llvm::StringRef A) {
 bool rewriteRule(const tooling::CompileCommand &Command, llvm::StringRef CWD,
                  tooling::P1689Rule &Rule, llvm::raw_ostream &Errs);
 
-/// The plan step (-format=gcpp-plan, spec 4.6): reads \p Commands, the
+/// The plan step (-format=gcpp-plan): reads \p Commands, the
 /// entries of the compilation database \p DatabasePath as clang-scan-deps
 /// expanded and inferred them (response files, target, driver mode), and
 /// \p TargetsPath (targets.json), and writes <Dir>/plan.json and <Dir>/plan.d,

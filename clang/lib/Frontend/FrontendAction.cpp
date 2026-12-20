@@ -1527,7 +1527,7 @@ void ASTFrontendAction::ExecuteAction() {
   if (!CI.hasSema())
     CI.createSema(getTranslationUnitKind(), CompletionConsumer);
 
-  // -fconsteval-profile (recon/spec/behavior.md 19).
+  // -fconsteval-profile.
   const FrontendOptions &FEOpts = CI.getFrontendOpts();
   std::unique_ptr<ConstevalProfiler> Profiler;
   if (FEOpts.ConstevalProfile || !FEOpts.ConstevalProfilePath.empty()) {

@@ -6240,7 +6240,7 @@ static std::optional<LValue> EmitLValueOrThrowExpression(CodeGenFunction &CGF,
     return std::nullopt;
   }
 
-  // A return, break or continue (spec 16a): no value, the block ends.
+  // A return, break or continue: no value, the block ends.
   if (isJumpOperand(Operand)) {
     CGF.EmitIgnoredExpr(Operand);
     if (CGF.HaveInsertPoint()) {
