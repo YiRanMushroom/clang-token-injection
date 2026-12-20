@@ -1,5 +1,5 @@
 // gtl::sort (recon/spec/behavior.md 17.6) sorts a gtl::vector or a range of
-// objects, also with a comparator that is an immediate function (one using
+// objects, stably, also with a comparator that is an immediate function (one using
 // gtl::string's consteval comparisons).
 // RUN: %clang -fsyntax-only -std=c++26 -Xclang -freflection -Wall -Xclang -verify %s -fexperimental-new-constant-interpreter
 // expected-no-diagnostics
@@ -44,6 +44,23 @@ consteval bool items() {
   return v[0].value == 1 && v[1].value == 2 && v[2].value == 3;
 }
 static_assert(items());
+
+// Stable: equal elements keep their order (two enumerators with one key).
+consteval bool stable() {
+  gtl::vector<item> v;
+  v.push_back({"b", 1});
+  v.push_back({"a", 2});
+  v.push_back({"b", 3});
+  v.push_back({"a", 4});
+  v.push_back({"b", 5});
+  gtl::sort(v, [](const item &a, const item &b) { return a.name < b.name; });
+  gtl::vector<int> keys{1, 2, 3, 2, 1, 3};
+  gtl::sort(keys);
+  return v[0].value == 2 && v[1].value == 4 && v[2].value == 1 &&
+         v[3].value == 3 && v[4].value == 5 &&
+         keys == gtl::vector<int>{1, 1, 2, 2, 3, 3};
+}
+static_assert(stable());
 
 // A range of objects through pointers.
 consteval bool range() {
