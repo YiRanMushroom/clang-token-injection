@@ -1115,6 +1115,31 @@ void TokenInjectionParser::keepMemberList(Decl *TagDecl, CXXRecordDecl *RD,
       RD->getLocation()));
 }
 
+bool TokenInjectionParser::omitsDependentTemplateKeyword(ArrayRef<Token> Toks) {
+  for (size_t I = 0, N = Toks.size(); I + 3 < N; ++I) {
+    if (Toks[I].isNot(tok::identifier) || Toks[I + 1].isNot(tok::coloncolon) ||
+        (I && Toks[I - 1].isOneOf(tok::coloncolon, tok::period, tok::arrow)))
+      continue;
+    NamedDecl *First = P.Actions.LookupSingleName(
+        P.getCurScope(), Toks[I].getIdentifierInfo(), Toks[I].getLocation(),
+        Sema::LookupOrdinaryName);
+    if (!isa_and_nonnull<TemplateTypeParmDecl>(First))
+      continue;
+    // Each component '::' 'template'_opt name: one followed by '<' without
+    // 'template' names a member template of an unknown specialization.
+    for (size_t J = I + 1; J + 2 < N && Toks[J].is(tok::coloncolon); J += 2) {
+      bool Keyword = Toks[J + 1].is(tok::kw_template);
+      if (Keyword)
+        ++J;
+      if (Toks[J + 1].isNot(tok::identifier))
+        break;
+      if (!Keyword && Toks[J + 2].is(tok::less))
+        return true;
+    }
+  }
+  return false;
+}
+
 bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   // The class of a class template is given as the template.
   auto *RD = dyn_cast<CXXRecordDecl>(TagDecl);
@@ -1136,7 +1161,9 @@ bool TokenInjectionParser::keepClassMembers(Decl *TagDecl) {
   P.ConsumeAndStoreUntil(tok::r_brace, Toks, /*StopAtSemi=*/false,
                          /*ConsumeFinalToken=*/false);
   P.PP.suspendTIPlainMacros(Suspended);
-  if (BasesKept || (!Toks.empty() && templateBodyUsesMacros(Toks))) {
+  if (BasesKept || (!Toks.empty() && (templateBodyUsesMacros(Toks) ||
+                                      (P.getLangOpts().RelaxedDependentNames &&
+                                       omitsDependentTemplateKeyword(Toks))))) {
     keepMemberList(TagDecl, RD, Toks, BasesKept);
     return true;
   }
