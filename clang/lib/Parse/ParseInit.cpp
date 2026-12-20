@@ -155,6 +155,7 @@ ExprResult Parser::ParseInitializerWithPotentialDesignator(
     if (Tok.is(tok::period)) {
       // designator: '.' identifier
       SourceLocation DotLoc = ConsumeToken();
+      TokenInjection->spliceMacroCallsAtName();
 
       if (Tok.is(tok::code_completion)) {
         cutOffParsing();

@@ -292,6 +292,7 @@ Parser::ParseConceptDefinition(const ParsedTemplateInfo &TemplateInfo,
         FixItHint::CreateRemoval(SourceLocation(BoolKWLoc));
 
   DiagnoseAndSkipCXX11Attributes();
+  TokenInjection->spliceMacroCallsAtName();
 
   CXXScopeSpec SS;
   if (ParseOptionalCXXScopeSpecifier(

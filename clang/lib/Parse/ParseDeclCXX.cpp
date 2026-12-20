@@ -284,6 +284,7 @@ Decl *Parser::ParseNamespaceAlias(SourceLocation NamespaceLoc,
     Actions.CodeCompletion().CodeCompleteNamespaceAliasDecl(getCurScope());
     return nullptr;
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   CXXScopeSpec SS;
   // Parse (optional) nested-name-specifier.
