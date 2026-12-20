@@ -2469,6 +2469,60 @@ static void compileFunction(InterpState &S, const Function *Func,
       .compileFunc(Definition, const_cast<Function *>(Func));
 }
 
+/// No catch handler of the current function catches the thrown value: jump
+/// to the AfterRet op at the end of the function, and the calling function
+/// tries to catch it. A noexcept function may not let it out.
+static bool leaveFunctionByException(InterpState &S, CodePtr OpPC) {
+  if (!S.Current->getFunction()->canThrow()) {
+    S.FFDiag(S.Current->getSource(OpPC),
+             diag::note_constexpr_exception_in_noexcept_func);
+    return false;
+  }
+  S.PC = S.Current->getFunction()->getCodeEnd() - align(sizeof(Opcode));
+#ifndef NDEBUG
+  CodePtr PCCopy = S.PC;
+  Opcode Op = PCCopy.read<Opcode>();
+  assert(Op == OP_AfterRet);
+#endif
+  return true;
+}
+
+/// The catch handler \p CatchEntry of the current function catches the thrown
+/// value: the values the try block left on the stack are dropped, the value
+/// is cast to the handler's type if it is a base class of it, and the handler
+/// runs next.
+static void enterCatchHandler(InterpState &S, const Function *CurrFunction,
+                              const ExceptionTableEntry &CatchEntry) {
+  // NB: CaughtType may be null (for catch-all handlers).
+  const Type *CaughtType = CatchEntry.CatchType;
+  const Type *ThrownType = S.ThrownValue->Ty;
+  assert(ThrownType);
+
+  // There might be some values left on the stack that have been added in
+  // between entering the try{} block and the throw statement. We need to
+  // remove all of those so the stack is in a proper state after the catch
+  // handler finishes.
+  assert(S.Stk.size() >= S.Current->ThrowTrapStackSize);
+  while (S.Stk.size() != S.Current->ThrowTrapStackSize)
+    S.Stk.discardSlow();
+
+  if (CaughtType && CaughtType->isPointerOrReferenceType())
+    CaughtType = CaughtType->getPointeeType().getTypePtr();
+  if (ThrownType->isPointerOrReferenceType())
+    ThrownType = ThrownType->getPointeeType().getTypePtr();
+
+  bool NeedsCast = CaughtType &&
+                   !ASTContext::hasSameType(CaughtType, ThrownType) &&
+                   CaughtType->isRecordType() && ThrownType->isRecordType();
+  if (NeedsCast)
+    S.ThrownValue->CastOffset = S.getContext().collectBaseOffset(
+        CaughtType->getAsRecordDecl(), ThrownType->getAsRecordDecl());
+  S.ThrownValue->Caught = true;
+  ++S.ThrownValue->Holders;
+  // Jump to the catch handler in this function.
+  S.PC = CurrFunction->getCodeBegin() + CatchEntry.Target;
+}
+
 // We have a saved thrown value in InterpState.
 // Now try to catch that value in the current function.
 // If no corresponding catch handler is found, jump to the
@@ -2505,67 +2559,9 @@ static bool catchException(InterpState &S, CodePtr OpPC) {
       CurrFunction->findCatchHandler(CodeOffset, S.ThrownValue->Ty,
                                      S.getASTContext());
 
-  if (!CatchEntry) {
-    // We didn't find an appropriate catch handler in the current function.
-    // Skip to the end of the function.
-    if (!S.Current->getFunction()->canThrow()) {
-      S.FFDiag(S.Current->getSource(OpPC),
-               diag::note_constexpr_exception_in_noexcept_func);
-      return false;
-    }
-    // Jump to the end of the function. The calling function will handle
-    // catching the exception.
-    S.PC = S.Current->getFunction()->getCodeEnd() - align(sizeof(Opcode));
-#ifndef NDEBUG
-    CodePtr PCCopy = S.PC;
-    Opcode Op = PCCopy.read<Opcode>();
-    assert(Op == OP_AfterRet);
-#endif
-    return true;
-  }
-
-  // We *did* find a catch handler. We now need to cast the thrown value to
-  // the correct type, if necessary.
-
-  // NB: CaughtType may be null (for catch-all handlers).
-  const Type *CaughtType = CatchEntry->CatchType;
-  const Type *ThrownType = S.ThrownValue->Ty;
-  assert(ThrownType);
-
-  // There might be some values left on the stack that have been added in
-  // between entering the try{} block and the throw statement. We need to
-  // remove all of those so the stack is in a proper state after the catch
-  // handler finishes.
-  assert(S.Stk.size() >= S.Current->ThrowTrapStackSize);
-  while (S.Stk.size() != S.Current->ThrowTrapStackSize)
-    S.Stk.discardSlow();
-
-  if (CaughtType && CaughtType->isPointerOrReferenceType())
-    CaughtType = CaughtType->getPointeeType().getTypePtr();
-  if (ThrownType->isPointerOrReferenceType())
-    ThrownType = ThrownType->getPointeeType().getTypePtr();
-
-  bool NeedsCast = CaughtType &&
-                   !ASTContext::hasSameType(CaughtType, ThrownType) &&
-                   CaughtType->isRecordType() && ThrownType->isRecordType();
-
-  if (!NeedsCast) {
-    // We don't need to change the value at all. Just jump to the exception
-    // table entry.
-    S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
-    S.ThrownValue->Caught = true;
-    ++S.ThrownValue->Holders;
-    return true;
-  }
-
-  unsigned BaseOffset = S.getContext().collectBaseOffset(
-      CaughtType->getAsRecordDecl(), ThrownType->getAsRecordDecl());
-
-  S.ThrownValue->CastOffset = BaseOffset;
-  S.ThrownValue->Caught = true;
-  ++S.ThrownValue->Holders;
-  // Jump to the catch handler in this function.
-  S.PC = CurrFunction->getCodeBegin() + CatchEntry->Target;
+  if (!CatchEntry)
+    return leaveFunctionByException(S, OpPC);
+  enterCatchHandler(S, CurrFunction, *CatchEntry);
   return true;
 }
 
