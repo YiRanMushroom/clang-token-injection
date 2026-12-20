@@ -12,6 +12,15 @@
 // RUN: clang-scan-deps -format=gcpp-plan -compilation-database=%t/compile_commands.json \
 // RUN:   -gcpp-targets=%t/targets.json -gcpp-dir=%t/g
 // RUN: FileCheck %s -DPREFIX=%/t < %t/g/plan.json
+// RUN: FileCheck %s --check-prefix=PLAIN -DPREFIX=%/t < %t/g/plan.json
+
+// p.cppm is compiled without token injection: a target unit, so it has no
+// native version to compile.
+// PLAIN:      "provides": "p",
+// PLAIN:      "file": "[[PREFIX]]/p.cppm",
+// PLAIN-NEXT: "module-version": "native",
+// PLAIN-NEXT: "machine": "native",
+// PLAIN-NEXT: "needed": false
 
 // CHECK:       "cross": false,
 // util loads native code: its copy has its third compile.
