@@ -1,0 +1,85 @@
+# In the generated view, a name the source does not spell resolves to what
+# the view recorded for it: a function a template argument names through an
+# interpolated reflection, and the class written as its scope.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t && mkdir -p %t
+# RUN: split-file %s %t
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/CMakeCache.txt.tmpl > %t/build/CMakeCache.txt
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ -std=c++26 -freflection -ftoken-injection %{cxx-stdlib} %/t/src/main.cpp", "file": "%/t/src/main.cpp"}]' > %t/build/compile_commands.json
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/test.jsonrpc.tmpl > %t/test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t/build < %t/test.jsonrpc | FileCheck -strict-whitespace %t/test.jsonrpc
+
+#--- CMakeCache.txt.tmpl
+# A CMake build of @ROOT@/src.
+CMAKE_HOME_DIRECTORY:INTERNAL=@ROOT@/src
+
+#--- build/.keep
+#--- src/main.cpp
+#include <meta>
+template <auto F> int call() { return F(); }
+struct impl {
+  static int twice() { return 2; }
+};
+consteval {
+  std::meta::queue_injection(^^{ int r = call<&\(^^impl::twice)>(); });
+}
+int use() { return r; }
+
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{},"trace":"off"}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\ntemplate <auto F> int call() { return F(); }\nstruct impl {\n  static int twice() { return 2; }\n};\nconsteval {\n  std::meta::queue_injection(^^{ int r = call<&\\(^^impl::twice)>(); });\n}\nint use() { return r; }\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"sync","params":null}
+---
+{"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 8, "character": 19}}}
+# Writes the view, as go-to-definition on a generated entity does. Its line 6:
+# int r = ::call<&::impl::twice>();
+---
+{"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/build/gcpp/generated/main.cpp.gen.cpp"}, "position": {"line": 5, "character": 26}}}
+# 'twice': the member function of impl.
+#      CHECK:  "id": 3,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 18,
+# CHECK-NEXT:          "line": 3
+# CHECK-NEXT:        },
+# CHECK-NEXT:        "start": {
+# CHECK-NEXT:          "character": 13,
+# CHECK-NEXT:          "line": 3
+# CHECK-NEXT:        }
+# CHECK-NEXT:      },
+# CHECK-NEXT:      "uri": "file://{{.*}}/src/main.cpp"
+---
+{"jsonrpc": "2.0", "id": 4, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://@ROOT@/build/gcpp/generated/main.cpp.gen.cpp"}, "position": {"line": 5, "character": 26}}}
+#      CHECK:  "id": 4,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": {
+# CHECK-NEXT:    "contents": {
+# CHECK-NEXT:      "kind": "plaintext",
+# CHECK-NEXT:      "value": "static-method twice{{.*}}public: static int twice()"
+---
+{"jsonrpc": "2.0", "id": 5, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/build/gcpp/generated/main.cpp.gen.cpp"}, "position": {"line": 5, "character": 20}}}
+# 'impl', the scope the view writes: the class.
+#      CHECK:  "id": 5,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 11,
+# CHECK-NEXT:          "line": 2
+# CHECK-NEXT:        },
+# CHECK-NEXT:        "start": {
+# CHECK-NEXT:          "character": 7,
+# CHECK-NEXT:          "line": 2
+# CHECK-NEXT:        }
+# CHECK-NEXT:      },
+# CHECK-NEXT:      "uri": "file://{{.*}}/src/main.cpp"
+---
+{"jsonrpc":"2.0","id":6,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}
