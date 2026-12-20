@@ -214,9 +214,9 @@ struct __fractions {
     return __k;
   }
 
-  /// Appends the next digit to __out; returns whether it is the last: the
+  /// Appends the next digit to __digits; returns whether it is the last: the
   /// digits so far, rounded down or up, reach a halfway point.
-  constexpr bool __next_digit(std::string &__out) {
+  constexpr bool __next_digit(std::string &__digits) {
     __times_ten();
     int __d = 0;
     for (; __cmp(__r, __s) >= 0; ++__d)
@@ -232,7 +232,7 @@ struct __fractions {
     } else {
       __d += __high;
     }
-    __out += char('0' + __d);
+    __digits += char('0' + __d);
     return __low || __high;
   }
 };
