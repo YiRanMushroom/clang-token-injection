@@ -728,7 +728,7 @@ bool TokenLexer::Lex(Token &Tok) {
   AtStartOfLine = false;
   HasLeadingSpace = false;
 
-  // Token injection (recon/spec/behavior.md 1.1): the tokens of a token
+  // Token injection: the tokens of a token
   // sequence literal in injected tokens are data.
   bool InLiteralTokens = false;
   if (DisableMacroExpansion && !Macro && PP.getLangOpts().TokenInjection) {
@@ -745,7 +745,7 @@ bool TokenLexer::Lex(Token &Tok) {
     // turning "for" into a keyword.
     IdentifierInfo *II = Tok.getIdentifierInfo();
     Tok.setKind(II->getTokenID());
-    // Spec 3.1: a keyword that names a macro.
+    // A keyword that names a macro.
     if (II->isTIKeywordMacroName())
       PP.convertTIKeywordMacroName(
           Tok, CurTokenIdx + 1 < NumTokens &&
@@ -765,7 +765,7 @@ bool TokenLexer::Lex(Token &Tok) {
     if (!DisableMacroExpansion &&
         (II->isHandleIdentifierCase() || PP.getActiveMacroSource()))
       return PP.HandleIdentifier(Tok);
-    // recon/spec/behavior.md 3.10: in injected tokens (no preprocessor
+    // In injected tokens (no preprocessor
     // macros), a macro declared without '!' is still called.
     if (DisableMacroExpansion && II->isTIPlainMacro() && !InLiteralTokens &&
         !PP.getActiveMacroSource() && PP.expandTIPlainMacro(Tok))

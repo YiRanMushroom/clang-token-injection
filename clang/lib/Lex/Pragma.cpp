@@ -463,7 +463,7 @@ void Preprocessor::HandlePragmaPoison() {
     // by saying we're skipping contents, so we need to do this manually.
     IdentifierInfo *II = LookUpIdentifierInfo(Tok);
 
-    // Injected tokens change no macro (recon/spec/behavior.md 3.9).
+    // Injected tokens change no macro.
     if (InInjectedPragma) {
       Diag(Tok, diag::err_ti_injected_pragma_changes_macros) << "poison";
       continue;
@@ -642,7 +642,7 @@ void Preprocessor::HandlePragmaPushMacro(Token &PushMacroTok) {
   // Parse the pragma directive and get the macro IdentifierInfo*.
   IdentifierInfo *IdentInfo = ParsePragmaPushOrPopMacro(PushMacroTok);
   if (!IdentInfo) return;
-  // Injected tokens change no macro (recon/spec/behavior.md 3.9).
+  // Injected tokens change no macro.
   if (InInjectedPragma) {
     Diag(PushMacroTok, diag::err_ti_injected_pragma_changes_macros)
         << "push_macro";
