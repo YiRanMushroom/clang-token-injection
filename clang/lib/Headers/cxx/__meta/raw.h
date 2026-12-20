@@ -6,7 +6,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * std::meta::raw (recon/spec/behavior.md 17.6): memory outside the evaluator's
+ * std::meta::raw: memory outside the evaluator's
  * object model, for library code (std::meta::wire_data, gtl::string,
  * gtl::vector). An address is a real address of the compiler, 64 bits on every
  * target; nothing is checked and nothing is tracked: whoever calls these

@@ -367,7 +367,7 @@ consteval bool has_c_language_linkage(info __r) {
 /// namespace whose name has linkage; \c false otherwise.
 consteval bool has_linkage(info __r) { return __builtin_meta_has_linkage(__r); }
 
-// Reflection queries the fork adds (recon/spec/behavior.md 16e).
+// Reflection queries of this compiler beyond P2996.
 
 /// \return \c true if \p __r represents a function or a variable declared
 /// \c constexpr (or a function declared \c consteval).
@@ -409,11 +409,11 @@ consteval bool has_definition(info __r) {
 consteval bool is_inline(info __r) { return __builtin_meta_is_inline(__r); }
 
 /// \return \c true if \p __r represents a macro declaration
-/// (recon/spec/behavior.md 5.4a; members_of gives them); \c false otherwise.
+/// (members_of gives them); \c false otherwise.
 consteval bool is_macro(info __r) { return __builtin_meta_is_macro(__r); }
 
 /// \return \c true if \p __r represents a using-declaration
-/// (recon/spec/behavior.md 5.4a; members_of of a namespace gives them);
+/// (members_of of a namespace gives them);
 /// \c false otherwise.
 consteval bool is_using_declaration(info __r) {
   return __builtin_meta_is_using_declaration(__r);

@@ -4,7 +4,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// import std.all; (recon/spec/behavior.md 5.5): the whole standard library and
+// import std.all; brings in the whole standard library and
 // everything the implementation adds to it, in one import. The export list is
 // not written here: the consteval block at the end walks the global namespace
 // and std in the build that compiles this file, so the module always matches
@@ -484,7 +484,7 @@ struct walker {
   std::vector<info> walked;
 
   /// A name of a namespace: the function, variable, type, template or macro
-  /// m (members_of gives macro declarations, behavior.md 5.4a).
+  /// m (members_of gives macro declarations).
   consteval void add(info m, contents &c, bool global) {
     if (has_internal_linkage(m))
       return; // cannot be exported
@@ -499,7 +499,7 @@ struct walker {
 
   /// The name a using-declaration brings in (std::strlen,
   /// std::execution::par): its identifier; an operator or a literal operator
-  /// has none (spec 5.4a), and is written as its display string writes it
+  /// has none, and is written as its display string writes it
   /// (using a::operator==). A using enum brings in the enumerators: it is
   /// written again as it is (using enum E), in the same namespace.
   consteval void add_using(info m, contents &c, bool global) {
