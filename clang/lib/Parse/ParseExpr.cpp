@@ -1324,50 +1324,23 @@ Parser::ParseCastExpression(CastParseKind ParseKind, bool isAddressOfOperand,
     Res = ParseUnaryExprOrTypeTraitExpression();
     break;
   case tok::kw_template:
-    // C++26: 'template [: r :]' and 'template [: r :]<args>' are
-    // splice-expressions.
-    if (!getLangOpts().Reflection ||
-        !NextToken().isOneOf(tok::l_splice, tok::annot_splice)) {
-      NotCastExpr = true;
-      return ExprError();
-    }
-    {
-      SourceLocation TemplateKWLoc = ConsumeToken();
-      if (ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
-        return ExprError();
-      if (NextToken().isNot(tok::coloncolon)) {
-        Res = ParseCXXSpliceAsExpr(TemplateKWLoc, isAddressOfOperand);
-        break;
-      }
-    }
-    // 'template [: r :]<args>::': a splice-scope-specifier (below).
-    [[fallthrough]];
-  case tok::l_splice: // C++26 splice-expression '[: r :]'
-    if (ParseSpliceSpecifier())
-      return ExprError();
-    [[fallthrough]];
+  case tok::l_splice:
   case tok::annot_splice:
-    // A '<' after a splice of a function, variable or concept
-    // template starts its template argument list also without 'template'
-    // (Sema warns that the keyword is missing).
-    if (NextToken().is(tok::less) &&
-        Actions.Reflection().isExpressionTemplateSplice(
-            getSpliceAnnotation(Tok)) &&
-        ParseSpliceSpecifier(/*TryParseSpecialization=*/true))
-      return ExprError();
-    if (NextToken().is(tok::coloncolon)) {
-      // '[: r :]::': a qualified-id (or a type, for a functional cast).
-      if (TryAnnotateTypeOrScopeToken())
-        return ExprError();
-      if (Tok.is(tok::annot_splice)) {
-        Diag(Tok, diag::err_expected_expression);
-        return ExprError();
-      }
+    // C++26 splice-expressions. An expression that begins with a
+    // splice-scope-specifier has it annotated and is parsed again.
+    switch (ParseCXXSplicePrimaryExpression(isAddressOfOperand, Res)) {
+    case SplicePrimaryKind::Expression:
+      break;
+    case SplicePrimaryKind::ScopeSpecifier:
       return ParseCastExpression(ParseKind, isAddressOfOperand,
                                  CorrectionBehavior, isVectorLiteral,
                                  NotPrimaryExpression);
+    case SplicePrimaryKind::NotExpression:
+      NotCastExpr = true;
+      return ExprError();
+    case SplicePrimaryKind::Invalid:
+      return ExprError();
     }
-    Res = ParseCXXSpliceAsExpr(SourceLocation(), isAddressOfOperand);
     break;
 
   case tok::caretcaret: {

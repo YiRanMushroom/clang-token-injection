@@ -56,10 +56,11 @@ public:
                                  OnStatement) override;
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
                                    bool InStatement = false) override;
+  void parseParameterDefaultArguments(FunctionDecl *FD) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
-  ExprResult InjectExpressionAtInstantiation(const TokenSequence *Seq,
-                                             SourceRange Site,
-                                             const InjectionSite &At) override;
+  ExprResult InjectExpressionAtInstantiation(
+      const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
+      const FunctionDecl *OperatorMacro = nullptr) override;
   /// The class template whose kept member list an out-of-class definition
   /// at \p SS (with \p TemplateInfo) belongs to, or null.
   CXXRecordDecl *keptOutOfClassTarget(
@@ -562,6 +563,28 @@ public:
   /// by the parser, for std::meta::decl_of while it is not parsed.
   void recordUnparsedDefaultArgument(Decl *Param, const CachedTokens &Toks);
 
+  /// The decorators written on a parameter-declaration.
+  struct ParameterDecorators {
+    SmallVector<Expr *, 2> Callables;
+    /// The first '@'.
+    SourceLocation AtLoc;
+    bool empty() const { return Callables.empty(); }
+  };
+  /// Parses the decorators at the current token, if any, of a parameter of a
+  /// function or lambda being declared (\p OfFunction; on a parameter of a
+  /// function type they are an error). One that takes the tokens of the
+  /// declaration, or a macro, is an error.
+  void parseParameterDecorators(ParameterDecorators &Out, bool OfFunction);
+  /// Gives the parameter \p Param its decorators \p D; they run once its
+  /// function is declared (SemaDecorator::runParameterDecorators).
+  void attachParameterDecorators(Decl *Param, const ParameterDecorators &D);
+  /// The cached default argument \p Toks (null: none written) of the
+  /// decorated parameter \p Param of a function that makes no default
+  /// argument wait: read after the decorators of its parameters
+  /// (parseParameterDefaultArguments).
+  void deferParameterDefaultArgument(Decl *Param,
+                                     std::unique_ptr<CachedTokens> Toks);
+
   /// Before the cached default argument \p Toks (null: none) of \p Param is
   /// parsed: the one std::meta::set_initializer gave replaces it (none if
   /// the sequence was empty), and one for a parameter that has a default
@@ -665,6 +688,18 @@ public:
   /// emitted (and instantiated with a specialization) though not used.
   void finishStaticBlock(Decl *D);
 
+  /// Where an external declaration starts: expands the raw-token macro calls
+  /// there and parses a static block. Returns the result of the declaration
+  /// when it ends here (the static block's variable, or none when the calls
+  /// left no declaration), std::nullopt when the caller parses the
+  /// declaration from the current token.
+  std::optional<Parser::DeclGroupPtrTy>
+  parseAtExternalDeclaration(ParsedAttributes &Attrs,
+                             ParsedAttributes &DeclSpecAttrs,
+                             ParsingDeclSpec *DS);
+  /// Whether the current token begins a module or import declaration.
+  bool atModuleOrImportDeclaration();
+
   /// Whether the current token begins decorators, or the first declaration
   /// of the tokens of a replacement (parseReplacement), which is parsed as a
   /// decorated declaration also without decorators.
@@ -684,6 +719,11 @@ public:
   /// Whether the tokens of a replacement wait to be parsed, put before the
   /// current token by the declaration just decorated (parseReplacement).
   bool hasPendingReplacement() const { return PendingReplacement != nullptr; }
+
+  /// Default arguments that wait for decorators: each parameter and its
+  /// cached tokens (null: none written).
+  using DeferredDefaultArguments =
+      SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>;
 
   /// One decorated declaration being parsed.
   class DecoratedDeclaration {
@@ -760,9 +800,8 @@ public:
     /// decorators.
     bool SawFunctionDeclarator = false;
     bool DefaultArgumentsDeferred = false;
-    /// Those default arguments, cached: each parameter and its tokens.
-    SmallVector<std::pair<Decl *, std::unique_ptr<CachedTokens>>, 2>
-        DeferredDefaultArgs;
+    /// Those default arguments, cached.
+    DeferredDefaultArguments DeferredDefaultArgs;
     /// The replacement whose tokens this declaration begins:
     /// its entity must be of the name and kind of the replaced one, and
     /// inherits what waited for that.
@@ -939,6 +978,7 @@ public:
     DeclSpecifierScan, ///< isCXXDeclarationSpecifier (tentative twin)
     CastExpression,    ///< ParseCastExpression
     BinaryOperator,    ///< ParseRHSOfBinaryExpression
+    Name,              ///< spliceMacroCallsAtName()
   };
 
   /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
@@ -966,6 +1006,20 @@ public:
                          tok::l_splice, tok::annot_splice, tok::l_paren) &&
            spliceMacroCall(Site);
   }
+
+  /// Expands the macro calls at the current token, and those their
+  /// expansions begin with.
+  void spliceMacroCalls(MacroCallSite Site) {
+    while (trySpliceMacroCall(Site))
+      ;
+  }
+
+  /// Expands the macro calls at the current token where the parser is about
+  /// to read a name, a contextual keyword, or what follows a declarator, or
+  /// an item of a list that is not an expression (a mem-initializer, a
+  /// capture, a template parameter, an attribute). Nothing stands for an
+  /// erroneous call there.
+  void spliceMacroCallsAtName() { spliceMacroCalls(MacroCallSite::Name); }
 
   /// The start of a decl-specifier-seq in the context \p DSC
   /// (ParseDeclarationSpecifiers, before anything is parsed): a declaration
@@ -1065,14 +1119,26 @@ private:
     bool ReplacesCurrent = false;
   };
   OperatorReplacement operatorReplacement(const OperatorSite &Site);
-  /// The tokens that replace the operator expression \p Site: \p Seq, the
-  /// macro's result, in parentheses, relocated into \p Range, with the
-  /// operands \p Receiver and \p Args as parsed standing for themselves.
-  SmallVector<Token, 32> operatorExpansion(const TokenSequence *Seq,
-                                           const OperatorSite &Site,
-                                           ArrayRef<Token> Receiver,
-                                           ArrayRef<Token> Args,
-                                           SourceRange Range);
+  /// The tokens that stand for the operator expression \p Site: \p Seq, the
+  /// macro's result, in parentheses, relocated into \p Range. \p Runs: where
+  /// the operands \p Receiver and \p Args as parsed (\p Pieces) stand in the
+  /// tokens between the parentheses.
+  SmallVector<Token, 32>
+  operatorExpansion(const TokenSequence *Seq, const OperatorSite &Site,
+                    ArrayRef<Token> Receiver, ArrayRef<Token> Args,
+                    SourceRange Range, ParsedPieces &Pieces,
+                    SmallVectorImpl<ParsedRun> &Runs);
+  /// Parses \p Expansion (operatorExpansion()), the result of the operator
+  /// macro \p Macro selected at \p OpLoc, and returns the one token that
+  /// stands for the parenthesized expression in the token stream.
+  Token parsedOperatorExpansion(const FunctionDecl *Macro, SourceLocation OpLoc,
+                                ArrayRef<Token> Expansion,
+                                ArrayRef<ParsedRun> Runs);
+  /// Parses \p Toks, what the operator macro \p Macro selected at \p OpLoc
+  /// returned, where the parser is (ParseTokenInjection.cpp).
+  ExprResult parseOperatorExpansion(const FunctionDecl *Macro,
+                                    SourceLocation OpLoc, ArrayRef<Token> Toks,
+                                    ArrayRef<ParsedRun> Runs);
 
   /// The bracketed arguments of a macro call (also of a decorator macro),
   /// from the opening bracket, the current token, on: appends the tokens
@@ -1200,6 +1266,13 @@ private:
                                  bool ReachConsumerWithEnclosing);
   void parseExpression(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                        const InjectionContext &Ctx, InjectedResult &Result);
+  /// Parses the tokens entered in \p IPS, what the operator macro \p Macro
+  /// selected at \p OpLoc returned: on their own, as one expression that
+  /// uses them up. Anything else is an error at the operator
+  /// (ParseTokenInjection.cpp).
+  ExprResult parseOperatorResult(InjectedParseScope &IPS,
+                                 const FunctionDecl *Macro,
+                                 SourceLocation OpLoc);
   void parseFunctionBody(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                          const InjectionContext &Ctx,
                          bool ReachConsumerWithEnclosing);
@@ -1615,6 +1688,17 @@ private:
   /// The macro declared without '!' whose expansion the tokens of a FileID
   /// are (expandPlainCall).
   llvm::DenseMap<FileID, const IdentifierInfo *> PlainExpansions;
+  using PlainMacroNames = llvm::SmallPtrSet<const IdentifierInfo *, 4>;
+  /// Records \p Own, the relocated tokens that the macro declared without
+  /// '!' named \p Name at \p NameLoc returned, as its expansion. Returns the
+  /// macros that are not calls again in them, as in C: the macro, and those
+  /// whose expansion its call is in.
+  PlainMacroNames notePlainExpansion(const IdentifierInfo *Name,
+                                     SourceLocation NameLoc,
+                                     ArrayRef<Token> Own);
+  /// Marks the uses of \p Macros in \p Toks as not to be expanded.
+  static void disablePlainMacros(MutableArrayRef<Token> Toks,
+                                 const PlainMacroNames &Macros);
   /// Appends the parser's current token to the tokens of a call's arguments:
   /// a token of the parse cache gives the tokens it stands for, and a
   /// materialized entity token (\p EntityLoc: the last one given) the
@@ -1677,8 +1761,10 @@ private:
   /// Parses one decorator, the current token being its '@', and appends it
   /// to \p Out: one entry, or two for a decorator macro (its function and
   /// a token sequence literal of its arguments, see TIDecorators). Returns
-  /// false after an error (the decorator is skipped).
-  bool parseDecorator(SmallVectorImpl<Expr *> &Out);
+  /// false after an error (the decorator is skipped). \p OnParameter: of a
+  /// parameter-declaration, where only a decorator that takes a reflection
+  /// is supported.
+  bool parseDecorator(SmallVectorImpl<Expr *> &Out, bool OnParameter = false);
   /// A decorator after '@' that is not parenthesized: \p Stop is set after
   /// an error that has been dealt with.
   ExprResult parseNamedDecorator(bool &Stop);
@@ -1687,6 +1773,11 @@ private:
   /// name alone: expanded and spliced in front of the declaration. False if
   /// the name after the '@' denotes no macro (nothing consumed).
   bool spliceDecoratorMacro();
+  /// Whether a macro call follows the '@' just consumed, in either form.
+  bool decoratorMacroAhead();
+  /// Whether the name at the current token, written without '!', denotes
+  /// macros. A nested-name-specifier before it becomes its annotation token.
+  bool namesDecoratorMacro();
   /// Runs the decorators of \p D that take a token sequence on
   /// the tokens of the declaration, which begin at the current token, and
   /// puts the tokens they leave in its place. False if there are none.
@@ -1741,6 +1832,13 @@ private:
   /// \p D that waited for its decorators: those written, or those
   /// std::meta::set_initializer gave.
   void parseDeferredDefaultArguments(DecoratedDeclaration &D, Decl *Entity);
+  /// Parses the default arguments of the function or function template
+  /// \p Entity: for each parameter the one in \p Deferred, or the one
+  /// std::meta::set_initializer gave.
+  void parseDefaultArguments(Decl *Entity, DeferredDefaultArguments &Deferred);
+  /// The default arguments of decorated parameters whose function is not
+  /// declared yet (deferParameterDefaultArgument).
+  DeferredDefaultArguments ParameterDefaultArgs;
   /// For each variable whose initializer onInitializerStart entered, the
   /// number of errors before it.
   SmallVector<unsigned, 2> InitializerErrors;

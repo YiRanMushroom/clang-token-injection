@@ -41,7 +41,7 @@ class SemaReflection : public SemaBase {
 public:
   SemaReflection(Sema &S);
 
-  // ===== R1: reflect-expressions ('^^') =====
+  // ===== Reflect-expressions ('^^') =====
 
   /// '^^' followed by a reflection-name or an id-expression ('^^x',
   /// '^^ns::f', '^^C', '^^T::m', '^^template X').
@@ -60,6 +60,12 @@ public:
   /// that brings a name into another namespace or a class is not
   /// ([expr.reflect]/5.1).
   static bool isSameNamespaceUsing(const UsingShadowDecl *USD);
+
+  /// Checks the type-id operand \p TSI of '^^' and returns the type the
+  /// reflect-expression designates: an alias template specialization with
+  /// its arguments normalized, the type a transparent using-declaration
+  /// names, else \p TSI itself. Returns null on error (diagnosed).
+  TypeSourceInfo *CheckReflectedType(TypeSourceInfo *TSI);
 
   /// Builds a reflect-expression designating the entity that the declaration
   /// \p D (found by lookup, or the result of template instantiation)
@@ -80,7 +86,7 @@ public:
   /// or (in a template) a dependent id-expression kept until instantiation.
   ExprResult BuildCXXReflectExpr(SourceLocation CaretCaretLoc, Expr *E);
 
-  // ===== R2: splices (SemaSplice.cpp) =====
+  // ===== Splices (SemaSplice.cpp) =====
 
   /// '[: Operand :]'. Returns null on error (diagnosed).
   SpliceSpecifier *ActOnSpliceSpecifier(SourceLocation LSpliceLoc,

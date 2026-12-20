@@ -7,11 +7,25 @@
 //===----------------------------------------------------------------------===//
 //
 // The content tags of added members: a member that metaprogramming adds to a
-// class attached to the global module keeps its external linkage, but its
-// name carries the ABI tag "inj" followed by 16 hex digits of the FNV-1a 64
-// hash of the canonical spellings of the tokens of the added
-// member-declaration, joined by single spaces. The parser finds the added
-// member-declarations and their tokens (ParseAddedMembers.cpp).
+// class keeps its external linkage, but its name carries the ABI tag "inj"
+// followed by 16 hex digits of the FNV-1a 64 hash of the canonical spellings
+// of the tokens of the added member-declaration, joined by single spaces.
+// Two translation units may add different members of one name; equal ones
+// merge. The parser finds the added member-declarations and their tokens
+// (ParseAddedMembers.cpp).
+//
+// What is added to a class of a named module belongs to the module, without
+// the tag, when a unit of the module adds it, or while a specialization of
+// the module's template is being defined (what the template's own blocks,
+// decorators and hooks declare at an instantiation, wherever it happens; its
+// definitions are inline, as the instantiated members are). Added anywhere
+// else, it belongs to the translation unit that added it: it carries the tag,
+// and its definitions are inline, since in a named module a member defined in
+// its class is not inline by itself.
+//
+// A discarded or replaced entity carries the tag "dis" with the same hash of
+// its own declaration: another entity may take its name, and the two have
+// different symbol names.
 //
 //===----------------------------------------------------------------------===//
 
@@ -33,11 +47,11 @@
 using namespace clang;
 
 /// Whether the members added to \p RD carry the content tag: a named class with
-/// external linkage, not attached to a named module (defined once there; an
-/// importer calls the added members). A local class, a class in an unnamed
-/// namespace or inside an unnamed class is left alone before its linkage is
-/// computed (an unnamed class may get a name for linkage purposes later).
-static bool isTaggedClass(const CXXRecordDecl *RD) {
+/// external linkage, unless the members belong to its named module (added in
+/// a unit of it). A local class, a class in an unnamed namespace or inside an
+/// unnamed class is left alone before its linkage is computed (an unnamed class
+/// may get a name for linkage purposes later).
+static bool isTaggedClass(SemaTokenInjection &STI, const CXXRecordDecl *RD) {
   for (const DeclContext *DC = RD; DC; DC = DC->getParent()) {
     if (DC->isFunctionOrMethod())
       return false;
@@ -47,7 +61,30 @@ static bool isTaggedClass(const CXXRecordDecl *RD) {
         NS && NS->isAnonymousNamespace())
       return false;
   }
-  return !RD->isInNamedModule() && RD->isExternallyVisible();
+  if (!RD->isExternallyVisible())
+    return false;
+  if (RD->isInNamedModule() &&
+      STI.getASTContext().isInSameModule(RD->getOwningModule(),
+                                         STI.SemaRef.getCurrentModule()))
+    return false;
+  return true;
+}
+
+/// Makes the definitions \p D gives inline: functions, also those of a nested
+/// class and friends defined in it.
+static void makeDefinitionsInline(Decl *D) {
+  if (auto *FTD = dyn_cast<FunctionTemplateDecl>(D))
+    D = FTD->getTemplatedDecl();
+  if (auto *Friend = dyn_cast<FriendDecl>(D))
+    D = Friend->getFriendDecl();
+  if (auto *FD = dyn_cast_or_null<FunctionDecl>(D)) {
+    if (FD->isThisDeclarationADefinition() && !FD->isInlined())
+      FD->setImplicitlyInline();
+    return;
+  }
+  if (auto *RD = dyn_cast_or_null<CXXRecordDecl>(D))
+    for (Decl *Member : RD->decls())
+      makeDefinitionsInline(Member);
 }
 
 /// The declaration made by \p D that carries the content tag, if any:
@@ -113,7 +150,15 @@ static void addAbiTag(ASTContext &C, NamedDecl *D, StringRef Tag) {
 std::string SemaTokenInjection::onAddedMemberDeclaration(
     CXXRecordDecl *Class, ArrayRef<Decl *> Decls, ArrayRef<Token> Toks) {
   ASTContext &C = getASTContext();
-  if (Toks.empty() || !isTaggedClass(Class))
+  // Added by the code of another module's template while a specialization of
+  // it is defined here: part of the instantiation.
+  if (Class->isBeingDefined() && instantiationModule(Class)) {
+    for (Decl *D : Decls)
+      if (D)
+        makeDefinitionsInline(D);
+    return "";
+  }
+  if (Toks.empty() || !isTaggedClass(*this, Class))
     return "";
   SmallVector<NamedDecl *, 4> Targets;
   // The class or enumeration this member-declaration defines, if any.
@@ -155,8 +200,11 @@ std::string SemaTokenInjection::onAddedMemberDeclaration(
     Hashed = Hashed.drop_back();
 
   std::string Tag = computeAddedMemberTag(Hashed);
-  for (NamedDecl *T : Targets)
+  for (NamedDecl *T : Targets) {
     addAbiTag(C, T, Tag);
+    if (T->isInNamedModule())
+      makeDefinitionsInline(T);
+  }
   return Tag;
 }
 
@@ -258,9 +306,16 @@ static void appendTokenSpelling(ASTContext &C, Preprocessor &PP,
     Out += Spelling;
 }
 
-std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
-  ASTContext &C = getASTContext();
-  Preprocessor &PP = SemaRef.getPreprocessor();
+/// One step of FNV-1a 64.
+static uint64_t fnv1a(uint64_t H, uint64_t Value) {
+  return (H ^ Value) * 0x100000001b3ULL;
+}
+
+/// The FNV-1a 64 hash of the canonical spellings of \p Toks joined by
+/// single spaces.
+static uint64_t hashTokens(Sema &S, ArrayRef<Token> Toks) {
+  ASTContext &C = S.getASTContext();
+  Preprocessor &PP = S.getPreprocessor();
   std::unique_ptr<ItaniumMangleContext> MC(
       ItaniumMangleContext::create(C, C.getDiagnostics()));
   std::string Bytes;
@@ -272,13 +327,38 @@ std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
     else
       appendTokenSpelling(C, PP, *MC, Bytes, Tok);
   }
-  // FNV-1a 64.
   uint64_t H = 0xcbf29ce484222325ULL;
-  for (unsigned char B : Bytes) {
-    H ^= B;
-    H *= 0x100000001b3ULL;
-  }
+  for (unsigned char B : Bytes)
+    H = fnv1a(H, B);
+  return H;
+}
+
+/// The ABI tag \p Kind ("inj", "dis") followed by 16 hex digits of \p Hash.
+static std::string contentTag(StringRef Kind, uint64_t Hash) {
   std::string Tag;
-  llvm::raw_string_ostream(Tag) << "inj" << llvm::format_hex_no_prefix(H, 16);
+  llvm::raw_string_ostream(Tag) << Kind << llvm::format_hex_no_prefix(Hash, 16);
   return Tag;
+}
+
+std::string SemaTokenInjection::computeAddedMemberTag(ArrayRef<Token> Toks) {
+  return contentTag("inj", hashTokens(SemaRef, Toks));
+}
+
+void SemaTokenInjection::tagDiscardedEntity(Decl *D, ArrayRef<Token> Toks) {
+  if (auto *TD = dyn_cast<TemplateDecl>(D))
+    D = TD->getTemplatedDecl();
+  // What has a symbol name of its own or is part of others' names.
+  auto *ND = dyn_cast_or_null<NamedDecl>(D);
+  if (!ND || !ND->getDeclName() || !isa<FunctionDecl, VarDecl, TagDecl>(ND))
+    return;
+  uint64_t H = hashTokens(SemaRef, Toks);
+  // Entities discarded in one scope with equal declarations are different
+  // entities too: each one after the first is numbered.
+  const DeclContext *Scope =
+      ND->getDeclContext()->getRedeclContext()->getPrimaryContext();
+  if (unsigned Earlier = DiscardedInScope[{Scope, H}]++)
+    H = fnv1a(H, Earlier);
+  std::string Tag = contentTag("dis", H);
+  for (Decl *R : ND->redecls())
+    addAbiTag(getASTContext(), cast<NamedDecl>(R), Tag);
 }

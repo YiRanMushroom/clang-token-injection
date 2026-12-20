@@ -32,6 +32,9 @@ StringLiteral *Parser::ParseCXXDeletedFunctionMessage() {
   BalancedDelimiterTracker BT{*this, tok::l_paren};
   BT.consumeOpen();
 
+  // A macro call may leave the string literal.
+  TokenInjection->spliceMacroCalls(
+      TokenInjectionParser::MacroCallSite::CastExpression);
   if (isTokenStringLiteral()) {
     ExprResult Res = ParseUnevaluatedStringLiteralExpression();
     if (Res.isUsable()) {
@@ -1114,6 +1117,9 @@ bool Parser::ConsumeAndStoreFunctionPrologue(CachedTokens &Toks) {
   bool MightBeTemplateArgument = false;
 
   while (true) {
+    // A macro call where a mem-initializer starts is replaced here: where
+    // the list ends is known only from its tokens.
+    TokenInjection->spliceMacroCallsAtName();
     // Skip over the mem-initializer-id, if possible.
     // A C++26 splice-type-specifier, 'typename'_opt '[:' r ':]', or a type
     // given as an annotation token (an entity token of token injection).

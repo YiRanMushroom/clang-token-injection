@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the builtins that test the metafunction infrastructure (R0): the
+// Sema for the builtins that test the metafunction infrastructure: the
 // checks of the CustomTypeChecking ones.
 //
 //===----------------------------------------------------------------------===//

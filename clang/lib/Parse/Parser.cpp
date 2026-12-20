@@ -806,46 +806,11 @@ Parser::ParseExternalDeclaration(ParsedAttributes &Attrs,
     return nullptr;
   }
 
-  // Raw-token macro calls where a declaration starts. What they leave may
-  // be the end of the file or of the enclosing braces (a namespace, a
-  // linkage specification, an export block), or, at the end of a header of
-  // a global module fragment, the module declaration: an empty expansion,
-  // what queue_resume_at removed; no declaration here (the caller goes on).
-  bool Spliced = false;
-  while (TokenInjection->trySpliceMacroCall(
-      TokenInjectionParser::MacroCallSite::Declaration))
-    Spliced = true;
-  if (Spliced) {
-    bool AtTop = Actions.CurContext->isTranslationUnit();
-    auto ModuleOrImport = [&] {
-      if (Tok.isOneOf(tok::kw_module, tok::kw_import))
-        return true;
-      if (Tok.is(tok::kw_export))
-        return NextToken().isOneOf(tok::kw_module, tok::kw_import) ||
-               (NextToken().is(tok::identifier) &&
-                getModuleKeywordAfterVersionWords(1) != tok::unknown);
-      return Tok.is(tok::identifier) &&
-             getModuleKeywordAfterVersionWords(0) != tok::unknown;
-    };
-    if (Tok.is(tok::eof) || (Tok.is(tok::r_brace) && !AtTop) ||
-        (AtTop && ModuleOrImport()))
-      return nullptr;
-  }
-
-  // A static block: the declaration of its variable.
-  switch (TokenInjection->tryEnterStaticBlock(
-      TokenInjectionParser::StaticBlockSite::Namespace)) {
-  case TokenInjectionParser::StaticBlock::None:
-    break;
-  case TokenInjectionParser::StaticBlock::Dropped:
-    return nullptr;
-  case TokenInjectionParser::StaticBlock::Entered: {
-    DeclGroupPtrTy G = ParseExternalDeclaration(Attrs, DeclSpecAttrs, DS);
-    if (G && G.get().isSingleDecl())
-      TokenInjection->finishStaticBlock(G.get().getSingleDecl());
-    return G;
-  }
-  }
+  // Token injection: raw-token macro calls where a declaration starts, and
+  // a static block.
+  if (std::optional<DeclGroupPtrTy> Done =
+          TokenInjection->parseAtExternalDeclaration(Attrs, DeclSpecAttrs, DS))
+    return *Done;
 
   // Decorators '@d declaration': pending until the declaration
   // takes them or ends.

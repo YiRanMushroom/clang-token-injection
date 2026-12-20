@@ -2846,7 +2846,9 @@ private:
         D.getContext(), attrs, ParamInfo, EllipsisLoc,
         D.getCXXScopeSpec().isSet() &&
             D.isFunctionDeclaratorAFunctionDeclaration(),
-        LateParamAttrs, DeferDefaultArgs);
+        LateParamAttrs, DeferDefaultArgs,
+        /*OfFunction=*/D.isFunctionDeclaratorAFunctionDeclaration() ||
+            D.getContext() == DeclaratorContext::LambdaExpr);
   }
 
   /// ParseParameterDeclarationClause - Parse a (possibly empty) parameter-list
@@ -2857,6 +2859,10 @@ private:
   /// FirstArgAttrs is non-null, then the caller parsed those attributes
   /// immediately after the open paren - they will be applied to the DeclSpec of
   /// the first parameter.
+  ///
+  /// DeferDefaultArgs: the default arguments are cached and parsed after the
+  /// decorators of the function. OfFunction: the parameters are those of a
+  /// function or lambda being declared, which may be decorated.
   ///
   /// After returning, ParamInfo will hold the parsed parameters. EllipsisLoc
   /// will be the location of the ellipsis, if any was parsed.
@@ -2889,7 +2895,7 @@ private:
       SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
       SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration = false,
       LateParsedAttrList *LateParamAttrs = nullptr,
-      bool DeferDefaultArgs = false);
+      bool DeferDefaultArgs = false, bool OfFunction = false);
 
   /// \verbatim
   /// [C90]   direct-declarator '[' constant-expression[opt] ']'
@@ -5345,6 +5351,19 @@ private:
   ///          on failure, an ExprError.
   ExprResult ParseCXXReflectExpression();
 
+  /// Parses the operand of '^^' when it is the global namespace, a
+  /// reflection-name or an id-expression; std::nullopt when the operand is to
+  /// be read as a type-id.
+  std::optional<ExprResult>
+  ParseCXXReflectNameOperand(SourceLocation CaretCaretLoc);
+
+  /// Tentatively parses the operand of '^^' after its nested-name-specifier
+  /// as a reflection-name or id-expression; std::nullopt, with no token
+  /// consumed, when it continues like a type.
+  std::optional<ExprResult>
+  TryParseCXXReflectIdExpression(SourceLocation CaretCaretLoc,
+                                 CXXScopeSpec &SS);
+
   //===--------------------------------------------------------------------===//
   // C++26 splices (ParseSplice.cpp)
 
@@ -5358,6 +5377,31 @@ private:
   /// \p AllowMemberReference: the splice is the operand of '&'.
   ExprResult ParseCXXSpliceAsExpr(SourceLocation TemplateKWLoc,
                                   bool AllowMemberReference);
+
+  /// Parses a splice-scope-specifier ('[: r :]::',
+  /// 'template [: r :]<args>::') into \p SS and sets \p HasScopeSpecifier;
+  /// a splice that no '::' follows is left as a tok::annot_splice. Returns
+  /// true on error (diagnosed).
+  bool ParseSpliceScopeSpecifier(CXXScopeSpec &SS, bool IsTypename,
+                                 bool &HasScopeSpecifier);
+
+  /// What begins with 'template', '[:' or a splice where a cast-expression is
+  /// expected.
+  enum class SplicePrimaryKind {
+    /// A splice-expression, parsed.
+    Expression,
+    /// A splice-scope-specifier, annotated: the expression is parsed again.
+    ScopeSpecifier,
+    /// 'template' that no splice follows: not an expression.
+    NotExpression,
+    /// An error (diagnosed).
+    Invalid,
+  };
+
+  /// Parses a splice-expression into \p Res, or annotates the
+  /// splice-scope-specifier an expression begins with.
+  SplicePrimaryKind ParseCXXSplicePrimaryExpression(bool IsAddressOfOperand,
+                                                    ExprResult &Res);
 
   /// Parses the splice after '.' or '->' of a class member access
   /// ('[: r :]', 'template [: r :]<args>'), the current token being '[:' or

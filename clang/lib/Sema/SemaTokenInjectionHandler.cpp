@@ -1345,8 +1345,8 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
                           InnermostTemplateCode};
   State.RelaxedNames = S->hasRelaxedNames();
   InnermostTemplateCode = &State;
-  // Names are looked up as of the point where the tokens started to wait
-  // (R2), also in the substitution of each statement.
+  // Names are looked up as of the point where the tokens started to wait,
+  // also in the substitution of each statement.
   LookupMarkScope Mark(*this, Site.LookupMark);
   ExprResult Result;
   {

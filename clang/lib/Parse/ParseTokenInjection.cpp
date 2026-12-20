@@ -585,6 +585,53 @@ void TokenInjectionParser::finishStaticBlock(Decl *D) {
   }
 }
 
+bool TokenInjectionParser::atModuleOrImportDeclaration() {
+  if (P.Tok.isOneOf(tok::kw_module, tok::kw_import))
+    return true;
+  if (P.Tok.is(tok::kw_export))
+    return P.NextToken().isOneOf(tok::kw_module, tok::kw_import) ||
+           (P.NextToken().is(tok::identifier) &&
+            P.getModuleKeywordAfterVersionWords(1) != tok::unknown);
+  return P.Tok.is(tok::identifier) &&
+         P.getModuleKeywordAfterVersionWords(0) != tok::unknown;
+}
+
+std::optional<Parser::DeclGroupPtrTy>
+TokenInjectionParser::parseAtExternalDeclaration(
+    ParsedAttributes &Attrs, ParsedAttributes &DeclSpecAttrs,
+    ParsingDeclSpec *DS) {
+  // What raw-token macro calls leave may be the end of the file or of the
+  // enclosing braces (a namespace, a linkage specification, an export
+  // block), or, at the end of a header of a global module fragment, the
+  // module declaration: an empty expansion, what queue_resume_at removed.
+  // There is no declaration here then, and the caller goes on.
+  bool Spliced = false;
+  while (trySpliceMacroCall(MacroCallSite::Declaration))
+    Spliced = true;
+  if (Spliced) {
+    bool AtTop = P.Actions.CurContext->isTranslationUnit();
+    if (P.Tok.is(tok::eof) || (P.Tok.is(tok::r_brace) && !AtTop) ||
+        (AtTop && atModuleOrImportDeclaration()))
+      return Parser::DeclGroupPtrTy();
+  }
+
+  // A static block: the declaration of its variable.
+  switch (tryEnterStaticBlock(StaticBlockSite::Namespace)) {
+  case StaticBlock::None:
+    return std::nullopt;
+  case StaticBlock::Dropped:
+    return Parser::DeclGroupPtrTy();
+  case StaticBlock::Entered: {
+    Parser::DeclGroupPtrTy G =
+        P.ParseExternalDeclaration(Attrs, DeclSpecAttrs, DS);
+    if (G && G.get().isSingleDecl())
+      finishStaticBlock(G.get().getSingleDecl());
+    return G;
+  }
+  }
+  llvm_unreachable("unknown result of tryEnterStaticBlock");
+}
+
 void TokenInjectionParser::defineInBlock(const TokenSequence *Seq,
                                          SourceLocation Site) {
   SmallVector<Token, 32> Toks(Seq->tokens());
@@ -754,11 +801,20 @@ void TokenInjectionParser::InjectAtInstantiation(
 }
 
 ExprResult TokenInjectionParser::InjectExpressionAtInstantiation(
-    const TokenSequence *Seq, SourceRange Site, const InjectionSite &At) {
+    const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
+    const FunctionDecl *OperatorMacro) {
+  // No tokens are not an expression.
+  if (OperatorMacro && Seq->empty()) {
+    P.Actions.Diag(At.Loc, diag::err_ti_operator_expansion_not_expression)
+        << OperatorMacro;
+    return ExprError();
+  }
   SmallVector<Token, 32> Toks;
   if (!beginInjection(/*Target=*/nullptr, Seq, Site, Toks))
     return ExprError();
   InjectionContext Ctx(At);
+  Ctx.OperatorMacro = OperatorMacro;
+  Ctx.OperatorLoc = At.Loc;
   Ctx.Loc = Site.getBegin();
   InjectedResult Result;
   if (!ParseInjected(InjectedPosition::Expression, Toks, Ctx, Result))
@@ -3466,7 +3522,9 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
   SmallVector<Token, 64> Expanded(Toks.begin(), Toks.end());
   expandPackPatterns(Expanded);
   IPS.enterTokens(Expanded);
-  ExprResult E = P.ParseExpression();
+  ExprResult E = Ctx.OperatorMacro ? parseOperatorResult(IPS, Ctx.OperatorMacro,
+                                                         Ctx.OperatorLoc)
+                                   : P.ParseExpression();
   if (!IPS.finishUnit(diag::err_ti_tokens_after_injected_expression))
     E = ExprError();
   if (E.isInvalid())
@@ -5192,6 +5250,34 @@ bool TokenInjectionParser::parseInPlace(
   bool Succeeded = IPS.finishUnit(diag::err_ti_tokens_after_injected_expression);
   *One = Succeeded ? E : ExprError();
   return Succeeded;
+}
+
+ExprResult TokenInjectionParser::parseOperatorExpansion(
+    const FunctionDecl *Macro, SourceLocation OpLoc, ArrayRef<Token> Toks,
+    ArrayRef<ParsedRun> Runs) {
+  InjectedParseScope IPS(*this, P.TemplateParameterDepth, OpLoc,
+                         /*InPlace=*/true);
+  IPS.enterTokens(Toks, Runs);
+  ExprResult E = parseOperatorResult(IPS, Macro, OpLoc);
+  if (!IPS.finishUnit(diag::err_ti_tokens_after_injected_expression))
+    E = ExprError();
+  return E;
+}
+
+ExprResult TokenInjectionParser::parseOperatorResult(InjectedParseScope &IPS,
+                                                     const FunctionDecl *Macro,
+                                                     SourceLocation OpLoc) {
+  ExprResult E = IPS.atEnd() ? ExprEmpty() : P.ParseExpression();
+  // No tokens, or tokens after the expression: the parser has diagnosed
+  // nothing yet.
+  if (!E.isInvalid() && (!E.get() || !IPS.atEnd())) {
+    P.Diag(OpLoc, diag::err_ti_operator_expansion_not_expression) << Macro;
+    E = ExprError();
+  }
+  if (E.isInvalid())
+    IPS.setFailed();
+  IPS.skipRest();
+  return E;
 }
 
 /// Adapted from llvm/llvm-project#208877 (Sirraide, head cbdaf27d8dd7),

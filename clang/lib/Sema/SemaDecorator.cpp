@@ -159,8 +159,8 @@ bool SemaDecorator::attach(Decl *D, ArrayRef<Expr *> Decorators,
                            SourceLocation AtLoc, bool PerSpecialization,
                            bool AfterTemplateHead) {
   // A partial specialization may be decorated; its
-  // decorators run once, at its declaration (an info decorator receives
-  // std::meta::info{} for now), not for each specialization made from it.
+  // decorators run once, at its declaration (an info decorator receives the
+  // null reflection), not for each specialization made from it.
   if (isa<ClassTemplatePartialSpecializationDecl,
           VarTemplatePartialSpecializationDecl>(D)) {
     PerSpecialization = false;
@@ -664,6 +664,11 @@ void SemaDecorator::runDecorators(Decl *D, Decl *Entity,
       Decorators.insert(Decorators.begin() + I + 1, Next.begin(), Next.end());
       const auto *Rep = llvm::find_if(
           Ops, [](const Operation &Op) { return Op.Kind == Replace; });
+      // A parameter is part of the type of its function.
+      if (Rep != Ops.end() && isa<ParmVarDecl>(Entity)) {
+        S.Diag(Rep->Site, diag::err_ti_replace_parameter);
+        break;
+      }
       if (Rep != Ops.end() && replacesInPlace(Ctx, Entity)) {
         if (++InPlace >= 256) {
           S.Diag(Rep->Site, diag::err_ti_replace_recursion)
@@ -806,6 +811,11 @@ bool SemaDecorator::replace(Decl *D, Decl *Entity, const Operation &Op,
     if (&Other != &Op && Other.Kind != Keep)
       R->Inherited.push_back(Other);
   R->Rest.assign(Rest.begin(), Rest.end());
+  // The declaration thrown away stays reachable through a reflection taken
+  // before: it gets a linkage name of its own, as a discarded entity does.
+  SmallVector<Token, 32> OldToks;
+  declarationTokens(Entity, OldToks);
+  S.TokenInjection().tagDiscardedEntity(Entity, OldToks);
   S.OpenEntity().discardEntity(Entity, /*Replaced=*/true, Op.Site);
   // What at_runtime queued for its members goes with it.
   S.TokenInjection().getEffectJournal().dropAtRuntimeOfMembers(Entity);
@@ -1734,6 +1744,26 @@ SemaDecorator::atClassInstantiation(const Decl *Member) {
   return A;
 }
 
+/// The declaration of the function \p FD whose parameters have decorators,
+/// if any.
+static const FunctionDecl *withDecoratedParameters(const FunctionDecl *FD) {
+  for (const FunctionDecl *R : FD->redecls())
+    if (llvm::any_of(R->parameters(), [](const ParmVarDecl *Param) {
+          return Param->hasAttr<TIDecoratorsAttr>();
+        }))
+      return R;
+  return nullptr;
+}
+
+bool SemaDecorator::decoratedAtClassInstantiation(const Decl *Member) {
+  if (atClassInstantiation(Member))
+    return true;
+  // A member function template's parameters are decorated on each of its
+  // specializations.
+  const auto *FD = dyn_cast_or_null<FunctionDecl>(friendEntity(Member));
+  return FD && withDecoratedParameters(FD);
+}
+
 bool SemaDecorator::substitute(const TIDecoratorsAttr *A, Decl *Spec,
                                const MultiLevelTemplateArgumentList &Args,
                                SmallVectorImpl<Expr *> &Out) {
@@ -1799,9 +1829,60 @@ void SemaDecorator::runMemberDecorators(
       if (TSK == TSK_ExplicitSpecialization || MemberTemplateSpecialized)
         continue;
     }
+    if (auto *FD = dyn_cast<FunctionDecl>(Spec);
+        FD && !isa<TemplateDecl>(NewMember))
+      if (const auto *Pattern =
+              dyn_cast_or_null<FunctionDecl>(friendEntity(Member)))
+        runInstantiatedParameterDecorators(Pattern, FD, Args, Ctx);
     if (const TIDecoratorsAttr *A = atClassInstantiation(Member))
       runOnSpecialization(A, Spec, Args, Ctx, Key);
   }
+}
+
+void SemaDecorator::runInstantiatedParameterDecorators(
+    const FunctionDecl *Pattern, FunctionDecl *FD,
+    const MultiLevelTemplateArgumentList &Args, RunContext &Ctx) {
+  Pattern = withDecoratedParameters(Pattern);
+  if (!Pattern || FD->isInvalidDecl())
+    return;
+  llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+  // The parameters of FD in the order of those of Pattern; a pack stands
+  // for the parameters it expands to (as Sema::addInstantiatedParametersToScope
+  // reads them).
+  unsigned Index = 0;
+  for (const ParmVarDecl *PatternParam : Pattern->parameters()) {
+    unsigned Count = 1;
+    if (PatternParam->isParameterPack()) {
+      UnsignedOrNone N =
+          S.getNumArgumentsInExpansion(PatternParam->getType(), Args);
+      if (!N)
+        return;
+      Count = *N;
+    }
+    const auto *A = PatternParam->getAttr<TIDecoratorsAttr>();
+    for (unsigned I = 0; I != Count && Index < FD->getNumParams();
+         ++I, ++Index) {
+      ParmVarDecl *Param = FD->getParamDecl(Index);
+      if (!A || !markRun(Param))
+        continue;
+      std::optional<Sema::ArgPackSubstIndexRAII> PackIndex;
+      if (PatternParam->isParameterPack())
+        PackIndex.emplace(S, I);
+      SmallVector<Expr *, 4> Decorators;
+      if (substitute(A, Param, Args, Decorators))
+        runDecorators(Param, Param, Decorators, Ctx);
+    }
+  }
+}
+
+void SemaDecorator::lambdaInstantiated(const CXXMethodDecl *Pattern,
+                                       CXXMethodDecl *CallOp) {
+  if (CallOp->getDescribedFunctionTemplate() ||
+      CallOp->getDeclContext()->isDependentContext())
+    return;
+  RunContext Ctx;
+  runInstantiatedParameterDecorators(
+      Pattern, CallOp, S.getTemplateInstantiationArgs(CallOp), Ctx);
 }
 
 bool SemaDecorator::runMemberAtClassInstantiation(
@@ -2175,24 +2256,28 @@ void SemaDecorator::specializationUsed(Decl *D) {
     HookKey = VT->getTemplatedDecl()->getCanonicalDecl();
   }
   bool Hooked = InstantiationHooks.count(HookKey);
-  if ((!A && !Hooked) ||
+  auto *FD = dyn_cast<FunctionDecl>(D);
+  bool ParametersDecorated =
+      FD && withDecoratedParameters(cast<FunctionDecl>(Pattern));
+  if ((!A && !Hooked && !ParametersDecorated) ||
       !markRun(D->getCanonicalDecl()))
     return;
-  SmallVector<Expr *, 4> Decorators;
-  auto *FD = dyn_cast<FunctionDecl>(D);
-  if (A) {
   MultiLevelTemplateArgumentList Args =
       FD ? S.getTemplateInstantiationArgs(
                FD, FD->getLexicalDeclContext(), /*Final=*/false, std::nullopt,
                /*RelativeToPrimary=*/false, cast<FunctionDecl>(Pattern))
          : S.getTemplateInstantiationArgs(cast<NamedDecl>(D));
-  if (!substitute(A, D, Args, Decorators))
+  RunContext Ctx;
+  // The parameters' decorators run before the function's.
+  if (ParametersDecorated)
+    runInstantiatedParameterDecorators(cast<FunctionDecl>(Pattern), FD, Args,
+                                       Ctx);
+  SmallVector<Expr *, 4> Decorators;
+  if (A && !substitute(A, D, Args, Decorators))
     return;
-  }
   instantiationHookCallees(HookKey, D, Decorators);
   if (Decorators.empty())
     return;
-  RunContext Ctx;
   // A variable's initializer is instantiated after its decorators.
   Ctx.InitializerPending = isa<VarDecl>(D);
   Ctx.Specialization = true;
@@ -2472,6 +2557,13 @@ std::string SemaDecorator::runKind(Mode M, const Expr *Callable) const {
   return "decorator";
 }
 
+/// An expression at \p Loc whose value is the reflection \p R.
+static ExprResult constantReflection(Sema &S, const ReflectionValue &R,
+                                     SourceLocation Loc) {
+  TemplateArgument Arg(S.Context, S.Context.MetaInfoTy, APValue(R));
+  return S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
+}
+
 Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
                                       SourceLocation Loc) {
   ExprResult Refl;
@@ -2480,10 +2572,16 @@ Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
         Loc, S.Context.getTrivialTypeSourceInfo(*EntityType, Loc));
   } else if (isa<ClassTemplatePartialSpecializationDecl,
                  VarTemplatePartialSpecializationDecl>(Entity)) {
-    // A partial specialization: std::meta::info{} for now.
+    // A partial specialization has no reflection: the null reflection.
     Refl = new (S.Context) CXXScalarValueInitExpr(
         S.Context.MetaInfoTy,
         S.Context.getTrivialTypeSourceInfo(S.Context.MetaInfoTy, Loc), Loc);
+  } else if (const auto *Param = dyn_cast<ParmVarDecl>(Entity)) {
+    // A function parameter: the reflection std::meta::parameters_of gives
+    // for it, that of the parameter of the function's first declaration.
+    Refl = constantReflection(
+        S, ReflectionValue::makeParameter(cast<ParmVarDecl>(givenKey(Param))),
+        Loc);
   } else if (isa<FunctionDecl, VarDecl>(Entity) &&
              Entity->isLocalExternDecl()) {
     // A block-scope function or extern variable declaration passes the
@@ -2504,11 +2602,8 @@ Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
   // template's context would wait for instantiation.
   if (auto *RE = dyn_cast<CXXReflectExpr>(Refl.get());
       RE && RE->isValueDependent() && !RE->hasDependentOperand() &&
-      S.TokenInjection().isParsingTemplateCode()) {
-    TemplateArgument Arg(S.Context, S.Context.MetaInfoTy,
-                         APValue(RE->getReflection()));
-    Refl = S.BuildExpressionFromNonTypeTemplateArgument(Arg, Loc);
-  }
+      S.TokenInjection().isParsingTemplateCode())
+    Refl = constantReflection(S, RE->getReflection(), Loc);
   return Refl.isInvalid() ? nullptr : Refl.get();
 }
 
@@ -3423,8 +3518,14 @@ void SemaDecorator::discardAfterFinal(Decl *Entity, SourceLocation Site) {
   if (const auto *RD = dyn_cast<RecordDecl>(Entity);
       RD && RD->isAnonymousStructOrUnion())
     S.Diag(Site, diag::err_ti_discard_not_allowed) << 2;
-  else
+  else {
+    // It and an entity that takes its name later are two entities of the
+    // program.
+    SmallVector<Token, 32> Toks;
+    declarationTokens(Entity, Toks);
+    S.TokenInjection().tagDiscardedEntity(Entity, Toks);
     S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+  }
 }
 
 void SemaDecorator::runFinal(const Final &F) {
@@ -3876,6 +3977,8 @@ bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
     Pattern = TD->getTemplatedDecl();
   if (isa<FieldDecl>(Pattern))
     Why = 0;
+  else if (isa<ParmVarDecl>(Pattern))
+    Why = 5;
   else if (const auto *MD = dyn_cast<CXXMethodDecl>(Pattern); MD && MD->isVirtual())
     Why = 1;
   else if (const auto *RD = dyn_cast<RecordDecl>(Pattern);
@@ -4094,7 +4197,7 @@ bool SemaDecorator::isOpen(const Decl *D) const {
         FD->isFunctionTemplateSpecialization() ||
         FD->getTemplateSpecializationKind() != TSK_Undeclared)
       return false;
-    if (isRunning(FD->getCanonicalDecl()))
+    if (isRunning(FD->getCanonicalDecl()) || isDecoratingParameter(PVD))
       return true;
     const auto *Cls = dyn_cast<CXXRecordDecl>(FD->getLexicalDeclContext());
     return Cls && Cls->isBeingDefined() &&
@@ -4186,18 +4289,46 @@ bool SemaDecorator::setInitializer(const DeclaratorDecl *D,
                                    SourceLocation Site, GivenCode &Old) {
   if (!isa<VarDecl, FieldDecl>(D))
     return false;
-  // A parameter belongs to the declaration of its function.
+  // A parameter belongs to the declaration of its function; its own
+  // decorators may give it a default argument too.
   const Decl *Owner = D->getCanonicalDecl();
-  if (isa<ParmVarDecl>(D)) {
+  const auto *Param = dyn_cast<ParmVarDecl>(D);
+  if (Param) {
     const auto *FD = dyn_cast<FunctionDecl>(D->getDeclContext());
     if (!FD)
       return false;
     Owner = FD->getCanonicalDecl();
   }
-  if (!isRunning(Owner) || !isOpen(D))
+  bool Decorating = isRunning(Owner) || (Param && isDecoratingParameter(Param));
+  if (!Decorating || !isOpen(D))
     return false;
   give(givenKey(D), Tokens, Site, Old);
   return true;
+}
+
+bool SemaDecorator::isDecoratingParameter(const ParmVarDecl *Param) const {
+  const Decl *Key = givenKey(Param);
+  return llvm::any_of(Running, [&](const Decl *R) {
+    return isa<ParmVarDecl>(R) && givenKey(R) == Key;
+  });
+}
+
+void SemaDecorator::runParameterDecorators(FunctionDecl *FD) {
+  auto IsDecorated = [](const ParmVarDecl *Param) {
+    return Param->hasAttr<TIDecoratorsAttr>();
+  };
+  if (llvm::none_of(FD->parameters(), IsDecorated))
+    return;
+  // Those of a templated function run on each specialization.
+  if (!FD->isTemplated() && !FD->isInvalidDecl())
+    for (ParmVarDecl *Param : FD->parameters())
+      if (IsDecorated(Param)) {
+        RunContext Ctx;
+        run(Param, Ctx);
+      }
+  if (sema::TokenInjectionHandler *H =
+          S.TokenInjection().getTokenInjectionHandler())
+    H->parseParameterDefaultArguments(FD);
 }
 
 void SemaDecorator::restoreCode(const Decl *D, GivenCode Old) {

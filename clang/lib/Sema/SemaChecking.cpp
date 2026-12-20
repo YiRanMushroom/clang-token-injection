@@ -218,7 +218,7 @@ bool Sema::convertArgumentToType(Expr *&Value, QualType Ty) {
 /// Check that the first argument to __builtin_annotation is an integer
 /// and the second argument is a non-wide string literal.
 /// The non-static member function \p Name of \p RD or of one of its bases
-/// taking no arguments (R12: data() and size() of a __builtin_constexpr_diag
+/// taking no arguments (data() and size() of a __builtin_constexpr_diag
 /// string).
 static const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
                                               StringRef Name) {
@@ -238,7 +238,7 @@ static const CXXMethodDecl *findNullaryMember(const CXXRecordDecl *RD,
   return nullptr;
 }
 
-/// __builtin_constexpr_diag (P2758, R12), the engine of
+/// __builtin_constexpr_diag (P2758), the engine of
 /// std::constexpr_print_str, constexpr_warning_str and consteval_error_str, in
 /// two forms:
 ///   (kind, tag, msg): tag and msg are string literals or objects with

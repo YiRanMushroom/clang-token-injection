@@ -216,6 +216,12 @@ public:
   /// The content tag of the member-declaration \p Toks ("inj" and the FNV-1a
   /// 64 hash of the canonical spellings of the tokens joined by spaces).
   std::string computeAddedMemberTag(ArrayRef<Token> Toks);
+  /// \p D is being discarded or replaced, and another entity may take its
+  /// name. The two are different entities: gives \p D the ABI tag "dis" + 16
+  /// hex digits, a hash of the tokens \p Toks of its declaration, so that its
+  /// linkage name differs from the other one's, in the same way in every
+  /// translation unit.
+  void tagDiscardedEntity(Decl *D, ArrayRef<Token> Toks);
   ///@}
 
   /// Test hooks: lexes the contents of the string literal \p Arg in place, so
@@ -307,6 +313,9 @@ public:
     /// diagnoses it elsewhere. IsExpression tells whether an expression macro
     /// was found.
     bool Dependent = false;
+    /// The call selected a macro declared without '!': in the tokens the
+    /// macro's own name is not a call again.
+    bool Plain = false;
 
     static MacroExpansion dependent(bool IsExpression) {
       MacroExpansion E;
@@ -704,6 +713,10 @@ private:
       AddedMemberNames;
   bool hasAddedMember(const CXXRecordDecl *RD, const CXXRecordDecl *Pattern,
                       DeclarationName Name);
+  /// For tagDiscardedEntity: how many entities with the same declaration
+  /// tokens (by hash) were discarded in a scope.
+  llvm::DenseMap<std::pair<const DeclContext *, uint64_t>, unsigned>
+      DiscardedInScope;
 
 public:
   /// \p Var, named at \p Loc by an expansion in the body of the

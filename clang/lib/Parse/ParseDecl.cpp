@@ -461,6 +461,9 @@ Parser::ParseUnevaluatedStringInAttribute(const IdentifierInfo &AttrName) {
     Paren.consumeClose();
     return Res;
   }
+  // A macro call may leave the string literal.
+  TokenInjection->spliceMacroCalls(
+      TokenInjectionParser::MacroCallSite::CastExpression);
   if (!isTokenStringLiteral()) {
     Diag(Tok.getLocation(), diag::err_expected_string_literal)
         << /*in attribute...*/ 4 << AttrName.getName();
@@ -2723,7 +2726,10 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
   case InitKind::Equal: {
     SourceLocation EqualLoc = ConsumeToken();
 
-    if (Tok.is(tok::kw_delete)) {
+    if (Tok.is(tok::kw_delete) && D.getDeclSpec().getTIMacroForm()) {
+      // A deleted macro declaration in a block, where no function is defined.
+      Actions.SetDeclDeleted(ThisDecl, ConsumeToken());
+    } else if (Tok.is(tok::kw_delete)) {
       if (D.isFunctionDeclarator())
         Diag(ConsumeToken(), diag::err_default_delete_in_multiple_declaration)
           << 1 /* delete */;
@@ -5323,6 +5329,7 @@ void Parser::ParseEnumSpecifier(SourceLocation StartLoc, DeclSpec &DS,
     // They are allowed afterwards, though.
     MaybeParseAttributes(PAKM_GNU | PAKM_Declspec | PAKM_CXX11, attrs);
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   // C++11 [temp.explicit]p12:
   //   The usual access controls do not apply to names used to specify
@@ -6426,6 +6433,10 @@ bool Parser::isConstructorDeclarator(bool IsUnqualified, bool DeductionGuide,
     return true;
   }
 
+  // A decorator of the first constructor parameter, likewise.
+  if (getLangOpts().Decorators && Tok.is(tok::at))
+    return true;
+
   // If we need to, enter the specified scope.
   DeclaratorScopeObj DeclScopeObj(*this, SS);
   if (SS.isSet() && Actions.ShouldEnterDeclaratorScope(getCurScope(), SS))
@@ -6726,6 +6737,9 @@ void Parser::ParseDeclarator(Declarator &D) {
   Actions.runWithSufficientStackSpace(D.getBeginLoc(), [&] {
     ParseDeclaratorInternal(D, &Parser::ParseDirectDeclarator);
   });
+  // A macro call after the declarator brings what follows it: a
+  // virt-specifier, an initializer, a function body.
+  TokenInjection->spliceMacroCallsAtName();
 }
 
 static bool isPtrOperatorToken(tok::TokenKind Kind, const LangOptions &Lang,
@@ -7356,6 +7370,7 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
 
   if (isCXX11AttributeSpecifier() != CXX11AttributeKind::NotAttributeSpecifier)
     DiagnoseAndSkipCXX11Attributes();
+  TokenInjection->spliceMacroCallsAtName();
 
   // If this doesn't look like a structured binding, maybe it's a misplaced
   // array declarator. A hiding marker before the first name
@@ -7397,6 +7412,7 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
     if (isCXX11AttributeSpecifier() !=
         CXX11AttributeKind::NotAttributeSpecifier)
       DiagnoseAndSkipCXX11Attributes();
+    TokenInjection->spliceMacroCallsAtName();
 
     SourceLocation EllipsisLoc;
 
@@ -7905,7 +7921,8 @@ void Parser::ParseParameterDeclarationClause(
     DeclaratorContext DeclaratorCtx, ParsedAttributes &FirstArgAttrs,
     SmallVectorImpl<DeclaratorChunk::ParamInfo> &ParamInfo,
     SourceLocation &EllipsisLoc, bool IsACXXFunctionDeclaration,
-    LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs) {
+    LateParsedAttrList *OuterLateParamAttrs, bool DeferDefaultArgs,
+    bool OfFunction) {
 
   // Avoid exceeding the maximum function scope depth.
   // See https://bugs.llvm.org/show_bug.cgi?id=19607
@@ -7960,6 +7977,12 @@ void Parser::ParseParameterDeclarationClause(
     ParsedAttributes ArgDeclAttrs(AttrFactory);
     ParsedAttributes ArgDeclSpecAttrs(AttrFactory);
 
+    // The decorators of the parameter, written before or after its
+    // attributes.
+    TokenInjectionParser::ParameterDecorators ParamDecorators;
+    if (getLangOpts().Decorators)
+      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
+
     if (FirstArgAttrs.Range.isValid()) {
       // If the caller parsed attributes for the first argument, add them now.
       // Take them so that we only apply the attributes to the first parameter.
@@ -7973,6 +7996,8 @@ void Parser::ParseParameterDeclarationClause(
       // Skip any Microsoft attributes before a param.
       MaybeParseMicrosoftAttributes(ArgDeclSpecAttrs);
     }
+    if (getLangOpts().Decorators)
+      TokenInjection->parseParameterDecorators(ParamDecorators, OfFunction);
 
     SourceLocation DSStart = Tok.getLocation();
 
@@ -8086,6 +8111,12 @@ void Parser::ParseParameterDeclarationClause(
           Actions.ActOnParamDeclarator(getCurScope(), ParmDeclarator, ThisLoc);
       // Claim deferred attributes now, before the next parameter can.
       DistributeCLateParsedAttrs(Param, &LateParamAttrs);
+      // The decorators of a parameter run once its function is declared, and
+      // its default argument is read after them: cached here if nothing else
+      // makes it wait.
+      bool AfterParamDecorators = !ParamDecorators.empty() &&
+                                  DeclaratorCtx != DeclaratorContext::Member &&
+                                  !DeferDefaultArgs;
       // Parse the default argument, if any. We parse the default
       // arguments in all dialects; the semantic analysis in
       // ActOnParamDefaultArgument will reject the default argument in
@@ -8095,7 +8126,8 @@ void Parser::ParseParameterDeclarationClause(
 
         // Parse the default argument
         SourceLocation ArgStartLoc;
-        if (DeclaratorCtx == DeclaratorContext::Member || DeferDefaultArgs) {
+        if (DeclaratorCtx == DeclaratorContext::Member || DeferDefaultArgs ||
+            AfterParamDecorators) {
           // If we're inside a class definition, cache the tokens
           // corresponding to the default argument. We'll actually parse
           // them when we see the end of the class definition.
@@ -8110,7 +8142,7 @@ void Parser::ParseParameterDeclarationClause(
           // part of its declaration until its decorators have run.
           if (DeferDefaultArgs)
             TokenInjection->deferDefaultArgument(Param, std::move(DefArgToks));
-          else
+          else if (!AfterParamDecorators)
             Actions.ActOnParamUnparsedDefaultArgument(Param, EqualLoc,
                                                       ArgStartLoc);
         } else {
@@ -8173,6 +8205,12 @@ void Parser::ParseParameterDeclarationClause(
         if (TokenInjection)
           TokenInjection->onTokensOf(TokenRecorder::Part::DefaultArgument,
                                      Param, ArgStartLoc);
+      }
+      if (!ParamDecorators.empty()) {
+        TokenInjection->attachParameterDecorators(Param, ParamDecorators);
+        if (AfterParamDecorators)
+          TokenInjection->deferParameterDefaultArgument(Param,
+                                                        std::move(DefArgToks));
       }
 
       ParamInfo.push_back(DeclaratorChunk::ParamInfo(ParmII,

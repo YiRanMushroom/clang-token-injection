@@ -134,7 +134,7 @@ static const TokenSequence *tokenSequenceOf(const APValue &V) {
 
 /// Whether \p T is std::meta::token_sequence (cv-qualified or not). By its
 /// names, not by lookup: a translation unit that imports a module whose
-/// interface includes <meta> need not see std::meta itself (M3).
+/// interface includes <meta> need not see std::meta itself.
 static bool isTokenSequenceType(Sema &, QualType T) {
   const auto *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->getIdentifier() ||
@@ -633,6 +633,9 @@ static FunctionDecl *resolveMacroOverload(
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, Loc, Best)) {
   case OR_Success:
+  // A deleted declaration is chosen like any other; the call that chose it
+  // is diagnosed (expandSelectedMacro).
+  case OR_Deleted:
     return Best->Function;
   case OR_Ambiguous:
     CS.NoteCandidates(
@@ -641,7 +644,6 @@ static FunctionDecl *resolveMacroOverload(
         S, OCD_AmbiguousCandidates, CallArgs);
     return nullptr;
   case OR_No_Viable_Function:
-  case OR_Deleted:
     if (NoneAccepts) {
       *NoneAccepts = true;
       return nullptr;
@@ -780,6 +782,18 @@ FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
   return A && A->getMacroForm() == TIMacroAttr::NoBangForm ? FD : nullptr;
 }
 
+/// A call at \p Loc chose the macro declaration \p Macro: whether it is
+/// deleted, which is an error.
+static bool diagnoseDeletedMacro(Sema &S, const FunctionDecl *Macro,
+                                 SourceLocation Loc) {
+  if (!Macro->isDeleted())
+    return false;
+  S.Diag(Loc, diag::err_ti_macro_deleted) << Macro;
+  S.Diag(Macro->getLocation(), diag::note_availability_specified_here)
+      << Macro << /*deleted=*/1;
+  return true;
+}
+
 const TokenSequence *SemaTokenInjection::expandPlainMacro(
     Scope *Sc, FunctionDecl *Macro, SourceLocation NameLoc,
     ArrayRef<Token> Args, SourceRange Site, const ConstevalBlockDecl **Block) {
@@ -787,6 +801,8 @@ const TokenSequence *SemaTokenInjection::expandPlainMacro(
   // As for every macro call (ActOnMacroCall): its errors are reported.
   Sema::NonSFINAEContext Reported(S);
   CalledMacros[NameLoc.getRawEncoding()] = Macro;
+  if (diagnoseDeletedMacro(S, Macro, NameLoc))
+    return nullptr;
   FunctionDecl *Impl = getMacroImplementation(Macro);
   // An erroneous implementation has been diagnosed at the declaration.
   if (!Impl)
@@ -806,7 +822,7 @@ IdentifierInfo *SemaTokenInjection::getMacroIdentifier(IdentifierInfo *Name) {
 }
 
 /// A member macro is named like a static member function: access control
-/// applies to the declaration that \p R found for \p Macro (R2).
+/// applies to the declaration that \p R found for \p Macro.
 static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
                              SourceLocation Loc) {
   CXXRecordDecl *NamingClass = R.getNamingClass();
@@ -884,6 +900,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
   MacroExpansion Result{
       expandPlainMacro(Sc, Plain, NameLoc, Bracketed, Site, &Block)};
   Result.Block = Block;
+  Result.Plain = true;
   return Result;
 }
 
@@ -1204,6 +1221,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::expandSelectedMacro(
     SourceRange Site) {
   Sema &S = SemaRef;
   checkMacroAccess(S, R, Macro, NameLoc);
+  if (diagnoseDeletedMacro(S, Macro, NameLoc))
+    return {};
   // A macro of a class template whose implementation depends on a template
   // parameter (= m_impl, a member of it): known in the specialization, where
   // the call is expanded. In template code parsed at an instantiation, the
@@ -1397,6 +1416,9 @@ FunctionDecl *SemaTokenInjection::selectRawBracketMacro(
   OverloadCandidateSet::iterator Best;
   switch (CS.BestViableFunction(S, OpLoc, Best)) {
   case OR_Success:
+  // A deleted macro that is chosen is an error (ActOnOperatorMacro); the
+  // brackets have no other meaning then.
+  case OR_Deleted:
     return Best->Function;
   case OR_Ambiguous:
     // An ambiguous choice is an error.
@@ -1418,6 +1440,8 @@ const TokenSequence *SemaTokenInjection::ActOnOperatorMacro(
   // As for the other macro calls (ActOnMacroCall): the errors of the
   // evaluation are reported, also in a tentative parse.
   Sema::NonSFINAEContext Reported(SemaRef);
+  if (diagnoseDeletedMacro(SemaRef, Macro, OpLoc))
+    return nullptr;
   FunctionDecl *Impl = getMacroImplementation(Macro);
   // An erroneous implementation has been diagnosed at the declaration.
   if (!Impl)
@@ -1533,7 +1557,7 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   At.LookupMark = getOperatorDefinitionMark();
   llvm::SaveAndRestore<const FunctionDecl *> Expanding(ExpandingOperatorMacro,
                                                       Macro);
-  return H->InjectExpressionAtInstantiation(Expansion, Site, At);
+  return H->InjectExpressionAtInstantiation(Expansion, Site, At, Macro);
 }
 
 void SemaTokenInjection::diagnoseUncapturedInExpansion(

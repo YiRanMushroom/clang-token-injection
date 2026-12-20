@@ -15,9 +15,9 @@
 
 #include "CoroutineStmtBuilder.h"
 #include "TypeLocBuilder.h"
+#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclObjC.h"
-#include "clang/AST/BlockExprValue.h"
 #include "clang/AST/DeclTemplate.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
@@ -41,6 +41,7 @@
 #include "clang/Sema/Ownership.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/ScopeInfo.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaDiagnostic.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaInternal.h"
@@ -910,6 +911,10 @@ public:
   ExprResult TransformDependentScopeDeclRefExpr(DependentScopeDeclRefExpr *E,
                                                 bool IsAddressOfOperand,
                                                 TypeSourceInfo **RecoveryTSI);
+
+  /// Transforms a reflect-expression whose operand is an entity: a
+  /// namespace, a template or a declaration.
+  ExprResult TransformCXXReflectEntity(CXXReflectExpr *E);
 
   ExprResult TransformParenDependentScopeDeclRefExpr(
       ParenExpr *PE, DependentScopeDeclRefExpr *DRE, bool IsAddressOfOperand,
@@ -13915,56 +13920,8 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
       return ExprError();
     return SemaRef.BuildCXXReflectExpr(E->getOperatorLoc(), NewT);
   }
-  case CXXReflectExpr::OperandKind::Entity: {
-    ReflectionValue R = E->getReflection();
-    SourceRange Range = E->getOperandRange();
-    if (R.isNamespace()) {
-      // A namespace alias local to a function template (C++26: possibly of a
-      // dependent splice) is replaced by its instantiation.
-      const auto *Alias = dyn_cast<NamespaceAliasDecl>(R.castAsNamespace());
-      if (!Alias || !Alias->getDeclContext()->isDependentContext())
-        return E;
-      auto *NewAlias = cast_or_null<NamedDecl>(getDerived().TransformDecl(
-          Range.getBegin(), const_cast<NamespaceAliasDecl *>(Alias)));
-      if (!NewAlias)
-        return ExprError();
-      return getSema().Reflection().BuildCXXReflectExpr(
-          E->getOperatorLoc(), Range, NewAlias, /*IsReflectionName=*/true,
-          /*IsQualified=*/false);
-    }
-    if (R.isTemplate()) {
-      NestedNameSpecifierLoc QualifierLoc;
-      SourceLocation TemplateKWLoc;
-      if (const DependentTemplateName *DTN =
-              R.castAsTemplate().getAsDependentTemplateName()) {
-        // '^^T::template X': the reflect-expression keeps no source
-        // locations for the qualifier.
-        NestedNameSpecifierLocBuilder Builder;
-        Builder.MakeTrivial(SemaRef.Context, DTN->getQualifier(), Range);
-        QualifierLoc = Builder.getWithLocInContext(SemaRef.Context);
-        if (DTN->hasTemplateKeyword())
-          TemplateKWLoc = Range.getBegin();
-      }
-      TemplateName Name = getDerived().TransformTemplateName(
-          QualifierLoc, TemplateKWLoc, R.castAsTemplate(), Range.getBegin());
-      if (Name.isNull())
-        return ExprError();
-      if (!getDerived().AlwaysRebuild() && Name == R.castAsTemplate())
-        return E;
-      return SemaRef.Reflection().BuildCXXReflectExpr(E->getOperatorLoc(),
-                                                      Range, Name);
-    }
-    auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
-    auto *NewD = cast_or_null<NamedDecl>(
-        getDerived().TransformDecl(Range.getBegin(), D));
-    if (!NewD)
-      return ExprError();
-    if (!getDerived().AlwaysRebuild() && NewD == D)
-      return E;
-    return SemaRef.Reflection().BuildCXXReflectExpr(
-        E->getOperatorLoc(), Range, NewD, /*IsReflectionName=*/false,
-        /*IsQualified=*/true);
-  }
+  case CXXReflectExpr::OperandKind::Entity:
+    return getDerived().TransformCXXReflectEntity(E);
   case CXXReflectExpr::OperandKind::DependentExpr: {
     Expr *Op = E->getDependentOperand();
     ExprResult NewOp;
@@ -13985,6 +13942,59 @@ ExprResult TreeTransform<Derived>::TransformCXXReflectExpr(CXXReflectExpr *E) {
   }
   }
   llvm_unreachable("unknown reflect-expression operand kind");
+}
+
+template <typename Derived>
+ExprResult
+TreeTransform<Derived>::TransformCXXReflectEntity(CXXReflectExpr *E) {
+  ReflectionValue R = E->getReflection();
+  SourceRange Range = E->getOperandRange();
+  if (R.isNamespace()) {
+    // A namespace alias local to a function template (C++26: possibly of a
+    // dependent splice) is replaced by its instantiation.
+    const auto *Alias = dyn_cast<NamespaceAliasDecl>(R.castAsNamespace());
+    if (!Alias || !Alias->getDeclContext()->isDependentContext())
+      return E;
+    auto *NewAlias = cast_or_null<NamedDecl>(getDerived().TransformDecl(
+        Range.getBegin(), const_cast<NamespaceAliasDecl *>(Alias)));
+    if (!NewAlias)
+      return ExprError();
+    return getSema().Reflection().BuildCXXReflectExpr(
+        E->getOperatorLoc(), Range, NewAlias, /*IsReflectionName=*/true,
+        /*IsQualified=*/false);
+  }
+  if (R.isTemplate()) {
+    NestedNameSpecifierLoc QualifierLoc;
+    SourceLocation TemplateKWLoc;
+    if (const DependentTemplateName *DTN =
+            R.castAsTemplate().getAsDependentTemplateName()) {
+      // '^^T::template X': the reflect-expression keeps no source
+      // locations for the qualifier.
+      NestedNameSpecifierLocBuilder Builder;
+      Builder.MakeTrivial(SemaRef.Context, DTN->getQualifier(), Range);
+      QualifierLoc = Builder.getWithLocInContext(SemaRef.Context);
+      if (DTN->hasTemplateKeyword())
+        TemplateKWLoc = Range.getBegin();
+    }
+    TemplateName Name = getDerived().TransformTemplateName(
+        QualifierLoc, TemplateKWLoc, R.castAsTemplate(), Range.getBegin());
+    if (Name.isNull())
+      return ExprError();
+    if (!getDerived().AlwaysRebuild() && Name == R.castAsTemplate())
+      return E;
+    return SemaRef.Reflection().BuildCXXReflectExpr(E->getOperatorLoc(), Range,
+                                                    Name);
+  }
+  auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
+  auto *NewD =
+      cast_or_null<NamedDecl>(getDerived().TransformDecl(Range.getBegin(), D));
+  if (!NewD)
+    return ExprError();
+  if (!getDerived().AlwaysRebuild() && NewD == D)
+    return E;
+  return SemaRef.Reflection().BuildCXXReflectExpr(
+      E->getOperatorLoc(), Range, NewD, /*IsReflectionName=*/false,
+      /*IsQualified=*/true);
 }
 
 // C++26 splices. Adapted from clang-p2996 as rebased onto trunk by Barry
@@ -17211,6 +17221,9 @@ TreeTransform<Derived>::TransformLambdaExpr(LambdaExpr *E) {
 
   getDerived().transformAttrs(E->getCallOperator(), NewCallOperator);
   getDerived().transformedLocalDecl(E->getCallOperator(), {NewCallOperator});
+  if (getSema().getLangOpts().Decorators)
+    getSema().TokenInjection().decorators().lambdaInstantiated(
+        E->getCallOperator(), NewCallOperator);
 
   {
     // Number the lambda for linkage purposes if necessary.

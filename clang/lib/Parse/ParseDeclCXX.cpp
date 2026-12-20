@@ -69,6 +69,7 @@ Parser::DeclGroupPtrTy Parser::ParseNamespace(DeclaratorContext Context,
       ParseCXX11Attributes(attrs);
     }
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   if (Tok.is(tok::identifier)) {
     Ident = Tok.getIdentifierInfo();
@@ -283,6 +284,7 @@ Decl *Parser::ParseNamespaceAlias(SourceLocation NamespaceLoc,
     Actions.CodeCompletion().CodeCompleteNamespaceAliasDecl(getCurScope());
     return nullptr;
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   CXXScopeSpec SS;
   // Parse (optional) nested-name-specifier.
@@ -480,6 +482,7 @@ Parser::DeclGroupPtrTy Parser::ParseUsingDirectiveOrDeclaration(
 
   // Eat 'using'.
   SourceLocation UsingLoc = ConsumeToken();
+  TokenInjection->spliceMacroCallsAtName();
 
   if (Tok.is(tok::code_completion)) {
     cutOffParsing();
@@ -1042,6 +1045,11 @@ Decl *Parser::ParseStaticAssertDeclaration(SourceLocation &DeclEnd) {
       SkipUntil(tok::semi);
       return nullptr;
     }
+
+    // A macro call where the message starts is expanded first: what it
+    // leaves decides whether the message is a string literal.
+    TokenInjection->spliceMacroCalls(
+        TokenInjectionParser::MacroCallSite::CastExpression);
 
     bool ParseAsExpression = false;
     if (getLangOpts().CPlusPlus11) {
@@ -1845,6 +1853,7 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
     }
     break;
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   // Source location used by FIXIT to insert misplaced
   // C++11 attributes
@@ -2093,6 +2102,9 @@ void Parser::ParseClassSpecifier(tok::TokenKind TagTokKind,
 
   // If there are attributes after class name, parse them.
   MaybeParseCXX11Attributes(Attributes);
+  // A macro call after the class-head-name brings what follows it
+  // ('final', the base-clause, the member-specification).
+  TokenInjection->spliceMacroCallsAtName();
 
   const PrintingPolicy &Policy = Actions.getASTContext().getPrintingPolicy();
   TagUseKind TUK;
@@ -2640,7 +2652,10 @@ void Parser::HandleMemberFunctionDeclDelays(Declarator &DeclaratorInfo,
     // Look ahead to see if there are any default args
     for (unsigned ParamIdx = 0; ParamIdx < FTI.NumParams; ++ParamIdx) {
       const auto *Param = cast<ParmVarDecl>(FTI.Params[ParamIdx].Param);
-      if (Param->hasUnparsedDefaultArg()) {
+      // A decorator of the parameter may give it one
+      // (std::meta::set_initializer).
+      if (Param->hasUnparsedDefaultArg() ||
+          Param->hasAttr<TIDecoratorsAttr>()) {
         NeedLateParse = true;
         break;
       }
@@ -4205,6 +4220,7 @@ void Parser::ParseConstructorInitializer(Decl *ConstructorDecl) {
   bool AnyErrors = false;
 
   do {
+    TokenInjection->spliceMacroCallsAtName();
     if (Tok.is(tok::code_completion)) {
       cutOffParsing();
       Actions.CodeCompletion().CodeCompleteConstructorInitializer(
@@ -5153,6 +5169,7 @@ void Parser::ParseCXX11AttributeSpecifierInternal(ParsedAttributes &Attrs,
       continue;
     }
 
+    TokenInjection->spliceMacroCallsAtName();
     AttrName = TryParseCXX11AttributeIdentifier(
         AttrLoc, SemaCodeCompletion::AttributeCompletion::Attribute,
         CommonScopeName);

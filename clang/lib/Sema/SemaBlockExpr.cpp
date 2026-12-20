@@ -174,7 +174,7 @@ bool BlockValue::has(Stmt *St) {
     return !C->body_empty() && has(C->body_back());
   if (auto *If = dyn_cast<IfStmt>(St)) {
     // if constexpr: the branch kept (at an instantiation the other is an
-    // empty block); none (false, no else): void, no value (user ruling).
+    // empty block); none (false, no else): void, no value.
     if (std::optional<Stmt *> Taken = If->getNondiscardedCase(S.Context))
       return *Taken && has(*Taken);
     // Without an else, the missing value is operator return void's (or an

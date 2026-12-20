@@ -128,8 +128,10 @@ the project's targets (`<build>/gcpp/<config>/` in Ninja Multi-Config). The plan
 library (`<build>/gcpp/native/lib<target>.native.so`) and what each target's compiles load. The
 package's converter, `gcppNinja.cmake`, turns it into `native.ninja` and one response file per
 target (`<build>/gcpp/load/<target>.rsp`). The custom target `gcpp-native` runs the nested Ninja
-on every build (`-j<n>` with `-DGCPP_NATIVE_JOBS=<n>`); every target that uses gcpp compiles with
-`@<build>/gcpp/load/<target>.rsp` and is built after it. Errors in native code appear in its
+on every build (`-j<n>` with `-DGCPP_NATIVE_JOBS=<n>`); every target that uses gcpp compiles its C++ sources
+with `@<build>/gcpp/load/<target>.rsp` and is built after it. The argument is an option of the
+sources, not of the target, so that CMake (4.4 and later) does not compile a module interface
+again for each target that imports it. Errors in native code appear in its
 output as usual.
 
 A target's native library holds its native versions and the units native code imports. It links

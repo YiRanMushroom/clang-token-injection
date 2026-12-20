@@ -8,13 +8,13 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the access contexts metafunction builtins (G4): the checks of their calls
-// and the MetaSemaImpl services the group uses.
+// Sema for the access contexts metafunction builtins (G4): the checks of their
+// calls and the MetaSemaImpl services the group uses.
 //
 // isAccessible and isAccessibleBase are adapted from MetaActionsImpl in
 // bloomberg/clang-p2996, branch p2996, commit 562409c7942,
-// clang/lib/Sema/SemaReflect.cpp (IsAccessible, lines 210-250;
-// IsAccessibleBase, 252-268), for the current type AST (canonical tag types
+// clang/lib/Sema/SemaReflect.cpp (IsAccessible and IsAccessibleBase), for
+// the current type AST (canonical tag types
 // instead of getTypeForDecl).
 //
 //===----------------------------------------------------------------------===//

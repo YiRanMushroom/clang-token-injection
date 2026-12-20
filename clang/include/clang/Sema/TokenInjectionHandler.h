@@ -37,6 +37,7 @@ namespace clang {
 class ConstevalBlockDecl;
 class CXXRecordDecl;
 class Decl;
+class FunctionDecl;
 class DeclContext;
 class Expr;
 class NamedDecl;
@@ -186,6 +187,11 @@ struct InjectionContext : InjectionSite {
   /// ':' of a range-for, ')' of the condition of an if, a switch or a
   /// while, ';' otherwise.
   tok::TokenKind StatementEnd = tok::semi;
+  /// Expression: the operator macro whose result the tokens are, selected
+  /// at the operator at \c OperatorLoc. The tokens must be exactly one
+  /// expression.
+  const FunctionDecl *OperatorMacro = nullptr;
+  SourceLocation OperatorLoc;
   /// StatementSeq: if set, called with what each statement of the sequence
   /// produced (a consteval block: itself and what it injected) as soon as it
   /// is parsed, before the next one is, instead of collecting the statements
@@ -288,13 +294,20 @@ public:
                                            size_t &Begin,
                                            bool InStatement = false) = 0;
 
+  /// Parses the default arguments of the function \p FD, just declared,
+  /// that waited for the decorators of its parameters: those written, or
+  /// those std::meta::set_initializer gave.
+  virtual void parseParameterDefaultArguments(FunctionDecl *FD) = 0;
+
   /// Parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains
   /// it is being instantiated: in Sema's current context and state, with the
   /// names of \p At (as for InjectAtInstantiation). Invalid after an error.
-  virtual ExprResult
-  InjectExpressionAtInstantiation(const TokenSequence *Seq, SourceRange Site,
-                                  const InjectionSite &At) = 0;
+  /// \p OperatorMacro: the operator macro whose result \p Seq is, selected at
+  /// the operator at \p At; the tokens must be exactly one expression.
+  virtual ExprResult InjectExpressionAtInstantiation(
+      const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
+      const FunctionDecl *OperatorMacro = nullptr) = 0;
 
   /// With -fexperimental-macro-support, parses the kept tokens
   /// \p Toks of the body of the function template pattern \p Pattern (from
