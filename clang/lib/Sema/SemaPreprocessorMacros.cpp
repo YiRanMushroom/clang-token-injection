@@ -23,6 +23,7 @@
 #include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaTokenInjection.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/Support/MemoryBuffer.h"
 
 using namespace clang;
@@ -65,13 +66,28 @@ void PreprocessorMacros::getDefinitionsAt(
     SourceLocation Point, SmallVectorImpl<Part::Definition> &Out) {
   Preprocessor &PP = S.getPreprocessor();
   ASTContext &C = S.getASTContext();
+  SmallVector<std::pair<const IdentifierInfo *, const MacroInfo *>, 0> InEffect;
   for (const auto &Entry : PP.macros(/*IncludeExternalMacros=*/true)) {
     const IdentifierInfo *II = Entry.first;
     MacroDefinition MD = PP.getMacroDefinitionAtLoc(II, Point);
     const MacroInfo *MI = MD.getMacroInfo();
     // The macros whose value the implementation computes are not listed.
-    if (!MI || MI->isBuiltinMacro())
-      continue;
+    if (MI && !MI->isBuiltinMacro())
+      InEffect.push_back({II, MI});
+  }
+  // In the order the definitions stand in the translation unit: the
+  // preprocessor's table has none (it is keyed by address).
+  SourceManager &SM = S.getSourceManager();
+  llvm::sort(InEffect, [&SM](const auto &A, const auto &B) {
+    SourceLocation LA = A.second->getDefinitionLoc();
+    SourceLocation LB = B.second->getDefinitionLoc();
+    if (LA.isValid() != LB.isValid())
+      return LA.isInvalid();
+    if (LA.isValid() && LA != LB)
+      return SM.isBeforeInTranslationUnit(LA, LB);
+    return A.first->getName() < B.first->getName();
+  });
+  for (const auto &[II, MI] : InEffect) {
     std::string Body;
     for (const Token &T : MI->tokens()) {
       if (!Body.empty())
