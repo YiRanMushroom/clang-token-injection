@@ -1,0 +1,57 @@
+# In the generated view, hover on the name a declaration declares answers as
+# hover on that declaration: also for a member written in a class template,
+# shown in a specialization the view prints.
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t && mkdir -p %t
+# RUN: split-file %s %t
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/CMakeCache.txt.tmpl > %t/build/CMakeCache.txt
+# RUN: echo '[{"directory": "%/t/build", "command": "clang++ -std=c++26 -freflection -ftoken-injection %{cxx-stdlib} %/t/src/main.cpp", "file": "%/t/src/main.cpp"}]' > %t/build/compile_commands.json
+# RUN: sed -e "s|@ROOT@|%/t|g" %t/test.jsonrpc.tmpl > %t/test.jsonrpc
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t/build < %t/test.jsonrpc | FileCheck -strict-whitespace %t/test.jsonrpc
+
+#--- CMakeCache.txt.tmpl
+# A CMake build of @ROOT@/src.
+CMAKE_HOME_DIRECTORY:INTERNAL=@ROOT@/src
+
+#--- build/.keep
+#--- src/main.cpp
+#include <meta>
+template <class T> struct ref {
+  consteval { std::meta::queue_injection(^^{ T value{}; }); }
+  static int jni_class();
+};
+ref<int> r;
+int use() { return r.value; }
+
+#--- test.jsonrpc.tmpl
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{},"trace":"off"}}
+---
+{"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp", "languageId": "cpp", "version": 1, "text": "#include <meta>\ntemplate <class T> struct ref {\n  consteval { std::meta::queue_injection(^^{ T value{}; }); }\n  static int jni_class();\n};\nref<int> r;\nint use() { return r.value; }\n"}}}
+---
+{"jsonrpc":"2.0","id":1,"method":"sync","params":null}
+---
+{"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {"textDocument": {"uri": "file://@ROOT@/src/main.cpp"}, "position": {"line": 6, "character": 22}}}
+# Writes the view, as go-to-definition on a generated entity does.
+---
+{"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {"textDocument": {"uri": "file://@ROOT@/build/gcpp/generated/main.cpp.gen.cpp"}, "position": {"line": 7, "character": 13}}}
+# 'jni_class', written in the template: the member of ref<int>, with the
+# range of the name in the view.
+#      CHECK:  "id": 3,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": {
+# CHECK-NEXT:    "contents": {
+# CHECK-NEXT:      "kind": "plaintext",
+# CHECK-NEXT:      "value": "static-method jni_class{{.*}}public: static int jni_class()"
+# CHECK-NEXT:    },
+# CHECK-NEXT:    "range": {
+# CHECK-NEXT:      "end": {
+# CHECK-NEXT:        "character": 22,
+# CHECK-NEXT:        "line": 7
+# CHECK-NEXT:      },
+# CHECK-NEXT:      "start": {
+# CHECK-NEXT:        "character": 13,
+# CHECK-NEXT:        "line": 7
+---
+{"jsonrpc":"2.0","id":4,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

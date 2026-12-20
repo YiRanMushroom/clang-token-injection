@@ -201,13 +201,15 @@ public:
   /// made by create or createRecorder for the final class definitions, at the
   /// end of the translation unit.
   /// \p Entries, if given, gets the offset in \p Out of each declaration
-  /// the view shows as generated or changed, and of each name the view
-  /// writes that refers to a declaration (Reference), with the viewKey of
-  /// the declaration.
+  /// the view shows as generated or changed (Changed), of each other member
+  /// of a class it shows (Shown), and of each name the view writes that
+  /// refers to a declaration (Reference), with the viewKey of the
+  /// declaration.
   struct ViewEntry {
+    enum EntryKind { Changed, Shown, Reference };
     uint64_t Offset;
     std::string Key;
-    bool Reference = false;
+    EntryKind Kind = Changed;
   };
   void printGeneratedView(llvm::raw_ostream &Out, llvm::StringRef Source,
                           llvm::SmallVectorImpl<ViewEntry> *Entries = nullptr);

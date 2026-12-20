@@ -46,9 +46,9 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
   llvm::DenseSet<const CXXRecordDecl *> Printed;
   /// Where each generated or changed declaration is (printGeneratedView).
   SmallVectorImpl<ViewEntry> *Entries = nullptr;
-  void entry(const Decl *X) {
+  void entry(const Decl *X, ViewEntry::EntryKind Kind = ViewEntry::Changed) {
     if (Entries)
-      Entries->push_back({Out.tell(), viewKey(X)});
+      Entries->push_back({Out.tell(), viewKey(X), Kind});
   }
   /// The namespaces open, outermost first: declarations of one namespace
   /// that follow each other share them.
@@ -135,9 +135,9 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     if (!Entries)
       return;
     if (&OS == &Out)
-      Entries->push_back({Out.tell(), viewKey(ND), /*Reference=*/true});
+      Entries->push_back({Out.tell(), viewKey(ND), ViewEntry::Reference});
     else if (auto It = Temporaries.find(&OS); It != Temporaries.end())
-      It->second.push_back({OS.tell(), viewKey(ND), /*Reference=*/true});
+      It->second.push_back({OS.tell(), viewKey(ND), ViewEntry::Reference});
   }
 
   void startedTemporary(const raw_ostream &Temp) const override {
@@ -480,8 +480,10 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
       // A member a block or decorator injected has its body, used or not.
       bool DeclarationOnly = Note.empty() && declarationOnly(Class, M);
       uninstantiatedComment(M, DeclarationOnly);
-      if (!Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced))
-        entry(M);
+      // A member written in the class has its place too, for the names of
+      // the view: it is not shown as generated.
+      bool Changed = !Note.empty() || (D.editsOf(M) && D.editsOf(M)->Replaced);
+      entry(M, Changed ? ViewEntry::Changed : ViewEntry::Shown);
       printDecl(M, Policy, DeclarationOnly);
     }
     Flush();
