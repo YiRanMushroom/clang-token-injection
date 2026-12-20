@@ -1275,6 +1275,31 @@ private:
       const MacroReceiver *&Receiver, MacroReceiver &KnownReceiver,
       bool UnknownReceiver, const SmallVectorImpl<Expr *> &ADLArgs,
       unsigned Analyzed, SmallVectorImpl<Expr *> &ArgExprs, bool &PackArgs);
+  /// Looks up the macro name \p MacroName qualified by \p SS into \p R:
+  /// also in the specialization in template code read with the arguments
+  /// known. False after a diagnostic (an ambiguous name, or one that depends
+  /// on a template parameter).
+  bool lookupMacroName(Scope *Sc, CXXScopeSpec &SS, LookupResult &R,
+                       IdentifierInfo *MacroName, SourceLocation NameLoc);
+  /// The receiver \p Receiver of a macro call: what argument-dependent
+  /// lookup goes through at the definition (\p ADLArgs) or, if its type
+  /// depends on a template parameter, the receiver with its known type
+  /// (\p Known, which \p Receiver then points to); \p Unknown if not known.
+  void knownMacroReceiver(const MacroReceiver *&Receiver, MacroReceiver &Known,
+                          bool &Unknown, SmallVectorImpl<Expr *> &ADLArgs);
+  /// The template arguments \p TemplateArgs of a macro call substituted with
+  /// the known arguments (\p Known, which \p TemplateArgs then points to).
+  /// False if some that depend on a template parameter are not known.
+  bool knownTemplateArguments(const TemplateArgumentListInfo *&TemplateArgs,
+                              TemplateArgumentListInfo &Known);
+  /// The call of the selected macro \p Macro, found by \p R: the macro of
+  /// the specialization in template code, then its implementation called
+  /// with \p Args (or the element tokens of \p ArgExprs with \p PackArgs).
+  MacroExpansion
+  expandSelectedMacro(Scope *Sc, LookupResult &R, FunctionDecl *Macro,
+                      IdentifierInfo *MacroName, SourceLocation NameLoc,
+                      const MacroReceiver *Receiver, ArrayRef<Expr *> ArgExprs,
+                      bool PackArgs, ArrayRef<Token> Args, SourceRange Site);
   /// The test-only builtins that parse tokens (SemaTokenInjectionTest.cpp).
   ExprResult CheckParseTestBuiltinCall(unsigned BuiltinID, CallExpr *TheCall);
 
