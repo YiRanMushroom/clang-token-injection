@@ -1674,16 +1674,18 @@ void MicrosoftCXXNameMangler::mangleOperatorName(OverloadedOperatorKind OO,
 }
 
 /// The content tag of a member added to a class (the names of added members
-/// carry a hash of the added tokens), as a scope of its own right after the
-/// name: 'f@[abi:inj<hash>]@C@@' is C::[abi:inj<hash>]::f.
-/// The tag is the "inj" ABI tag Sema gives added members
+/// carry a hash of the added tokens) or of a discarded entity (a hash of its
+/// declaration), as a scope of its own right after the name:
+/// 'f@[abi:inj<hash>]@C@@' is C::[abi:inj<hash>]::f.
+/// The tags are the "inj" and "dis" ABI tags Sema gives them
 /// (SemaAddedMembers.cpp); other ABI tags are not part of Microsoft names.
 void MicrosoftCXXNameMangler::mangleAddedMemberTag(const NamedDecl *ND) {
   const auto *A = ND ? ND->getAttr<AbiTagAttr>() : nullptr;
   if (!A)
     return;
   for (StringRef Tag : A->tags())
-    if (Tag.size() == 19 && Tag.starts_with("inj") &&
+    if (Tag.size() == 19 &&
+        (Tag.starts_with("inj") || Tag.starts_with("dis")) &&
         llvm::all_of(Tag.drop_front(3), llvm::isHexDigit))
       mangleSourceName(("[abi:" + Tag + "]").str());
 }
