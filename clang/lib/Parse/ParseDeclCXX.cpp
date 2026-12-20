@@ -1043,6 +1043,11 @@ Decl *Parser::ParseStaticAssertDeclaration(SourceLocation &DeclEnd) {
       return nullptr;
     }
 
+    // A macro call where the message starts is expanded first: what it
+    // leaves decides whether the message is a string literal.
+    TokenInjection->spliceMacroCalls(
+        TokenInjectionParser::MacroCallSite::CastExpression);
+
     bool ParseAsExpression = false;
     if (getLangOpts().CPlusPlus11) {
       for (unsigned I = 0;; ++I) {
