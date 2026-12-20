@@ -36,6 +36,8 @@ def err_ti_inject_into_enclosing_class : Error<
   "being defined">;
 def err_ti_tokens_after_injected_expression : Error<
   "extra tokens after the injected expression">;
+def err_ti_operator_expansion_not_expression : Error<
+  "the expansion of operator macro %0 is not one expression">;
 def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 

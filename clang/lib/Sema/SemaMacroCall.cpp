@@ -1533,7 +1533,7 @@ SemaTokenInjection::substituteOperator(SourceLocation OpLoc,
   At.LookupMark = getOperatorDefinitionMark();
   llvm::SaveAndRestore<const FunctionDecl *> Expanding(ExpandingOperatorMacro,
                                                       Macro);
-  return H->InjectExpressionAtInstantiation(Expansion, Site, At);
+  return H->InjectExpressionAtInstantiation(Expansion, Site, At, Macro);
 }
 
 void SemaTokenInjection::diagnoseUncapturedInExpansion(
