@@ -91,8 +91,7 @@ public:
   /// false (without diagnosing) if the type cannot be completed.
   virtual bool requireCompleteType(SourceLocation Loc, QualType T) = 0;
 
-  /// Whether \p T is structural, also by a std::meta::structural_interface
-  /// (recon/spec/behavior.md chapter 16).
+  /// Whether \p T is structural, also by a std::meta::structural_interface.
   virtual bool isStructuralType(SourceLocation Loc, QualType T) = 0;
 
   /// Forms the value \p V of type \p T into what a template argument holds
@@ -124,13 +123,13 @@ public:
 
   /// The type of \p D, a local of template code read for a specialization
   /// whose declared type depends on its template parameters, with the
-  /// arguments of the specialization (spec 3a.2, 11.3: what its decorators
+  /// arguments of the specialization (what its decorators
   /// are passed); null if it is not known.
   virtual QualType knownTypeOfReadLocal(const ValueDecl *D) = 0;
 
   /// std::meta::source_location_of gave \p Loc, a location in an expansion
   /// (an injected entity's): a std::meta::exception whose where() names its
-  /// file, line and column is reported there, with the expansion (spec 2.1).
+  /// file, line and column is reported there, with the expansion.
   virtual void noteSourceLocationOf(SourceLocation Loc) = 0;
 
   //===--------------------------------------------------------------------===//

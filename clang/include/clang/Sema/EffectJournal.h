@@ -53,7 +53,7 @@ struct PendingInjection {
   /// The namespace or class to inject into, or null: where the block is.
   Decl *Target;
   const TokenSequence *Seq;
-  /// Where the tokens are located (spec 0.3a): the block that queued them
+  /// Where the tokens are located: the block that queued them
   /// (that of a macro call stands at the call), else the call.
   SourceRange Site;
   /// The call of queue_injection (or try_queue): who queued them, for
@@ -114,8 +114,7 @@ public:
                          const FunctionDecl *Fn, SourceRange Site) override;
 
   /// The class \p Replaced is replaced: the at_runtime entries queued by its
-  /// members (their decorators, blocks inside it) are dropped
-  /// (recon/spec/behavior.md 14).
+  /// members (their decorators, blocks inside it) are dropped.
   void dropAtRuntimeOfMembers(const Decl *Replaced);
 
   /// What at_runtime queued since the last call and stays, in the order of
@@ -183,7 +182,7 @@ public:
                                    const TokenSequence *Seq,
                                    SourceRange Site) override;
 
-  /// try_queue_injection (spec 2.8): one session of the parser's trials.
+  /// try_queue_injection: one session of the parser's trials.
   /// An accepted item's declarations stay as context for the next items;
   /// a failing item is undone alone. At the end everything the trials did
   /// is undone and the accepted items are queued. An accepted item that
@@ -214,7 +213,7 @@ public:
   const TokenSequence *unparsedDefaultArgument(const ParmVarDecl *P) override;
   void queueResumeAt(InjectionSource Source, unsigned Session, unsigned Offset,
                      SourceRange Site) override;
-  /// queue_resume_at (spec 2.9): the last call of each evaluation.
+  /// queue_resume_at: the last call of each evaluation.
   struct PendingResume {
     InjectionSource Source;
     unsigned Session, Offset;

@@ -207,8 +207,8 @@ public:
 //===----------------------------------------------------------------------===//
 
 /// The call that an InjectedTokensExpr stands for, as written: what its
-/// mangling and its equivalence need (GCC "Stable mangling of waiting macro
-/// calls").
+/// mangling and its equivalence need, so that a waiting macro call mangles
+/// the same in every translation unit.
 struct InjectedTokensCall {
   /// The name of the macro; null for a call the mangling does not describe
   /// (a spliced macro).
@@ -228,10 +228,9 @@ struct InjectedTokensCall {
 
 /// An expression of a template that waits for its instantiation as tokens:
 /// a macro call that depends on a template parameter outside of a deferred
-/// region (GCC "Macros in templates round 3", rule R1: such a call waits as
-/// one expression). The placeholder (form Expression, fixed tokens: the call
-/// as written) holds the tokens and the names visible at the call;
-/// template instantiation parses the tokens as one expression there and
+/// region waits as one expression. The placeholder (form Expression, fixed
+/// tokens: the call as written) holds the tokens and the names visible at the
+/// call; template instantiation parses the tokens as one expression there and
 /// replaces the node by the result. The node is type- and value-dependent.
 class InjectedTokensExpr final
     : public Expr,
