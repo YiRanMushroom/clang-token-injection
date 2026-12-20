@@ -9810,9 +9810,7 @@ bool Compiler<Emitter>::emitCallCatchEpilog(SourceInfo Loc,
                                             bool DestroyScopes) {
   auto SkipLabel = this->getLabel();
 
-  if (!this->emitHasException(Loc))
-    return false;
-  if (!this->jumpFalse(SkipLabel, Loc))
+  if (!this->jumpUnlessException(SkipLabel, Loc))
     return false;
 
   if (DestroyScopes && !this->emitExceptionExitCleanup(Loc))

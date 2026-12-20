@@ -263,7 +263,8 @@ def DestroyException : Opcode;
 def LeaveHandler : Opcode;
 def Catch: Opcode;
 
-def HasException : SuccessOpcode;
+// [] -> [], jumps unless an exception propagates through the current frame.
+def JmpNoException : JumpOpcode;
 
 
 /// Calls

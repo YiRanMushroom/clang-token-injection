@@ -217,6 +217,10 @@ bool ByteCodeEmitter::jumpFalse(const LabelTy &Label, SourceInfo SI) {
   return emitJf(getOffset(Label), SI);
 }
 
+bool ByteCodeEmitter::jumpUnlessException(const LabelTy &Label, SourceInfo SI) {
+  return emitJmpNoException(getOffset(Label), SI);
+}
+
 bool ByteCodeEmitter::jump(const LabelTy &Label, SourceInfo SI) {
   return emitJmp(getOffset(Label), SI);
 }

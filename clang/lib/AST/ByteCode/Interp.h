@@ -357,12 +357,12 @@ inline bool AllocException(InterpState &S, const Descriptor *Desc) {
 
 bool Catch(InterpState &S, CodePtr OpPC);
 
-inline bool HasException(InterpState &S) {
+/// Whether an exception propagates through the current frame: the check
+/// after a call that may throw.
+inline bool exceptionInFlight(const InterpState &S) {
   assert(S.getContext().ExceptionsEnabled);
-  S.Stk.push<Boolean>(Boolean::from(S.ThrownValue && S.ThrownValue->Active &&
-                                    !S.ThrownValue->Caught &&
-                                    S.ThrownValue->Frame == S.Current));
-  return true;
+  return S.ThrownValue && S.ThrownValue->Active && !S.ThrownValue->Caught &&
+         S.ThrownValue->Frame == S.Current;
 }
 
 template <PrimType Name, class T = typename PrimConv<Name>::T>

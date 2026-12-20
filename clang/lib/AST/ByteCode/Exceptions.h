@@ -46,7 +46,7 @@ struct ThrowValue final {
   bool Caught = false;
   bool Active = false;
   /// The frame the exception is propagating through. Only an exception in the
-  /// current frame is seen by the check after a call (HasException): the
+  /// current frame is seen by the check after a call (JmpNoException): the
   /// destructors run while a frame unwinds are calls into frames of their own.
   const InterpFrame *Frame = nullptr;
   /// The function the throw is in.

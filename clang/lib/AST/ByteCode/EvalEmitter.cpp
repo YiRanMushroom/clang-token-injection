@@ -185,6 +185,15 @@ bool EvalEmitter::jumpFalse(const LabelTy &Label, SourceInfo SI) {
   return true;
 }
 
+bool EvalEmitter::jumpUnlessException(const LabelTy &Label, SourceInfo SI) {
+  if (isActive()) {
+    CurrentSource = SI;
+    if (!exceptionInFlight(S))
+      ActiveLabel = Label;
+  }
+  return true;
+}
+
 bool EvalEmitter::jump(const LabelTy &Label, SourceInfo SI) {
   if (isActive()) {
     CurrentSource = SI;
