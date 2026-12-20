@@ -11241,6 +11241,11 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
 
     if (!NewFD->isInvalidDecl() && NewFD->hasAttr<TIMacroAttr>())
       TokenInjection().checkMacroRedeclaration(NewFD);
+    if (getLangOpts().Decorators) {
+      TokenInjection().decorators().takeWrittenParameters(D, NewFD);
+      if (!NewFD->isInvalidDecl())
+        TokenInjection().decorators().checkWrittenParameters(NewFD);
+    }
 
     NamedDecl *PrincipalDecl = (FunctionTemplate
                                 ? cast<NamedDecl>(FunctionTemplate)

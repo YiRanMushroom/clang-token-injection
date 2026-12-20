@@ -52,6 +52,7 @@ class DeclContext;
 class DeclaratorDecl;
 class Expr;
 enum class InjectedPosition;
+class Declarator;
 class FieldDecl;
 class FriendDecl;
 struct InjectionContext;
@@ -579,6 +580,17 @@ public:
   /// \p Pattern on those of \p CallOp. Those of a generic lambda run on each
   /// specialization of its call operator (specializationUsed).
   void lambdaInstantiated(const CXXMethodDecl *Pattern, CXXMethodDecl *CallOp);
+  /// The parameter-declaration-clause of the member function declarator \p D
+  /// had parameters rewritten by token decorators or macros, written as
+  /// \p Written: kept for the function \p D declares (takeWrittenParameters).
+  void noteWrittenParameters(const Declarator &D, const TokenSequence *Written);
+  /// Gives the function \p FD that \p D declares the parameters noted for
+  /// \p D, if any (TIWrittenParameters).
+  void takeWrittenParameters(const Declarator &D, FunctionDecl *FD);
+  /// \p FD is declared: a definition of a member function outside its class
+  /// writes the rewritten parameters with the tokens of the declaration in
+  /// the class; an error otherwise.
+  void checkWrittenParameters(FunctionDecl *FD);
   /// The block-scope function declaration \p FD in template code has been
   /// instantiated from \p Pattern: runs the decorators of the parameters of
   /// \p Pattern on those of \p FD.
@@ -679,6 +691,17 @@ private:
   /// The specializations' member functions whose parameters a rewrite
   /// changed with no body written in the class to read again (canonical).
   llvm::SmallPtrSet<const FunctionDecl *, 4> RewrittenWithoutBody;
+  /// Gives the specialization \p FD, whose parameters were rewritten, the
+  /// body as written of the definition of \p Pattern (TIWrittenBody); false
+  /// if \p Pattern has no such definition yet.
+  bool giveWrittenBody(const FunctionDecl *Pattern, FunctionDecl *FD);
+  /// noteWrittenParameters: the declarator, its name's location and the
+  /// tokens.
+  struct PendingWritten {
+    const Declarator *D = nullptr;
+    SourceLocation NameLoc;
+    const TokenSequence *Written = nullptr;
+  } PendingWrittenParameters;
   /// The parameters a rewrite gave specializations' member functions: their
   /// default arguments are their own.
   llvm::SmallPtrSet<const ParmVarDecl *, 4> RewriteGiven;

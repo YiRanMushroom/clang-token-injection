@@ -78,8 +78,24 @@ template <class T> struct D {
 };
 static_assert(D<int>().f() == 10);
 
-// Not yet: a member defined outside its class, whose definition has the
-// parameters as written.
-template <class T> struct O { void f(@with_tag T v); }; // expected-error {{a decorator that takes tokens on a parameter of a function in a template is not supported yet}}
-template <class T> void O<T>::f(T v) {}
-void use_o() { O<int>().f(1); }
+// A member defined outside its class writes the rewritten parameter with the
+// tokens of the declaration, the decorator included: it is rewritten for each
+// specialization as the declaration is, and its body is read with the
+// specialization's parameters.
+template <class T> struct O {
+  constexpr int f(@count_too T v);
+  constexpr int g(@count_too T v);
+};
+template <class T> constexpr int O<T>::f(@count_too T v) { return n + 1; }
+static_assert(O<int>().f(1, 2) == 3);
+// A specialization declared before the definition is read.
+O<long> early;
+template <class T> constexpr int O<T>::g(@count_too T v) { return n; }
+static_assert(O<long>().g(1, 4) == 4);
+// Anything else is an error.
+template <class T> struct WP { // expected-note {{defined here}}
+  void f(@with_tag T v);
+  void g(@with_tag T v); // expected-note {{the declaration rewrites these parameters}}
+};
+template <class T> void WP<T>::f(T v, tag_t) {} // expected-error {{out-of-line definition of 'f' does not match any declaration in 'WP<T>'}}
+template <class T> void WP<T>::g(T v) {} // expected-error {{the definition of 'g' outside its class does not write the rewritten parameters with the tokens of its declaration}}

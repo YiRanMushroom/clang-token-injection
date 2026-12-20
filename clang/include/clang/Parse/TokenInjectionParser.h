@@ -581,6 +581,9 @@ public:
   struct ParameterRewrites {
     SourceLocation At;
     bool ByMacro = false;
+    /// Of a member function: the rewritten parameter-declarations as written
+    /// (TIWrittenParameters).
+    SmallVector<Token, 16> Written;
   };
   /// Parses the decorators at the current token, if any, of a parameter of
   /// the function or lambda \p Function (null: of a function type, where
@@ -1833,6 +1836,22 @@ private:
   /// up to the ',' or ')' that ends it (the extent Clang finds for a
   /// default argument).
   void collectParameterTokens(SmallVectorImpl<Token> &Out);
+  /// Whether the written rewritten parameters of \p Function are kept for
+  /// its definition outside the class (TIWrittenParameters): a member
+  /// function's declaration, in its class or outside it.
+  static bool keepsWrittenParameters(const Declarator &Function);
+  /// Reads the parameter-declaration at the current token, from its first
+  /// decorator, into \p Out, and puts it back to be parsed.
+  void readWrittenParameter(SmallVectorImpl<Token> &Out);
+  /// Consumes the body of the function definition at the current token, its
+  /// ctor-initializer and handlers included, into \p Body; false (the error
+  /// reported, the declaration skipped) if its prologue is malformed.
+  bool storeFunctionBody(CachedTokens &Body);
+  /// A member function of a class template defined outside the class, whose
+  /// parameters are rewritten for each specialization: its body as written is
+  /// kept (keepWrittenBody) and \p Body holds the template's own. Input if
+  /// \p FnDecl is not one.
+  BodyAction keepOutOfClassBody(Decl *FnDecl, CachedTokens &Body);
   /// Runs the decorators \p Work, which take tokens, on the tokens of the
   /// parameter-declaration at the current token and puts what they give in
   /// its place. A decorator that takes a reflection, brought in by then(),

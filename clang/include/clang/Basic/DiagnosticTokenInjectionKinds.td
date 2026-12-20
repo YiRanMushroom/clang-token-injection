@@ -513,6 +513,12 @@ def err_ti_decorator_no_declaration : Error<
 def err_ti_decorator_on_parameter : Error<
   "a %select{decorator that takes tokens|macro}0 on a parameter of a function "
   "in a template is not supported yet">;
+def err_ti_written_parameters_mismatch : Error<
+  "the definition of %0 outside its class does not write the rewritten "
+  "parameters with the tokens of its declaration">;
+def note_ti_written_parameters : Note<
+  "%select{the declaration rewrites these parameters|the declaration rewrites "
+  "no parameter}0">;
 def err_ti_parameter_rewrite_of_template : Error<
   "cannot apply a %select{token decorator|macro}0 to a parameter of "
   "%select{function template %2|a generic lambda}1">;
