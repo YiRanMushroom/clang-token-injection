@@ -3573,6 +3573,12 @@ Decl *TemplateDeclInstantiator::VisitFunctionDecl(
       PrincipalDecl->isInIdentifierNamespace(Decl::IDNS_Ordinary))
     PrincipalDecl->setNonMemberOperator();
 
+  // Token injection: the decorators of a block-scope function's parameters
+  // run with the template code around it.
+  if (SemaRef.getLangOpts().Decorators && Function->isLocalExternDecl())
+    SemaRef.TokenInjection().decorators().localFunctionInstantiated(D,
+                                                                    Function);
+
   return Function;
 }
 

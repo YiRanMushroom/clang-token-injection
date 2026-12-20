@@ -579,6 +579,10 @@ public:
   /// \p Pattern on those of \p CallOp. Those of a generic lambda run on each
   /// specialization of its call operator (specializationUsed).
   void lambdaInstantiated(const CXXMethodDecl *Pattern, CXXMethodDecl *CallOp);
+  /// The block-scope function declaration \p FD in template code has been
+  /// instantiated from \p Pattern: runs the decorators of the parameters of
+  /// \p Pattern on those of \p FD.
+  void localFunctionInstantiated(const FunctionDecl *Pattern, FunctionDecl *FD);
   /// Whether a decorator of the parameter \p Param is running, on any
   /// declaration of its function.
   bool isDecoratingParameter(const ParmVarDecl *Param) const;

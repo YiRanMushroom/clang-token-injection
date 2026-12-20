@@ -2074,6 +2074,15 @@ void SemaDecorator::runOnParameterTokens(SmallVectorImpl<Expr *> &Work,
     Discarded = true;
 }
 
+void SemaDecorator::localFunctionInstantiated(const FunctionDecl *Pattern,
+                                              FunctionDecl *FD) {
+  if (FD->getLexicalDeclContext()->isDependentContext())
+    return;
+  RunContext Ctx;
+  runInstantiatedParameterDecorators(Pattern, FD,
+                                     S.getTemplateInstantiationArgs(FD), Ctx);
+}
+
 void SemaDecorator::lambdaInstantiated(const CXXMethodDecl *Pattern,
                                        CXXMethodDecl *CallOp) {
   if (CallOp->getDescribedFunctionTemplate() ||
