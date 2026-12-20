@@ -286,7 +286,7 @@ llvm::Error BackgroundIndex::index(tooling::CompileCommand Cmd) {
                               std::move(*Buf), std::move(FS), IgnoreDiags);
   if (!Clang)
     return error("Couldn't build compiler instance");
-  // gcpp's generated view (spec 18.3): this compile reads the file whole,
+  // gcpp's generated view: this compile reads the file whole,
   // its headers included.
   if (Clang->getLangOpts().TokenInjection)
     if (std::optional<std::string> View =

@@ -214,7 +214,7 @@ bool isInTokenInjectionMacroCall(const SourceManager &SM, SourceLocation Loc);
 SourceLocation decoratorNameLoc(SourceLocation Loc,
                                 const syntax::TokenBuffer &TB);
 
-/// Token injection (recon/spec/behavior.md 18.2): what a macro call, a
+/// Token injection: what a macro call, a
 /// block or a decorator produced, as the parser read it.
 struct TokenInjectionOutput {
   enum Kinds { MacroCall, Block, Decorator };

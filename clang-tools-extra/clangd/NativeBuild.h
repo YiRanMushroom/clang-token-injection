@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// gcpp (spec 18.3, "clangd builds what it needs"): when a file with native code
+// gcpp: when a file with native code
 // is saved, clangd builds that module's native library with the build's own
 // step (gcpp/native.ninja of the gcpp CMake package, that library only). The
 // build directory's gcpp/build.lock keeps clangd and the user's build from
