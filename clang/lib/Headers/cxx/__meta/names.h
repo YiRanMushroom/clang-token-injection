@@ -8,7 +8,7 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * [meta.reflection.operators], [meta.reflection.names] (G1).
+ * [meta.reflection.operators], [meta.reflection.names].
  *
  * Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942
  * (libcxx/include/meta: enum operators, operator_of, symbol_of, u8symbol_of,
@@ -96,13 +96,13 @@ consteval u8string_view __u8view_of(const char8_t *__s, const char *__same) {
 
 // A template, so that in native code std::meta::native::symbol_of (found
 // along with this one by argument-dependent lookup on the enumeration) is
-// chosen (4.4).
+// chosen.
 template <class = void> consteval string_view symbol_of(operators __op) {
   return __view_of(__symbol_of<char>(__op));
 }
 // A template, so that in native code std::meta::native::u8symbol_of (found
 // along with this one by argument-dependent lookup on the enumeration) is
-// chosen (4.4).
+// chosen.
 template <class = void>
 consteval u8string_view u8symbol_of(operators __op) {
   const char8_t *__s = __symbol_of<char8_t>(__op);
@@ -127,7 +127,7 @@ consteval u8string_view u8display_string_of(info __r) {
 
 /// The name of the entity \p __r for the linker, under the target's ABI (a
 /// class or enumeration: the name of its type_info); throws if it has none
-/// (has_linkage_name, recon/spec/behavior.md 16e).
+/// (has_linkage_name).
 consteval string_view linkage_name_of(info __r) {
   return __view_of(__builtin_meta_linkage_name_of(__r));
 }

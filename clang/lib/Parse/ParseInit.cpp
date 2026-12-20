@@ -452,7 +452,7 @@ ExprResult Parser::ParseBraceInitializer() {
   while (true) {
     PreferredType.enterFunctionArgument(Tok.getLocation(), RunSignatureHelp);
 
-    // A macro call where an initializer-clause stands (spec 3.1); one that
+    // A macro call where an initializer-clause stands; one that
     // brings nothing before the '}' is as if it were not there.
     if (TokenInjection->trySpliceMacroCall(
             TokenInjectionParser::MacroCallSite::CastExpression) &&

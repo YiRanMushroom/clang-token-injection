@@ -149,7 +149,7 @@ ExprResult SemaTokenInjection::CheckBuiltinFunctionCall(unsigned BuiltinID,
 }
 
 //===----------------------------------------------------------------------===//
-// The hiding marker (T2-HIDE)
+// The hiding marker
 //===----------------------------------------------------------------------===//
 
 void SemaTokenInjection::checkHidingMarkers(Declarator &D) {

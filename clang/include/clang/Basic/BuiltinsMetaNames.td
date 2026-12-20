@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The names and source locations metafunction builtins (G1). Evaluated by
+// The names and source locations metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaNames.cpp; calls checked by
 // clang/lib/Sema/SemaMetaNames.cpp.
 //
@@ -32,10 +32,10 @@ def MetaOperatorOf : CXXMetaBuiltin<"operator_of",
 def MetaSourceLocationOf : CXXMetaBuiltin<"source_location_of",
     "void const*(std::meta::info)", [NoThrow]>;
 // A 64-bit hash of a reflection: FNV-1a over its Itanium mangling as a
-// template argument, from "Dm" on (an extension; spec shared with GCC).
+// template argument, from "Dm" on (an extension shared with GCC).
 def MetaHash : CXXMetaBuiltin<"hash",
     "size_t(std::meta::info)", [NoThrow]>;
-// Spec 16e: the name for the linker under the target's ABI.
+// The name for the linker under the target's ABI.
 def MetaLinkageNameOf : CXXMetaBuiltin<"linkage_name_of",
     "char const*(std::meta::info)", [NoThrow]>;
 def MetaHasLinkageName : CXXMetaBuiltin<"has_linkage_name",

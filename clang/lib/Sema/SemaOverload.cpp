@@ -1378,10 +1378,10 @@ template <typename AttrT> static bool hasExplicitAttr(const FunctionDecl *D) {
   return false;
 }
 
-/// Token injection (spec 3.6): an operator macro is tried before the
+/// Token injection: an operator macro is tried before the
 /// operator functions and the built-in operators. If one of the macros is
 /// viable, only the macros take part; otherwise none does. A macro is never
-/// a rewritten candidate. In a template (spec 3.7) the candidates are those
+/// a rewritten candidate. In a template the candidates are those
 /// of standard C++: visible at the definition, plus those found through the
 /// operand types at the instantiation.
 static void preferOperatorMacros(Sema &S, OverloadCandidateSet &CS) {
@@ -1419,11 +1419,11 @@ static bool IsOverloadOrOverrideImpl(Sema &SemaRef, FunctionDecl *New,
   if (New->isMain())
     return false;
 
-  // Token injection (spec 3.6): an operator macro and an operator function
+  // Token injection: an operator macro and an operator function
   // with the same parameters coexist.
   if (New->hasAttr<TIMacroAttr>() != Old->hasAttr<TIMacroAttr>())
     return true;
-  // Spec 3.2: name!(...) and name!(this ..., ...) are different macros
+  // name!(...) and name!(this ..., ...) are different macros
   // (one is called without a receiver, the other with one), whatever their
   // parameters.
   if (const auto *NA = New->getAttr<TIMacroAttr>())
@@ -10718,7 +10718,7 @@ void Sema::AddBuiltinOperatorCandidates(OverloadedOperatorKind Op,
   case OO_Comma:
   case OO_Arrow:
   case OO_Coawait:
-  case OO_ReturnVoid: // never an operator call (spec 16c)
+  case OO_ReturnVoid: // never an operator call
     // C++ [over.match.oper]p3:
     //   -- For the operator ',', the unary operator '&', the
     //      operator '->', or the operator 'co_await', the
@@ -11322,7 +11322,7 @@ bool clang::isBetterOverloadCandidate(
   if (HasBetterConversion && !HasWorseConversion)
     return true;
 
-  // Token injection, macros (spec 3.4): when all positions are equal, the
+  // Token injection, macros: when all positions are equal, the
   // declaration without '...' is better, so that a catch-all never collides
   // with an exact declaration.
   if (!HasBetterConversion && !HasWorseConversion && Cand1.Function &&
@@ -15822,7 +15822,7 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
   if (DefaultedFn)
     CandidateSet.exclude(DefaultedFn);
   LookupOverloadedBinOp(CandidateSet, Op, Fns, Args, PerformADL);
-  // Token injection: non-member operator= macros (T2-OPER-FORM).
+  // Token injection: non-member operator= macros.
   if (Op == OO_Equal && getLangOpts().ProcMacro)
     TokenInjection().addNonMemberOperatorMacros(Op, OpLoc, Args,
                                                 CandidateSet);
@@ -15848,7 +15848,7 @@ ExprResult Sema::CreateOverloadedBinOp(SourceLocation OpLoc,
 
         // An operator macro expands for the operator it declares, with the
         // operands as written; a rewritten candidate is an error (token
-        // injection, T2-OPER-FORM).
+        // injection).
         if (Best->RewriteKind && FnDecl->hasAttr<TIMacroAttr>()) {
           TokenInjection().diagnoseMacroUse(FnDecl, OpLoc,
                                             /*Rewritten=*/true);
@@ -16402,7 +16402,7 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
 
   // Add operator candidates that are member functions.
   AddMemberOperatorCandidates(OO_Subscript, LLoc, Args, CandidateSet);
-  // Token injection: non-member operator[] macros (T2-OPER-FORM).
+  // Token injection: non-member operator[] macros.
   if (getLangOpts().ProcMacro)
     TokenInjection().addNonMemberOperatorMacros(OO_Subscript, LLoc, Args,
                                                 CandidateSet);
@@ -16423,7 +16423,7 @@ ExprResult Sema::CreateOverloadedArraySubscriptExpr(SourceLocation LLoc,
 
       if (FnDecl) {
         // An operator macro (possibly a non-member) is expanded by the parser
-        // or diagnosed (token injection, T2-OPER-FORM).
+        // or diagnosed (token injection).
         if (FnDecl->hasAttr<TIMacroAttr>()) {
           DiagnoseUseOfDecl(FnDecl, LLoc);
           return ExprError();
@@ -16936,7 +16936,7 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
                        Object.get()->Classify(Context), Args, CandidateSet,
                        /*SuppressUserConversion=*/false);
   }
-  // Token injection: non-member operator() macros (T2-OPER-FORM).
+  // Token injection: non-member operator() macros.
   if (getLangOpts().ProcMacro) {
     SmallVector<Expr *, 4> OperatorArgs{Object.get()};
     OperatorArgs.append(Args.begin(), Args.end());
@@ -17095,7 +17095,7 @@ Sema::BuildCallToObjectOfClassType(Scope *S, Expr *Obj,
   }
 
   // An operator macro (possibly a non-member) is expanded by the parser or
-  // diagnosed (token injection, T2-OPER-FORM).
+  // diagnosed (token injection).
   if (Best->Function->hasAttr<TIMacroAttr>()) {
     DiagnoseUseOfDecl(Best->Function, LParenLoc);
     return ExprError();

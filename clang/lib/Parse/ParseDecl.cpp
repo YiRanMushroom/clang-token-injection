@@ -476,7 +476,7 @@ bool Parser::ParseAttributeArgumentList(
   while (true) {
     ExprResult Expr;
     // An argument that names a declaration is written as a name: a splice
-    // in it is ill-formed (as GCC, whose 'cleanup' takes an identifier), and
+    // in it is ill-formed ('cleanup' takes an identifier), and
     // -fsplice-wrap-stress does not wrap the name.
     std::optional<SemaReflection::SpliceProhibitedScope> NoSplice;
     if (ArgsProperties.isDeclArg(Arg))
@@ -1953,7 +1953,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclaration(DeclaratorContext Context,
   switch (Tok.getKind()) {
   case tok::kw_template:
     // C++26: 'template [: r :]<args>::name' starts a qualified type name,
-    // not a template declaration or explicit instantiation (as GCC).
+    // not a template declaration or explicit instantiation.
     if (getLangOpts().Reflection &&
         NextToken().isOneOf(tok::l_splice, tok::annot_splice)) {
       CXXScopeSpec SS;
@@ -2448,7 +2448,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
     return Actions.FinalizeDeclaratorGroup(getCurScope(), DS, ThisDecl);
   }
 
-  // Spec 3a.2: an out-of-class definition of a static data member of a class
+  // An out-of-class definition of a static data member of a class
   // template whose member list is read late is read with it.
   if (getLangOpts().ExperimentalMacroSupport &&
       TokenInjection->keepOutOfClassVariable(D, TemplateInfo))
@@ -2463,7 +2463,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
     DeclsInGroup.push_back(FirstDecl);
 
   // The decorators of a function or variable that no earlier hook took run
-  // at the end of its declarator (T7-DECLTOKENS).
+  // at the end of its declarator.
   if (getLangOpts().Decorators)
     TokenInjection->onInitDeclaratorEnd(FirstDecl);
 
@@ -2493,7 +2493,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclGroup(ParsingDeclSpec &DS,
           << TemplateInfo.Kind;
     }
 
-    // A decorated declaration declares a single entity (T4-DEC).
+    // A decorated declaration declares a single entity.
     if (getLangOpts().Decorators)
       TokenInjection->onSecondDeclarator(CommaLoc);
 
@@ -2701,7 +2701,7 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     }
   }
 
-  // The decorators of a variable run before its initializer (T4-DEC); they
+  // The decorators of a variable run before its initializer; they
   // may replace it (std::meta::set_initializer): it is then parsed from the
   // tokens they leave.
   SourceLocation InitStart = Tok.getLocation();
@@ -2753,7 +2753,7 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
       }
 
       PreferredType.enterVariableInit(Tok.getLocation(), ThisDecl);
-      // Spec 3a.2: a variable template's initializer that uses macros is
+      // A variable template's initializer that uses macros is
       // read at the instantiation.
       ExprResult Init;
       if (getLangOpts().ExperimentalMacroSupport &&
@@ -2861,7 +2861,7 @@ Decl *Parser::ParseDeclarationAfterDeclaratorAndAttributes(
     break;
   }
   case InitKind::Uninitialized: {
-    // is_well_formed (spec 2.7): at the cut-off, an initializer may still
+    // is_well_formed: at the cut-off, an initializer may still
     // follow; the declaration is not finished.
     if (TokenInjection && TokenInjection->atCutOffToken()) {
       cutOffParsing();
@@ -5707,13 +5707,13 @@ void Parser::ParseEnumBody(SourceLocation StartLoc, Decl *EnumDecl,
 
   // Parse the enumerator-list.
   while (Tok.isNot(tok::r_brace)) {
-    // A macro call where an enumerator stands (spec 3.1); one that brings
+    // A macro call where an enumerator stands; one that brings
     // nothing before the '}' is as if it were not there.
     if (TokenInjection->trySpliceMacroCall(
             TokenInjectionParser::MacroCallSite::Enumerator) &&
         Tok.is(tok::r_brace))
       break;
-    // Decorators '@d enumerator' (spec 7.5): they run when the enumerator
+    // Decorators '@d enumerator': they run when the enumerator
     // has been declared; the tokens of a replacement are enumerators, parsed
     // in its place.
     std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
@@ -7662,7 +7662,7 @@ void Parser::ParseFunctionDeclarator(Declarator &D,
     ProhibitAttributes(FnAttrs);
   } else {
     // The default arguments of a decorated function declared outside a class
-    // are cached and parsed after its decorators (T4-SELF).
+    // are cached and parsed after its decorators.
     bool DeferDefaultArgs = getLangOpts().Decorators && TokenInjection &&
                             TokenInjection->defersDefaultArguments(D);
     if (Tok.isNot(tok::r_paren)) {
@@ -8107,7 +8107,7 @@ void Parser::ParseParameterDeclarationClause(
           if (getLangOpts().Decorators)
             TokenInjection->recordUnparsedDefaultArgument(Param, *DefArgToks);
           // Those of a decorated function declared outside a class are not
-          // part of its declaration until its decorators have run (T4-SELF).
+          // part of its declaration until its decorators have run.
           if (DeferDefaultArgs)
             TokenInjection->deferDefaultArgument(Param, std::move(DefArgToks));
           else
@@ -8118,7 +8118,7 @@ void Parser::ParseParameterDeclarationClause(
           ConsumeToken();
           ArgStartLoc = Tok.getLocation();
 
-          // Spec 3a.2: a default argument of a template that uses macros
+          // A default argument of a template that uses macros
           // is read at the instantiation.
           ExprResult Kept;
           if (getLangOpts().ExperimentalMacroSupport && TemplateParameterDepth)
@@ -8672,7 +8672,7 @@ TypeResult Parser::ParseTypeFromString(StringRef TypeStr, StringRef Context,
   // The tokens of the string are not tokens of the translation unit, nor is
   // the current token entered again after them: the token watchers (clangd's
   // token buffer, token reflections) do not see them. A native call asks for
-  // a type by name wherever the parser is (4.4).
+  // a type by name wherever the parser is.
   auto Watcher = PP.takeTokenWatcher();
   llvm::scope_exit RestoreWatcher(
       [&] { PP.setTokenWatcher(std::move(Watcher)); });

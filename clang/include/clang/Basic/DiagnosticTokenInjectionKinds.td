@@ -39,8 +39,8 @@ def err_ti_tokens_after_injected_expression : Error<
 def err_ti_unexpected_injected_token : Error<
   "unexpected token in injected tokens">;
 
-// Injection (T1-INJECT).
-// Block expressions (spec 16a).
+// Injection.
+// Block expressions.
 def err_ti_value_part_missing : Error<
   "%select{an 'if' with a value has no 'else'|a 'switch' with a value has no "
   "'default' label}0">;
@@ -70,7 +70,7 @@ def note_ti_inject_outside_block : Note<
 def note_ti_inject_bad_target : Note<
   "first argument of 'queue_injection' does not represent a namespace or a "
   "class">;
-// Edits of entities (T4-ADD; __builtin_ti_edit).
+// Edits of entities (__builtin_ti_edit).
 def note_ti_set_body_not_function : Note<"'set_body' applies to a function">;
 def note_ti_set_body_here : Note<"body given by 'set_body' here">;
 def note_ti_set_body_bad_start : Note<
@@ -140,16 +140,16 @@ def err_ti_injection_closes_definition : Error<
 def err_ti_injection_unexpected_close_brace : Error<
   "unexpected '}' in injected token sequence">;
 // Tokens produced by metaprogramming cannot change the module structure of the
-// translation unit (T1-MODDECL; GCC cp_reject_module_tokens).
+// translation unit.
 def err_ti_injected_module_decl : Error<
   "cannot inject %select{a module-declaration|an import-declaration}0">;
 // One level of the expansion chain of a diagnostic in injected tokens (the
-// kind is SrcMgr::ExpansionKind minus one; an operator macro's call has no
-// name at its site).
+// kind is SrcMgr::ExpansionKind minus one; the call of an operator macro is
+// named by its operator).
 // After a diagnostic on tokens of tokenize with a text_origin, at the call.
 def note_ti_text_origin : Note<"in tokens made by tokenize here">;
 def note_ti_expansion : Note<
-  "%select{in expansion of %select{macro '%1'|an operator macro}2|"
+  "%select{in expansion of %select{macro|operator macro}2 '%1'|"
   "in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
   "in initializer set here by set_initializer}0">;
@@ -188,7 +188,7 @@ def err_ti_interp_level : Error<
   "one it is in">;
 def note_ti_interp_level : Note<
   "each '^' after the backslash goes one literal outward">;
-// Spec 3.6: operator macros are found by lookup around the expression and
+// Operator macros are found by lookup around the expression and
 // through the operand types, never in the class of an operand.
 def err_ti_operator_macro_member : Error<
   "operator macro %0 declared in a class must be a friend">;
@@ -196,7 +196,7 @@ def err_ti_interp_separator_without_pack : Error<
   "a separator after ';' needs a pack expansion '...' before it">;
 def err_ti_interp_extra_separator : Error<
   "an interpolation has at most one separator">;
-// An operand that std::meta::__interpolable rejects (GCC 70a151375c7).
+// An operand that std::meta::__interpolable rejects.
 def err_ti_interp_not_interpolable : Error<
   "cannot interpolate value of type %0 into a token sequence">;
 def note_ti_interp_reflect_constant : Note<
@@ -230,7 +230,7 @@ def note_ti_not_entity_token : Note<
 def err_ti_bad_token_builtin_call : Error<
   "%0: %1">;
 
-// Token reflections (T7-REC; the what() texts of their std::meta::exception).
+// Token reflections (the what() texts of their std::meta::exception).
 def note_ti_tokrefl_not_kind : Note<
   "reflection does not represent a %select{function parameter|non-static data "
   "member|function|class|class definition|function body|declaration whose "
@@ -268,7 +268,7 @@ def remark_native_source : Remark<
   "compiling: %3|linking|built by another compiler}2">,
   InGroup<DiagGroup<"native-source">>, DefaultRemark, ShowInSystemHeader;
 
-// Native compile-time code (recon/spec/behavior.md 4.3; SemaNative.cpp).
+// Native compile-time code (SemaNative.cpp).
 def err_native_decorate_kind : Error<
   "decorator '%select{native_consteval|native_consteval_implementation}0' "
   "%select{cannot be applied to a member function|requires a 'consteval' "
@@ -370,7 +370,7 @@ def note_ti_native_decorate_failed : Note<"%0 failed">;
 def err_native_ref_misuse : Error<
   "'__builtin_ti_native_ref': %0">;
 
-// Raw-token macro calls name!(...) (T2-CALL).
+// Raw-token macro calls name!(...).
 def err_ti_macro_not_consteval : Error<
   "%0, which is not 'consteval', is not a macro">;
 def err_ti_macro_bad_result : Error<
@@ -392,14 +392,13 @@ def note_ti_macro_query_outside_call : Note<
   "'%0' not evaluated in the expansion of a macro call">;
 def err_ti_macro_receiver_unavailable : Error<
   "the tokens of the receiver of macro %0 are not available here">;
-// Macros are not members; a class has friend macros (T2-FRIENDMAC, GCC
-// round 3).
+// Macros are not members; a class has friend macros.
 def err_ti_macro_no_friend_macro : Error<
   "%0 has no friend macro named %1">;
 def err_ti_macro_friend_both : Error<
   "%0 has both a raw-token macro and expression macros named %1 as friends">;
 
-// Expression and operator macros (T2-OPER). %select{expression|operator}0.
+// Expression and operator macros. %select{expression|operator}0.
 def err_ti_macro_decl_expected_impl : Error<
   "expected '= implementation' after the parameters of "
   "%select{expression|operator}0 macro %1">;
@@ -473,12 +472,12 @@ def err_ti_macro_reflected : Error<
 def note_ti_macro_of_name : Note<
   "%0 is a macro">;
 
-// The hiding marker auto new v = f(v); (T2-HIDE).
+// The hiding marker auto new v = f(v);.
 def err_ti_hiding_marker_misplaced : Error<
   "new can only mark a variable declared in a block scope of a function "
   "body">;
 
-// Decorators @d declaration (T4-DEC).
+// Decorators @d declaration.
 def err_ti_decorator_expected_name : Error<
   "expected a name or '(' after '@'">;
 def err_ti_static_block_exported : Error<
@@ -527,11 +526,11 @@ def err_ti_decorator_bad_return : Error<
 def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
-// M9: a std::meta::exception that escapes a consteval block or a decorator
+// A std::meta::exception that escapes a consteval block or a decorator
 // call. The note is what the evaluation reports, at the throw (not shown: %2
 // the entity the exception carries, its from(), or null; %3 the raw location
 // its where() names, or 0); the caller turns it into the error at where(),
-// with the message as its text, and a note at from() (spec 2.1).
+// with the message as its text, and a note at from().
 def note_ti_uncaught_meta_exception : Note<
   "uncaught exception of type %0: '%1'">;
 def err_ti_meta_exception_escaped : Error<"%0">;
@@ -598,8 +597,7 @@ def note_ti_work_queue_again : Note<
 def err_ti_on_finalize_result : Error<
   "a metafunction %select{run by 'on_finalize'|applied with "
   "'queue_meta_function'}1 cannot return '%0'">;
-// Additions to a complete class by its own on_finalize metafunctions (T4-ADD;
-// GCC "Additions to a complete class").
+// Additions to a complete class by its own on_finalize metafunctions.
 def err_ti_complete_class_addition : Error<
   "cannot add %select{a non-static data member|a virtual function|a function "
   "that overrides a virtual function|a constructor|a destructor|"
@@ -632,7 +630,7 @@ def err_ti_decorator_macro_expansion : Error<
   "the expansion of a decorator macro may contain only decorators and "
   "attributes">;
 
-// Native modules (recon/spec/behavior.md 4.5). %select index: 0 target,
+// Native modules. %select index: 0 target,
 // 1 native, 2 native and target.
 def err_ti_version_word_twice : Error<"%0 is written twice">;
 def err_ti_no_module_file_of_version : Error<

@@ -99,7 +99,7 @@ class TokenLexer {
 
   /// Token injection: the token sequence literals open in the tokens of a
   /// token stream read so far. A macro declared without '!' is not called in
-  /// the tokens of a literal (recon/spec/behavior.md 1.1, 3.10).
+  /// the tokens of a literal.
   TokenSequenceLiteralTracker Literals;
 
   /// When true, the produced tokens have Token::IsReinjected flag set.

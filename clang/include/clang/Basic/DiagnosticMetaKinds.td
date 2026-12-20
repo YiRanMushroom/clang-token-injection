@@ -25,7 +25,7 @@ let Component = "Meta" in {
 let CategoryName = "Reflection Issue" in {
 
 //===----------------------------------------------------------------------===//
-// Builtin infrastructure (R0).
+// Builtin infrastructure.
 //===----------------------------------------------------------------------===//
 
 def note_meta_requires_sema : Note<
@@ -56,7 +56,7 @@ def err_meta_builtin_requires_pointer_argument : Error<
 def metafn_expected_reflection_of : Note<"expected a reflection of %0">;
 def metafn_expected_reflection_of_but_got : Note<
   "expected a reflection of %0, but got %1">;
-// R10C: an error <meta> detects itself (__builtin_meta_library_error).
+// An error <meta> detects itself (__builtin_meta_library_error).
 def note_meta_library_error : Note<"%0">;
 def metafn_no_associated_property : Note<
   "%0 has no %select{type|parent}1">;
@@ -151,18 +151,18 @@ def metafn_injected_decl_non_plainly_consteval : Note<
 def metafn_cannot_annotate : Note<"cannot attach an annotation to %0">;
 
 //===----------------------------------------------------------------------===//
-// Group sections (G1-G6, R5, R7, R8, R12): append below, one section each.
+// One section per group of metafunctions.
 //===----------------------------------------------------------------------===//
 
 //===----------------------------------------------------------------------===//
-// G5: types, traits and layout.
+// Types, traits and layout.
 //===----------------------------------------------------------------------===//
 
 def note_meta_type_trait_not_applicable : Note<
   "'std::meta::%0' cannot be applied to %1">;
 
 //===----------------------------------------------------------------------===//
-// R5: data member descriptions and define_aggregate.
+// Data member descriptions and define_aggregate.
 //===----------------------------------------------------------------------===//
 
 def note_meta_data_member_spec_invalid : Note<
@@ -190,7 +190,7 @@ def note_meta_injected_decl_outside_cone : Note<
   "%2 encloses one of them but not the other">;
 
 //===----------------------------------------------------------------------===//
-// P4101 consteval-only values (R11).
+// P4101 consteval-only values.
 //===----------------------------------------------------------------------===//
 
 def err_consteval_only_value_in_variable : Error<

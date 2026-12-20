@@ -888,7 +888,7 @@ void ASTDeclWriter::VisitFunctionDecl(FunctionDecl *D) {
   FunctionDeclBits.addBit(D->isDestroyingOperatorDelete());
   FunctionDeclBits.addBit(D->isTypeAwareOperatorNewOrDelete());
   // Whether an immediate-escalating function escalated: an importer needs it
-  // to treat the function as immediate (recon/spec/behavior.md 6a).
+  // to treat the function as immediate.
   FunctionDeclBits.addBit(D->BodyContainsImmediateEscalatingExpressions());
   Record.push_back(FunctionDeclBits);
 

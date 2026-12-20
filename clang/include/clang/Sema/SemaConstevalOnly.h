@@ -31,9 +31,6 @@
 // context ends (once it is known whether the initializer is manifestly
 // constant-evaluated).
 //
-// Behaviour as the GCC fork (check_out_of_consteval_use, store_init_value;
-// gcc/cp/reflect.cc, gcc/cp/typeck2.cc); written for this port, no code taken.
-//
 //===----------------------------------------------------------------------===//
 
 #ifndef LLVM_CLANG_SEMA_SEMACONSTEVALONLY_H
@@ -70,7 +67,7 @@ bool isConstevalOnlyLeaf(const ASTContext &Ctx, const Expr *E);
 /// variable or template parameter object, `b(1)` for `constexpr auto b =
 /// plus1;`), or null. Such a call is an immediate invocation, like a direct
 /// call of that function: a constant one is fine anywhere, and the callee is
-/// then no consteval-only leaf (GCC 9b278db6e55).
+/// then no consteval-only leaf.
 FunctionDecl *getConstevalOnlyCallee(const ASTContext &Ctx,
                                      const CallExpr *Call);
 

@@ -9,7 +9,7 @@
  *===-----------------------------------------------------------------------===
  *
  * [meta.reflection.substitute], [meta.reflection.result],
- * [meta.reflection.extract], constant_of and object_of (G6).
+ * [meta.reflection.extract], constant_of and object_of.
  *
  * Adapted from bloomberg/clang-p2996, branch p2996, commit 562409c7942
  * (libcxx/include/meta: can_substitute, substitute, extract,

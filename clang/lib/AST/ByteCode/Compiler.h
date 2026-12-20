@@ -505,6 +505,7 @@ private:
   bool emitExceptionExitCleanup(SourceInfo Loc);
   bool emitCatchHandlers(const CXXTryStmt *S, unsigned TryBlockStart,
                          unsigned TryBlockEnd, bool IsFunctionTryBlock = false);
+  bool initCatchVariable(const CXXCatchStmt *Handler, const CXXTryStmt *S);
 
 protected:
   /// Variable to storage mapping.

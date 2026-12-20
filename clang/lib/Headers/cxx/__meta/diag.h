@@ -131,7 +131,7 @@ constexpr void constexpr_error_str(__tag_string __tag,
 }
 
 // The errors <meta> and gtl raise themselves, written as the compiler
-// writes its own (spec 20): the error __msg and, if given, the note __note,
+// writes its own: the error __msg and, if given, the note __note,
 // at the program's call (the first outside system headers). __meta_report
 // goes on (more errors may follow); __meta_error, and __meta_end after
 // reports, end the evaluation there.

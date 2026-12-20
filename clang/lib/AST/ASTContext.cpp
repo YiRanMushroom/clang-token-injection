@@ -1204,7 +1204,7 @@ bool ASTContext::isInSameModule(const Module *M1, const Module *M2) const {
     if (Iter != SameModuleLookupSet.end())
       return Iter->second;
 
-    // The native version of a module is another module (spec 4.5).
+    // The native version of a module is another module.
     std::string Key = M->getPrimaryModuleInterfaceName().str();
     if (M->isNativeVersion())
       Key += "\x01native";
@@ -7837,7 +7837,7 @@ static bool hasSameOverloadableAttrs(const FunctionDecl *A,
   // Note that pass_object_size attributes are represented in the function's
   // ExtParameterInfo, so we don't need to check them here.
 
-  // Token injection (spec 3.2): name!(...) and name!(this ..., ...) are
+  // Token injection: name!(...) and name!(this ..., ...) are
   // different macros whatever their parameters; a macro is no function.
   const auto *AM = A->getAttr<TIMacroAttr>();
   const auto *BM = B->getAttr<TIMacroAttr>();
@@ -14166,7 +14166,7 @@ ASTContext::getUnnamedGlobalConstantDecl(QualType Ty,
 
 TemplateParamObjectDecl *
 ASTContext::getTemplateParamObjectDecl(QualType T, const APValue &V) const {
-  // Class types; array types for P3491 reflect_constant_array (R5).
+  // Class types; array types for P3491 reflect_constant_array.
   assert((T->isRecordType() || T->isArrayType()) &&
          "template param object of unexpected type");
 

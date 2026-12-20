@@ -1,4 +1,4 @@
-//===--- BlockExprValue.h - Jump expressions as operands (spec 16a) -------===//
+//===--- BlockExprValue.h - Jump expressions as operands -------===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// recon/spec/behavior.md 16a: return, break and continue are void
+// Return, break and continue are void
 // expressions like a throw expression, and a branch whose value is one of
 // them counts like a throw operand of ?:. With -ftoken-injection the parser
 // builds them as statement expressions that end with the jump; the value of
@@ -27,7 +27,7 @@ namespace clang {
 
 /// Whether \p E, an operand of ?:, never yields a value: a throw expression,
 /// or a void statement expression whose last statement is return, break,
-/// continue or such an expression (as the parser builds them for spec 16a),
+/// continue or such an expression (as the parser builds them),
 /// or a ?: of two of them.
 inline bool isJumpOperand(const Expr *E) {
   E = E->IgnoreImplicit()->IgnoreParenImpCasts();

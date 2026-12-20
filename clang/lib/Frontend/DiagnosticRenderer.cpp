@@ -134,7 +134,7 @@ void DiagnosticRenderer::emitBasicNote(StringRef Message) {
 void DiagnosticRenderer::emitIncludeStack(FullSourceLoc Loc, PresumedLoc PLoc,
                                           DiagnosticsEngine::Level Level) {
   // Text of tokenize with a text_origin is included at the tokenize call,
-  // which a note of its own shows (spec 1.3): it has no include stack.
+  // which a note of its own shows: it has no include stack.
   bool TextOrigin = Loc.isFileID() && isTextOriginBuffer(Loc.getManager(),
                                                          Loc.getFileID());
   FullSourceLoc IncludeLoc =

@@ -57,20 +57,19 @@ enum class InjectedTokensForm : unsigned {
   /// One expression, in place of the InjectedTokensExpr that owns the
   /// placeholder.
   Expression,
-  /// Spec 3a.2 (-fexperimental-macro-support): the whole body of a function
+  /// -fexperimental-macro-support: the whole body of a function
   /// template or of a generic lambda's call operator (from '{', ':' or
   /// 'try'), kept as tokens and read for each specialization as template
   /// code with its arguments known. It is the only statement of the
   /// function's body.
   FunctionBody,
-  /// A decorated block-scope declaration of a templated function (spec
-  /// 12.4), other than a class: the generator is its declaration statement.
+  /// A decorated block-scope declaration of a templated function, other than
+  /// a class: the generator is its declaration statement.
   /// An instantiation instantiates it, then runs its decorators on what it
   /// declares; tokens that replace it are parsed in its place, with the
   /// names visible before it (the bindings), and stand for it.
   Declaration,
 };
-
 
 /// What kind of name an InjectedTokensBinding makes visible to the injected
 /// tokens.
@@ -129,7 +128,7 @@ class InjectedTokensStmt final
   friend TrailingObjects;
 
   InjectedTokensForm Form = InjectedTokensForm::Statements;
-  /// Spec 3a.6: the kept code may leave out 'typename' and 'template' (the
+  /// The kept code may leave out 'typename' and 'template' (the
   /// setting of the translation unit that defines it).
   bool RelaxedNames = false;
   unsigned NumBindings;

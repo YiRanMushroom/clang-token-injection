@@ -1093,7 +1093,7 @@ void ClangdLSPServer::onCodeAction(const CodeActionParams &Params,
   std::map<ClangdServer::DiagRef, clangd::Diagnostic> ToLSPDiags;
   ClangdServer::CodeActionInputs Inputs;
 
-  // gcpp (spec 18.3): "native library for module 'geo' is out of date" has
+  // gcpp: "native library for module 'geo' is out of date" has
   // the quick fix "Build native code".
   std::vector<CodeAction> NativeFixes;
   for (const auto &LSPDiag : Params.context.diagnostics) {

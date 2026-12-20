@@ -93,6 +93,54 @@ bool TokenInjectionParser::attributesThenDecorator() {
   }
 }
 
+ExprResult TokenInjectionParser::parseNamedDecorator(bool &Stop) {
+  Token &Tok = P.Tok;
+  // '@' ::opt nested-name-specifier_opt name template-args_opt, then one
+  // call or, after a type, one braced-init-list (the decorator object).
+  // A '::' after the name continues it; written with white space before it
+  // ('@ns::d ::T f();') the declaration was meant to begin there.
+  unsigned N = Tok.is(tok::coloncolon) ? 1 : 0;
+  while (P.GetLookAheadToken(N).is(tok::identifier) &&
+         P.GetLookAheadToken(N + 1).is(tok::coloncolon)) {
+    if (P.GetLookAheadToken(N + 1).hasLeadingSpace()) {
+      P.Diag(P.GetLookAheadToken(N + 1),
+             diag::err_ti_decorator_scope_continues);
+      for (unsigned I = 0; I <= N; ++I)
+        P.ConsumeAnyToken();
+      Stop = true;
+      return ExprError();
+    }
+    N += 2;
+  }
+  if (Tok.isOneOf(tok::identifier, tok::coloncolon))
+    P.TryAnnotateTypeOrScopeToken();
+  if (!Tok.isOneOf(tok::identifier, tok::annot_cxxscope, tok::annot_template_id,
+                   tok::annot_typename)) {
+    P.Diag(Tok, diag::err_ti_decorator_expected_name);
+    skipBadDecorator(P, Tok);
+    Stop = true;
+    return ExprError();
+  }
+  // A type is followed by its construction, which the primary expression
+  // parses: '@T{...}', '@ns::T(1)'.
+  bool IsType = Tok.is(tok::annot_typename) &&
+                P.NextToken().isOneOf(tok::l_paren, tok::l_brace);
+  ExprResult E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
+  if (!IsType && !E.isInvalid() && Tok.is(tok::l_paren)) {
+    BalancedDelimiterTracker T(P, tok::l_paren);
+    T.consumeOpen();
+    SmallVector<Expr *, 4> Args;
+    bool Bad = Tok.isNot(tok::r_paren) && P.ParseExpressionList(Args);
+    if (T.consumeClose() || Bad) {
+      E = ExprError();
+    } else {
+      E = P.Actions.ActOnCallExpr(P.getCurScope(), E.get(), T.getOpenLocation(),
+                                  Args, T.getCloseLocation());
+    }
+  }
+  return E;
+}
+
 bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
   Token &Tok = P.Tok;
   P.ConsumeToken(); // '@'
@@ -114,48 +162,10 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out) {
     if (T.consumeClose())
       E = ExprError();
   } else {
-    // '@' ::opt nested-name-specifier_opt name template-args_opt, then one
-    // call or, after a type, one braced-init-list (the decorator object).
-    // A '::' after the name continues it; written with white space before it
-    // ('@ns::d ::T f();') the declaration was meant to begin there.
-    unsigned N = Tok.is(tok::coloncolon) ? 1 : 0;
-    while (P.GetLookAheadToken(N).is(tok::identifier) &&
-           P.GetLookAheadToken(N + 1).is(tok::coloncolon)) {
-      if (P.GetLookAheadToken(N + 1).hasLeadingSpace()) {
-        P.Diag(P.GetLookAheadToken(N + 1),
-               diag::err_ti_decorator_scope_continues);
-        for (unsigned I = 0; I <= N; ++I)
-          P.ConsumeAnyToken();
-        return false;
-      }
-      N += 2;
-    }
-    if (Tok.isOneOf(tok::identifier, tok::coloncolon))
-      P.TryAnnotateTypeOrScopeToken();
-    if (!Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
-                     tok::annot_template_id, tok::annot_typename)) {
-      P.Diag(Tok, diag::err_ti_decorator_expected_name);
-      skipBadDecorator(P, Tok);
+    bool Stop = false;
+    E = parseNamedDecorator(Stop);
+    if (Stop)
       return false;
-    }
-    // A type is followed by its construction, which the primary expression
-    // parses: '@T{...}', '@ns::T(1)'.
-    bool IsType = Tok.is(tok::annot_typename) &&
-                  P.NextToken().isOneOf(tok::l_paren, tok::l_brace);
-    E = P.ParseCastExpression(CastParseKind::PrimaryExprOnly);
-    if (!IsType && !E.isInvalid() && Tok.is(tok::l_paren)) {
-      BalancedDelimiterTracker T(P, tok::l_paren);
-      T.consumeOpen();
-      SmallVector<Expr *, 4> Args;
-      bool Bad = Tok.isNot(tok::r_paren) && P.ParseExpressionList(Args);
-      if (T.consumeClose() || Bad) {
-        E = ExprError();
-      } else {
-        E = P.Actions.ActOnCallExpr(P.getCurScope(), E.get(),
-                                    T.getOpenLocation(), Args,
-                                    T.getCloseLocation());
-      }
-    }
   }
   if (E.isInvalid()) {
     skipBadDecorator(P, Tok);
@@ -551,19 +561,70 @@ static size_t firstDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
   return C.I;
 }
 
+void TokenInjectionParser::applyTokenOperations(
+    DecoratedDeclaration &D, ArrayRef<SemaDecorator::Operation> Ops,
+    TokenDecoratorQueue &Q, unsigned I, SmallVectorImpl<Token> &Toks,
+    bool &Replaced, bool &Discarded) {
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SmallVector<Expr *, 2> Next;
+  for (const SemaDecorator::Operation &Op : Ops) {
+    switch (Op.Kind) {
+    case SemaDecorator::KeepKind:
+      break;
+    case SemaDecorator::ReplaceKind:
+      Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
+      Replaced = true;
+      break;
+    case SemaDecorator::DiscardKind:
+      Discarded = true;
+      break;
+    case SemaDecorator::ThenKind:
+      // At once on the tokens, or on the parsed entity.
+      if (Expr *E =
+              SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn, Op.Site)) {
+        if (SD.takesTokens(Op.Metafn)) {
+          Next.push_back(E);
+        } else {
+          unsigned J =
+              llvm::upper_bound(Q.InfoAt, Q.WorkAt[I]) - Q.InfoAt.begin();
+          D.Decorators.insert(D.Decorators.begin() + J, E);
+          Q.InfoAt.insert(Q.InfoAt.begin() + J, Q.WorkAt[I]);
+        }
+      }
+      break;
+    default:
+      D.PreOps.push_back(Op);
+      break;
+    }
+  }
+  Q.Work.insert(Q.Work.begin() + I + 1, Next.begin(), Next.end());
+  Q.WorkAt.insert(Q.WorkAt.begin() + I + 1, Next.size(), Q.WorkAt[I]);
+}
+
+/// The tokens of a declaration a decorator discarded: an empty declaration
+/// at \p Loc.
+static Token emptyDeclarationToken(SourceLocation Loc) {
+  Token Semi;
+  Semi.startToken();
+  Semi.setKind(tok::semi);
+  Semi.setLocation(Loc);
+  Semi.setLength(0);
+  return Semi;
+}
+
 bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
   // The queue: those that take tokens first; each keeps its
   // place among the decorators as written, and one brought in by then()
   // takes the place right after the one that brought it in.
-  SmallVector<Expr *, 2> Work, Info;
-  SmallVector<unsigned, 2> WorkAt, InfoAt;
+  TokenDecoratorQueue Q;
+  SmallVector<Expr *, 2> Info;
   for (unsigned I = 0; I != D.Decorators.size(); ++I) {
     bool Tokens = SD.takesTokens(D.Decorators[I]);
-    (Tokens ? Work : Info).push_back(D.Decorators[I]);
-    (Tokens ? WorkAt : InfoAt).push_back(I);
+    (Tokens ? Q.Work : Info).push_back(D.Decorators[I]);
+    (Tokens ? Q.WorkAt : Q.InfoAt).push_back(I);
   }
-  if (Work.empty())
+  if (Q.Work.empty())
     return false;
   D.Decorators = std::move(Info);
   // Not part of the declaration: aside until the decorators
@@ -578,54 +639,17 @@ bool TokenInjectionParser::runTokenDecorators(DecoratedDeclaration &D) {
   collectDeclarationTokens(Toks, D.Site == DecoratorSite::Statement);
   SourceRange Written(First, P.PrevTokLocation);
   bool Replaced = false, Discarded = false;
-  for (unsigned I = 0; I != Work.size() && !Discarded; ++I) {
+  for (unsigned I = 0; I != Q.Work.size() && !Discarded; ++I) {
     SmallVector<SemaDecorator::Operation, 4> Ops;
-    if (!SD.callOnTokens(Work[I], Toks, Work[I]->getBeginLoc(), Ops))
+    if (!SD.callOnTokens(Q.Work[I], Toks, Q.Work[I]->getBeginLoc(), Ops))
       break;
-    SmallVector<Expr *, 2> Next;
-    for (const SemaDecorator::Operation &Op : Ops) {
-      switch (Op.Kind) {
-      case SemaDecorator::KeepKind:
-        break;
-      case SemaDecorator::ReplaceKind:
-        Toks.assign(Op.Tokens->tokens().begin(), Op.Tokens->tokens().end());
-        Replaced = true;
-        break;
-      case SemaDecorator::DiscardKind:
-        Discarded = true;
-        break;
-      case SemaDecorator::ThenKind:
-        // At once on the tokens, or on the parsed entity.
-        if (Expr *E = SD.nameMetafunctionIn(P.Actions.CurContext, Op.Metafn,
-                                            Op.Site)) {
-          if (SD.takesTokens(Op.Metafn)) {
-            Next.push_back(E);
-          } else {
-            unsigned J = llvm::upper_bound(InfoAt, WorkAt[I]) - InfoAt.begin();
-            D.Decorators.insert(D.Decorators.begin() + J, E);
-            InfoAt.insert(InfoAt.begin() + J, WorkAt[I]);
-          }
-        }
-        break;
-      default:
-        D.PreOps.push_back(Op);
-        break;
-      }
-    }
-    Work.insert(Work.begin() + I + 1, Next.begin(), Next.end());
-    WorkAt.insert(WorkAt.begin() + I + 1, Next.size(), WorkAt[I]);
+    applyTokenOperations(D, Ops, Q, I, Toks, Replaced, Discarded);
   }
   if (Discarded) {
     // Nothing is parsed, and nothing runs on it.
-    Toks.clear();
+    Toks.assign(1, emptyDeclarationToken(First));
     D.Decorators.clear();
     D.PreOps.clear();
-    Token Semi;
-    Semi.startToken();
-    Semi.setKind(tok::semi);
-    Semi.setLocation(First);
-    Semi.setLength(0);
-    Toks.push_back(Semi);
   } else if (Replaced) {
     P.PP.relocateInjectedTokens(Toks, Written,
                                 SrcMgr::ExpansionKind::Injection);

@@ -23,7 +23,7 @@ class Decl;
 class NamedDecl;
 class Stmt;
 
-/// Spec 2.4a (-fexperimental-macro-support): \p Body, the body of a template
+/// -fexperimental-macro-support: \p Body, the body of a template
 /// (a function template, or a member function of a class template) kept as
 /// tokens because it uses macros, is parsed only for each specialization. The
 /// body of the first specialization that has one stands for it: its tokens
@@ -31,14 +31,14 @@ class Stmt;
 /// specialization has a body.
 Stmt *getKeptBodyStandIn(const Stmt *Body);
 
-/// Spec 3a.2: the specialization whose members stand for the member list of
+/// The specialization whose members stand for the member list of
 /// the class template pattern \p RD, kept as tokens (the pattern has no
 /// members of its own, other than constructors read for deduction): the first
 /// complete one that is not an explicit specialization. Null if \p RD's member
 /// list is not kept or no such specialization exists.
 CXXRecordDecl *getKeptMembersStandIn(const CXXRecordDecl *RD);
 
-/// Spec 3a.2: \p D, a member of a specialization of a class template whose
+/// \p D, a member of a specialization of a class template whose
 /// member list is kept as tokens, read from those tokens: the member of the
 /// stand-in (getKeptMembersStandIn) spelled by the same tokens, which stands
 /// for the template's member, as the pattern's member does for a member
@@ -46,7 +46,7 @@ CXXRecordDecl *getKeptMembersStandIn(const CXXRecordDecl *RD);
 /// member.
 const NamedDecl *getKeptMemberStandIn(const NamedDecl *D);
 
-/// Spec 16d: the code written in a `static { }` block, if \p D is the
+/// The code written in a `static { }` block, if \p D is the
 /// implicit declaration made for it (`__static_block.N`: a static member
 /// function whose body is the block, or a variable whose initializer calls a
 /// lambda whose body is the block); null otherwise.

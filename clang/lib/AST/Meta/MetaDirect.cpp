@@ -87,7 +87,7 @@ public:
     return SP.getTokenInjectionSema();
   }
   // A query of native code: access_context::current() is the scope of the
-  // function that called the native function (4.4).
+  // function that called the native function.
   const FunctionDecl *getCallingFunction() const override {
     TokenInjectionSema *TIS = SP.getTokenInjectionSema();
     return TIS ? TIS->nativeCallCaller() : nullptr;

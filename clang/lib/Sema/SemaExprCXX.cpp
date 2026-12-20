@@ -6099,7 +6099,7 @@ QualType Sema::CXXCheckConditionalOperands(ExprResult &Cond, ExprResult &LHS,
     //   -- The second or the third operand (but not both) is a (possibly
     //      parenthesized) throw-expression; the result is of the type
     //      and value category of the other.
-    // -ftoken-injection (spec 16a): return, break and continue are void
+    // -ftoken-injection: return, break and continue are void
     // expressions like throw, as are branches that end with them.
     bool LThrow = getLangOpts().TokenInjection
                       ? isJumpOperand(LHS.get())

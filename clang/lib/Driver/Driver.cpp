@@ -1558,208 +1558,245 @@ bool Driver::loadDefaultConfigFiles(llvm::cl::ExpansionContext &ExpCtx) {
   return false;
 }
 
-/// Spec 4.6: -fmodule-version= and -fnative-machine. Every compile is one
-/// version of one unit for one machine; these flags say which on an otherwise
-/// unchanged command line. -fmodule-version=native compiles the native
-/// version. -fnative-machine compiles for the native target (-fnative-target=,
-/// else the program's target if it runs on this machine, else this compiler's
-/// default) with the native options of 4.5: when the native target differs
-/// from the program's, without the options that choose the target, its
-/// system and its runtime; -fPIC
-/// where the system has it; the -Xnative arguments last. Such a compile keeps
-/// the native libraries it is given (the native libraries of its target's
-/// links).
+/// Removes every option of \p Args that \p Matches, with the other options of
+/// the same ID.
+static void eraseMatching(InputArgList &Args,
+                          llvm::function_ref<bool(const Arg &)> Matches) {
+  llvm::SmallSetVector<unsigned, 16> Drop;
+  for (const Arg *A : Args)
+    if (Matches(*A))
+      Drop.insert(A->getOption().getID());
+  for (unsigned O : Drop)
+    Args.eraseArg(O);
+}
+
+/// Appends each of \p Words to \p Extra after -Xclang.
+static void appendXclang(SmallVectorImpl<std::string> &Extra,
+                         std::vector<std::string> &Words) {
+  for (std::string &W : Words) {
+    Extra.push_back("-Xclang");
+    Extra.push_back(std::move(W));
+  }
+}
+
+/// A module file named by its logical name (the build system's module map:
+/// -fmodule-file=m@native=<file>) is a module file of the version the suffix
+/// names; one of the other version is given to the compile as such.
+static void mapVersionedModuleFiles(InputArgList &Args,
+                                    SmallVectorImpl<std::string> &Extra) {
+  const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+  bool NV = V && StringRef(V->getValue()) == "native";
+  bool NM = Args.hasArg(options::OPT_fnative_machine);
+  SmallVector<Arg *, 4> Versioned;
+  for (Arg *A : Args.filtered(options::OPT_fmodule_file)) {
+    auto [Name, Path] = StringRef(A->getValue()).split('=');
+    if (Path.empty() || !Name.contains('@'))
+      continue;
+    StringRef Module;
+    bool MV, MM;
+    if (!gcpp::parseName(Name, Module, MV, MM) || MM != NM)
+      continue;
+    Versioned.push_back(A);
+    if (MV == NV) {
+      Extra.push_back(("-fmodule-file=" + Module + "=" + Path).str());
+    } else if (NV) {
+      // The target version, imported by native code.
+      Extra.push_back("-Xclang");
+      Extra.push_back(("-ftarget-import-file=" + Module + "=" + Path).str());
+    }
+  }
+  if (Versioned.empty())
+    return;
+  SmallVector<Arg *, 8> Keep;
+  for (Arg *A : Args.filtered(options::OPT_fmodule_file))
+    if (!llvm::is_contained(Versioned, A))
+      Keep.push_back(A);
+  Args.eraseArg(options::OPT_fmodule_file);
+  for (Arg *A : Keep)
+    Args.append(A);
+}
+
+/// -fnative-module-dir=: the native interface compiles write their module
+/// files there; the compiles for the program, and those that load native
+/// libraries, use them all.
+static void useNativeModuleDir(InputArgList &Args,
+                               SmallVectorImpl<std::string> &Extra) {
+  Arg *Dir = Args.getLastArg(options::OPT_fnative_module_dir_EQ);
+  if (!Dir)
+    return;
+  const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+  bool NV = V && StringRef(V->getValue()) == "native";
+  bool NM = Args.hasArg(options::OPT_fnative_machine);
+  bool Loads = Args.hasArg(options::OPT_fnative_macro_lib_EQ);
+  SmallString<256> Path(Dir->getValue());
+  llvm::sys::fs::make_absolute(Path);
+  if (NV && NM) {
+    Extra.push_back("-Xclang");
+    Extra.push_back(("-fgcpp-native-module-copy=" + Path).str());
+  }
+  if (!NM || Loads) {
+    std::vector<std::string> Files;
+    std::error_code EC;
+    for (llvm::sys::fs::directory_iterator It(Path, EC), End; !EC && It != End;
+         It.increment(EC))
+      if (StringRef(It->path()).ends_with(".pcm"))
+        Files.push_back(It->path());
+    llvm::sort(Files);
+    for (const std::string &F : Files)
+      Extra.push_back("-fnative-module-file=" + F);
+  }
+  Args.eraseArg(options::OPT_fnative_module_dir_EQ);
+}
+
+/// -fmodule-version=native compiles the native version; target, the default,
+/// the target version.
+static void applyModuleVersion(Driver &D, InputArgList &Args,
+                               SmallVectorImpl<std::string> &Extra) {
+  Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
+  if (!V)
+    return;
+  StringRef Val = V->getValue();
+  if (Val == "native") {
+    Extra.push_back("-Xclang");
+    Extra.push_back("-fgcpp-native-build");
+  } else if (Val != "target") {
+    D.Diag(diag::err_drv_invalid_value) << V->getAsString(Args) << Val;
+  }
+  Args.eraseArg(options::OPT_fmodule_version_EQ);
+}
+
+/// The native target: -fnative-target=, else the program's target if it runs
+/// on this machine, else this compiler's default.
+static llvm::Triple nativeTriple(const llvm::Triple &Program,
+                                 StringRef DefaultTriple,
+                                 const InputArgList &Args) {
+  llvm::Triple Host(llvm::sys::getProcessTriple());
+  std::string NT;
+  if (Arg *A = Args.getLastArg(options::OPT_fnative_target_EQ))
+    NT = A->getValue();
+  else if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
+    NT = Program.str();
+  else
+    NT = DefaultTriple.str();
+  return llvm::Triple(llvm::Triple::normalize(NT));
+}
+
+/// A native target that differs from the program's: without the options that
+/// choose the program's target, its system and its runtime.
+static void retargetToNative(InputArgList &Args, const llvm::Triple &Program,
+                             const llvm::Triple &Native,
+                             SmallVectorImpl<std::string> &Extra) {
+  eraseMatching(Args, tools::isNativeTargetChoice);
+  // The program's MSVC runtime libraries (CMake's -Xclang
+  // --dependent-lib=msvcrtd) are recorded in the object as default
+  // libraries: not for a native target with another runtime.
+  if (Program.isWindowsMSVCEnvironment() &&
+      !Native.isWindowsMSVCEnvironment()) {
+    std::vector<std::string> Kept;
+    forEachOption(Args.getAllArgValues(options::OPT_Xclang),
+                  llvm::opt::Visibility(options::CC1Option),
+                  [&](const Arg &A, ArrayRef<std::string> Words) {
+                    if (!A.getOption().matches(options::OPT_dependent_lib))
+                      llvm::append_range(Kept, Words);
+                  });
+    Args.eraseArg(options::OPT_Xclang);
+    appendXclang(Extra, Kept);
+  }
+  Extra.push_back("--target=" + Native.str());
+  // The platform's runtime libraries, as the native target's
+  // configuration file says (it is not read for a target given here).
+  if (Native.isWindowsMSVCEnvironment() &&
+      !Args.hasArg(options::OPT_c, options::OPT_S, options::OPT_E,
+                   options::OPT__precompile, options::OPT_fsyntax_only))
+    Extra.push_back("--rtlib=platform");
+}
+
+/// Native code is loaded into the compiler and passes C++ objects to the
+/// units the compiler generates (one heap): for an MSVC target it uses the
+/// DLL C runtime of the program's kind, release or debug. The driver's
+/// -fms-runtime-lib=static[_dbg] and CMake's -Xclang --dependent-lib=libcmt[d]
+/// become the DLL ones; without a choice (the driver's default is static),
+/// -fms-runtime-lib=dll.
+static void useDllRuntime(InputArgList &Args,
+                          SmallVectorImpl<std::string> &Extra) {
+  bool Chosen = false;
+  if (const Arg *A = Args.getLastArg(options::OPT_fms_runtime_lib_EQ)) {
+    Chosen = true;
+    StringRef V = A->getValue();
+    std::string RT = V.ends_with("_dbg") ? "dll_dbg" : "dll";
+    Args.eraseArg(options::OPT_fms_runtime_lib_EQ);
+    Extra.push_back("-fms-runtime-lib=" + RT);
+  }
+  bool Static = false;
+  std::vector<std::string> Xclang;
+  forEachOption(Args.getAllArgValues(options::OPT_Xclang),
+                llvm::opt::Visibility(options::CC1Option),
+                [&](const Arg &A, ArrayRef<std::string> Words) {
+                  if (A.getOption().matches(options::OPT_dependent_lib)) {
+                    StringRef V = A.getValue();
+                    if (V.starts_with("libcmt") || V.starts_with("msvcrt")) {
+                      Chosen = true;
+                      if (V.consume_front("libcmt")) {
+                        Static = true;
+                        Xclang.push_back(("--dependent-lib=msvcrt" + V).str());
+                        return;
+                      }
+                    }
+                  }
+                  llvm::append_range(Xclang, Words);
+                });
+  if (Static) {
+    Args.eraseArg(options::OPT_Xclang);
+    appendXclang(Extra, Xclang);
+    if (!llvm::any_of(Args.getAllArgValues(options::OPT_D),
+                      [](StringRef D) { return D == "_DLL"; }))
+      Extra.push_back("-D_DLL");
+  }
+  if (!Chosen)
+    Extra.push_back("-fms-runtime-lib=dll");
+}
+
+/// -fnative-machine: a compile for the native target with the native
+/// options: retargeted if the native target differs from the program's, the
+/// DLL runtime on MSVC, -fPIC where the system has it, the -Xnative arguments
+/// last.
+static void applyNativeMachine(Driver &D, InputArgList &Args,
+                               StringRef DefaultTriple,
+                               SmallVectorImpl<std::string> &Extra) {
+  // Native code exports every symbol (tools::isSymbolExportChoice): a
+  // hidden native function was not found by the code generated for the
+  // calls.
+  eraseMatching(Args, tools::isSymbolExportChoice);
+  llvm::Triple Program = computeTargetTriple(D, DefaultTriple, Args);
+  llvm::Triple Native = nativeTriple(Program, DefaultTriple, Args);
+  if (!gcpp::sameMachine(Native, Program))
+    retargetToNative(Args, Program, Native, Extra);
+  if (Native.isWindowsMSVCEnvironment())
+    useDllRuntime(Args, Extra);
+  if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
+    Extra.push_back("-fPIC");
+  // A compile for the native machine keeps the native libraries it is
+  // given: native code may call @native_consteval functions of the
+  // targets it links in constant evaluation.
+  for (unsigned O : {unsigned(options::OPT_fnative_machine),
+                     unsigned(options::OPT_fnative_target_EQ)})
+    Args.eraseArg(O);
+  for (const Arg *A : Args.filtered(options::OPT_Xnative))
+    Extra.push_back(A->getValue());
+  Args.eraseArg(options::OPT_Xnative);
+}
+
+/// -fmodule-version= and -fnative-machine. Every compile is one version of one
+/// unit for one machine; these flags say which on an otherwise unchanged
+/// command line.
 static void applyGcppVersionAndMachine(Driver &D, InputArgList &Args,
                                        StringRef DefaultTriple) {
   SmallVector<std::string, 8> Extra;
-  // Spec 4.6: a module file named by its logical name (the build system's
-  // module map: -fmodule-file=m@native=<file>) is a module file of the
-  // version the suffix names; one of the other version is given to the
-  // compile as such.
-  {
-    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
-    bool NV = V && StringRef(V->getValue()) == "native";
-    bool NM = Args.hasArg(options::OPT_fnative_machine);
-    SmallVector<Arg *, 4> Versioned;
-    for (Arg *A : Args.filtered(options::OPT_fmodule_file)) {
-      auto [Name, Path] = StringRef(A->getValue()).split('=');
-      if (Path.empty() || !Name.contains('@'))
-        continue;
-      StringRef Module;
-      bool MV, MM;
-      if (!gcpp::parseName(Name, Module, MV, MM) || MM != NM)
-        continue;
-      Versioned.push_back(A);
-      if (MV == NV) {
-        Extra.push_back(("-fmodule-file=" + Module + "=" + Path).str());
-      } else if (NV) {
-        // The target version, imported by native code.
-        Extra.push_back("-Xclang");
-        Extra.push_back(("-ftarget-import-file=" + Module + "=" + Path).str());
-      }
-    }
-    if (!Versioned.empty()) {
-      SmallVector<Arg *, 8> Keep;
-      for (Arg *A : Args.filtered(options::OPT_fmodule_file))
-        if (!llvm::is_contained(Versioned, A))
-          Keep.push_back(A);
-      Args.eraseArg(options::OPT_fmodule_file);
-      for (Arg *A : Keep)
-        Args.append(A);
-    }
-  }
-  // Spec 4.6, -fnative-module-dir=: the native interface compiles write their
-  // module files there; the compiles for the program, and those that load
-  // native libraries, use them all.
-  if (Arg *Dir = Args.getLastArg(options::OPT_fnative_module_dir_EQ)) {
-    const Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ);
-    bool NV = V && StringRef(V->getValue()) == "native";
-    bool NM = Args.hasArg(options::OPT_fnative_machine);
-    bool Loads = Args.hasArg(options::OPT_fnative_macro_lib_EQ);
-    SmallString<256> Path(Dir->getValue());
-    llvm::sys::fs::make_absolute(Path);
-    if (NV && NM) {
-      Extra.push_back("-Xclang");
-      Extra.push_back(("-fgcpp-native-module-copy=" + Path).str());
-    }
-    if (!NM || Loads) {
-      std::vector<std::string> Files;
-      std::error_code EC;
-      for (llvm::sys::fs::directory_iterator It(Path, EC), End;
-           !EC && It != End; It.increment(EC))
-        if (StringRef(It->path()).ends_with(".pcm"))
-          Files.push_back(It->path());
-      llvm::sort(Files);
-      for (const std::string &F : Files)
-        Extra.push_back("-fnative-module-file=" + F);
-    }
-    Args.eraseArg(options::OPT_fnative_module_dir_EQ);
-  }
-  if (Arg *V = Args.getLastArg(options::OPT_fmodule_version_EQ)) {
-    StringRef Val = V->getValue();
-    if (Val == "native") {
-      Extra.push_back("-Xclang");
-      Extra.push_back("-fgcpp-native-build");
-    } else if (Val != "target") {
-      D.Diag(diag::err_drv_invalid_value) << V->getAsString(Args) << Val;
-    }
-    Args.eraseArg(options::OPT_fmodule_version_EQ);
-  }
-  if (Args.hasArg(options::OPT_fnative_machine)) {
-    // Native code exports every symbol (tools::isSymbolExportChoice): a
-    // hidden native function was not found by the code generated for the
-    // calls.
-    {
-      llvm::SmallSetVector<unsigned, 8> Drop;
-      for (const Arg *A : Args)
-        if (tools::isSymbolExportChoice(*A))
-          Drop.insert(A->getOption().getID());
-      for (unsigned O : Drop)
-        Args.eraseArg(O);
-    }
-    llvm::Triple Program = computeTargetTriple(D, DefaultTriple, Args);
-    llvm::Triple Host(llvm::sys::getProcessTriple());
-    std::string NT;
-    if (Arg *A = Args.getLastArg(options::OPT_fnative_target_EQ))
-      NT = A->getValue();
-    else if (gcpp::sameMachine(Program, Host, /*Environment=*/false))
-      NT = Program.str();
-    else
-      NT = DefaultTriple.str();
-    llvm::Triple Native(llvm::Triple::normalize(NT));
-    bool Same = gcpp::sameMachine(Native, Program);
-    if (!Same) {
-      llvm::SmallSetVector<unsigned, 16> Drop;
-      for (const Arg *A : Args)
-        if (tools::isNativeTargetChoice(*A))
-          Drop.insert(A->getOption().getID());
-      for (unsigned O : Drop)
-        Args.eraseArg(O);
-      // The program's MSVC runtime libraries (CMake's -Xclang
-      // --dependent-lib=msvcrtd) are recorded in the object as default
-      // libraries: not for a native target with another runtime.
-      if (Program.isWindowsMSVCEnvironment() &&
-          !Native.isWindowsMSVCEnvironment()) {
-        std::vector<std::string> Kept;
-        forEachOption(Args.getAllArgValues(options::OPT_Xclang),
-                      llvm::opt::Visibility(options::CC1Option),
-                      [&](const Arg &A, ArrayRef<std::string> Words) {
-                        if (!A.getOption().matches(options::OPT_dependent_lib))
-                          llvm::append_range(Kept, Words);
-                      });
-        Args.eraseArg(options::OPT_Xclang);
-        for (std::string &K : Kept) {
-          Extra.push_back("-Xclang");
-          Extra.push_back(std::move(K));
-        }
-      }
-      Extra.push_back("--target=" + Native.str());
-      // The platform's runtime libraries, as the native target's
-      // configuration file says (it is not read for a target given here).
-      if (Native.isWindowsMSVCEnvironment() &&
-          !Args.hasArg(options::OPT_c, options::OPT_S, options::OPT_E,
-                       options::OPT__precompile, options::OPT_fsyntax_only))
-        Extra.push_back("--rtlib=platform");
-    }
-    // Native code is loaded into the compiler and passes C++ objects to the
-    // units the compiler generates (one heap): for an MSVC target it uses the
-    // DLL C runtime of the program's kind, release or debug (4.5): the
-    // driver's -fms-runtime-lib=static[_dbg] and CMake's -Xclang
-    // --dependent-lib=libcmt[d] become the DLL ones; without a choice (the
-    // driver's default is static), -fms-runtime-lib=dll.
-    if (Native.isWindowsMSVCEnvironment()) {
-      bool Chosen = false;
-      if (const Arg *A = Args.getLastArg(options::OPT_fms_runtime_lib_EQ)) {
-        Chosen = true;
-        StringRef V = A->getValue();
-        std::string RT = V.ends_with("_dbg") ? "dll_dbg" : "dll";
-        Args.eraseArg(options::OPT_fms_runtime_lib_EQ);
-        Extra.push_back("-fms-runtime-lib=" + RT);
-      }
-      bool Static = false;
-      std::vector<std::string> Xclang;
-      forEachOption(
-          Args.getAllArgValues(options::OPT_Xclang),
-          llvm::opt::Visibility(options::CC1Option),
-          [&](const Arg &A, ArrayRef<std::string> Words) {
-            if (A.getOption().matches(options::OPT_dependent_lib)) {
-              StringRef V = A.getValue();
-              if (V.starts_with("libcmt") || V.starts_with("msvcrt")) {
-                Chosen = true;
-                if (V.consume_front("libcmt")) {
-                  Static = true;
-                  Xclang.push_back(("--dependent-lib=msvcrt" + V).str());
-                  return;
-                }
-              }
-            }
-            llvm::append_range(Xclang, Words);
-          });
-      if (Static) {
-        Args.eraseArg(options::OPT_Xclang);
-        for (std::string &X : Xclang) {
-          Extra.push_back("-Xclang");
-          Extra.push_back(std::move(X));
-        }
-        if (!llvm::any_of(Args.getAllArgValues(options::OPT_D),
-                          [](StringRef D) { return D == "_DLL"; }))
-          Extra.push_back("-D_DLL");
-      }
-      if (!Chosen)
-        Extra.push_back("-fms-runtime-lib=dll");
-    }
-    if (!Native.isOSWindows() && !Args.hasArg(options::OPT_fPIC))
-      Extra.push_back("-fPIC");
-    // A compile for the native machine keeps the native libraries it is
-    // given: native code may call @native_consteval functions of the
-    // targets it links in constant evaluation (4.6).
-    for (unsigned O : {unsigned(options::OPT_fnative_machine),
-                       unsigned(options::OPT_fnative_target_EQ)})
-      Args.eraseArg(O);
-    for (const Arg *A : Args.filtered(options::OPT_Xnative))
-      Extra.push_back(A->getValue());
-    Args.eraseArg(options::OPT_Xnative);
-  }
+  mapVersionedModuleFiles(Args, Extra);
+  useNativeModuleDir(Args, Extra);
+  applyModuleVersion(D, Args, Extra);
+  if (Args.hasArg(options::OPT_fnative_machine))
+    applyNativeMachine(D, Args, DefaultTriple, Extra);
   if (Extra.empty())
     return;
   SmallVector<const char *, 8> Strs;

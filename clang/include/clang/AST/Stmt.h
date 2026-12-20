@@ -154,7 +154,7 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned HasFPFeatures : 1;
 
-    /// -ftoken-injection (spec 16a): CompoundStmt::endsWithTail.
+    /// -ftoken-injection: CompoundStmt::endsWithTail.
     LLVM_PREFERRED_TYPE(bool)
     unsigned EndsWithTail : 1;
 
@@ -317,7 +317,7 @@ protected:
     LLVM_PREFERRED_TYPE(bool)
     unsigned CaseStmtIsGNURange : 1;
 
-    /// -ftoken-injection (spec 16a): the statement before this label, the
+    /// -ftoken-injection: the statement before this label, the
     /// last of the case group before it, is a tail (SwitchCase::isAfterTail).
     LLVM_PREFERRED_TYPE(bool)
     unsigned AfterTail : 1;
@@ -1814,7 +1814,7 @@ public:
 
   bool hasStoredFPFeatures() const { return CompoundStmtBits.HasFPFeatures; }
 
-  /// -ftoken-injection (spec 16a): whether the statement that ends this block
+  /// -ftoken-injection: whether the statement that ends this block
   /// (the last one, case labels looked through) is a tail: written without
   /// ';' in a block expression whose value is built when its template is
   /// instantiated. Set only there (SemaBlockExpr.cpp).
@@ -1930,7 +1930,7 @@ public:
   SwitchCase *getNextSwitchCase() { return NextSwitchCase; }
   void setNextSwitchCase(SwitchCase *SC) { NextSwitchCase = SC; }
 
-  /// -ftoken-injection (spec 16a): whether the statement before this label
+  /// -ftoken-injection: whether the statement before this label
   /// (the last of the case group before it, its labels looked through) is a
   /// tail, as for CompoundStmt::endsWithTail.
   bool isAfterTail() const { return SwitchCaseBits.AfterTail; }

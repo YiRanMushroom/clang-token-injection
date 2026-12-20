@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The types, traits and layout metafunction builtins (G5). Evaluated by
+// The types, traits and layout metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaTypes.cpp; calls checked by
 // clang/lib/Sema/SemaMetaTypes.cpp.
 //
@@ -36,7 +36,7 @@ def MetaIsCompleteType : CXXMetaBuiltin<"is_complete_type",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsEnumerableType : CXXMetaBuiltin<"is_enumerable_type",
     "bool(std::meta::info)", [NoThrow]>;
-// Placeholder types (recon/spec/behavior.md 3.3a).
+// Placeholder types.
 def MetaIsPlaceholder : CXXMetaBuiltin<"is_placeholder",
     "bool(std::meta::info)", [NoThrow]>;
 def MetaIsDecltypeAuto : CXXMetaBuiltin<"is_decltype_auto",

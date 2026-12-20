@@ -14,7 +14,7 @@ class CXXMetaBuiltin<string name, string prototype, list<Attribute> Attrs = []>
   let Attributes = !listconcat([Consteval], Attrs);
 }
 
-// Builtin naming (c++26-milestone.md section 5.2): __builtin_meta_<std name>
+// Builtin naming: __builtin_meta_<std name>
 // for a builtin that implements one std::meta function, and
 // __builtin_meta_<verb>_<noun> for an internal primitive <meta> builds on.
 // Each group of builtins has its own file (see clang/AST/MetaGroups.def).

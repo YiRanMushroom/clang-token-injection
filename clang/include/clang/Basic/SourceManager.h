@@ -847,7 +847,7 @@ class SourceManager : public RefCountedBase<SourceManager> {
 
   /// For a local expansion whose expansion location is in an AST file (the
   /// tokens a template's consteval block from a PCH, a preamble or a module
-  /// inserts here, spec 0.3a): the place in this translation unit where they
+  /// inserts here): the place in this translation unit where they
   /// were inserted. isBeforeInTranslationUnit orders the expansion there; its
   /// own way up stops at the site, which is not in this translation unit.
   llvm::DenseMap<FileID, SourceLocation> InsertionPoints;

@@ -50,7 +50,7 @@ MetaSema *EvalProxy::getMetaSema() {
   return Meta.get();
 }
 
-/// -fconsteval-profile: what the evaluation is (recon/spec/behavior.md 19).
+/// -fconsteval-profile: what the evaluation is.
 static std::string profiledWhat(Sema &S, const MandatedEvaluationOptions &Opts,
                                 const Expr *E,
                                 std::optional<ConstantExprKind> Kind) {

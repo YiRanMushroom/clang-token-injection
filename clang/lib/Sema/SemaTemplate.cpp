@@ -3958,7 +3958,7 @@ QualType Sema::CheckTemplateIdType(ElaboratedTypeKeyword Keyword,
 
       return QualType();
     }
-    // Spec 12.4: the decorators written after the template-head run when a
+    // The decorators written after the template-head run when a
     // specialization is first formed, and may replace it.
     if (getLangOpts().Decorators &&
         Pattern->hasAttr<TIDecoratorsAttr>() &&
@@ -4082,7 +4082,7 @@ QualType Sema::CheckTemplateIdType(ElaboratedTypeKeyword Keyword,
   QualType Result = Context.getTemplateSpecializationType(
       Keyword, Name, TemplateArgs.arguments(), CTAI.CanonicalConverted,
       CanonType);
-  // A specialization is formed (spec 12.3, on_substitution).
+  // A specialization is formed (on_substitution).
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().hasSubstitutionHooks() &&
       !Result->isInstantiationDependentType()) {
@@ -4909,11 +4909,11 @@ ExprResult Sema::CheckVarTemplateId(
   if (!Var->getTemplateSpecializationKind())
     Var->setTemplateSpecializationKind(TSK_ImplicitInstantiation,
                                        NameInfo.getLoc());
-  // Token injection (spec 12.4): the decorators after the template-head run
+  // Token injection: the decorators after the template-head run
   // when the specialization is formed, before anything sees its type.
   if (getLangOpts().Decorators && isa<VarTemplateSpecializationDecl>(Var))
     TokenInjection().decorators().specializationUsed(Var);
-  // A specialization is formed (spec 12.3, on_substitution).
+  // A specialization is formed (on_substitution).
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().hasSubstitutionHooks() &&
       Var->getTemplateSpecializationKind() != TSK_ExplicitSpecialization)

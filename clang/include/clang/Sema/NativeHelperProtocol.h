@@ -19,7 +19,7 @@
 //                    (freed in the helper by __tin_native_free)
 //   'Q'              quit
 //
-// During a call, native code may ask the compiler (std::meta::native, 4.4):
+// During a call, native code may ask the compiler (std::meta::native):
 // the helper sends 'A' with the query and waits for 'V' with the 4-byte
 // status and the answer. While it waits it serves requests ('L', 'C'): the
 // compiler may run another native call while answering.

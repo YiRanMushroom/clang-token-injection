@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Code completion inside a token sequence literal ^^{ ... }
-// (recon/spec/behavior.md 18). Without a recorded injection, the parser
+// Code completion inside a token sequence literal ^^{ ... }. Without a
+// recorded injection, the parser
 // completes names of the scope where the literal is written. When the last
 // full parse recorded where the literal's tokens were injected in place, the
 // completion runs as if the cursor stood there: the literal's text up to the

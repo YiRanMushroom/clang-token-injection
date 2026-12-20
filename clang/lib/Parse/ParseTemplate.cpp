@@ -190,7 +190,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
                                           &DiagsFromTParams);
 
   // The member decorators of a class instantiated by the declaration of an
-  // explicit specialization wait for its end (T4-SPEC-EXPL); also of one
+  // explicit specialization wait for its end; also of one
   // that declares a member template of a specialization
   // (`template <> template <class U> struct E<char>::MT`).
   std::optional<SemaDecorator::ExplicitSpecializationScope> ExplicitSpec;
@@ -215,7 +215,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
     ;
 
   // Decorators after the template-head run on each specialization; after
-  // 'template<>' on the explicit specialization (T4-DEC).
+  // 'template<>' on the explicit specialization.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
   if (TokenInjection->atDecorator()) {
     Decorated.emplace(*TokenInjection,
@@ -232,7 +232,7 @@ Parser::DeclGroupPtrTy Parser::ParseDeclarationAfterTemplate(
     return ParseUsingDirectiveOrDeclaration(Context, TemplateInfo, DeclEnd,
                                             DeclAttrs);
 
-  // A decorated concept: template <...> @d concept C = ...; (spec 7.5).
+  // A decorated concept: template <...> @d concept C = ...;
   if (Decorated && Tok.is(tok::kw_concept)) {
     Decl *ConceptDecl = ParseConceptDefinition(TemplateInfo, DeclEnd);
     DiagsFromTParams.complete(ConceptDecl);
@@ -1397,10 +1397,10 @@ ParsedTemplateArgument Parser::ParseTemplateArgument() {
     /*ExprContext=*/Sema::ExpressionEvaluationContextRecord::EK_TemplateArgument);
 
   // C++26: an unparenthesized splice is not an expression template argument
-  // (as GCC; 'typename [: r :]' and '([: r :])' are), but a non-dependent one
-  // designating a template is a template template argument, as in GCC.
+  // ('typename [: r :]' and '([: r :])' are), but a non-dependent one
+  // designating a template is a template template argument.
   //
-  // An interpolated reflection \(r) in injected tokens (spec 1.3) is the
+  // An interpolated reflection \(r) in injected tokens is the
   // splice of a reflection whose kind is known when it is inserted: as a
   // template argument it is what it designates, without parentheses. A type
   // is already a type name (materializeBoundTokens); a template is the

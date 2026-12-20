@@ -180,29 +180,25 @@ static std::optional<bool> addTestMembers(Sema &S, const Expr *Target,
   return S.OpenEntity().addMembers(*OC, Toks, ClassSite, AS);
 }
 
-ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
-                                                         CallExpr *TheCall) {
-  ASTContext &Ctx = getASTContext();
-  SourceLocation Loc = TheCall->getBeginLoc();
-  auto Fail = [&](StringRef Message) {
-    Diag(Loc, diag::err_ti_test_hook_failed) << Message;
-    return ExprError();
-  };
-  // At instantiation the call is rebuilt without the parser's scopes; only
-  // member declarations, which need none, can be parsed there.
-  if (SemaRef.CurContext->isDependentContext() ||
-      (SemaRef.inTemplateInstantiation() &&
-       BuiltinID != Builtin::BI__builtin_ti_test_parse_members))
-    return Fail("the parse hooks cannot be used in templates");
+/// Reports that the test hook called at \p Loc failed, with \p Message.
+static ExprResult testHookFailed(Sema &S, SourceLocation Loc,
+                                 StringRef Message) {
+  S.Diag(Loc, diag::err_ti_test_hook_failed) << Message;
+  return ExprError();
+}
 
-  // The position, and the argument naming what the tokens belong to or the
-  // type built from what they produce.
-  InjectedPosition Pos;
+/// From the arguments of \p TheCall, the call of the test builtin
+/// \p BuiltinID: the position its tokens are parsed at, the argument naming
+/// what they belong to or the type built from what they produce, and the
+/// location mode. The message of an error, or null.
+static const char *readTestArguments(ASTContext &Ctx, unsigned BuiltinID,
+                                     const CallExpr *TheCall,
+                                     InjectedPosition &Pos, const Expr *&Target,
+                                     std::optional<int64_t> &LocMode) {
   unsigned NumArgs;
   testPosition(BuiltinID, Pos, NumArgs);
   if (TheCall->getNumArgs() != NumArgs)
-    return Fail("wrong number of arguments");
-  const Expr *Target = nullptr;
+    return "wrong number of arguments";
   if (BuiltinID == Builtin::BI__builtin_ti_test_parse_members)
     Target = TheCall->getArg(0);
 
@@ -213,7 +209,7 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
         TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
     if (!P || P->isNegative() ||
         P->getExtValue() > int64_t(InjectedPosition::ExpressionList))
-      return Fail("the position must be an integer constant naming one");
+      return "the position must be an integer constant naming one";
     Pos = static_cast<InjectedPosition>(P->getExtValue());
     Target = TheCall->getArg(1);
   }
@@ -227,50 +223,72 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
   // relocates them twice (the second time at the closing parenthesis; they
   // keep the first locations). -1 lowers the injection location limit to the
   // space already used (the guard).
-  std::optional<int64_t> LocMode;
   if (BuiltinID == Builtin::BI__builtin_ti_test_generic1) {
     std::optional<llvm::APSInt> Mode =
         TheCall->getArg(0)->getIntegerConstantExpr(Ctx);
     if (!Mode)
-      return Fail("the mode must be an integer constant");
+      return "the mode must be an integer constant";
     LocMode = Mode->getExtValue();
     if (!isLocationMode(*LocMode))
-      return Fail("unknown mode");
+      return "unknown mode";
   }
+  return nullptr;
+}
 
-  SmallVector<Token, 32> Toks;
-  if (!lexTestTokens(TheCall->getArg(NumArgs - 1), Loc, Toks))
-    return ExprError();
-  if (LocMode)
-    applyLocationMode(SemaRef, Toks, *LocMode, Loc, TheCall->getRParenLoc());
-  sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
-  if (!Handler)
-    return ExprError();
-  InjectionContext IC(InjectionSite::capture(
-      SemaRef.getCurScope(), SemaRef.CurContext, /*TemplateDepth=*/0, Loc));
+/// The target (T *)0 of MemInitializer and ExpressionList: what they
+/// produce becomes T(...) or T{...}.
+static ExprResult buildTestTarget(Sema &S, const Expr *Target,
+                                  SourceLocation Loc, SourceLocation LParenLoc,
+                                  MultiExprArg Args, SourceLocation RParenLoc,
+                                  bool ListInit) {
+  QualType T = Target->getType()->getPointeeType();
+  if (T.isNull())
+    return testHookFailed(S, Loc, "the target must be a pointer (T *)0");
+  return S.BuildCXXTypeConstructExpr(S.Context.getTrivialTypeSourceInfo(T, Loc),
+                                     LParenLoc, Args, RParenLoc, ListInit);
+}
+
+/// The target built from the mem-initializer \p Init: T(...) or T{...}.
+static ExprResult buildFromMemInitializer(Sema &S, const Expr *Target,
+                                          SourceLocation Loc, Expr *Init) {
+  if (auto *PLE = dyn_cast<ParenListExpr>(Init))
+    return buildTestTarget(S, Target, Loc, PLE->getLParenLoc(),
+                           MultiExprArg(PLE->getExprs(), PLE->getNumExprs()),
+                           PLE->getRParenLoc(), /*ListInit=*/false);
+  auto *ILE = cast<InitListExpr>(Init);
+  return buildTestTarget(S, Target, Loc, ILE->getLBraceLoc(), Init,
+                         ILE->getRBraceLoc(), /*ListInit=*/true);
+}
+
+/// The variable an Initializer target names.
+static VarDecl *targetVariable(const Expr *Target) {
+  const auto *DRE = dyn_cast<DeclRefExpr>(Target->IgnoreParenImpCasts());
+  return DRE ? dyn_cast<VarDecl>(const_cast<ValueDecl *>(DRE->getDecl()))
+             : nullptr;
+}
+
+/// Parses the tokens \p Toks of the test call \p TheCall at \p Pos with
+/// \p Handler, for \p Target; the value of the call.
+static ExprResult parseAtTestPosition(Sema &S,
+                                      sema::TokenInjectionHandler &Handler,
+                                      InjectedPosition Pos, const Expr *Target,
+                                      ArrayRef<Token> Toks, CallExpr *TheCall) {
+  ASTContext &Ctx = S.Context;
+  SourceLocation Loc = TheCall->getBeginLoc();
+  InjectionContext IC(InjectionSite::capture(S.getCurScope(), S.CurContext,
+                                             /*TemplateDepth=*/0, Loc));
   InjectedResult Result;
-  auto Parse = [&] { return Handler->ParseInjected(Pos, Toks, IC, Result); };
+  auto Parse = [&] { return Handler.ParseInjected(Pos, Toks, IC, Result); };
   auto Succeeded = [&](bool OK) -> ExprResult {
     return IntegerLiteral::Create(
         Ctx, llvm::APInt(Ctx.getIntWidth(Ctx.IntTy), OK), Ctx.IntTy, Loc);
   };
-  // The target (T *)0 of MemInitializer and ExpressionList: what they
-  // produce becomes T(...) or T{...}.
-  auto BuildTarget = [&](SourceLocation LParenLoc, MultiExprArg Args,
-                         SourceLocation RParenLoc,
-                         bool ListInit) -> ExprResult {
-    QualType T = Target->getType()->getPointeeType();
-    if (T.isNull())
-      return Fail("the target must be a pointer (T *)0");
-    return SemaRef.BuildCXXTypeConstructExpr(
-        Ctx.getTrivialTypeSourceInfo(T, Loc), LParenLoc, Args, RParenLoc,
-        ListInit);
-  };
 
   switch (Pos) {
   case InjectedPosition::StatementSeq: {
-    if (!SemaRef.CurContext->isFunctionOrMethod())
-      return Fail("statements can only be parsed in a function body");
+    if (!S.CurContext->isFunctionOrMethod())
+      return testHookFailed(S, Loc,
+                            "statements can only be parsed in a function body");
     Parse();
     SourceLocation RParenLoc = TheCall->getRParenLoc();
     CompoundStmt *Body = CompoundStmt::Create(
@@ -279,13 +297,15 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
         StmtExpr(Body, Ctx.VoidTy, Loc, RParenLoc, /*TemplateDepth=*/0);
   }
   case InjectedPosition::MemberSpecification:
-    if (std::optional<bool> OK = addTestMembers(SemaRef, Target, Toks, Loc))
+    if (std::optional<bool> OK = addTestMembers(S, Target, Toks, Loc))
       return Succeeded(*OK);
-    return Fail("the target must be a pointer to a class that is being "
-                "defined, or to a complete class members can be added to");
+    return testHookFailed(
+        S, Loc,
+        "the target must be a pointer to a class that is being "
+        "defined, or to a complete class members can be added to");
   case InjectedPosition::DeclarationSeq:
-    IC.Owner = Decl::castFromDeclContext(
-        SemaRef.CurContext->getEnclosingNamespaceContext());
+    IC.Owner =
+        Decl::castFromDeclContext(S.CurContext->getEnclosingNamespaceContext());
     return Succeeded(Parse());
   case InjectedPosition::Expression:
     Parse();
@@ -293,39 +313,35 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
   case InjectedPosition::FunctionBody: {
     FunctionDecl *FD = targetFunction(Target);
     if (!FD || FD->getDescribedFunctionTemplate() || FD->isDefined())
-      return Fail("the target must name a function that is not defined and "
-                  "not a template, or be (C *)0 for a class C with an "
-                  "undefined constructor");
+      return testHookFailed(
+          S, Loc,
+          "the target must name a function that is not defined and "
+          "not a template, or be (C *)0 for a class C with an "
+          "undefined constructor");
     IC.Owner = FD;
     return Succeeded(Parse());
   }
   case InjectedPosition::Initializer: {
-    const auto *DRE = dyn_cast<DeclRefExpr>(Target->IgnoreParenImpCasts());
-    auto *Var = DRE ? dyn_cast<VarDecl>(const_cast<ValueDecl *>(DRE->getDecl()))
-                    : nullptr;
+    VarDecl *Var = targetVariable(Target);
     if (!Var || Var->isLocalVarDeclOrParm() || Var->hasInit())
-      return Fail("the target must name a variable that is not local and "
-                  "has no initializer");
+      return testHookFailed(
+          S, Loc,
+          "the target must name a variable that is not local and "
+          "has no initializer");
     IC.Owner = Var;
     return Succeeded(Parse());
   }
   case InjectedPosition::MemInitializer: {
     if (!Parse() || Result.Expr.isInvalid())
       return ExprError();
-    Expr *Init = Result.Expr.get();
-    if (auto *PLE = dyn_cast<ParenListExpr>(Init))
-      return BuildTarget(PLE->getLParenLoc(),
-                         MultiExprArg(PLE->getExprs(), PLE->getNumExprs()),
-                         PLE->getRParenLoc(), /*ListInit=*/false);
-    auto *ILE = cast<InitListExpr>(Init);
-    return BuildTarget(ILE->getLBraceLoc(), Init, ILE->getRBraceLoc(),
-                       /*ListInit=*/true);
+    return buildFromMemInitializer(S, Target, Loc, Result.Expr.get());
   }
   case InjectedPosition::ExpressionList:
     if (!Parse())
       return ExprError();
-    return BuildTarget(Loc, Result.Exprs, TheCall->getRParenLoc(),
-                       /*ListInit=*/false);
+    return buildTestTarget(S, Target, Loc, Loc, Result.Exprs,
+                           TheCall->getRParenLoc(),
+                           /*ListInit=*/false);
   case InjectedPosition::Decorators:
   case InjectedPosition::ClassHead:
   case InjectedPosition::TypeId:
@@ -335,4 +351,31 @@ ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
     break;
   }
   llvm_unreachable("unknown position");
+}
+
+ExprResult SemaTokenInjection::CheckParseTestBuiltinCall(unsigned BuiltinID,
+                                                         CallExpr *TheCall) {
+  SourceLocation Loc = TheCall->getBeginLoc();
+  // At instantiation the call is rebuilt without the parser's scopes; only
+  // member declarations, which need none, can be parsed there.
+  if (SemaRef.CurContext->isDependentContext() ||
+      (SemaRef.inTemplateInstantiation() &&
+       BuiltinID != Builtin::BI__builtin_ti_test_parse_members))
+    return testHookFailed(SemaRef, Loc,
+                          "the parse hooks cannot be used in templates");
+  InjectedPosition Pos;
+  const Expr *Target = nullptr;
+  std::optional<int64_t> LocMode;
+  if (const char *Error = readTestArguments(getASTContext(), BuiltinID, TheCall,
+                                            Pos, Target, LocMode))
+    return testHookFailed(SemaRef, Loc, Error);
+  SmallVector<Token, 32> Toks;
+  if (!lexTestTokens(TheCall->getArg(TheCall->getNumArgs() - 1), Loc, Toks))
+    return ExprError();
+  if (LocMode)
+    applyLocationMode(SemaRef, Toks, *LocMode, Loc, TheCall->getRParenLoc());
+  sema::TokenInjectionHandler *Handler = requireTokenInjectionHandler(Loc);
+  if (!Handler)
+    return ExprError();
+  return parseAtTestPosition(SemaRef, *Handler, Pos, Target, Toks, TheCall);
 }

@@ -6,9 +6,8 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Modules (recon/spec/behavior.md 5.2-5.4): module reflections,
- * add_module_export and is_exported; is_native_module (4.5); on __builtin_ti_module and
- * __builtin_ti_module_query (clang/include/clang/Basic/
+ * Modules: module reflections, add_module_export and is_exported;
+ * is_native_module; on __builtin_ti_module and __builtin_ti_module_query (clang/include/clang/Basic/
  * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/MetaModules.cpp).
  */
 
@@ -54,9 +53,8 @@ consteval bool is_exported(info __r) {
   return __builtin_ti_module_query(0, __r) != 0;
 }
 
-/// Whether the native version of the module is being compiled
-/// (recon/spec/behavior.md 4.5): true in the native build, where
-/// __GCPP_NATIVE__ is defined.
+/// Whether the native version of the module is being compiled: true in the
+/// native build, where __GCPP_NATIVE__ is defined.
 consteval bool is_native_module() {
   return __builtin_ti_module_query(1) != 0;
 }

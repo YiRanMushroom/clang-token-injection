@@ -95,7 +95,7 @@ public:
     virtual void onInactiveRegionsReady(PathRef File,
                                         std::vector<Range> InactiveRegions) {}
 
-    /// gcpp (spec 18.3): clangd began work for the user's build (a native
+    /// gcpp: clangd began work for the user's build (a native
     /// library, a generated view), shown as \p Title; onWorkEnd with the same
     /// \p Token ends it, \p Failure empty when it succeeded. From any thread.
     virtual void onWorkBegin(llvm::StringRef Token, llvm::StringRef Title) {}
@@ -268,11 +268,11 @@ public:
   void reparseOpenFilesIfNeeded(
       llvm::function_ref<bool(llvm::StringRef File)> Filter);
 
-  /// \p File was saved. gcpp (spec 18.3): a file with native code has its
+  /// \p File was saved. gcpp: a file with native code has its
   /// native library built in the background (NativeBuild.h); NativeWatcher
   /// then rebuilds the files that use it.
   void fileSaved(PathRef File);
-  /// gcpp (spec 18.3): builds the native library of module \p Module, which
+  /// gcpp: builds the native library of module \p Module, which
   /// \p File uses, as fileSaved does (the quick fix of "native library for
   /// module '...' is out of date").
   void buildNativeModule(PathRef File, llvm::StringRef Module);
@@ -557,7 +557,7 @@ private:
   std::atomic<unsigned> WorkTokens{0};
   std::optional<AsyncTaskRunner> NativeBuilds;
   void startNativeBuild(NativeBuild B);
-  // gcpp (spec 18.3): go-to-definition on a generated entity rewrites a stale
+  // gcpp: go-to-definition on a generated entity rewrites a stale
   // view first, waiting for it this long at most.
   std::optional<AsyncTaskRunner> ViewTasks;
   void refreshGeneratedView(const ParseInputs &Inputs, llvm::StringRef View);

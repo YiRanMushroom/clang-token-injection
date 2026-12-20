@@ -2167,8 +2167,8 @@ static bool interp__builtin_memcpy(InterpState &S, CodePtr OpPC,
 
   // Check for overlapping memory regions: the byte ranges in the object of
   // the block, so that two elements or fields of one array or class are
-  // apart (FIX-BC-MEMCPY-OVERLAP: the indices in the innermost array were
-  // compared, and a[0].buf and a[1].buf, both index 0, overlapped).
+  // apart (by the indices in the innermost array, a[0].buf and a[1].buf,
+  // both index 0, would overlap).
   if (!Move && Pointer::pointToSameBlock(SrcPtr, DestPtr)) {
     // Remove base casts.
     Pointer SrcP = SrcPtr.stripBaseCasts();

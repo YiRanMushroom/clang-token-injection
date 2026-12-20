@@ -147,7 +147,7 @@ public:
   /// their type and constant.
   void writeTokenSequenceRef(const TokenSequence *TS);
 
-  /// Emits a preprocessor context or part (recon/spec/behavior.md 3.9): the
+  /// Emits a preprocessor context or part: the
   /// part, its point, its counter and, for a context or macro definitions,
   /// the macros as text.
   void writePreprocessorPartRef(const ReflectedPreprocessorPart *P);

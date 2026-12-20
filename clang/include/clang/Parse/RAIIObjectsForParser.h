@@ -454,7 +454,7 @@ namespace clang {
 
     bool diagnoseOverflow();
     bool diagnoseMissingClose();
-    /// Token injection, spec 2.5: the bracket rule for this pair.
+    /// Token injection: the bracket rule for this pair.
     void checkIntroducedPair();
 
   public:

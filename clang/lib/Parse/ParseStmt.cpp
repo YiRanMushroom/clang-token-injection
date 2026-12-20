@@ -146,7 +146,7 @@ StmtResult Parser::ParseStatementOrDeclarationAfterAttributes(
   const char *SemiError = nullptr;
   StmtResult Res;
   SourceLocation GNUAttributeLoc;
-  // Decorators '@d declaration' at block scope (T4-DEC).
+  // Decorators '@d declaration' at block scope.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
 
   // Cases in this switch statement should fall through if the parser expects
@@ -157,7 +157,7 @@ Retry:
   if (TokenInjection->trySpliceMacroCall(
           TokenInjectionParser::MacroCallSite::Statement)) {
     // The call brought the '}' of the compound statement it stands in, which
-    // ends there (the bracket rule, spec 2.5, checks what it pairs with).
+    // ends there (the bracket rule checks what it pairs with).
     if (Tok.is(tok::r_brace) && PrecedingLabels.empty() &&
         (StmtCtx & ParsedStmtContext::Compound) == ParsedStmtContext::Compound)
       return StmtEmpty();
@@ -169,7 +169,7 @@ Retry:
                       &GNUAttrs);
     goto Retry;
   }
-  // A static block (spec 16d): the declaration of its variable.
+  // A static block: the declaration of its variable.
   switch (TokenInjection->tryEnterStaticBlock(
       TokenInjectionParser::StaticBlockSite::Block)) {
   case TokenInjectionParser::StaticBlock::None:
@@ -599,7 +599,7 @@ Retry:
     return StmtEmpty();
   }
 
-  // Spec 16a: return, break, continue written last without ';' in a block
+  // Return, break, continue written last without ';' in a block
   // of a block expression are tails (void expressions).
   if (getLangOpts().TokenInjection && Res.isUsable() &&
       isa<ReturnStmt, BreakStmt, ContinueStmt>(Res.get()) && atTailEnd()) {
@@ -628,7 +628,7 @@ StmtResult Parser::ParseExprStatement(ParsedStmtContext StmtCtx) {
 
   // expression[opt] ';'
   ExprResult Expr;
-  // A receiver macro call that is the whole statement (T2-RECV).
+  // A receiver macro call that is the whole statement.
   using HookResult = TokenInjectionParser::ExprStmtHookResult;
   HookResult Hook = HookResult::None;
   if (getLangOpts().TokenInjection) {
@@ -660,7 +660,7 @@ StmtResult Parser::ParseExprStatement(ParsedStmtContext StmtCtx) {
     return ParseCaseStatement(StmtCtx, /*MissingCase=*/true, Expr);
   }
 
-  // Spec 16a: an expression written last in a block of a block expression
+  // An expression written last in a block of a block expression
   // without ';' is a tail.
   if (getLangOpts().TokenInjection && atTailEnd()) {
     ExprResult E = Actions.ActOnStmtExprResult(Expr);
@@ -863,7 +863,7 @@ Parser::ParseLabeledStatement(ParsedAttributes &Attrs,
   }
 
   // The label may have no statement following it (also after a macro call
-  // that brings nothing: spec 3.1, the same as without the call).
+  // that brings nothing: the same as without the call).
   if (SubStmt.isUnset())
     TokenInjection->trySpliceMacroCall(
         TokenInjectionParser::MacroCallSite::Statement);
@@ -1028,7 +1028,7 @@ Parser::ParseCaseStatement(ParsedStmtContext StmtCtx, bool MissingCase,
   // If we found a non-case statement, start by parsing it.
   StmtResult SubStmt;
 
-  // (A macro call that brings nothing: as without it, spec 3.1.)
+  // (A macro call that brings nothing: as without it.)
   TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::Statement);
   if (Tok.is(tok::r_brace)) {
@@ -1083,7 +1083,7 @@ Parser::ParseDefaultStatement(ParsedStmtContext StmtCtx,
 
   StmtResult SubStmt;
 
-  // (A macro call that brings nothing: as without it, spec 3.1.)
+  // (A macro call that brings nothing: as without it.)
   TokenInjection->trySpliceMacroCall(
       TokenInjectionParser::MacroCallSite::Statement);
   if (Tok.is(tok::r_brace)) {
@@ -1257,7 +1257,7 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
 
   InMessageExpressionRAIIObject InMessage(*this, false);
   // A decorated declaration does not reach into a compound statement inside
-  // it (a function body, a lambda body; T4-DEC).
+  // it (a function body, a lambda body).
   TokenInjectionParser::HideDecorators HideDecorators(*TokenInjection);
   BalancedDelimiterTracker T(*this, tok::l_brace);
   if (T.consumeOpen())
@@ -1309,7 +1309,7 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
   bool LastIsDropped = false;
   while (!tryParseMisplacedModuleImport() && Tok.isNot(tok::r_brace) &&
          Tok.isNot(tok::eof)) {
-    // Spec 3a.6: a body read as if at the instantiation that leaves out
+    // A body read as if at the instantiation that leaves out
     // 'typename' or 'template' is not read further.
     if (getLangOpts().ExperimentalMacroSupport) {
       TokenInjection->skipDroppedAsIfBody();
@@ -1425,9 +1425,9 @@ StmtResult Parser::ParseCompoundStatementBody(bool isStmtExpr,
       Stmts.push_back(R.get());
     LastIsError = R.isInvalid() && Trap.hasUnrecoverableErrorOccurred();
     LastIsDropped = R.isInvalid() && !LastIsError;
-    // An operator macro selected at an instantiation (T2-OPER-TMPL). Not in
+    // An operator macro selected at an instantiation. Not in
     // a block expression, a statement expression too: its tails are kept
-    // for the instantiation (spec 16a, SemaBlockExpr.cpp), not reparsed.
+    // for the instantiation (SemaBlockExpr.cpp), not reparsed.
     if (getLangOpts().TokenInjection)
       TokenInjection->onBlockStatementEnd(Stmts, FirstOfStmt, StmtBegin,
                                           isStmtExpr || inBlockExpression());
@@ -2257,7 +2257,7 @@ Parser::ParseForStatement(SourceLocation *TrailingElseLoc,
 
   SourceLocation EmptyInitStmtSemiLoc;
 
-  // Token injection (spec 7.5): a decorated declaration in the for-init or
+  // Token injection: a decorated declaration in the for-init or
   // the range-for. Replaced, it is parsed again from the replacing tokens.
   std::optional<TokenInjectionParser::DecoratedDeclaration> Decorated;
 ForInit:
@@ -2728,7 +2728,7 @@ StmtResult Parser::ParseReturnStatement() {
 
 bool Parser::atTailEnd() {
   // '}' ends a block; a case or default label ends a case group of a
-  // switch (spec 16a).
+  // switch.
   if (!Tok.is(tok::r_brace) &&
       !(Tok.isOneOf(tok::kw_case, tok::kw_default) &&
         getCurScope()->isSwitchScope()))

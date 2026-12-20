@@ -536,7 +536,7 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
         std::meta::substitute(^^__lit::__as, {^^_Tp, __ty}))(__v);
   }
 }
-// In native code (O21): the literal's value as the compiler reads it
+// In native code: the literal's value as the compiler reads it
 // (literal_of), converted to _Tp there by the rules above.
 template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
   if constexpr (std::is_same_v<_Tp, std::string>) {

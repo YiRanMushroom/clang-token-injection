@@ -3336,7 +3336,7 @@ bool Lexer::LexEndOfFile(Token &Result, const char *CurPtr) {
 }
 
 bool Lexer::isBangBracketNext() const {
-  // Spec 3.1, 3.3: '!' and an opening bracket of any of the three kinds,
+  // '!' and an opening bracket of any of the three kinds,
   // white space and comments between them.
   const char *P = BufferPtr;
   auto SkipSpace = [&] {

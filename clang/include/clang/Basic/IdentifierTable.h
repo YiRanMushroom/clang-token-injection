@@ -217,18 +217,18 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsKeywordInCpp : 1;
 
-  // Token injection (recon/spec/behavior.md 3.10): a macro declared without
+  // Token injection: a macro declared without
   // '!' has this name, so ordinary lookup may find one where it is lexed.
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsTIPlainMacro : 1;
 
-  // Token injection (recon/spec/behavior.md 3a.2, 4.3): a native function
+  // Token injection: a native function
   // (@native_consteval) has this name, so a part of a template that names
   // it is read at each instantiation (each runs its own call).
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsTINativeFunction : 1;
 
-  // Spec 3.1: a keyword that may name a macro (kw ! ( never begins standard
+  // A keyword that may name a macro (kw ! ( never begins standard
   // code); followed by '!' '(', it is an identifier, the name of a call
   // (Preprocessor::convertTIKeywordMacroName).
   LLVM_PREFERRED_TYPE(bool)
@@ -321,7 +321,7 @@ public:
 
   bool isDeprecatedMacro() const { return IsDeprecatedMacro; }
 
-  /// Spec 3.10: whether a macro declared without '!' has this name (the
+  /// Whether a macro declared without '!' has this name (the
   /// preprocessor then asks the parser at each use: Preprocessor::
   /// expandTIPlainMacro).
   bool isTIPlainMacro() const { return IsTIPlainMacro; }
@@ -334,7 +334,7 @@ public:
       setChangedSinceDeserialization();
   }
 
-  /// Spec 3a.2: whether a native function (4.3) has this name.
+  /// Whether a native function has this name.
   bool isTINativeFunction() const { return IsTINativeFunction; }
   void setIsTINativeFunction() {
     if (IsTINativeFunction)
@@ -344,7 +344,7 @@ public:
       setChangedSinceDeserialization();
   }
 
-  /// Spec 3.1: whether this keyword may name a macro.
+  /// Whether this keyword may name a macro.
   bool isTIKeywordMacroName() const { return IsTIKeywordMacroName; }
   void setIsTIKeywordMacroName() {
     IsTIKeywordMacroName = true;

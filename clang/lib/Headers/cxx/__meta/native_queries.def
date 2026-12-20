@@ -6,8 +6,8 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * The one table of the functions of std::meta::native (recon/spec/behavior.md
- * 4.4): __TIN_NATIVE_QUERY(name, result kind). Each is the std::meta function
+ * The one table of the functions of std::meta::native:
+ * __TIN_NATIVE_QUERY(name, result kind). Each is the std::meta function
  * of the same name, called by the compiler at the place of the native call
  * with the arguments given (native_query.h). Result kinds: info, bool, size,
  * text (std::string), infos (std::vector<info>), access, offset

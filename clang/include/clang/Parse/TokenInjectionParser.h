@@ -185,9 +185,15 @@ public:
   ExprResult keepTemplateExpression(KeptExpression Part);
   /// After the '{' of the member
   /// specification of \p TagDecl: the member list of a class template that
-  /// uses macros is kept as tokens, up to its '}' (true). In the read of a
-  /// kept member list, the copy gets the bases of the pattern.
+  /// uses macros, or, with -frelaxed-dependent-names, leaves out 'template'
+  /// before a dependent template-id, is kept as tokens, up to its '}'
+  /// (true). In the read of a kept member list, the copy gets the bases of
+  /// the pattern.
   bool keepClassMembers(Decl *TagDecl);
+  /// Whether the member list \p Toks names a member template of a template
+  /// type parameter without 'template': T::tmpl<int> (also after
+  /// 'typename'), T::A::f<0>.
+  bool omitsDependentTemplateKeyword(ArrayRef<Token> Toks);
   /// In the read of a kept member list for \p RD: \p RD gets the bases of
   /// \p Pattern, unless they were kept with the member list.
   void takePatternBases(CXXRecordDecl *RD, const CXXRecordDecl *Pattern);
@@ -1673,6 +1679,9 @@ private:
   /// a token sequence literal of its arguments, see TIDecorators). Returns
   /// false after an error (the decorator is skipped).
   bool parseDecorator(SmallVectorImpl<Expr *> &Out);
+  /// A decorator after '@' that is not parenthesized: \p Stop is set after
+  /// an error that has been dealt with.
+  ExprResult parseNamedDecorator(bool &Stop);
   /// The macro call after an '@' at the current token, written
   /// name!(...) or, the '!' left out, name(...), name{...}, name[...] or
   /// name alone: expanded and spliced in front of the declaration. False if
@@ -1682,6 +1691,22 @@ private:
   /// the tokens of the declaration, which begin at the current token, and
   /// puts the tokens they leave in its place. False if there are none.
   bool runTokenDecorators(DecoratedDeclaration &D);
+  /// The decorators of a declaration that take its tokens, in the order
+  /// they run (Work), with the index among the decorators written of the one
+  /// each stands for (WorkAt, and InfoAt for those that take the entity).
+  struct TokenDecoratorQueue {
+    SmallVector<Expr *, 2> Work;
+    SmallVector<unsigned, 2> WorkAt, InfoAt;
+  };
+  /// Applies \p Ops, the result of the token decorator \p I of \p Q, to the
+  /// tokens \p Toks of \p D: a replacement (\p Replaced), a discard
+  /// (\p Discarded), decorators brought in by then() (queued after it) and
+  /// operations for the entity (D.PreOps).
+  void applyTokenOperations(DecoratedDeclaration &D,
+                            ArrayRef<SemaDecorator::Operation> Ops,
+                            TokenDecoratorQueue &Q, unsigned I,
+                            SmallVectorImpl<Token> &Toks, bool &Replaced,
+                            bool &Discarded);
   /// Consumes the tokens of the declaration that begins at the current
   /// token into \p Out: up to its ';', or to the '}' that ends a function
   /// body, a namespace or a linkage specification, pairing brackets.

@@ -13,8 +13,7 @@
  * compile time by the compiler and at run time by the native code, which is
  * compiled by this compiler with this header.
  *
- * A wire_data is one block of memory holding its encoded bytes (user ruling,
- * spec d22798d): raw memory (std::meta::raw) in constant evaluation, the heap
+ * A wire_data is one block of memory holding its encoded bytes: raw memory (std::meta::raw) in constant evaluation, the heap
  * in native code. Each scalar is one store, a list copies its elements' bytes,
  * and a native call is given the block's address and length; in process the
  * native side reads it in place. The format is private to this header, the
@@ -553,6 +552,17 @@ public:
   static __wire_data __view(const char *__p, ::std::size_t __n);
 
 private:
+  // as<_Tp>(), by the kind of _Tp.
+  static constexpr const char *__inexact =
+      "std::meta::wire_data::as<T>: the value cannot be represented exactly "
+      "in T";
+  constexpr ::std::string __string() const;
+  template <class _Tp>
+  constexpr static _Tp __float_of(const __wire_number &__n);
+  template <class _Tp>
+  constexpr _Tp __wide_int_of(const __wire_number &__n) const;
+  template <class _Tp> constexpr static _Tp __int_of(const __wire_number &__n);
+
   constexpr __wire_address __release() { return ::std::exchange(__p_, 0); }
   constexpr void __destroy() {
     if (__p_)
@@ -904,115 +914,134 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
 template <class _Dp>
 template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
   if constexpr (is_same_v<_Tp, ::std::string>) {
-    if (__get_kind() != __kind::__str)
-      __fail("std::meta::wire_data::as<std::string>: not a string");
-    __wire_address __b = __bytes();
-    ::std::size_t __n = __wire_load64(__b + 1);
-    if consteval {
-      // The characters in one copy: resize_and_overwrite allocates without
-      // writing each character first, as std::string(__n, c) does in
-      // constant evaluation.
-      ::std::string __s;
-      __s.resize_and_overwrite(__n, [&](char *__p, ::std::size_t __m) {
-        __wire_load_range(__p, __b + 9, __m);
-        return __m;
-      });
-      return __s;
-    } else {
-      return ::std::string(__wire_view(__b + 9, __n));
-    }
+    return __string();
   } else {
     static_assert(__wire_arithmetic<_Tp>,
                   "std::meta::wire_data::as<T>: T must be an arithmetic type "
                   "or std::string");
-    constexpr const char *__no =
-        "std::meta::wire_data::as<T>: the value cannot be represented "
-        "exactly in T";
     __wire_number __n = __number();
-    if constexpr (__is_floating_point(_Tp)) {
-      // Exact on the way to a value of _Tp; a value _Tp cannot hold ends as
-      // another value, which the comparison below sees.
-      _Tp __t;
-      // An odd part wider than 128 bits is in no floating-point type.
-      if (__n.__cls == 3)
-        __fail(__no);
-      if (__n.__cls == 1) {
-        __t = static_cast<_Tp>(__builtin_huge_vall());
-      } else if (__n.__cls == 2) {
-        __t = static_cast<_Tp>(__builtin_nanl(""));
-      } else {
-        // No floating-point type has an exponent this far out.
-        if (__n.__e > 20000 || __n.__e < -20000)
-          __fail(__no);
-        constexpr int __k = __wire_step<_Tp>;
-        const _Tp __pk = __wire_pow2<_Tp>(__k);
-        __t = __wire_float_of<_Tp>(__n.__m);
-        long long __e = __n.__e;
-        for (; __e >= __k; __e -= __k)
-          __t *= __pk;
-        for (; __e > 0; --__e)
-          __t *= 2;
-        for (; __e <= -__k; __e += __k)
-          __t /= __pk;
-        for (; __e < 0; ++__e)
-          __t /= 2;
-      }
-      if (__n.__neg)
-        __t = -__t;
-      __wire_number __r = __wire_number_of(__t);
-      __r.__canonical();
-      if (!(__r == __n))
-        __fail(__no);
-      return __t;
-    } else if constexpr (sizeof(_Tp) > sizeof(__wire_u128)) {
-      // A _BitInt wider than 128 bits: the magnitude in the unsigned type of
-      // its width (from the words of an 'I' value, else from the number),
-      // then in the range of _Tp.
-      constexpr int __w = __wire_bitint_width<_Tp>;
-      using _Up = unsigned _BitInt(__w);
-      bool __neg = __n.__neg;
-      _Up __u = 0;
-      if (__get_kind() == __kind::__big) {
-        for (unsigned long long __i = __wire_load64(__bytes() + 2); __i-- > 0;) {
-          if (__u >> (__w - 64) != 0)
-            __fail(__no);
-          __u = __u << 64 | __wire_load64(__bytes() + 10 + 8 * __i);
-        }
-      } else {
-        if (__n.__cls != 0 || __n.__e < 0 ||
-            128 - __builtin_clzg(__n.__m, 128) + __n.__e > __w)
-          __fail(__no);
-        __u = static_cast<_Up>(__n.__m) << __n.__e;
-      }
-      constexpr _Up __lim = __is_signed(_Tp) ? ~_Up(0) >> 1 : ~_Up(0);
-      if (__u == 0)
-        return _Tp(0);
-      if (__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
-        __fail(__no);
-      return __neg ? static_cast<_Tp>(-__u) : static_cast<_Tp>(__u);
-    } else {
-      // An integer: __m * 2^__e in 128 bits, then in the range of _Tp.
-      if (__n.__cls != 0 || __n.__e < 0)
-        __fail(__no);
-      int __bits = 128 - __builtin_clzg(__n.__m, 128);
-      if (__bits + __n.__e > 128)
-        __fail(__no);
-      __wire_u128 __u = __n.__m << __n.__e;
-      if (__u == 0)
-        return _Tp(0);
-      if constexpr (__is_same(_Tp, bool)) {
-        if (__n.__neg || __u != 1)
-          __fail(__no);
-        return true;
-      } else {
-        constexpr __wire_u128 __lim = __wire_max<_Tp>;
-        if (__n.__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
-          __fail(__no);
-        if (!__n.__neg)
-          return static_cast<_Tp>(__u);
-        return static_cast<_Tp>(-static_cast<_Tp>(__u - 1) - 1);
-      }
+    if constexpr (__is_floating_point(_Tp))
+      return __float_of<_Tp>(__n);
+    else if constexpr (sizeof(_Tp) > sizeof(__wire_u128))
+      return __wide_int_of<_Tp>(__n);
+    else
+      return __int_of<_Tp>(__n);
+  }
+}
+
+template <class _Dp>
+constexpr ::std::string __wire_data<_Dp>::__string() const {
+  if (__get_kind() != __kind::__str)
+    __fail("std::meta::wire_data::as<std::string>: not a string");
+  __wire_address __b = __bytes();
+  ::std::size_t __n = __wire_load64(__b + 1);
+  if consteval {
+    // The characters in one copy: resize_and_overwrite allocates without
+    // writing each character first, as std::string(__n, c) does in
+    // constant evaluation.
+    ::std::string __s;
+    __s.resize_and_overwrite(__n, [&](char *__p, ::std::size_t __m) {
+      __wire_load_range(__p, __b + 9, __m);
+      return __m;
+    });
+    return __s;
+  } else {
+    return ::std::string(__wire_view(__b + 9, __n));
+  }
+}
+
+/// Exact on the way to a value of _Tp; a value _Tp cannot hold ends as
+/// another value, which the comparison at the end sees.
+template <class _Dp>
+template <class _Tp>
+constexpr _Tp __wire_data<_Dp>::__float_of(const __wire_number &__n) {
+  _Tp __t;
+  // An odd part wider than 128 bits is in no floating-point type.
+  if (__n.__cls == 3)
+    __fail(__inexact);
+  if (__n.__cls == 1) {
+    __t = static_cast<_Tp>(__builtin_huge_vall());
+  } else if (__n.__cls == 2) {
+    __t = static_cast<_Tp>(__builtin_nanl(""));
+  } else {
+    // No floating-point type has an exponent this far out.
+    if (__n.__e > 20000 || __n.__e < -20000)
+      __fail(__inexact);
+    constexpr int __k = __wire_step<_Tp>;
+    const _Tp __pk = __wire_pow2<_Tp>(__k);
+    __t = __wire_float_of<_Tp>(__n.__m);
+    long long __e = __n.__e;
+    for (; __e >= __k; __e -= __k)
+      __t *= __pk;
+    for (; __e > 0; --__e)
+      __t *= 2;
+    for (; __e <= -__k; __e += __k)
+      __t /= __pk;
+    for (; __e < 0; ++__e)
+      __t /= 2;
+  }
+  if (__n.__neg)
+    __t = -__t;
+  __wire_number __r = __wire_number_of(__t);
+  __r.__canonical();
+  if (!(__r == __n))
+    __fail(__inexact);
+  return __t;
+}
+
+/// A _BitInt wider than 128 bits: the magnitude in the unsigned type of its
+/// width (from the words of an 'I' value, else from the number), then in the
+/// range of _Tp.
+template <class _Dp>
+template <class _Tp>
+constexpr _Tp __wire_data<_Dp>::__wide_int_of(const __wire_number &__n) const {
+  constexpr int __w = __wire_bitint_width<_Tp>;
+  using _Up = unsigned _BitInt(__w);
+  bool __neg = __n.__neg;
+  _Up __u = 0;
+  if (__get_kind() == __kind::__big) {
+    for (unsigned long long __i = __wire_load64(__bytes() + 2); __i-- > 0;) {
+      if (__u >> (__w - 64) != 0)
+        __fail(__inexact);
+      __u = __u << 64 | __wire_load64(__bytes() + 10 + 8 * __i);
     }
+  } else {
+    if (__n.__cls != 0 || __n.__e < 0 ||
+        128 - __builtin_clzg(__n.__m, 128) + __n.__e > __w)
+      __fail(__inexact);
+    __u = static_cast<_Up>(__n.__m) << __n.__e;
+  }
+  constexpr _Up __lim = __is_signed(_Tp) ? ~_Up(0) >> 1 : ~_Up(0);
+  if (__u == 0)
+    return _Tp(0);
+  if (__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
+    __fail(__inexact);
+  return __neg ? static_cast<_Tp>(-__u) : static_cast<_Tp>(__u);
+}
+
+/// An integer: __m * 2^__e in 128 bits, then in the range of _Tp.
+template <class _Dp>
+template <class _Tp>
+constexpr _Tp __wire_data<_Dp>::__int_of(const __wire_number &__n) {
+  if (__n.__cls != 0 || __n.__e < 0)
+    __fail(__inexact);
+  int __bits = 128 - __builtin_clzg(__n.__m, 128);
+  if (__bits + __n.__e > 128)
+    __fail(__inexact);
+  __wire_u128 __u = __n.__m << __n.__e;
+  if (__u == 0)
+    return _Tp(0);
+  if constexpr (__is_same(_Tp, bool)) {
+    if (__n.__neg || __u != 1)
+      __fail(__inexact);
+    return true;
+  } else {
+    constexpr __wire_u128 __lim = __wire_max<_Tp>;
+    if (__n.__neg ? !__is_signed(_Tp) || __u > __lim + 1 : __u > __lim)
+      __fail(__inexact);
+    if (!__n.__neg)
+      return static_cast<_Tp>(__u);
+    return static_cast<_Tp>(-static_cast<_Tp>(__u - 1) - 1);
   }
 }
 

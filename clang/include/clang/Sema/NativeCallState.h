@@ -13,7 +13,7 @@
 
 namespace clang::native {
 
-/// recon/spec/behavior.md 4.1: a native call starts in the compiler's working
+/// A native call starts in the compiler's working
 /// directory, and the changes it makes to the process's working directory or
 /// to its signal dispositions do not outlast it. Saved when constructed, put
 /// back when destroyed: around each call, in the compiler and in

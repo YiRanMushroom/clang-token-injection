@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The builds of native compile-time code (recon/spec/behavior.md 4.1): Sema's
+// The builds of native compile-time code: Sema's
 // NativeBuildCache decides what is built and keeps the results; a
 // NativeUnitBuilder runs the builds. It is implemented above Sema (it needs
 // the driver), in clangNativeBuild, and found through

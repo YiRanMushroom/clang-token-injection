@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The tokens std::meta::decl_of gives (recon/spec/behavior.md 12.2), for the
+// The tokens std::meta::decl_of gives, for the
 // metafunction and for the declaration a token decorator brought in by
 // then() receives on a specialization.
 //

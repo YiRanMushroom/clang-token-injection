@@ -783,14 +783,14 @@ static void InitializeCPlusPlusFeatureTestMacros(const LangOptions &LangOpts,
   }
 
   // Token injection (experimental), with the values of the project's
-  // specification (recon/spec/behavior.md).
+  // specification.
   if (LangOpts.TokenInjection)
     Builder.defineMacro("__cpp_impl_token_injection", "202410L");
   if (LangOpts.TokenReflections)
     Builder.defineMacro("__cpp_impl_token_reflections", "202611L");
   if (LangOpts.Decorators)
     Builder.defineMacro("__cpp_impl_metaclass", "202612L");
-  // The native build of a module (recon/spec/behavior.md 4.5).
+  // The native build of a module.
   if (LangOpts.GcppNativeBuild)
     Builder.defineMacro("__GCPP_NATIVE__");
 
@@ -1691,7 +1691,7 @@ void clang::InitializePreprocessor(Preprocessor &PP,
       AddImplicitIncludePCH(ImplicitBuilder, PP, PCHContainerRdr,
                             InitOpts.ImplicitPCHInclude);
 
-    // The built-in token sequence type (recon/spec/behavior.md 1.2): its
+    // The built-in token sequence type: its
     // header, by its path in the resource directory, so that no include
     // path is needed (-nostdinc too); after a precompiled header that has
     // it (its include guard). Not for preprocessed input, which has it.

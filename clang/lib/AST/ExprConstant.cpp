@@ -818,7 +818,7 @@ namespace {
     void *CurStmtResult = nullptr;
     /// A 'return', 'break' or 'continue' (an EvalStmtResult) that ended a
     /// statement expression: the expression failed, and the statement that
-    /// contains it ends with this instead (spec 16a). Zero: none.
+    /// contains it ends with this instead. Zero: none.
     unsigned PendingStmtExprJump = 0;
 
     /// Set of objects that are currently being constructed.
@@ -2011,7 +2011,7 @@ static bool EvaluateIgnoredValue(EvalInfo &Info, const Expr *E) {
   APValue Scratch;
   if (!Evaluate(Scratch, Info, E))
     // We don't need the value, but we might have skipped a side effect here.
-    // A jump out of a statement expression (spec 16a) is not skipped.
+    // A jump out of a statement expression is not skipped.
     return !Info.PendingStmtExprJump && Info.noteSideEffect();
   return true;
 }
@@ -9490,8 +9490,8 @@ public:
          /**/; ++BI) {
       if (BI + 1 == BE) {
         const Expr *FinalExpr = dyn_cast<Expr>(*BI);
-        // A void statement expression may end with a statement (spec 16a:
-        // a jump expression ends with the jump).
+        // A void statement expression may end with a statement (a jump
+        // expression ends with the jump).
         if (FinalExpr || !E->getType()->isVoidType() ||
             !Info.getLangOpts().TokenInjection) {
           if (!FinalExpr) {
@@ -9513,7 +9513,7 @@ public:
       EvalStmtResult ESR = EvaluateStmt(Result, Info, *BI);
       if (ESR != ESR_Succeeded) {
         // Left by 'return', 'break' or 'continue': the enclosing statement
-        // ends with it (spec 16a; not while evaluating speculatively).
+        // ends with it (not while evaluating speculatively).
         if (Jumps &&
             (ESR == ESR_Returned ? Info.CurStmtResult != nullptr
                                  : ESR == ESR_Break || ESR == ESR_Continue) &&

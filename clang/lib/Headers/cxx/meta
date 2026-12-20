@@ -44,8 +44,8 @@
 #include <__meta/preprocessor.h>
 // Decorators (-fdecorators).
 #include <__meta/decorators.h>
-// Native compile-time code: wire<T>, wire_data (recon/spec/behavior.md 4.2).
-#include <__meta/raw.h>        // std::meta::raw: unchecked memory (17.6)
+// Native compile-time code: wire<T>, wire_data.
+#include <__meta/raw.h>        // std::meta::raw: unchecked memory
 #include <__meta/wire.h>
 #include <__meta/native.h>
 #include <__meta/native_query.h>

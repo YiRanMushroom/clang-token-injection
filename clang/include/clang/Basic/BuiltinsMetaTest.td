@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Builtins that test the metafunction infrastructure (R0): one per argument
+// Builtins that test the metafunction infrastructure: one per argument
 // and result shape of the calling convention, for both evaluators' adapters
 // (clang/test/Reflection/builtins/). Evaluated by
 // clang/lib/AST/Meta/MetaTest.cpp; calls checked by

@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The primitives of std::meta::raw (recon/spec/behavior.md 17.6): memory
+// The primitives of std::meta::raw: memory
 // outside the evaluator's object model. An address is a real address of the
 // compiler's process, 64 bits on every target; nothing is checked and nothing
 // is tracked. Memory from raw_alloc must be freed before the evaluation that
@@ -63,7 +63,7 @@ def MetaRawLoadRange : CXXMetaBuiltin<"raw_load_range",
     "void(void*, unsigned long long int, size_t)", [NoThrow]>;
 
 // raw_relocate(dst, src, n): n objects of the evaluator move from src to dst
-// bit for bit, and every pointer into them follows (spec 17.6).
+// bit for bit, and every pointer into them follows.
 def MetaRawRelocate : CXXMetaBuiltin<"raw_relocate",
     "void(void*, void*, size_t)", [NoThrow]>;
 

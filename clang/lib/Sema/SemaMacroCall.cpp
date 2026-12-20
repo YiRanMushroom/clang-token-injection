@@ -1016,6 +1016,106 @@ bool SemaTokenInjection::resolveDependentArguments(
   return true;
 }
 
+void SemaTokenInjection::knownMacroReceiver(const MacroReceiver *&Receiver,
+                                            MacroReceiver &Known, bool &Unknown,
+                                            SmallVectorImpl<Expr *> &ADLArgs) {
+  if (!Receiver)
+    return;
+  // What argument-dependent lookup goes through at the definition: the
+  // receiver and the arguments that do not depend on a template parameter
+  // as written.
+  if (!Receiver->Object->isTypeDependent()) {
+    ADLArgs.push_back(Receiver->Object);
+    return;
+  }
+  Known = *Receiver;
+  Known.Object = knownReceiver(Receiver->Object);
+  if (Known.Object)
+    Receiver = &Known;
+  else
+    Unknown = true;
+}
+
+bool SemaTokenInjection::knownTemplateArguments(
+    const TemplateArgumentListInfo *&TemplateArgs,
+    TemplateArgumentListInfo &Known) {
+  if (!TemplateArgs ||
+      llvm::none_of(TemplateArgs->arguments(),
+                    [](const TemplateArgumentLoc &A) {
+                      return A.getArgument().isInstantiationDependent();
+                    }))
+    return true;
+  if (!substituteKnown(*TemplateArgs, Known))
+    return false;
+  TemplateArgs = &Known;
+  return true;
+}
+
+/// The arguments of the macro call \p MacroName at \p Site, given to
+/// \p ParseArguments. Those at the positions where the declarations found
+/// have a written type are analyzed where they are written (\p Analyzed of
+/// them), the others are not looked at; where one has '...' and another a
+/// type, the call is ill-formed. With nothing found (a receiver call), every
+/// argument is analyzed (for argument-dependent lookup); with '...'
+/// everywhere, nothing is, and argument-dependent lookup adds nothing. False
+/// after a diagnostic.
+static bool parseMacroArguments(
+    Sema &S, LookupResult &R, const SemaTokenInjection::MacroReceiver *Receiver,
+    bool UseADL, bool UnknownReceiver, IdentifierInfo *MacroName,
+    SourceLocation NameLoc, SourceRange Site,
+    SemaTokenInjection::MacroArgumentParser ParseArguments,
+    SmallVectorImpl<Expr *> &ArgExprs, SmallVectorImpl<Token> &ImplArgs,
+    unsigned &Analyzed) {
+  SmallVector<const NamedDecl *, 4> Found;
+  unsigned Limit = ~0u;
+  std::optional<unsigned> Mixed;
+  macroCandidates(S, R, Receiver, UseADL, UnknownReceiver, NameLoc, Found,
+                  Limit, Mixed);
+  bool More = false;
+  if (!ParseArguments(Limit, ArgExprs, More, ImplArgs))
+    return false;
+  if (Mixed && ArgExprs.size() == *Mixed && More) {
+    diagnoseMixedCall(S, NameLoc, MacroName, *Mixed, Found);
+    return false;
+  }
+  Analyzed = ArgExprs.size();
+  // The positions after them, not looked at: one argument stands for them,
+  // so that a declaration that does not reach them does not accept the call.
+  if (More)
+    ArgExprs.push_back(new (S.Context) OpaqueValueExpr(
+        Site.getEnd(), S.Context.VoidTy, VK_PRValue));
+  return true;
+}
+
+bool SemaTokenInjection::lookupMacroName(Scope *Sc, CXXScopeSpec &SS,
+                                         LookupResult &R,
+                                         IdentifierInfo *MacroName,
+                                         SourceLocation NameLoc) {
+  Sema &S = SemaRef;
+  // A macro name that depends on a template parameter (P::name! with a
+  // dependent P that is not the current instantiation) cannot be found where
+  // the template is defined.
+  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
+      !S.computeDeclContext(SS, /*EnteringContext=*/false) &&
+      !substituteKnown(SS)) {
+    Diag(NameLoc, diag::err_ti_macro_name_dependent)
+        << MacroName << SS.getRange();
+    return false;
+  }
+  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
+      R.isAmbiguous())
+    return false;
+  // A macro that a member's decorator declares in a class template
+  // (@std::meta::macro on a static member function) is declared in each
+  // specialization, not in the template. In template code read with the
+  // arguments known, a name the template's class does not have is looked up
+  // in the specialization, the qualifier's or, unqualified, that of each
+  // enclosing class.
+  if (R.empty() && isParsingTemplateCode())
+    lookupMacroInSpecialization(R, Sc, SS, NameLoc);
+  return true;
+}
+
 SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name, SourceLocation NameLoc,
     const TemplateArgumentListInfo *TemplateArgs, const MacroReceiver *Receiver,
@@ -1039,57 +1139,17 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   // (substituteKnown); the rest waits.
   MacroReceiver KnownReceiver;
   bool UnknownReceiver = false;
-  // What argument-dependent lookup goes through at the definition: the
-  // receiver and the arguments that do not depend on a template parameter
-  // as written.
   SmallVector<Expr *, 4> ADLArgs;
-  if (Receiver && !Receiver->Object->isTypeDependent())
-    ADLArgs.push_back(Receiver->Object);
-  if (Receiver && Receiver->Object->isTypeDependent()) {
-    KnownReceiver = *Receiver;
-    KnownReceiver.Object = knownReceiver(Receiver->Object);
-    if (KnownReceiver.Object)
-      Receiver = &KnownReceiver;
-    else
-      UnknownReceiver = true;
-  }
+  knownMacroReceiver(Receiver, KnownReceiver, UnknownReceiver, ADLArgs);
   // Template arguments written after the name (name<T>!) that depend on a
   // template parameter and are not known yet: the macro cannot be chosen and
   // run now, the call waits (once its name is found and its arguments are
   // parsed, as a call whose arguments depend on one).
   TemplateArgumentListInfo KnownTemplateArgs;
-  bool UnknownTemplateArgs = false;
-  if (TemplateArgs &&
-      llvm::any_of(TemplateArgs->arguments(),
-                   [](const TemplateArgumentLoc &A) {
-                     return A.getArgument().isInstantiationDependent();
-                   })) {
-    if (substituteKnown(*TemplateArgs, KnownTemplateArgs))
-      TemplateArgs = &KnownTemplateArgs;
-    else
-      UnknownTemplateArgs = true;
-  }
-  // A macro name that depends on a template parameter (P::name! with a
-  // dependent P that is not the current instantiation) cannot be found where
-  // the template is defined.
-  if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
-      !S.computeDeclContext(SS, /*EnteringContext=*/false) &&
-      !substituteKnown(SS)) {
-    Diag(NameLoc, diag::err_ti_macro_name_dependent)
-        << MacroName << SS.getRange();
+  bool UnknownTemplateArgs =
+      !knownTemplateArguments(TemplateArgs, KnownTemplateArgs);
+  if (!lookupMacroName(Sc, SS, R, MacroName, NameLoc))
     return {};
-  }
-  if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) &&
-      R.isAmbiguous())
-    return {};
-  // A macro that a member's decorator declares in a class template
-  // (@std::meta::macro on a static member function) is declared in each
-  // specialization, not in the template. In template code read with the
-  // arguments known, a name the template's class does not have is looked up
-  // in the specialization, the qualifier's or, unqualified, that of each
-  // enclosing class.
-  if (R.empty() && isParsingTemplateCode())
-    lookupMacroInSpecialization(R, Sc, SS, NameLoc);
   if (R.empty() && !Receiver && !TemplateArgs)
     if (FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc))
       return expandPlainMacroCall(Sc, Plain, NameLoc, Args, Bracketless, Site);
@@ -1098,33 +1158,14 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
     return {};
   }
-  // The arguments at the positions where the declarations found have a
-  // written type are analyzed where they are written, the others are not
-  // looked at; where one has '...' and another a type, the call is
-  // ill-formed. With nothing found (a receiver call), every argument is
-  // analyzed (for argument-dependent lookup); with '...' everywhere, nothing
-  // is, and argument-dependent lookup adds nothing.
   bool UseADL = SS.isEmpty() && Receiver;
-  SmallVector<const NamedDecl *, 4> Found;
-  unsigned Limit = ~0u;
-  std::optional<unsigned> Mixed;
-  macroCandidates(S, R, Receiver, UseADL, UnknownReceiver, NameLoc, Found,
-                  Limit, Mixed);
   SmallVector<Expr *, 4> ArgExprs;
   SmallVector<Token, 16> ImplArgs;
-  bool More = false;
-  if (!ParseArguments(Limit, ArgExprs, More, ImplArgs))
+  unsigned Analyzed = 0;
+  if (!parseMacroArguments(S, R, Receiver, UseADL, UnknownReceiver, MacroName,
+                           NameLoc, Site, ParseArguments, ArgExprs, ImplArgs,
+                           Analyzed))
     return {};
-  if (Mixed && ArgExprs.size() == *Mixed && More) {
-    diagnoseMixedCall(S, NameLoc, MacroName, *Mixed, Found);
-    return {};
-  }
-  unsigned Analyzed = ArgExprs.size();
-  // The positions after them, not looked at: one argument stands for them,
-  // so that a declaration that does not reach them does not accept the call.
-  if (More)
-    ArgExprs.push_back(new (S.Context) OpaqueValueExpr(
-        Site.getEnd(), S.Context.VoidTy, VK_PRValue));
   Args = ImplArgs;
   if (UnknownTemplateArgs)
     return MacroExpansion::dependent(/*IsExpression=*/true);
@@ -1152,6 +1193,16 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                   /*ChoiceDepends=*/nullptr, Analyzed);
   if (!Macro)
     return {};
+  return expandSelectedMacro(Sc, R, Macro, MacroName, NameLoc, Receiver,
+                             ArgExprs, PackArgs, Args, Site);
+}
+
+SemaTokenInjection::MacroExpansion SemaTokenInjection::expandSelectedMacro(
+    Scope *Sc, LookupResult &R, FunctionDecl *Macro, IdentifierInfo *MacroName,
+    SourceLocation NameLoc, const MacroReceiver *Receiver,
+    ArrayRef<Expr *> ArgExprs, bool PackArgs, ArrayRef<Token> Args,
+    SourceRange Site) {
+  Sema &S = SemaRef;
   checkMacroAccess(S, R, Macro, NameLoc);
   // A macro of a class template whose implementation depends on a template
   // parameter (= m_impl, a member of it): known in the specialization, where

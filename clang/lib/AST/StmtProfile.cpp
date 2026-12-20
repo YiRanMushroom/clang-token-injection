@@ -2043,7 +2043,7 @@ static Stmt::StmtClass DecodeOperatorCall(const CXXOperatorCallExpr *S,
     UnaryOp = UO_Coawait;
     return Stmt::UnaryOperatorClass;
 
-  case OO_ReturnVoid: // never an operator call (spec 16c)
+  case OO_ReturnVoid: // never an operator call
     break;
   }
 

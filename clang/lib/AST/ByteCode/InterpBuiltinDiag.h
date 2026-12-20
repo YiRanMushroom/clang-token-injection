@@ -41,7 +41,7 @@ enum class ReportMode {
 ReportMode getReportMode(InterpState &S, CodePtr OpPC, bool AtCaller,
                          SourceLocation &Loc);
 
-/// Interprets __builtin_constexpr_diag (P2758, R12): pops the arguments and,
+/// Interprets __builtin_constexpr_diag (P2758): pops the arguments and,
 /// in a manifestly constant evaluation, emits the message. An error ends the
 /// evaluation.
 bool interp__builtin_constexpr_diag(InterpState &S, CodePtr OpPC,

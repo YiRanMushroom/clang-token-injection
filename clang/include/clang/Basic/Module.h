@@ -337,9 +337,8 @@ class ModuleConstructorTag {
 /// Describes a module or submodule.
 ///
 /// Aligned to 8 bytes to allow for llvm::PointerIntPair<Module *, 3>.
-/// The versions words of a module declaration or import
-/// (recon/spec/behavior.md 4.5): `native`, `target`, both, or neither (which
-/// means target).
+/// The versions words of a module declaration or import: `native`, `target`,
+/// both, or neither (which means target).
 struct ModuleVersionWords {
   bool Native = false;
   bool Target = false;
@@ -670,16 +669,15 @@ public:
   LLVM_PREFERRED_TYPE(bool)
   unsigned NamedModuleHasInit : 1;
 
-  /// The version words of a C++20 named module's declaration
-  /// (recon/spec/behavior.md 4.5): `native` and `target`. Neither means
-  /// target only.
+  /// The version words of a C++20 named module's declaration: `native` and
+  /// `target`. Neither means target only.
   LLVM_PREFERRED_TYPE(bool)
   unsigned NativeWord : 1;
   LLVM_PREFERRED_TYPE(bool)
   unsigned TargetWord : 1;
 
   /// Whether this is the native version of the module: it was compiled in
-  /// the native build (recon/spec/behavior.md 4.5). A translation unit can
+  /// the native build. A translation unit can
   /// import both versions of a module; they are two modules of one name,
   /// told apart by this bit (ModuleMap::findModuleVersion).
   LLVM_PREFERRED_TYPE(bool)
@@ -948,7 +946,7 @@ public:
 
   bool isNamedModuleInterfaceHasInit() const { return NamedModuleHasInit; }
 
-  /// The versions this named module has (recon/spec/behavior.md 4.5).
+  /// The versions this named module has.
   ModuleVersionWords getVersionWords() const {
     return {static_cast<bool>(NativeWord), static_cast<bool>(TargetWord)};
   }
@@ -962,9 +960,9 @@ public:
     return getVersionWords().isInBuild(NativeBuild);
   }
 
-  /// Whether this module is the native version of a module of the program
-  /// (recon/spec/behavior.md 4.5). The native and the target version of a
-  /// module are unrelated modules sharing a name.
+  /// Whether this module is the native version of a module of the program. The
+  /// native and the target version of a module are unrelated modules sharing a
+  /// name.
   bool isNativeVersion() const { return getTopLevelModule()->BuiltNative; }
 
   /// Get the primary module interface name from a partition.

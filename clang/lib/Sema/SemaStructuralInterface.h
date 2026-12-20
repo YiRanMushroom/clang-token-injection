@@ -18,7 +18,7 @@ class QualType;
 class Sema;
 
 /// A template argument \p Arg (converted to \p T) of a type structural by
-/// its std::meta::structural_interface (recon/spec/behavior.md chapter 16):
+/// its std::meta::structural_interface:
 /// \p Arg initializes an object, whose value is v, and \p Value becomes the
 /// formed argument. False after a diagnostic.
 bool formStructuralTemplateArgumentFrom(Sema &S, QualType T, Expr *Arg,

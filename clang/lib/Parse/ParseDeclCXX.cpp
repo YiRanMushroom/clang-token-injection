@@ -4244,12 +4244,22 @@ void Parser::ParseConstructorInitializer(Decl *ConstructorDecl) {
 }
 
 MemInitResult Parser::ParseMemInitializer(Decl *ConstructorDecl) {
+  // A C++26 splice-type-specifier may be written with 'typename', but not a
+  // name qualified by a splice: decided after the scope.
+  SourceLocation SpliceTypenameLoc;
+  if (Tok.is(tok::kw_typename) &&
+      NextToken().isOneOf(tok::l_splice, tok::annot_splice))
+    SpliceTypenameLoc = ConsumeToken();
+
   // parse '::'[opt] nested-name-specifier[opt]
   CXXScopeSpec SS;
   if (ParseOptionalCXXScopeSpecifier(SS, /*ObjectType=*/nullptr,
                                      /*ObjectHasErrors=*/false,
                                      /*EnteringContext=*/false))
     return true;
+  if (SpliceTypenameLoc.isValid() && SS.isNotEmpty())
+    Diag(SpliceTypenameLoc, diag::err_expected_class_name_not_template)
+        << FixItHint::CreateRemoval(SpliceTypenameLoc);
 
   // : identifier
   IdentifierInfo *II = nullptr;
@@ -4274,6 +4284,20 @@ MemInitResult Parser::ParseMemInitializer(Decl *ConstructorDecl) {
     // Uses of T...[N] will already have been converted to
     // annot_pack_indexing_type by ParseOptionalCXXScopeSpecifier at this point.
     ParsePackIndexingType(DS);
+  } else if (SS.isEmpty() && Tok.isOneOf(tok::l_splice, tok::annot_splice,
+                                         tok::annot_typename)) {
+    // C++26 splice-type-specifier ('[: r :]', '[: r :]<args>'), or a type
+    // given as an annotation token (an entity token of token injection): a
+    // base, or the class itself for a delegating constructor.
+    if (Tok.isNot(tok::annot_typename) &&
+        TryAnnotateTypeOrScopeToken(ImplicitTypenameContext::Yes))
+      return true;
+    if (Tok.isNot(tok::annot_typename)) {
+      Diag(Tok, diag::err_expected_member_or_base_name);
+      return true;
+    }
+    TemplateTypeTy = getTypeAnnotation(Tok);
+    ConsumeAnnotationToken();
   } else {
     TemplateIdAnnotation *TemplateId = Tok.is(tok::annot_template_id)
                                            ? takeTemplateIdAnnotation(Tok)

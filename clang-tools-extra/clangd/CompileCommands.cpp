@@ -298,8 +298,8 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
 
   llvm::SmallVector<const char *, 16> UnknownArgs;
 
-  // gcpp's generated view is written by the background index only (spec
-  // 18.3), not by every parse of the file.
+  // gcpp's generated view is written by the background index only, not by
+  // every parse of the file.
   for (auto *A : ArgList.filtered(options::OPT_fprint_generated_EQ))
     IndicesToDrop.push_back(A->getIndex());
 
@@ -382,7 +382,7 @@ void CommandMangler::operator()(tooling::CompileCommand &Command,
                       {"-Xclang", "-fnative-helper-optional"});
   }
   // A module's request to run its calls in-process that the setting does not
-  // grant is not warned about (spec 4.1).
+  // grant is not warned about.
   if (HasPrefix("-fnative-macro-lib=") || HasPrefix("-fnative-module-file="))
     ToAppend.push_back("-Wno-native-policy-not-granted");
 

@@ -1335,134 +1335,139 @@ void APValue::MakeMemberPointer(const ValueDecl *Member, bool IsDerivedMember,
     InternalPath[I] = Path[I]->getCanonicalDecl();
 }
 
+/// An alias (of a type or a namespace) or a concept has no linkage of its
+/// own; a reflection of it is identified by its name in its scope.
+static LinkageInfo getScopeLV(LinkageComputer &LC, const Decl *D,
+                              LVComputationKind computation) {
+  if (D->getParentFunctionOrMethod())
+    return LinkageInfo::none();
+  const DeclContext *DC = D->getDeclContext()->getRedeclContext();
+  if (const auto *Tag = dyn_cast<TagDecl>(DC))
+    return LC.getLVForDecl(Tag, computation);
+  if (D->isInAnonymousNamespace())
+    return LinkageInfo::internal();
+  return LinkageInfo::external();
+}
+
+/// A reflection has the linkage of the entity it represents: a reflection of
+/// a TU-local entity is TU-local ([basic.link]). Merged into \p LV, or set
+/// for what is of one translation unit only.
+void LinkageComputer::mergeLVForReflection(const ReflectionValue &R,
+                                           LVComputationKind computation,
+                                           LinkageInfo &LV) {
+  switch (R.getKind()) {
+  case ReflectionKind::Null:
+    return;
+  case ReflectionKind::Type: {
+    QualType QT = R.castAsType();
+    if (isTypeAliasAsReflectionName(QT)) {
+      if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr()))
+        LV.merge(getScopeLV(*this, TDT->getDecl(), computation));
+      else if (const TemplateDecl *TD =
+                   cast<TemplateSpecializationType>(QT.getTypePtr())
+                       ->getTemplateName()
+                       .getAsTemplateDecl())
+        LV.merge(getScopeLV(*this, TD, computation));
+    }
+    LV.merge(getLVForType(*QT.getCanonicalType(), computation));
+    return;
+  }
+  case ReflectionKind::Declaration: {
+    // A structured binding has the linkage of its decomposition variable,
+    // the variable of a function parameter that of its function.
+    const ValueDecl *D = R.castAsDeclaration();
+    if (const auto *BD = dyn_cast<BindingDecl>(D)) {
+      if (const ValueDecl *Decomposed = BD->getDecomposedDecl())
+        D = Decomposed;
+    } else if (isa<ParmVarDecl>(D)) {
+      if (const auto *FD = dyn_cast<FunctionDecl>(D->getDeclContext()))
+        D = FD;
+    }
+    LV.merge(getLVForDecl(D, computation));
+    return;
+  }
+  case ReflectionKind::Parameter:
+    LV.merge(
+        getLVForDecl(cast<FunctionDecl>(R.castAsParameter()->getDeclContext()),
+                     computation));
+    return;
+  case ReflectionKind::Namespace: {
+    const Decl *D = R.castAsNamespace();
+    if (const auto *NS = dyn_cast<NamespaceDecl>(D))
+      LV.merge(getLVForDecl(NS, computation));
+    else if (isa<NamespaceAliasDecl>(D))
+      LV.merge(getScopeLV(*this, D, computation));
+    return;
+  }
+  case ReflectionKind::Template: {
+    const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
+    if (!TD || isa<TemplateTemplateParmDecl>(TD))
+      return;
+    if (isa<TypeAliasTemplateDecl, ConceptDecl>(TD))
+      LV.merge(getScopeLV(*this, TD, computation));
+    else
+      LV.merge(getLVForDecl(TD, computation));
+    return;
+  }
+  case ReflectionKind::Value:
+  case ReflectionKind::Object: {
+    const ReflectedConstant *C = R.castAsConstant();
+    LV.merge(getLVForType(*C->getType(), computation));
+    LV.merge(getLVForValue(C->getValue(), computation));
+    return;
+  }
+  case ReflectionKind::BaseSpecifier:
+    LV.merge(getLVForDecl(R.castAsBaseSpecifier()->getDerived(), computation));
+    return;
+  case ReflectionKind::DataMemberSpec: {
+    const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
+    LV.merge(getLVForType(*Info.Type.getCanonicalType(), computation));
+    for (ReflectionValue Annot : Info.Annotations)
+      LV.merge(getLVForValue(APValue(Annot), computation));
+    return;
+  }
+  case ReflectionKind::Annotation:
+    // Annotations are numbered per translation unit when mangled.
+    LV = LinkageInfo::internal();
+    return;
+  case ReflectionKind::TokenSequence:
+    // Token sequences are identified by their tokens.
+    return;
+  case ReflectionKind::FunctionBody:
+    // Token reflections: the linkage of the function or class.
+    LV.merge(
+        getLVForDecl(cast<NamedDecl>(R.castAsFunctionBody()), computation));
+    return;
+  case ReflectionKind::ClassDefinition:
+    LV.merge(getLVForDecl(R.castAsClassDefinition(), computation));
+    return;
+  case ReflectionKind::BaseDescription:
+    // add_base: local to the translation unit, as GCC.
+    LV.merge(LinkageInfo::internal());
+    return;
+  case ReflectionKind::Module:
+    // A module is the same in every translation unit.
+    return;
+  case ReflectionKind::Macro:
+    LV.merge(getLVForDecl(R.castAsMacro(), computation));
+    return;
+  case ReflectionKind::UsingDeclaration:
+    // A declaration of a namespace, named by where it is (as a module).
+    return;
+  case ReflectionKind::Preprocessor:
+    // A preprocessor context is of one translation unit.
+    LV.merge(LinkageInfo::internal());
+    return;
+  }
+  llvm_unreachable("unknown reflection kind");
+}
+
 LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
                                            LVComputationKind computation) {
   LinkageInfo LV = LinkageInfo::external();
 
   auto MergeLV = [&](LinkageInfo MergeLV) { LV.merge(MergeLV); };
 
-  // An alias (of a type or a namespace) or a concept has no linkage of its
-  // own; a reflection of it is identified by its name in its scope.
-  auto GetScopeLV = [&](const Decl *D) {
-    if (D->getParentFunctionOrMethod())
-      return LinkageInfo::none();
-    const DeclContext *DC = D->getDeclContext()->getRedeclContext();
-    if (const auto *Tag = dyn_cast<TagDecl>(DC))
-      return getLVForDecl(Tag, computation);
-    if (D->isInAnonymousNamespace())
-      return LinkageInfo::internal();
-    return LinkageInfo::external();
-  };
-
-  // A reflection has the linkage of the entity it represents: a reflection
-  // of a TU-local entity is TU-local ([basic.link]).
-  auto MergeReflectionLV = [&](ReflectionValue R) {
-    switch (R.getKind()) {
-    case ReflectionKind::Null:
-      return;
-    case ReflectionKind::Type: {
-      QualType QT = R.castAsType();
-      if (isTypeAliasAsReflectionName(QT)) {
-        if (const auto *TDT = dyn_cast<TypedefType>(QT.getTypePtr()))
-          MergeLV(GetScopeLV(TDT->getDecl()));
-        else if (const TemplateDecl *TD =
-                     cast<TemplateSpecializationType>(QT.getTypePtr())
-                         ->getTemplateName()
-                         .getAsTemplateDecl())
-          MergeLV(GetScopeLV(TD));
-      }
-      MergeLV(getLVForType(*QT.getCanonicalType(), computation));
-      return;
-    }
-    case ReflectionKind::Declaration: {
-      // A structured binding has the linkage of its decomposition variable,
-      // the variable of a function parameter that of its function.
-      const ValueDecl *D = R.castAsDeclaration();
-      if (const auto *BD = dyn_cast<BindingDecl>(D)) {
-        if (const ValueDecl *Decomposed = BD->getDecomposedDecl())
-          D = Decomposed;
-      } else if (isa<ParmVarDecl>(D)) {
-        if (const auto *FD = dyn_cast<FunctionDecl>(D->getDeclContext()))
-          D = FD;
-      }
-      MergeLV(getLVForDecl(D, computation));
-      return;
-    }
-    case ReflectionKind::Parameter:
-      MergeLV(getLVForDecl(
-          cast<FunctionDecl>(R.castAsParameter()->getDeclContext()),
-          computation));
-      return;
-    case ReflectionKind::Namespace: {
-      const Decl *D = R.castAsNamespace();
-      if (const auto *NS = dyn_cast<NamespaceDecl>(D))
-        MergeLV(getLVForDecl(NS, computation));
-      else if (isa<NamespaceAliasDecl>(D))
-        MergeLV(GetScopeLV(D));
-      return;
-    }
-    case ReflectionKind::Template: {
-      const TemplateDecl *TD = R.castAsTemplate().getAsTemplateDecl();
-      if (!TD || isa<TemplateTemplateParmDecl>(TD))
-        return;
-      if (isa<TypeAliasTemplateDecl, ConceptDecl>(TD))
-        MergeLV(GetScopeLV(TD));
-      else
-        MergeLV(getLVForDecl(TD, computation));
-      return;
-    }
-    case ReflectionKind::Value:
-    case ReflectionKind::Object: {
-      const ReflectedConstant *C = R.castAsConstant();
-      MergeLV(getLVForType(*C->getType(), computation));
-      MergeLV(getLVForValue(C->getValue(), computation));
-      return;
-    }
-    case ReflectionKind::BaseSpecifier:
-      MergeLV(getLVForDecl(R.castAsBaseSpecifier()->getDerived(), computation));
-      return;
-    case ReflectionKind::DataMemberSpec: {
-      const DataMemberSpecInfo &Info = R.castAsDataMemberSpec()->getInfo();
-      MergeLV(getLVForType(*Info.Type.getCanonicalType(), computation));
-      for (ReflectionValue Annot : Info.Annotations)
-        MergeLV(getLVForValue(APValue(Annot), computation));
-      return;
-    }
-    case ReflectionKind::Annotation:
-      // Annotations are numbered per translation unit when mangled.
-      LV = LinkageInfo::internal();
-      return;
-    case ReflectionKind::TokenSequence:
-      // Extension hook (H1): token sequences are identified by their tokens.
-      return;
-    case ReflectionKind::FunctionBody:
-      // Token reflections: the linkage of the function or class.
-      MergeLV(getLVForDecl(cast<NamedDecl>(R.castAsFunctionBody()),
-                           computation));
-      return;
-    case ReflectionKind::ClassDefinition:
-      MergeLV(getLVForDecl(R.castAsClassDefinition(), computation));
-      return;
-    case ReflectionKind::BaseDescription:
-      // add_base: local to the translation unit, as GCC.
-      MergeLV(LinkageInfo::internal());
-      return;
-    case ReflectionKind::Module:
-      // A module is the same in every translation unit.
-      return;
-    case ReflectionKind::Macro:
-      MergeLV(getLVForDecl(R.castAsMacro(), computation));
-      return;
-    case ReflectionKind::UsingDeclaration:
-      // A declaration of a namespace, named by where it is (as a module).
-      return;
-    case ReflectionKind::Preprocessor:
-      // A preprocessor context is of one translation unit.
-      MergeLV(LinkageInfo::internal());
-      return;
-    }
-    llvm_unreachable("unknown reflection kind");
-  };
   V.visit([&](const APValue &Value) {
     switch (Value.getKind()) {
     case APValue::AddrLabelDiff:
@@ -1511,7 +1516,7 @@ LinkageInfo LinkageComputer::getLVForValue(const APValue &V,
       return LV.getLinkage() != Linkage::Internal;
 
     case APValue::Reflection:
-      MergeReflectionLV(Value.getReflection());
+      mergeLVForReflection(Value.getReflection(), computation, LV);
       return LV.getLinkage() != Linkage::Internal;
 
     default:
