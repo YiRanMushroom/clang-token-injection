@@ -961,8 +961,7 @@ static std::string capCallArguments(StringRef Call) {
 }
 
 bool SemaTokenInjection::diagnoseEscapedMetaException(
-    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback,
-    bool AtCall) {
+    ArrayRef<PartialDiagnosticAt> Notes, SourceLocation Fallback, bool AtCall) {
   const auto *It = llvm::find_if(Notes, [](const PartialDiagnosticAt &N) {
     return N.second.getDiagID() == diag::note_ti_uncaught_meta_exception;
   });
