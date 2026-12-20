@@ -20,6 +20,9 @@ consteval { queue_injection(^^{ int use() { return ns::call<&ns::f, ns::T>(1); }
 
 // VIEW:      int use() { return ::ns::call<&::ns::f, ::ns::T>(1); }
 //      CHECK:[[L:[0-9]+]]	use int (void)
+// CHECK-NEXT:[[L]]	22	=ns
 // CHECK-NEXT:[[L]]	26	=ns::call<&ns::f, ns::T> int (int)
+// CHECK-NEXT:[[L]]	34	=ns
 // CHECK-NEXT:[[L]]	38	=ns::f int (int)
+// CHECK-NEXT:[[L]]	43	=ns
 // CHECK-NEXT:[[L]]	47	=ns::T

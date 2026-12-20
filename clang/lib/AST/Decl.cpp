@@ -1792,6 +1792,9 @@ void NamedDecl::printNestedNameSpecifier(raw_ostream &OS,
       }))
     OS << "::";
   for (const DeclContext *DC : llvm::reverse(Contexts)) {
+    if (const auto *Scope = cast<NamedDecl>(DC);
+        P.Callbacks && Scope->getDeclName())
+      P.Callbacks->printingName(OS, Scope);
     if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(DC)) {
       OS << Spec->getName();
       const TemplateArgumentList &TemplateArgs = Spec->getTemplateArgs();

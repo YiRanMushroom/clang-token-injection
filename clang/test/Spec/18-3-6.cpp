@@ -23,4 +23,5 @@ consteval { queue_injection(^^{ int pick(demo::S x) { return x.x + demo::count; 
 //      CHECK:[[L:[0-9]+]]	pick int (struct demo::S)
 // CHECK-NEXT:[[L]]	32	=x
 // CHECK-NEXT:[[L]]	34	=demo::S::x
+// CHECK-NEXT:[[L]]	40	=demo
 // CHECK-NEXT:[[L]]	46	=demo::count

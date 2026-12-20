@@ -373,38 +373,20 @@ recordedKeys(const ViewLineMap &Map, llvm::StringRef ViewText) {
   return Keys;
 }
 
-/// The reference in \p D that \p Word is, when the view shows \p D from
-/// offset \p Start: the reference with \p Word's name that has as many
-/// before it as \p Word has from \p Start. When the view recorded what the
-/// name refers to (\p Keys), only names that refer to the same are counted:
-/// the view and the AST may order two references spelled the same
-/// differently (`x.x`).
-static std::optional<ReferenceLoc>
-referenceOfWord(ParsedAST &AST, const Decl &D, llvm::ArrayRef<ViewWord> Words,
-                const ViewWord &Word, size_t Start,
-                const llvm::DenseMap<size_t, llvm::StringRef> &Keys) {
-  auto Before = [&](const ViewWord &W) {
-    return W.Offset >= Start && W.Offset < Word.Offset && W.Text == Word.Text;
-  };
-  if (llvm::StringRef Key = Keys.lookup(Word.Offset); !Key.empty()) {
-    unsigned N = llvm::count_if(Words, [&](const ViewWord &W) {
-      return Before(W) && Keys.lookup(W.Offset) == Key;
-    });
-    if (std::optional<ReferenceLoc> Ref =
-            nthReferenceNamed(AST, D, Word.Text, N, Key))
-      return Ref;
-  }
-  return nthReferenceNamed(AST, D, Word.Text, llvm::count_if(Words, Before));
-}
+namespace {
+/// A declaration the view shows, and the offset of its first line there.
+struct ShownDecl {
+  const Decl *D;
+  size_t Start;
+};
+} // namespace
 
-/// The reference that \p Word, of \p Words, is: in the nearest declaration of
-/// \p Map at or above \p Line (from 1) that has a reference with its name at
-/// its place.
-static std::optional<ReferenceLoc>
-countedReference(ParsedAST &AST, const ViewLineMap &Map,
-                 llvm::StringRef ViewText, llvm::ArrayRef<ViewWord> Words,
-                 const ViewWord &Word, unsigned Line) {
-  llvm::DenseMap<size_t, llvm::StringRef> Keys = recordedKeys(Map, ViewText);
+/// The declarations of \p Map at or above \p Line (from 1) that \p AST has,
+/// nearest first.
+static std::vector<ShownDecl> shownAbove(ParsedAST &AST, const ViewLineMap &Map,
+                                         llvm::StringRef ViewText,
+                                         unsigned Line) {
+  std::vector<ShownDecl> Shown;
   for (const auto &[DeclLine, Key] : declarationsAbove(Map, Line)) {
     const Decl *D = findDeclarationByKey(
         *AST.getASTContext().getTranslationUnitDecl(), Key);
@@ -416,8 +398,30 @@ countedReference(ParsedAST &AST, const ViewLineMap &Map,
       llvm::consumeError(Start.takeError());
       continue;
     }
+    Shown.push_back({D, *Start});
+  }
+  return Shown;
+}
+
+/// The reference that \p Word, of \p Words, is: in the nearest declaration
+/// of \p Shown that has a reference with its name at its place, the one with
+/// \p Word's name that has as many before it as \p Word has from where the
+/// view shows the declaration. With the view key \p Key the view recorded
+/// for \p Word, only names that refer to the same are counted: the view and
+/// the AST may order two references spelled the same differently (`x.x`).
+static std::optional<ReferenceLoc>
+countedReference(ParsedAST &AST, llvm::ArrayRef<ShownDecl> Shown,
+                 llvm::ArrayRef<ViewWord> Words, const ViewWord &Word,
+                 const llvm::DenseMap<size_t, llvm::StringRef> &Keys,
+                 llvm::StringRef Key = {}) {
+  for (const ShownDecl &S : Shown) {
+    unsigned N = llvm::count_if(Words, [&](const ViewWord &W) {
+      return W.Offset >= S.Start && W.Offset < Word.Offset &&
+             W.Text == Word.Text &&
+             (Key.empty() || Keys.lookup(W.Offset) == Key);
+    });
     if (std::optional<ReferenceLoc> Ref =
-            referenceOfWord(AST, *D, Words, Word, *Start, Keys))
+            nthReferenceNamed(AST, *S.D, Word.Text, N, Key))
       return Ref;
   }
   return std::nullopt;
@@ -480,8 +484,22 @@ std::optional<ViewReference> referenceInView(ParsedAST &AST,
     Result.Targets.push_back(ND);
     return Result;
   }
-  std::optional<ReferenceLoc> Counted =
-      countedReference(AST, Map, ViewText, Words, *Word, Pos.line + 1);
+  std::vector<ShownDecl> Shown = shownAbove(AST, Map, ViewText, Pos.line + 1);
+  llvm::DenseMap<size_t, llvm::StringRef> Keys = recordedKeys(Map, ViewText);
+  llvm::StringRef Key = Keys.lookup(Word->Offset);
+  std::optional<ReferenceLoc> Counted;
+  if (!Key.empty())
+    Counted = countedReference(AST, Shown, Words, *Word, Keys, Key);
+  // A name the source does not spell (a scope the view writes, a name from a
+  // reflection the tokens interpolate): what the view recorded for it.
+  if (!Counted && !Key.empty())
+    if (const auto *ND = dyn_cast_or_null<NamedDecl>(findDeclarationByKey(
+            *AST.getASTContext().getTranslationUnitDecl(), Key))) {
+      Result.Targets.push_back(ND);
+      return Result;
+    }
+  if (!Counted)
+    Counted = countedReference(AST, Shown, Words, *Word, Keys);
   if (!Counted)
     return std::nullopt;
   if (Counted->NameLoc.isFileID() && SM.isInMainFile(Counted->NameLoc))
