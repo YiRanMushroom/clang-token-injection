@@ -436,6 +436,8 @@ def err_ti_macro_expr_no_match : Error<
   "no matching macro for call to %0">;
 def err_ti_macro_expr_ambiguous : Error<
   "call to macro %0 is ambiguous">;
+def err_ti_macro_deleted : Error<
+  "the chosen declaration of %0 is deleted">;
 def err_ti_macro_undeclared : Error<"no macro named %0">;
 def warn_ti_hidden_by_added_member : Warning<
   "'%0' refers to '%1', not to the member '%0' that %select{decorator '%4'|a "
