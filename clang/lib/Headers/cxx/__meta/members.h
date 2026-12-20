@@ -26,7 +26,7 @@ namespace meta {
 consteval info type_of(info __r) { return __builtin_meta_type_of(__r); }
 /// The type as written in the declaration of the variable, data member or
 /// parameter \p __r: a type alias written as the whole type is kept
-/// (dealias strips it); otherwise type_of(__r) (spec 16e).
+/// (dealias strips it); otherwise type_of(__r).
 consteval info declared_type_of(info __r) {
   return __builtin_meta_declared_type_of(__r);
 }

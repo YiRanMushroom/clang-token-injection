@@ -34,7 +34,7 @@ enum class __operators {
   op_ampersand_ampersand, op_pipe_pipe, op_less_less, op_greater_greater,
   op_less_less_equals, op_greater_greater_equals, op_plus_plus, op_minus_minus,
   op_comma,
-  op_return_void, // -ftoken-injection, spec 16c
+  op_return_void, // -ftoken-injection
 };
 
 } // namespace meta

@@ -13,8 +13,7 @@
  * compile time by the compiler and at run time by the native code, which is
  * compiled by this compiler with this header.
  *
- * A wire_data is one block of memory holding its encoded bytes (user ruling,
- * spec d22798d): raw memory (std::meta::raw) in constant evaluation, the heap
+ * A wire_data is one block of memory holding its encoded bytes: raw memory (std::meta::raw) in constant evaluation, the heap
  * in native code. Each scalar is one store, a list copies its elements' bytes,
  * and a native call is given the block's address and length; in process the
  * native side reads it in place. The format is private to this header, the
