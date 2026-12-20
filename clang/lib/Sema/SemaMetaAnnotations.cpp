@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the annotations (P3394) metafunction builtins (R7): the checks of their calls
-// and the MetaSemaImpl services the group uses.
+// Sema for the annotations (P3394) metafunction builtins: the checks of their
+// calls and the MetaSemaImpl services the group uses.
 //
 //===----------------------------------------------------------------------===//
 

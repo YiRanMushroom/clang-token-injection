@@ -134,7 +134,7 @@ static const TokenSequence *tokenSequenceOf(const APValue &V) {
 
 /// Whether \p T is std::meta::token_sequence (cv-qualified or not). By its
 /// names, not by lookup: a translation unit that imports a module whose
-/// interface includes <meta> need not see std::meta itself (M3).
+/// interface includes <meta> need not see std::meta itself.
 static bool isTokenSequenceType(Sema &, QualType T) {
   const auto *RD = T->getAsCXXRecordDecl();
   if (!RD || !RD->getIdentifier() ||
@@ -806,7 +806,7 @@ IdentifierInfo *SemaTokenInjection::getMacroIdentifier(IdentifierInfo *Name) {
 }
 
 /// A member macro is named like a static member function: access control
-/// applies to the declaration that \p R found for \p Macro (R2).
+/// applies to the declaration that \p R found for \p Macro.
 static void checkMacroAccess(Sema &S, LookupResult &R, FunctionDecl *Macro,
                              SourceLocation Loc) {
   CXXRecordDecl *NamingClass = R.getNamingClass();

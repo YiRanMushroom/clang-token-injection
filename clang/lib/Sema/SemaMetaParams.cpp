@@ -6,8 +6,8 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the function parameters (P3096) metafunction builtins (R8): the checks of their calls
-// and the MetaSemaImpl services the group uses.
+// Sema for the function parameters (P3096) metafunction builtins: the checks of
+// their calls and the MetaSemaImpl services the group uses.
 //
 //===----------------------------------------------------------------------===//
 

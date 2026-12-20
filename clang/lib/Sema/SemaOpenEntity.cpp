@@ -436,7 +436,7 @@ void SemaOpenEntity::checkFrozenClass(const CXXRecordDecl *RD) const {
   // A definition from a module merged into it (the same class defined in a
   // header and in an imported module) merges the definition data, also of
   // two definitions that differ (an ODR violation, such as a header seen
-  // with other macros: M6); that is no change by token injection. When the
+  // with other macros); that is no change by token injection. When the
   // definition here is visible, the merge records no module with it
   // (ASTReader::mergeDefinitionVisibility), but the merged definition stays
   // a redeclaration of the class.
