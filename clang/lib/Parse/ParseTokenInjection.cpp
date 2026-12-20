@@ -2974,9 +2974,10 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
   assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
           Pos == InjectedPosition::MemberSpecification ||
-          Pos == InjectedPosition::StatementSeq) ==
+          Pos == InjectedPosition::StatementSeq ||
+          Pos == InjectedPosition::Expression) ==
              (Pos != InjectedPosition::Decorators) &&
-         "only sequences are parsed in place; decorators always are");
+         "only sequences and trial expressions are parsed in place; decorators always are");
   // Injected tokens never declare the entity of a decorated declaration
   // being parsed around them (a hook of on_substitution that runs while its
   // declarator is parsed, say); decorators parsed for it are its own.
@@ -3530,7 +3531,10 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
                                            ArrayRef<Token> Toks,
                                            const InjectionContext &Ctx,
                                            InjectedResult &Result) {
-  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // In place, the tokens continue the outer parse (a well-formedness trial
+  // of a (consteval { })).
+  if (!Ctx.InPlace)
+    IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
   // Template code read at an instantiation (a kept part): its packs first.
   SmallVector<Token, 64> Expanded(Toks.begin(), Toks.end());
   expandPackPatterns(Expanded);
@@ -5000,6 +5004,8 @@ struct TokenInjectionParser::TrialSession {
   TrialSession(TokenInjectionParser &TIP, Sema &S) : Diagnostics(TIP, S) {}
   DeclContext *Place = nullptr;
   bool InPlace = false;
+  /// The block is (consteval { }): the tokens are an expression.
+  bool Expression = false;
   const InjectionSite *InstantiationSite = nullptr;
   AccessSpecifier Access = AS_none;
   WellFormedDiagnostics Diagnostics;
@@ -5021,6 +5027,7 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   Sema &S = P.Actions;
   auto T = std::make_unique<TrialSession>(*this, S);
   T->Place = Place;
+  T->Expression = Source.Block && Source.Block->getLocation() == ParenBlockLoc;
   // A consteval block's tokens follow it where the parser is, as do those of
   // a decorator of a local class (in its block); elsewhere (a
   // decorator in a namespace, a block of a template instantiation) the site
@@ -5089,6 +5096,12 @@ void TokenInjectionParser::parseTrialTokens(TrialSession &T,
                                             const InjectionContext &Ctx,
                                             bool InKeptBody) {
   Sema &S = P.Actions;
+  InjectedResult Result;
+  // The tokens of a (consteval { }) are read as the expression it becomes.
+  if (T.Expression) {
+    ParseInjected(InjectedPosition::Expression, Toks, Ctx, Result);
+    return;
+  }
   if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
     // Members of the class being defined, at the access of the block.
     if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
@@ -5103,7 +5116,6 @@ void TokenInjectionParser::parseTrialTokens(TrialSession &T,
     }
     return;
   }
-  InjectedResult Result;
   ParseInjected(T.Place->isFunctionOrMethod()
                     ? InjectedPosition::StatementSeq
                     : InjectedPosition::DeclarationSeq,
