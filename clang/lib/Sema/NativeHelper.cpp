@@ -119,11 +119,12 @@ struct NativeHelper::Process {
     }
 #endif
   }
-  /// Starts \p Program (the helper) with \p LibraryDirs; false with the
-  /// reason in \p Why.
+#ifdef _WIN32
+  /// Starts \p Program (the helper) with pipes for its standard input and
+  /// output and \p LibraryDirs, where it looks for the libraries' DLLs; false
+  /// with the reason in \p Why.
   bool spawn(const std::string &Program,
              llvm::ArrayRef<std::string> LibraryDirs, std::string &Why) {
-#ifdef _WIN32
     SECURITY_ATTRIBUTES SA{sizeof(SA), nullptr, TRUE};
     HANDLE ChildIn = nullptr, ChildOut = nullptr;
     if (!CreatePipe(&ChildIn, &In, &SA, 0) ||
@@ -137,6 +138,29 @@ struct NativeHelper::Process {
     HANDLE Self = nullptr;
     DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(),
                     GetCurrentProcess(), &Self, SYNCHRONIZE, TRUE, 0);
+    Why = createHelper(Program, LibraryDirs, Self, ChildIn, ChildOut);
+    // The helper has its own copies of these.
+    CloseHandle(ChildIn);
+    CloseHandle(ChildOut);
+    if (Self)
+      CloseHandle(Self);
+    return Why.empty();
+  }
+
+  /// Creates the helper's process, which inherits \p Self (this process),
+  /// \p ChildIn and \p ChildOut; the reason it failed, or "".
+  std::string createHelper(const std::string &Program,
+                           llvm::ArrayRef<std::string> LibraryDirs, HANDLE Self,
+                           HANDLE ChildIn, HANDLE ChildOut) {
+    // The helper's arguments: this process's handle, then the library
+    // directories.
+    std::string Handle = std::to_string(reinterpret_cast<uintptr_t>(Self));
+    std::vector<llvm::StringRef> Args{Program, Handle};
+    Args.insert(Args.end(), LibraryDirs.begin(), LibraryDirs.end());
+    llvm::ErrorOr<std::wstring> Cmd =
+        llvm::sys::flattenWindowsCommandLine(Args);
+    if (!Cmd)
+      return "bad path";
     STARTUPINFOW SI{};
     SI.cb = sizeof(SI);
     SI.dwFlags = STARTF_USESTDHANDLES;
@@ -144,50 +168,25 @@ struct NativeHelper::Process {
     SI.hStdOutput = ChildOut;
     SI.hStdError = GetStdHandle(STD_ERROR_HANDLE);
     PROCESS_INFORMATION PI{};
-    // The helper's arguments: this handle, then the library directories.
-    std::string Handle = std::to_string(reinterpret_cast<uintptr_t>(Self));
-    std::vector<llvm::StringRef> Args{Program, Handle};
-    Args.insert(Args.end(), LibraryDirs.begin(), LibraryDirs.end());
-    llvm::ErrorOr<std::wstring> Cmd =
-        llvm::sys::flattenWindowsCommandLine(Args);
-    if (!Cmd) {
-      CloseHandle(ChildIn);
-      CloseHandle(ChildOut);
-      if (Self)
-        CloseHandle(Self);
-      Why = "bad path";
-      return false;
-    }
-    BOOL Ok = CreateProcessW(nullptr, Cmd->data(), nullptr, nullptr, TRUE,
-                             CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI);
-    CloseHandle(ChildIn);
-    CloseHandle(ChildOut);
-    if (Self)
-      CloseHandle(Self);
-    if (!Ok) {
-      Why = "error " + std::to_string(GetLastError());
-      return false;
-    }
+    if (!CreateProcessW(nullptr, Cmd->data(), nullptr, nullptr, TRUE,
+                        CREATE_NO_WINDOW, nullptr, nullptr, &SI, &PI))
+      return "error " + std::to_string(GetLastError());
     CloseHandle(PI.hThread);
     Proc = PI.hProcess;
+    return "";
+  }
 #else
-    // One stream socket: the helper's standard input and output. Not
-    // inherited by other programs started meanwhile (the helper must see its
-    // end).
+  /// Starts \p Program (the helper) with one end of a socket pair as its
+  /// standard input and output; false with the reason in \p Why. The
+  /// libraries find their dependencies by their own run paths: the helper
+  /// gets no library directories.
+  bool spawn(const std::string &Program, llvm::ArrayRef<std::string>,
+             std::string &Why) {
     int Sock[2];
-#ifdef SOCK_CLOEXEC
-    int R = socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, Sock);
-#else
-    int R = socketpair(AF_UNIX, SOCK_STREAM, 0, Sock);
-#endif
-    if (R) {
+    if (!socketPair(Sock)) {
       Why = "cannot create a socket pair";
       return false;
     }
-#ifdef SO_NOSIGPIPE
-    int One = 1;
-    setsockopt(Sock[0], SOL_SOCKET, SO_NOSIGPIPE, &One, sizeof One);
-#endif
     posix_spawn_file_actions_t FA;
     posix_spawn_file_actions_init(&FA);
     posix_spawn_file_actions_adddup2(&FA, Sock[1], 0);
@@ -199,7 +198,7 @@ struct NativeHelper::Process {
     char *Argv[] = {const_cast<char *>(Program.c_str()),
                     const_cast<char *>(Parent.c_str()), nullptr};
     pid_t Child;
-    R = posix_spawn(&Child, Program.c_str(), &FA, nullptr, Argv, environ);
+    int R = posix_spawn(&Child, Program.c_str(), &FA, nullptr, Argv, environ);
     posix_spawn_file_actions_destroy(&FA);
     ::close(Sock[1]);
     if (R) {
@@ -209,9 +208,27 @@ struct NativeHelper::Process {
     }
     Pid = Child;
     In = Out = Sock[0];
+    return true;
+  }
+
+  /// One stream socket pair, not inherited by other programs started
+  /// meanwhile (the helper must see its end close); writes to it raise no
+  /// SIGPIPE where the platform can say so.
+  static bool socketPair(int (&Sock)[2]) {
+#ifdef SOCK_CLOEXEC
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, Sock))
+      return false;
+#else
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, Sock))
+      return false;
+#endif
+#ifdef SO_NOSIGPIPE
+    int One = 1;
+    setsockopt(Sock[0], SOL_SOCKET, SO_NOSIGPIPE, &One, sizeof One);
 #endif
     return true;
   }
+#endif
 
   /// Loads the library \p Library again (a helper started again gets the
   /// libraries of the one before, under the same handles); false with the
