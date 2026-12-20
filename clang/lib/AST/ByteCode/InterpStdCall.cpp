@@ -64,11 +64,13 @@ static bool checkAccess(InterpState &S, CodePtr OpPC, const Pointer &P,
 
 /// The array of characters \p P points into, from \p P on; at most to the
 /// end of the array (\p N is then the number of elements up to it) when
-/// \p ToEnd.
+/// \p ToEnd. A pointer past the end begins no characters: the library's
+/// definition handles it.
 static bool charRange(InterpState &S, CodePtr OpPC, const Pointer &P,
                       uint64_t N, WriteKind Write, bool ToEnd, CharRange &R) {
   if (!P.isBlockPointer() || P.isZero() || P.isDummy() ||
-      P.isConstexprUnknown() || !P.isLive() || !P.isArrayElement())
+      P.isConstexprUnknown() || !P.isLive() || !P.isArrayElement() ||
+      P.isElementPastEnd() || P.isOnePastEnd())
     return false;
   const Descriptor *D = P.getFieldDesc();
   if (!D->isPrimitiveArray() || D->isUnknownSizeArray() ||
