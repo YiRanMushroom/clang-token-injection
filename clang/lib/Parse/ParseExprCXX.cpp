@@ -829,6 +829,7 @@ bool Parser::ParseLambdaIntroducer(LambdaIntroducer &Intro,
   T.consumeOpen();
 
   Intro.Range.setBegin(T.getOpenLocation());
+  TokenInjection->spliceMacroCallsAtName();
 
   bool First = true;
 
@@ -893,6 +894,7 @@ bool Parser::ParseLambdaIntroducer(LambdaIntroducer &Intro,
         });
       }
       ConsumeToken();
+      TokenInjection->spliceMacroCallsAtName();
     }
 
     if (Tok.is(tok::code_completion)) {

@@ -432,6 +432,13 @@ Parser::ParseTemplateParameterList(const unsigned Depth,
 }
 
 Parser::TPResult Parser::isStartOfTemplateTypeParameter() {
+  // 'class' or 'typename' and a macro call: the call names a type-parameter
+  // (preferred to a type that begins with the call, as a type-parameter is
+  // to an elaborated-type-specifier).
+  if (getLangOpts().ProcMacro && Tok.isOneOf(tok::kw_class, tok::kw_typename) &&
+      NextToken().is(tok::identifier) && GetLookAheadToken(2).is(tok::exclaim))
+    return TPResult::True;
+
   if (Tok.is(tok::kw_class)) {
     // "class" may be the start of an elaborated-type-specifier or a
     // type-parameter. Per C++ [temp.param]p3, we prefer the type-parameter.
@@ -513,6 +520,7 @@ Parser::TPResult Parser::isStartOfTemplateTypeParameter() {
 }
 
 NamedDecl *Parser::ParseTemplateParameter(unsigned Depth, unsigned Position) {
+  TokenInjection->spliceMacroCallsAtName();
 
   switch (isStartOfTemplateTypeParameter()) {
   case TPResult::True:
@@ -677,6 +685,7 @@ NamedDecl *Parser::ParseTypeParameter(unsigned Depth, unsigned Position) {
   }
 
   // Grab the template parameter name (if given)
+  TokenInjection->spliceMacroCallsAtName();
   SourceLocation NameLoc = Tok.getLocation();
   IdentifierInfo *ParamName = nullptr;
   if (Tok.is(tok::identifier)) {

@@ -958,7 +958,7 @@ TokenInjectionParser::MacroCallParser::waitingCall(MacroCallSite Site) {
   size_t Kept = Toks.size();
   if (Unterminated || Site == MacroCallSite::Declaration ||
       Site == MacroCallSite::MemberDeclaration ||
-      Site == MacroCallSite::Enumerator ||
+      Site == MacroCallSite::Enumerator || Site == MacroCallSite::Name ||
       !TIP.getReceiverTokens(CallStart, P.NextToken().getLocation(), Toks) ||
       Toks.size() == Kept || Toks.back().getLocation() != P.Tok.getLocation())
     return failedWaitingCall(Site);
@@ -1327,7 +1327,7 @@ std::optional<Token> TokenInjectionParser::MacroCallParser::errorPlaceholder(
   // that the error does not cascade.
   if (Site == MacroCallSite::Declaration ||
       Site == MacroCallSite::MemberDeclaration ||
-      Site == MacroCallSite::Enumerator)
+      Site == MacroCallSite::Enumerator || Site == MacroCallSite::Name)
     return std::nullopt;
   Token Placeholder = Annotation(tok::annot_primary_expr);
   Parser::setExprAnnotation(Placeholder, Value);

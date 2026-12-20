@@ -5326,6 +5326,7 @@ void Parser::ParseEnumSpecifier(SourceLocation StartLoc, DeclSpec &DS,
     // They are allowed afterwards, though.
     MaybeParseAttributes(PAKM_GNU | PAKM_Declspec | PAKM_CXX11, attrs);
   }
+  TokenInjection->spliceMacroCallsAtName();
 
   // C++11 [temp.explicit]p12:
   //   The usual access controls do not apply to names used to specify
@@ -6729,6 +6730,9 @@ void Parser::ParseDeclarator(Declarator &D) {
   Actions.runWithSufficientStackSpace(D.getBeginLoc(), [&] {
     ParseDeclaratorInternal(D, &Parser::ParseDirectDeclarator);
   });
+  // A macro call after the declarator brings what follows it: a
+  // virt-specifier, an initializer, a function body.
+  TokenInjection->spliceMacroCallsAtName();
 }
 
 static bool isPtrOperatorToken(tok::TokenKind Kind, const LangOptions &Lang,
@@ -7359,6 +7363,7 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
 
   if (isCXX11AttributeSpecifier() != CXX11AttributeKind::NotAttributeSpecifier)
     DiagnoseAndSkipCXX11Attributes();
+  TokenInjection->spliceMacroCallsAtName();
 
   // If this doesn't look like a structured binding, maybe it's a misplaced
   // array declarator. A hiding marker before the first name
@@ -7400,6 +7405,7 @@ void Parser::ParseDecompositionDeclarator(Declarator &D) {
     if (isCXX11AttributeSpecifier() !=
         CXX11AttributeKind::NotAttributeSpecifier)
       DiagnoseAndSkipCXX11Attributes();
+    TokenInjection->spliceMacroCallsAtName();
 
     SourceLocation EllipsisLoc;
 
