@@ -1287,7 +1287,13 @@ void TokenInjectionParser::MacroCallParser::appendResult(
                      Reused ? ArrayRef<SourceLocation>(Reused->CopyLocs)
                             : ArrayRef<SourceLocation>(),
                      CopyLocs);
+  // A macro declared without '!' called with '!': its own name is not a
+  // call again, as in a call without '!'.
+  PlainMacroNames Active;
+  if (Exp.Plain)
+    Active = TIP.notePlainExpansion(Name, NameLoc, Own);
   TIP.prepareInjectedTokens(Expansion, Runs);
+  disablePlainMacros(Expansion, Active);
   // The stream goes on after the last replaced token (receiver tokens).
   if (TIP.ReceiverSitesActive && !TIP.InjectedLog.empty())
     TIP.InjectedLog.back().ReplacedEnd = P.Tok.getLocation();
@@ -2179,26 +2185,36 @@ bool TokenInjectionParser::expandPlainCall(FunctionDecl *Macro,
   Out.append(Seq->tokens().begin(), Seq->tokens().end());
   P.PP.relocateInjectedTokens(MutableArrayRef<Token>(Out).drop_front(Queued),
                               Site, SrcMgr::ExpansionKind::MacroCall);
-  // As in C: in its expansion, neither the macro nor a macro whose
-  // expansion the call is in is a call again.
+  PlainMacroNames Active =
+      notePlainExpansion(Name.getIdentifierInfo(), Name.getLocation(),
+                         ArrayRef<Token>(Out).drop_front(Queued));
+  SmallVector<Token, 32> Prepared(Out.begin(), Out.end());
+  prepareInjectedTokens(Prepared, /*Runs=*/{});
+  Out.assign(Prepared.begin(), Prepared.end());
+  disablePlainMacros(Out, Active);
+  return true;
+}
+
+TokenInjectionParser::PlainMacroNames TokenInjectionParser::notePlainExpansion(
+    const IdentifierInfo *Name, SourceLocation NameLoc, ArrayRef<Token> Own) {
   const SourceManager &SM = P.PP.getSourceManager();
-  const IdentifierInfo *II = Name.getIdentifierInfo();
-  llvm::SmallPtrSet<const IdentifierInfo *, 4> Active = {II};
-  for (SourceLocation L = Name.getLocation(); L.isMacroID();
+  PlainMacroNames Active = {Name};
+  for (SourceLocation L = NameLoc; L.isMacroID();
        L = SM.getImmediateMacroCallerLoc(L))
     if (auto It = PlainExpansions.find(SM.getFileID(L));
         It != PlainExpansions.end())
       Active.insert(It->second);
-  for (const Token &T : ArrayRef<Token>(Out).drop_front(Queued))
+  for (const Token &T : Own)
     if (T.getLocation().isMacroID())
-      PlainExpansions.try_emplace(SM.getFileID(T.getLocation()), II);
-  SmallVector<Token, 32> Prepared(Out.begin(), Out.end());
-  prepareInjectedTokens(Prepared, /*Runs=*/{});
-  Out.assign(Prepared.begin(), Prepared.end());
-  for (Token &T : Out)
-    if (T.is(tok::identifier) && Active.count(T.getIdentifierInfo()))
+      PlainExpansions.try_emplace(SM.getFileID(T.getLocation()), Name);
+  return Active;
+}
+
+void TokenInjectionParser::disablePlainMacros(MutableArrayRef<Token> Toks,
+                                              const PlainMacroNames &Macros) {
+  for (Token &T : Toks)
+    if (T.is(tok::identifier) && Macros.count(T.getIdentifierInfo()))
       T.setFlag(Token::DisableExpand);
-  return true;
 }
 
 bool TokenInjectionParser::lexPlainMacroArguments(const Token &Name,

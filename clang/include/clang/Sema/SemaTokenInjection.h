@@ -307,6 +307,9 @@ public:
     /// diagnoses it elsewhere. IsExpression tells whether an expression macro
     /// was found.
     bool Dependent = false;
+    /// The call selected a macro declared without '!': in the tokens the
+    /// macro's own name is not a call again.
+    bool Plain = false;
 
     static MacroExpansion dependent(bool IsExpression) {
       MacroExpansion E;

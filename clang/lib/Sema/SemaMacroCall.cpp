@@ -884,6 +884,7 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
   MacroExpansion Result{
       expandPlainMacro(Sc, Plain, NameLoc, Bracketed, Site, &Block)};
   Result.Block = Block;
+  Result.Plain = true;
   return Result;
 }
 
