@@ -102,7 +102,7 @@ OVERLOADED_OPERATOR_MULTI(Subscript      , "[]"                       , false, t
 // resolution machinery for it.
 OVERLOADED_OPERATOR_MULTI(Conditional    , "?"                        , false, true , false)
 OVERLOADED_OPERATOR(Coawait              , "co_await", kw_co_await    , true , false, false)
-// -ftoken-injection (spec 16c): 'operator return void', the value of a
+// -ftoken-injection: 'operator return void', the value of a
 // function that returns none. Two keywords, so no one token.
 OVERLOADED_OPERATOR_MULTI(ReturnVoid     , "return void"              , false, false, true)
 

@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The members, scopes and templates metafunction builtins (G3). Evaluated by
+// The members, scopes and templates metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaMembers.cpp; calls checked by
 // clang/lib/Sema/SemaMetaMembers.cpp.
 //
@@ -24,10 +24,9 @@ def MetaDealias : CXXMetaBuiltin<"dealias",
     "std::meta::info(std::meta::info)", [NoThrow]>;
 def MetaTemplateOf : CXXMetaBuiltin<"template_of",
     "std::meta::info(std::meta::info)", [NoThrow]>;
-// has_template_arguments is a predicate (G2, BuiltinsMetaPredicates.td).
+// has_template_arguments is a predicate (BuiltinsMetaPredicates.td).
 
-// The vector<info> queries, gathered natively (c++26-milestone.md section
-// 5.2): members_gather(dst, capacity, r, query, scope, designating_class)
+// The vector<info> queries, gathered natively: members_gather(dst, capacity, r, query, scope, designating_class)
 // gives the number of reflections the query (meta::MemberQuery) yields for r
 // in the access context (scope, designating_class); with a non-null dst, it
 // also writes them to dst[0 .. capacity), and capacity must be that number.

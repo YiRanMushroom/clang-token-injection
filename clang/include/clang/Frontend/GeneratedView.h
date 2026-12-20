@@ -7,10 +7,10 @@
 //===----------------------------------------------------------------------===//
 ///
 /// \file
-/// gcpp's generated view (recon/spec/behavior.md 18.3): -fprint-generated
+/// gcpp's generated view: -fprint-generated
 /// writes what blocks, macros, decorators and replace produced in the
 /// translation unit as C++ source, laid out by clang-format. clangd writes
-/// the same view (GEN-VIEW-CLANGD).
+/// the same view.
 ///
 //===----------------------------------------------------------------------===//
 

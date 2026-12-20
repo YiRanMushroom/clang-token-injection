@@ -1,4 +1,5 @@
-//===--- MetaDirect.h - Metafunctions called without an evaluator -*- C++ -*-===//
+//===--- MetaDirect.h - Metafunctions called without an evaluator -*- C++
+//-*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -7,9 +8,9 @@
 //===----------------------------------------------------------------------===//
 //
 //  The metafunction builtins called directly by the compiler, with no
-//  expression evaluated: the native queries (recon/spec/behavior.md 4.4,
-//  "the compiler answers a query directly, with the same compiler code that
-//  implements the std::meta function"). The core is the evaluators' own
+//  expression evaluated: the native queries (the compiler answers a query
+//  directly, with the same compiler code that implements the std::meta
+//  function). The core is the evaluators' own
 //  (clang/lib/AST/Meta, meta::evaluate); this is a third adapter.
 //
 //===----------------------------------------------------------------------===//

@@ -6,13 +6,13 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The compile-time diagnostics (__builtin_constexpr_diag) metafunction builtins (R12). Evaluated by
+// The compile-time diagnostics (__builtin_constexpr_diag) metafunction builtins. Evaluated by
 // clang/lib/AST/Meta/MetaDiag.cpp; calls checked by
 // clang/lib/Sema/SemaMetaDiag.cpp.
 //
 //===----------------------------------------------------------------------===//
 
-// R10C: an error of a precondition that a function of <meta> checks itself
+// An error of a precondition that a function of <meta> checks itself
 // (symbol_of, the token functions, current_function, ...): fails the
 // evaluation with the note "%0" (the text), and is thrown as
 // std::meta::exception exactly like the errors of the builtins

@@ -1253,7 +1253,7 @@ def IsConstantEvaluated : LangBuiltin<"CXX_LANG"> {
   let Prototype = "bool()";
 }
 
-// P2758 (R12): emitting messages at compile time. Two forms:
+// P2758: emitting messages at compile time. Two forms:
 //   __builtin_constexpr_diag(kind, tag, msg)                 (GCC)
 //   __builtin_constexpr_diag(kind, tag, tag_len, msg, msg_len)
 // kind: 0 print (note), 1 warning, 2 error; | 16: at the caller's call. tag

@@ -265,7 +265,7 @@ class ASTContext : public RefCountedBase<ASTContext> {
   mutable llvm::FoldingSet<ReflectedAnnotation> ReflectedAnnotations;
   mutable llvm::FoldingSet<ReflectedDataMemberSpec> ReflectedDataMemberSpecs;
   mutable llvm::FoldingSet<ReflectedBaseDescription> ReflectedBaseDescriptions;
-  /// recon/spec/behavior.md 3.9: the macro definitions of preprocessor
+  /// The macro definitions of preprocessor
   /// contexts (set by Sema), and the numbers of preprocessor parts.
   PreprocessorDefinitionsSource *PPDefinitionsSource = nullptr;
   mutable unsigned NextPreprocessorPartSerial = 0;
@@ -442,7 +442,7 @@ private:
 
 public:
   /// What is recorded for a value of a type that is structural only by its
-  /// std::meta::structural_interface (recon/spec/behavior.md chapter 16): the
+  /// std::meta::structural_interface: the
   /// structural value r it stands for (of type R, the return type of
   /// to_structural) and the text of the optional display. The value itself,
   /// from_structural(r), is what template arguments and template parameter
@@ -1368,7 +1368,7 @@ public:
   /// Token injection: the order in which this translation unit added
   /// declarations to contexts of namespace scope, from 1; 0 for the others
   /// and for those read from AST files (what is visible at a template
-  /// definition, spec 2.4 and 3.7; SemaTokenInjection::LookupMarkScope).
+  /// definition; SemaTokenInjection::LookupMarkScope).
   uint64_t getTIDeclOrder(const Decl *D) const {
     return TIDeclOrder.lookup(D);
   }

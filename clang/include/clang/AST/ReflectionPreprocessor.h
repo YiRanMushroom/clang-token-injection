@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// The operand of a Preprocessor reflection (recon/spec/behavior.md 3.9): a
+// The operand of a Preprocessor reflection: a
 // preprocessor context, or one of its three parts (the macro definitions, the
 // translation unit, the evaluation place).
 //
@@ -46,7 +46,7 @@ public:
     /// evaluation_place_of(c): __FILE__ and __LINE__.
     EvaluationPlace,
     /// A place in the tokens after a consteval block or a macro call
-    /// (current_input, spec 2.9): an input session and the number of tokens
+    /// (current_input): an input session and the number of tokens
     /// before the place. Usable only while the session lasts.
     InputPlace,
   };

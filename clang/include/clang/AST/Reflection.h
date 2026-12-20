@@ -309,11 +309,11 @@ public:
   const BaseUsingDecl *castAsUsingDeclaration() const;
   /// @}
 
-  /// The declaration of the reflected entity, or null if it has none
-  /// (helper H3): the ValueDecl, ParmVarDecl or namespace declaration; the
-  /// TemplateDecl of a template; the TypedefNameDecl of a type alias; the
-  /// TagDecl of a class or enumeration type without local qualifiers. Alias
-  /// template specializations, other types and the remaining kinds give null.
+  /// The declaration of the reflected entity, or null if it has none: the
+  /// ValueDecl, ParmVarDecl or namespace declaration; the TemplateDecl of a
+  /// template; the TypedefNameDecl of a type alias; the TagDecl of a class or
+  /// enumeration type without local qualifiers. Alias template specializations,
+  /// other types and the remaining kinds give null.
   const Decl *getDecl() const;
 
   /// Reflection equality; see the class comment.
@@ -333,7 +333,7 @@ public:
 };
 
 /// Returns the reflection of the entity that a declaration found by lookup or
-/// by member iteration declares (helper H3):
+/// by member iteration declares:
 /// - NamespaceDecl, NamespaceAliasDecl, TranslationUnitDecl: Namespace;
 /// - TemplateDecl (concepts included): Template;
 /// - TypedefNameDecl: the alias (Type, the typedef type);

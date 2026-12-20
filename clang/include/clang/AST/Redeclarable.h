@@ -195,7 +195,7 @@ public:
       : RedeclLink(LatestDeclLink(Ctx)),
         First(static_cast<decl_type *>(this)) {}
 
-  /// Token injection (a parse undone, spec 2.7): takes this declaration,
+  /// Token injection (a parse undone): takes this declaration,
   /// the most recent of its chain, out of the chain. The one before it is
   /// the most recent again; this one is a chain of its own. Does nothing for
   /// a first declaration or one that is not the most recent.

@@ -228,7 +228,7 @@ def err_drv_unable_to_set_working_directory : Error <
   "unable to set working directory: %0">;
 def err_drv_command_failure : Error<
   "unable to execute command: %0">;
-// The build of native versions (recon/spec/behavior.md 4.5, "Building").
+// The build of native versions.
 def err_drv_invalid_darwin_version : Error<
   "invalid Darwin version number: %0">;
 def err_drv_invalid_diagnotics_hotness_threshold : Error<

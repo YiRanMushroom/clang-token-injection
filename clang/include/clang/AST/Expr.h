@@ -1201,7 +1201,7 @@ public:
   bool isImmediateInvocation() const {
     return ConstantExprBits.IsImmediateInvocation;
   }
-  /// recon/spec/behavior.md 4.3: a constant in a template (an immediate
+  /// A constant in a template (an immediate
   /// invocation, a static_assert condition, a variable's initializer) that
   /// depends on no template parameter and ran a native call where the
   /// template is defined. Instantiation keeps it as it is: every

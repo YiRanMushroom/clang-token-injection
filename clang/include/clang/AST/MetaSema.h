@@ -71,7 +71,7 @@ public:
   virtual ~MetaSema();
 
   //===--------------------------------------------------------------------===//
-  // General (R0)
+  // General
   //===--------------------------------------------------------------------===//
 
   /// The declaration whose scope the evaluation happens in (the point of
@@ -109,7 +109,7 @@ public:
   virtual void diagnoseAt(SourceLocation Loc, const PartialDiagnostic &PD) = 0;
 
   //===--------------------------------------------------------------------===//
-  // G2: predicates
+  // Predicates
   //===--------------------------------------------------------------------===//
 
   /// Ensures instantiation of the exception specification of \p FD.
@@ -133,7 +133,7 @@ public:
   virtual void noteSourceLocationOf(SourceLocation Loc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // G3: members, scopes and templates
+  // Members, scopes and templates
   //===--------------------------------------------------------------------===//
 
   /// If \p D is a template specialization, ensures that it is instantiated.
@@ -156,7 +156,7 @@ public:
                            ClassTemplateSpecializationDecl *Spec) = 0;
 
   //===--------------------------------------------------------------------===//
-  // G4: access
+  // Access
   //===--------------------------------------------------------------------===//
 
   /// Returns whether \p Target, named in \p NamingCls, is accessible from
@@ -171,7 +171,7 @@ public:
                                 SourceLocation AccessLoc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // G5: types, traits and layout
+  // Types, traits and layout
   //===--------------------------------------------------------------------===//
 
   /// Evaluates the type trait \p Kind on \p Args, as for the corresponding
@@ -188,7 +188,7 @@ public:
                                  SourceLocation Loc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // G6: substitution
+  // Substitution
   //===--------------------------------------------------------------------===//
 
   /// Returns true if \p TArgs are valid template arguments for \p TD, and
@@ -227,7 +227,7 @@ public:
                            SourceLocation InstantiateLoc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // R5: class synthesis (define_aggregate)
+  // Class synthesis (define_aggregate)
   //===--------------------------------------------------------------------===//
 
   /// Completes \p IncompleteDecl with the data members \p MemberSpecs.
@@ -238,7 +238,7 @@ public:
                   Decl *ContainingDecl, SourceLocation DefinitionLoc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // R7: annotations
+  // Annotations
   //===--------------------------------------------------------------------===//
 
   /// Appertains the annotation \p Value to \p TargetDecl. Returns the new
