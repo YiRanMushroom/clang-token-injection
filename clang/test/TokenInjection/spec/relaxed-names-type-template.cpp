@@ -3,7 +3,9 @@
 // (a class or alias template of the known scope) needs neither 'typename'
 // nor 'template': T::tmpl<int> p;, typename T::tmpl<long> q;,
 // T::template cls<int> c; and T::cls<int> d; in a body, also in the body of
-// a member function of a class template. Without the option, or with it but
+// a member function of a class template, and in the member declarations of
+// a class template, whose member list is then read at the instantiation.
+// Without the option, or with it but
 // without -fexperimental-macro-support, they are the errors of standard C++.
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -frelaxed-dependent-names -fsyntax-only -verify=relaxed %s
 // RUN: %clang_cc1 -std=c++26 -ftoken-injection -fexperimental-macro-support -fsyntax-only -verify=strict %s
@@ -29,3 +31,15 @@ template <class T> struct M {
   }
 };
 static_assert(M<A>{}.g() == 6); // strict-error {{not an integral constant expression}}
+
+struct B {
+  template <class U> struct cls { U v; };
+  template <int N> static constexpr int get() { return N; }
+};
+template <class T> struct Mem {
+  T::cls<int> a{7};             // strict-error {{use 'template' keyword}}
+  typename T::cls<long> b{8};   // strict-error {{use 'template' keyword}}
+  int c = T::get<9>();          // strict-error {{missing 'template' keyword}}
+  constexpr int sum() const { return a.v + b.v + c; }
+};
+static_assert(Mem<B>{}.sum() == 24);

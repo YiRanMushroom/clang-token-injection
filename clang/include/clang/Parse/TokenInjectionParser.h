@@ -185,9 +185,15 @@ public:
   ExprResult keepTemplateExpression(KeptExpression Part);
   /// After the '{' of the member
   /// specification of \p TagDecl: the member list of a class template that
-  /// uses macros is kept as tokens, up to its '}' (true). In the read of a
-  /// kept member list, the copy gets the bases of the pattern.
+  /// uses macros, or, with -frelaxed-dependent-names, leaves out 'template'
+  /// before a dependent template-id, is kept as tokens, up to its '}'
+  /// (true). In the read of a kept member list, the copy gets the bases of
+  /// the pattern.
   bool keepClassMembers(Decl *TagDecl);
+  /// Whether the member list \p Toks names a member template of a template
+  /// type parameter without 'template': T::tmpl<int> (also after
+  /// 'typename'), T::A::f<0>.
+  bool omitsDependentTemplateKeyword(ArrayRef<Token> Toks);
   /// In the read of a kept member list for \p RD: \p RD gets the bases of
   /// \p Pattern, unless they were kept with the member list.
   void takePatternBases(CXXRecordDecl *RD, const CXXRecordDecl *Pattern);
