@@ -718,7 +718,7 @@ bool Sema::MergeCXXFunctionDecl(FunctionDecl *New, FunctionDecl *Old,
       New->getConstexprKind() == ConstexprSpecKind::Unspecified) {
     // A redeclaration of an expression macro (consteval name!(params) =
     // impl;, token injection) without consteval is a redeclaration of the
-    // macro (GCC: macro-expr-basic.C).
+    // macro.
     New->setConstexprKind(Old->getConstexprKind());
   } else if (New->getConstexprKind() != Old->getConstexprKind()) {
     Diag(New->getLocation(), diag::err_constexpr_redecl_mismatch)
@@ -2337,7 +2337,7 @@ CheckConstexprFunctionStmt(Sema &SemaRef, const FunctionDecl *Dcl, Stmt *S,
     return true;
 
   case Stmt::InjectedTokensStmtClass:
-    // Token injection (T3-INST): in a template, a consteval block and the
+    // Token injection: in a template, a consteval block and the
     // statements it injects at instantiation, which are checked there.
     return true;
 
@@ -3228,7 +3228,7 @@ void Sema::ActOnBaseSpecifiers(Decl *ClassDecl,
   AdjustDeclIfTemplate(ClassDecl);
   auto *Class = cast<CXXRecordDecl>(ClassDecl);
   AttachBaseSpecifiers(Class, Bases);
-  // Token injection (spec 3a.3, 12.2): a template whose base has on_derived
+  // Token injection: a template whose base has on_derived
   // hooks may gain members in each specialization: it names its members as
   // members of a dependent base (CXXRecordDecl::hasAnyDependentBases).
   if (getLangOpts().Decorators && Class->isDependentContext() &&
@@ -3442,7 +3442,7 @@ void Sema::CheckOverrideControl(NamedDecl *D) {
 
   // Token injection: a member function of an open class is checked at the
   // class's completion (CheckCompletedCXXClass), because the base whose
-  // function it overrides may still be added (add_base), as in GCC.
+  // function it overrides may still be added (add_base).
   if (MD && OpenEntity().getOpenClass(MD->getParent()))
     return;
 
@@ -8100,7 +8100,7 @@ void Sema::CheckExplicitlyDefaultedFunction(Scope *S, FunctionDecl *FD) {
   if (!DefKind) {
     assert(FD->getDeclContext()->isDependentContext() ||
            FD->getOverloadedOperator() == OO_ReturnVoid);
-    // Spec 16c: a defaulted 'operator return void' is implicitly constexpr
+    // A defaulted 'operator return void' is implicitly constexpr
     // when T() can be used in a constant expression, like a defaulted
     // special member.
     if (FD->getOverloadedOperator() == OO_ReturnVoid && !FD->isConstexpr() &&
@@ -13660,7 +13660,7 @@ Decl *Sema::ActOnUsingDeclaration(Scope *S, AccessSpecifier AS,
     }
   }
 
-  // Token injection (spec 3.5): 'using N::name;' also brings in the macros
+  // Token injection: 'using N::name;' also brings in the macros
   // name!, which are declared as "name!"; a name that has only macros
   // brings in only them.
   bool OnlyMacros = false;
@@ -17979,7 +17979,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
   if (Op == OO_New || Op == OO_Array_New)
     return CheckOperatorNewDeclaration(*this, FnDecl);
 
-  // Spec 16c: static T operator return void(); in class T.
+  // Static T operator return void(); in class T.
   if (Op == OO_ReturnVoid) {
     auto *MD = dyn_cast<CXXMethodDecl>(FnDecl);
     if (!MD || !MD->isStatic())
@@ -18004,7 +18004,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
   //   or a reference to an enumeration.
   // Note: Before C++23, a member function could not be static. The only member
   //       function allowed to be static is the call operator function.
-  // Spec 3.6: an operator macro is declared at namespace scope or as a
+  // An operator macro is declared at namespace scope or as a
   // friend; in a class without 'friend' it is an error.
   if (isa<CXXMethodDecl>(FnDecl) && FnDecl->hasAttr<TIMacroAttr>())
     return Diag(FnDecl->getLocation(), diag::err_ti_operator_macro_member)
@@ -18073,7 +18073,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
 #include "clang/Basic/OperatorKinds.def"
   };
 
-  // Spec 3.6: not for '->' and '->*'; '...' for '[]' and '()'.
+  // Not for '->' and '->*'; '...' for '[]' and '()'.
   bool IsMacro = FnDecl->hasAttr<TIMacroAttr>();
   if (IsMacro && (Op == OO_Arrow || Op == OO_ArrowStar))
     return Diag(FnDecl->getLocation(), diag::err_ti_operator_macro_arrow)
@@ -18130,7 +18130,7 @@ bool Sema::CheckOverloadedOperatorDeclaration(FunctionDecl *FnDecl) {
            << FnDecl->getDeclName();
   }
 
-  // Some operators must be member functions; an operator macro (T2-OPER),
+  // Some operators must be member functions; an operator macro,
   // which is never called, may be a non-member.
   if (MustBeMemberOperator && !isa<CXXMethodDecl>(FnDecl) &&
       !FnDecl->hasAttr<TIMacroAttr>()) {
@@ -19098,7 +19098,7 @@ Decl *Sema::BuildStaticAssertDeclaration(SourceLocation StaticAssertLoc,
                  CurContext->isDependentContext() &&
                  !AssertExpr->isInstantiationDependent()) {
         // In a template, a condition that ran a native call keeps its
-        // value: every instantiation uses it (4.3).
+        // value: every instantiation uses it.
         if (auto *CE = dyn_cast<ConstantExpr>(Verified.get());
             CE && CE->isNativeTemplateValue())
           AssertExpr = CE;
@@ -19293,7 +19293,7 @@ Decl *Sema::ActOnConstevalBlockDeclaration(SourceLocation ConstevalLoc,
                                            Expr *Call, AccessSpecifier AS) {
   DiagCompat(ConstevalLoc, diag_compat::consteval_block);
 
-  // recon/spec/behavior.md 2.6: a block that runs at the definition names
+  // A block that runs at the definition names
   // the pack it reaches, as any template parameter there.
   if (getLangOpts().TokenInjection &&
       TokenInjection().isParsingDefinitionBlock() &&
@@ -19319,7 +19319,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     return nullptr;
 
   Expr *E = FullExpr.get();
-  // recon/spec/behavior.md 2.6: a '(consteval { })' block of a template that
+  // A '(consteval { })' block of a template that
   // is being defined runs now, once. Its declaration stands outside of the
   // template: no instantiation runs it again.
   bool AtDefinition =
@@ -19333,7 +19333,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     D->setAccess(AS);
   Owner->addDecl(D);
   // The instantiation of a template that is waiting for this block parses
-  // what its evaluation injects (T3-INST).
+  // what its evaluation injects.
   if (getLangOpts().TokenInjection)
     TokenInjection().noteConstevalBlock(D);
 
@@ -19346,7 +19346,7 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     Opts.Source.Block = D;
     sema::MandatedEvaluation Eval = sema::evaluateMandated(
         *this, Call, ConstantExprKind::ConstevalBlock, Opts);
-    // 2.6: the evaluation reached something that depends on a template
+    // The evaluation reached something that depends on a template
     // parameter.
     if (!Eval.isConstant() && !Eval.alreadyDiagnosed() && AtDefinition &&
         TokenInjection().diagnoseDependentDefinitionBlock(Call))
@@ -20060,7 +20060,7 @@ void Sema::SetDeclDefaulted(Decl *Dcl, SourceLocation DefaultLoc, Scope *S) {
     DefaultableKinds = diag::DefaultableFunctionKinds::Cxx20;
 
   auto *FD = dyn_cast<FunctionDecl>(Dcl);
-  // Spec 16c: a defaulted 'operator return void' returns T(); its body is
+  // A defaulted 'operator return void' returns T(); its body is
   // made when it is used.
   if (FD && FD->getOverloadedOperator() == OO_ReturnVoid) {
     FD->setDefaulted();
