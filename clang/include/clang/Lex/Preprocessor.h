@@ -174,8 +174,8 @@ public:
 };
 
 /// What macro replacement uses in place of the preprocessor's own macros
-/// while Preprocessor::expandWithMacroSource runs (recon/spec/behavior.md
-/// 3.9, std::meta::preprocess). Implemented by Sema.
+/// while Preprocessor::expandWithMacroSource runs (std::meta::preprocess).
+/// Implemented by Sema.
 class PreprocessMacroSource {
 public:
   virtual ~PreprocessMacroSource();
@@ -193,7 +193,7 @@ public:
   virtual std::string getAnnotationSpelling(const Token &Tok) = 0;
 };
 
-/// Token injection (recon/spec/behavior.md 3.10): expands a use of a macro
+/// Token injection: expands a use of a macro
 /// declared without '!' where its name is lexed (the parser, which knows the
 /// scope, implements it).
 class TIPlainMacroHandler {
@@ -218,11 +218,11 @@ class Preprocessor {
   llvm::unique_function<void(const clang::Token &)> OnToken;
   /// The macros of std::meta::preprocess while expandWithMacroSource runs.
   PreprocessMacroSource *ActiveMacroSource = nullptr;
-  /// Spec 3.10: the parser, which expands macros declared without '!'.
+  /// The parser, which expands macros declared without '!'.
   TIPlainMacroHandler *TIPlainMacros = nullptr;
   /// The kind of the last token Lex returned.
   tok::TokenKind LastLexedKind = tok::unknown;
-  /// Spec 2.9: tokens are read ahead for current_input; macros declared
+  /// Tokens are read ahead for current_input; macros declared
   /// without '!' are not expanded.
   bool SuspendTIPlainMacros = false;
   /// A _Pragma operator of injected tokens is being carried out
@@ -448,7 +448,7 @@ private:
   /// Whether the last token we lexed was an 'export' keyword.
   Token LastExportKeyword;
 
-  /// The last version word (`native`, `target`; recon/spec/behavior.md 4.5)
+  /// The last version word (`native`, `target`)
   /// of a run that starts a line, alone or after an `export` that starts it,
   /// and the words of the run. A `module` (or `import` after `native`) right
   /// after the run starts a directive.
@@ -485,9 +485,9 @@ private:
   /// The token sequence literals ^^{ ... } open at the last token lexed from
   /// a file (noteLexedToken). Inside a literal, 'module' and 'import' at the
   /// start of a line are plain identifiers: its tokens are data, not
-  /// directives of this translation unit (token injection, T1-MODDECL), and
-  /// a macro declared without '!' is not called (recon/spec/behavior.md 1.1,
-  /// 3.10; it is in the operand of an interpolation, which is code).
+  /// directives of this translation unit (token injection), and
+  /// a macro declared without '!' is not called (it is in the operand of an
+  /// interpolation, which is code).
   /// Tracked where the lexer produces the tokens, so every reader sees the
   /// same, also a lookahead that reads past the '{' before any parser has
   /// seen the literal.
@@ -2055,7 +2055,7 @@ public:
   void LexTokensInString(SmallVectorImpl<Token> &Tokens, StringRef Code,
                          SourceLocation Loc);
 
-  /// recon/spec/behavior.md 3.9 (std::meta::preprocess): appends to \p Out
+  /// std::meta::preprocess: appends to \p Out
   /// the tokens \p Toks after macro replacement, as for tokens of a source
   /// file, with the macros \p Source gives instead of the preprocessor's
   /// own. Only replacement happens (no directive, no _Pragma); the
@@ -2070,17 +2070,17 @@ public:
   }
 
   void setTIPlainMacroHandler(TIPlainMacroHandler *H) { TIPlainMacros = H; }
-  /// Spec 3.10: \p Tok, an identifier that names macros declared without
+  /// \p Tok, an identifier that names macros declared without
   /// '!', is a call of one unless it follows '.', '->' or '::' (a qualified
   /// name is the parser's), precedes '!' (the ! form), is not to be expanded
   /// again, or is read by a directive or as an argument of a preprocessor
   /// macro. Returns true if the handler expanded it.
   bool expandTIPlainMacro(Token &Tok);
-  /// Spec 3.1: \p Tok is a keyword that may name a macro
+  /// \p Tok is a keyword that may name a macro
   /// (IdentifierInfo::isTIKeywordMacroName). Followed by '!' '('
   /// (\p BangParen), it is an identifier, the name of a call.
   void convertTIKeywordMacroName(Token &Tok, bool BangParen);
-  /// Spec 2.9: whether macros declared without '!' are expanded as they are
+  /// Whether macros declared without '!' are expanded as they are
   /// lexed; returns the previous setting.
   bool suspendTIPlainMacros(bool Suspend) {
     return std::exchange(SuspendTIPlainMacros, Suspend);
@@ -2090,8 +2090,8 @@ public:
     return ArrayRef<Token>(CachedTokens).drop_front(
         std::min(CachedLexPos, CachedTokens.size()));
   }
-  /// Removes the first \p N cached tokens not read yet (spec 2.9,
-  /// queue_resume_at), also from the copies kept for unannotated
+  /// Removes the first \p N cached tokens not read yet
+  /// (queue_resume_at), also from the copies kept for unannotated
   /// backtracking.
   void eraseUnreadCachedTokens(size_t N);
   /// Replaces the cached tokens not read yet by \p Toks.
@@ -2104,7 +2104,7 @@ public:
 
   /// Token injection: injected tokens are not preprocessed again, but a
   /// pragma operator among them (_Pragma, __pragma) acts where they are
-  /// injected, as a #pragma written there (recon/spec/behavior.md 3.9). Carries
+  /// injected, as a #pragma written there. Carries
   /// out the pragma operators of \p Toks and replaces each by what its pragma
   /// gives (nothing, or the annotation tokens of a pragma the parser handles).
   /// A pragma that would change the macros is an error. Returns whether
@@ -2615,7 +2615,7 @@ public:
   void relocateInjectedTokens(MutableArrayRef<Token> Toks, SourceRange Site,
                               SrcMgr::ExpansionKind Kind);
 
-  /// An expansion location for an inserted token (spec 0.3a): spelled at
+  /// An expansion location for an inserted token: spelled at
   /// \p Spelling, expanded at \p Begin to \p End. With a site in an AST file,
   /// the SourceManager also keeps where the parse is, to order the token with
   /// the code of this translation unit (SourceManager::setInsertionPoint).
@@ -2631,7 +2631,7 @@ public:
   void EnterInjectedTokenStream(ArrayRef<Token> Toks, SourceRange Site,
                                 SrcMgr::ExpansionKind Kind);
 
-  /// For editors (recon/spec/behavior.md 18): the token sequence literals of
+  /// For editors: the token sequence literals of
   /// a parse and the places their tokens were injected in place. Recorded
   /// only after setRecordTokenSequences(true) (clangd's full parse).
   struct TokenSequenceInjection {
@@ -2658,7 +2658,7 @@ public:
   ArrayRef<TokenSequenceInjection> getTokenSequenceInjections() const {
     return TokenSequenceInjections;
   }
-  /// For editors (recon/spec/behavior.md 18.2, hover): each token sequence
+  /// For editors (hover): each token sequence
   /// relocateInjectedTokens relocated, as the parser reads it: what a macro
   /// call expanded to, a block injected, a decorator added or set. Recorded
   /// only after setRecordTokenSequences(true).
@@ -2961,7 +2961,7 @@ public:
   bool isInNamedModule() const { return ModuleDeclState.isNamedModule(); }
 
   /// Whether this unit's module declaration names versions that do not
-  /// include the one of this build (recon/spec/behavior.md 4.5): everything
+  /// include the one of this build: everything
   /// after the first module directive is then left out.
   bool isUnitOutsideBuild() const { return UnitOutsideBuild; }
   /// The versions the module of a unit outside the build has (its first
@@ -2975,14 +2975,13 @@ public:
   }
 
   /// Whether the import directive being reported to the callbacks
-  /// (PPCallbacks::moduleImport) is `native import`
-  /// (recon/spec/behavior.md 4.5).
+  /// (PPCallbacks::moduleImport) is `native import`.
   bool isNativeImportDirective() const { return InNativeImportDirective; }
 
   /// The module file given for the native (\p Native) or target version of
   /// the named module \p Name, the version this build does not compile,
   /// compiled for this build's target (`native import m;` in the program's
-  /// build, `import m;` in the native build; recon/spec/behavior.md 4.5).
+  /// build, `import m;` in the native build).
   /// It only looks files up; the compiler never builds modules itself.
   /// Empty after it has diagnosed. Without it, -fnative-import-file= or
   /// -ftarget-import-file= (then -fmodule-file=) give the files.

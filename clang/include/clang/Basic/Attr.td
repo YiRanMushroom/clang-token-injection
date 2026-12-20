@@ -1010,7 +1010,7 @@ def TIConstantValue : InheritableParamAttr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (T4-DEC): the decorators written on a declaration,
+// Token injection: the decorators written on a declaration,
 // '@d1 @d2 ... declaration' (clang/docs/TokenInjection.rst). Implicit, made
 // by the parser for every decorated declaration; its location is the first
 // '@'. Decorators are the callables in the order written; each is called
@@ -1019,7 +1019,7 @@ def TIConstantValue : InheritableParamAttr {
 // std::meta::token_sequence is never a decorator); it is expanded when the
 // decorators run (SemaDecorator.h). PerSpecialization: written after a
 // template-head or on a member of a templated entity, so they run on each
-// specialization (T4-SPEC), which substitutes them from the pattern's
+// specialization, which substitutes them from the pattern's
 // attribute itself: the attribute is not copied by template instantiation (a
 // decorator written before a template-head runs once, on the template).
 // AfterTemplateHead: written after the template-head of the declaration's
@@ -1028,7 +1028,7 @@ def TIConstantValue : InheritableParamAttr {
 // of the member template, not when the class is instantiated). Not
 // inherited: decorators belong to one declaration, not to its
 // redeclarations.
-// Spec 3a.2 (-fexperimental-macro-support): the member list of a class
+// With -fexperimental-macro-support, the member list of a class
 // template that uses macros, kept as tokens (an InjectedTokensExpr whose
 // placeholder holds them) and read for each specialization as template code
 // with its arguments known. On the pattern only.
@@ -1046,10 +1046,10 @@ def TIKeptMembers : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Spec 3a.2 (CTAD): a constructor of a kept member list, read at the
+// For CTAD, a constructor of a kept member list, read at the
 // definition, that gave a deduction guide; each read of the list must read
 // it as found. Shown: its declarator as written.
-// Spec 3a.2: an out-of-class definition of a member of a class template
+// An out-of-class definition of a member of a class template
 // whose member list is kept, from its 'template' to the end of its body
 // (an InjectedTokensExpr): read with each read of the member list.
 def TIKeptOutOfClass : Attr {
@@ -1079,8 +1079,8 @@ def TIDecorators : Attr {
 }
 
 // Token injection: a class template that gains members in each
-// specialization beyond its pattern's (spec 3a.3, 12.2: the on_derived hooks
-// of a base; spec 3a.2, 12.1 with -fexperimental-macro-support: a decorator's
+// specialization beyond its pattern's (the on_derived hooks
+// of a base; with -fexperimental-macro-support: a decorator's
 // members read for each specialization). Its own members name them as
 // members of a class whose members are not all known
 // (CXXRecordDecl::hasUnknownMembers).
@@ -1089,7 +1089,7 @@ def TIDecorators : Attr {
 // it reads the declaration (review D1, D2, O18). Implicit; added once and
 // never changed (SemaDecorator::mark), and not given to instantiations.
 //
-// The decorators of a specialization (canonical) ran (spec 12.4).
+// The decorators of a specialization (canonical) ran.
 def TIDecoratorsRan : Attr {
   let Spellings = [];
   let Clone = 0;
@@ -1099,7 +1099,7 @@ def TIDecoratorsRan : Attr {
 
 // set_body or set_initializer gave the declaration
 // (SemaDecorator::givenKey) the code Tokens; the attribute's location is the
-// call (spec 10.4, 10.5). The last one counts: an undone call adds the code
+// call. The last one counts: an undone call adds the code
 // before it, or one Withdrawn (no code; Tokens empty).
 def TIGivenCode : Attr {
   let Spellings = [];
@@ -1109,8 +1109,8 @@ def TIGivenCode : Attr {
   let Documentation = [InternalOnly];
 }
 
-// A variable template specialization (canonical) replaced by replace (spec
-// 12.4): its type and initializer are the replacement's.
+// A variable template specialization (canonical) replaced by replace: its
+// type and initializer are the replacement's.
 def TIReplacedSpecialization : Attr {
   let Spellings = [];
   let Clone = 0;
@@ -1119,7 +1119,7 @@ def TIReplacedSpecialization : Attr {
 }
 
 // The first declaration of a replacement (SemaDecorator::definitionKey): its
-// tokens, for a token decorator brought in later (spec 11.2, 13.2).
+// tokens, for a token decorator brought in later.
 def TIReplacementTokens : Attr {
   let Spellings = [];
   let Args = [TokenSequenceArgument<"Tokens">];
@@ -1128,7 +1128,7 @@ def TIReplacementTokens : Attr {
   let Documentation = [InternalOnly];
 }
 
-// A friend in a class template that declares one function (spec 12.4): its
+// A friend in a class template that declares one function: its
 // annotations are given to the function once, with the first specialization
 // that declares it; TIFriendAnnotationGiven marks each one given (by its
 // index among the friend's annotations).
@@ -1152,7 +1152,7 @@ def TIGainsMembers : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Spec 16d: a declaration a static block is made into
+// A declaration a static block is made into
 // (TokenInjectionParser::enterStaticBlock): the variable whose initializer
 // runs the block, or the static member function whose body is the block; in
 // a class, the variable that calls that function is the Runner.
@@ -1163,7 +1163,7 @@ def TIStaticBlock : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (T4-REPLACE): the entity of a decorated declaration was
+// Token injection: the entity of a decorated declaration was
 // discarded by its own decorator, std::meta::replace (Replaced) or
 // std::meta::discard: its name is unbound. Nothing of a replaced entity is
 // emitted (CodeGenModule::EmitTopLevelDecl). Implicit; its location is the
@@ -1175,7 +1175,7 @@ def TIDiscarded : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (recon/spec/behavior.md 4.3): a function or function
+// Token injection: a function or function
 // template decorated with std::meta::native_consteval_as (Implementation
 // false: a call runs the native function) or
 // std::meta::native_consteval_implementation_as (true: calls from the
@@ -1199,7 +1199,7 @@ def TIHiding : Attr {
   let Documentation = [InternalOnly];
 }
 
-// Token injection (T2-OPER): an expression or operator macro, declared as
+// Token injection: an expression or operator macro, declared as
 // 'consteval name!(params) = impl;' or 'consteval operator@(params) = impl;'
 // (clang/docs/TokenInjection.rst). Implicit, made from the declaration, which
 // the parser rewrote to 'consteval decltype(auto) name(params);'. Impl is the
@@ -1224,13 +1224,13 @@ def TIMacro : InheritableAttr {
     PlainForm = 2,
     /// An operator expression (consteval operator@(params) = impl;).
     OperatorForm = 3,
-    /// name, name(args) or name!(args): 'consteval name(...) = impl;'
-    /// (recon/spec/behavior.md 3.10), declared with the name itself.
+    /// name, name(args) or name!(args): 'consteval name(...) = impl;',
+    /// declared with the name itself.
     NoBangForm = 4,
   };
   MacroForm getMacroForm() const { return MacroForm(getForm()); }
   // getAnyReceiver(): the receiver was declared 'this ...' and is the first
-  // parameter, which accepts any type and is not ranked (spec 3.2).
+  // parameter, which accepts any type and is not ranked.
   }];
 }
 

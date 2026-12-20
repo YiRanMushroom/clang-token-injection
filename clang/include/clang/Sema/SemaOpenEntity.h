@@ -18,9 +18,7 @@
 /// owns what the class's completion and late parse consume: the list of
 /// fields that ActOnFields lays out, and the late-parsed parts (member
 /// function bodies, default arguments, default member initializers,
-/// exception specifications) of the members added to it. Design:
-/// recon/clang/spikes/class-openness.md §4 and
-/// recon/clang/spikes/spike-c-late-parts-instantiation.md.
+/// exception specifications) of the members added to it.
 ///
 //===----------------------------------------------------------------------===//
 
@@ -110,7 +108,7 @@ private:
   /// A specialization: the field list of Sema::InstantiateClassImpl.
   SmallVectorImpl<Decl *> *InstantiatedFields = nullptr;
   std::unique_ptr<LateParts> Late;
-  /// Spec 15.1: tokens injected by code outside the class while it is being
+  /// Tokens injected by code outside the class while it is being
   /// defined, for right after the member being read
   /// (SemaOpenEntity::injectFromOutside).
   struct OutsideInjection {
@@ -169,7 +167,7 @@ public:
   /// evaluation.
   ///@{
 
-  /// Spec 15.1: \p Toks, relocated to \p Loc, injected into \p RD by code
+  /// \p Toks, relocated to \p Loc, injected into \p RD by code
   /// outside it (queue_injection(^^RD, ...) from a consteval block, or from a
   /// decorator or hook of another entity). A class being defined gets them
   /// right after the member being read (injectQueuedFromOutside, at its end);
@@ -196,7 +194,7 @@ public:
   /// \name Additions to a complete class
   /// After its completion, members that change neither its layout nor its
   /// special members or virtual functions can still be added to a class
-  /// (GCC "Additions to a complete class"; the callers check who may add:
+  /// (the callers check who may add:
   /// the on_finalize metafunctions of its own decorators and of the
   /// decorators of its members).
   ///@{
@@ -233,9 +231,9 @@ public:
   /// makes it invalid, checkCompleteClassAddition removes it. Returns true
   /// if \p FD is rejected.
   bool rejectCompleteClassFunction(FunctionDecl *FD);
-  /// Spec 15.3: members added to the open class \p RD by a metafunction
-  /// applied with queue_meta_function, declared after \p After: those 15.1
-  /// does not allow are diagnosed and removed.
+  /// Members added to the open class \p RD by a metafunction
+  /// applied with queue_meta_function, declared after \p After: those such
+  /// a metafunction may not add are diagnosed and removed.
   /// Returns true if any was rejected.
   bool rejectLimitedAdditions(CXXRecordDecl *RD, sema::OpenClass &OC,
                               Decl *After);
@@ -296,7 +294,7 @@ public:
   /// Then recomputes the class's definition data.
   void removeMembers(sema::OpenClass &OC, ArrayRef<Decl *> Members);
 
-  /// std::meta::replace and std::meta::discard (T4-REPLACE): the entity
+  /// std::meta::replace and std::meta::discard: the entity
   /// \p D (a template, not its pattern) of a decorated declaration leaves
   /// its scope. Its name is unbound (the scopes being parsed, the
   /// IdResolver, the lookup of its context; a member of an open class as
@@ -347,8 +345,7 @@ public:
   /// getters of CXXRecordDecl are recorded (CXXRecordReadObserver). A read
   /// whose answer changed afterwards, before the completion, is an error
   /// ("open read: ..."): its reader acted on a part of the class that a
-  /// later member, or an injection, made wrong. Design:
-  /// recon/clang/spikes/class-openness.md 4.5.2.
+  /// later member, or an injection, made wrong.
   ///@{
 
   /// From ActOnStartCXXMemberDeclarations and Sema::InstantiateClassImpl ...
@@ -420,7 +417,7 @@ public:
   /// Takes out the members of the open class \p OC declared after \p
   /// LastBefore (all of them if it is null), in time proportional to their
   /// number: the undo of a parse that added them, which restores the
-  /// definition data and the field list itself (FIX-A5-CLASS-TRIAL).
+  /// definition data and the field list itself.
   void removeTrailingMembers(sema::OpenClass &OC, Decl *LastBefore);
 
 private:
@@ -432,7 +429,7 @@ private:
   void endBaseLookup(const CXXRecordDecl *RD, DeclarationName Name);
   /// At completion: an implicit or defaulted default constructor, or a
   /// constructor inherited from another base, would not use the initializer
-  /// of a base added by add_base (GCC cp_check_added_base_inits).
+  /// of a base added by add_base.
   void checkAddedBaseInits(const CXXRecordDecl *RD);
 
   /// A base added by add_base with an initializer.
