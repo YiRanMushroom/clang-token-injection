@@ -78,7 +78,7 @@ public:
 
   ///@}
 
-  /// \name Injection (T1-INJECT)
+  /// \name Injection
   ///@{
 
   /// queue_injection: the tokens \p Seq are parsed right after the
@@ -96,7 +96,7 @@ public:
   /// equal to it was queued before. The entry is dropped if the evaluation
   /// fails, and if \p Source (the block or decorated declaration that
   /// queued it) is a member of a class that is then replaced.
-  /// queue_meta_function (recon/spec/behavior.md 15.3): when the evaluation
+  /// queue_meta_function: when the evaluation
   /// \p Source ends, the metafunction \p Fn is applied to the entity
   /// declared by \p Entity, which counts as complete. The entry is dropped
   /// if the evaluation fails.
@@ -109,7 +109,7 @@ public:
 
   ///@}
 
-  /// \name Raw-token macro calls (T2-CALL, T2-RECV)
+  /// \name Raw-token macro calls
   ///@{
 
   /// The operation \p Op of __builtin_ti_macro_query on the innermost macro
@@ -117,7 +117,7 @@ public:
   /// '->'). std::nullopt outside the evaluation of a macro call.
   virtual std::optional<int64_t> macroCallQuery(int64_t Op) = 0;
 
-  /// is_well_formed (recon/spec/behavior.md 2.7): whether \p Seq, put
+  /// is_well_formed: whether \p Seq, put
   /// where queue_injection(Seq) called now by the evaluation of \p Source
   /// would put it (after what that evaluation queued so far), leaves the
   /// program well-formed up to its last token. Nothing of the check stays
@@ -128,7 +128,7 @@ public:
     return std::nullopt;
   }
 
-  /// try_queue_injection (spec 2.8): between beginTryQueue and endTryQueue,
+  /// try_queue_injection: between beginTryQueue and endTryQueue,
   /// tryQueueItem checks each item as isWellFormed does, with the items
   /// accepted before it in front of it, and queues it if it is well-formed.
   /// Sessions nest (an item's parse may evaluate a block that opens one).
@@ -143,7 +143,7 @@ public:
   }
   virtual void endTryQueue() {}
 
-  /// The tokens after a consteval block or a macro call (spec 2.9). A place
+  /// The tokens after a consteval block or a macro call. A place
   /// is an input session and a number of tokens into it.
   enum class InputRead { Token, End, Gone };
   /// The place right after what \p Source evaluates: offset 0 of its input
@@ -161,8 +161,8 @@ public:
   /// The token at \p Offset of the session \p Session: Token, the end of
   /// the input, or Gone (the session is over or cannot be read here).
   /// The tokens (after '=') of the default argument \p Param wrote, not
-  /// parsed yet while its function's decorators run (std::meta::decl_of,
-  /// spec 12.2), or null.
+  /// parsed yet while its function's decorators run (std::meta::decl_of),
+  /// or null.
   virtual const TokenSequence *unparsedDefaultArgument(const ParmVarDecl *) {
     return nullptr;
   }
@@ -184,7 +184,7 @@ public:
   /// the dump is off: the builtins note their edits in it.
   virtual TokenInjectionDump *getClassFinalDump() { return nullptr; }
 
-  /// \name Edits of entities (T4-ADD)
+  /// \name Edits of entities
   ///@{
 
   /// annotate: adds the annotation whose underlying constant \p Value (a
@@ -201,7 +201,7 @@ public:
   /// remove of an annotation of \p Owner: \p A is no annotation of its
   /// entity any more (CXX26AnnotationAttr::isRemoved). Nothing if it was
   /// removed. Undone if the evaluation fails. False, with nothing done, if
-  /// no decorator of \p Owner is running (spec 10.2).
+  /// no decorator of \p Owner is running.
   virtual bool removeAnnotation(const Decl *Owner, CXX26AnnotationAttr *A) = 0;
 
   /// set_body: the function \p FD gets the body \p Body (it begins with '{',
@@ -253,7 +253,7 @@ public:
 
   ///@}
 
-  /// \name Native compile-time code (recon/spec/behavior.md 4.3)
+  /// \name Native compile-time code
   ///@{
 
   /// std::meta::native_consteval_as (\p Implementation false) or
@@ -295,7 +295,7 @@ public:
   /// that left the last native call points. False if there is none.
   virtual bool nativeReflection(uint64_t Handle, APValue &Reflection) = 0;
 
-  /// std::meta::lookup(scope, name) and lookup(scope, tokens) (4.4): the
+  /// std::meta::lookup(scope, name) and lookup(scope, tokens): the
   /// text \p Name, or the tokens \p Tokens if not null, looked up at the
   /// scope \p Scope (a reflection) as if written there at \p Loc: a name, a
   /// type-id or an id-expression; the null reflection if nothing is found.
@@ -304,18 +304,18 @@ public:
                             const TokenSequence *Tokens, SourceLocation Loc,
                             APValue &Result, std::string &Error) = 0;
 
-  /// std::meta::depends_on(path) (4.4): the compilation read the file
+  /// std::meta::depends_on(path): the compilation read the file
   /// \p Path (made absolute): it goes to the dependency output.
   virtual void nativeDependsOn(StringRef Path) = 0;
 
-  /// std::meta::native::request_execution_policy (4.1): the module
+  /// std::meta::native::request_execution_policy: the module
   /// interface being compiled asks that its native calls run in-process
   /// (\p Policy 0) or in the helper process (1). \p Loc: the evaluation.
   virtual void nativeRequestPolicy(unsigned Policy, SourceLocation Loc) = 0;
 
   ///@}
 
-  /// \name Modules (recon/spec/behavior.md 5.2, 5.3)
+  /// \name Modules
   ///@{
 
   /// The named module (or partition) called \p Name (a.b, a.b:p) that this
@@ -339,7 +339,7 @@ public:
 
   ///@}
 
-  /// \name Preprocessor macros from code (recon/spec/behavior.md 3.9)
+  /// \name Preprocessor macros from code
   ///@{
 
   /// The point of current_preprocessor_context() (an expansion location):

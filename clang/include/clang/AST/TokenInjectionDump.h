@@ -113,8 +113,8 @@ public:
   /// \name The final class definitions
   ///@{
 
-  /// Who made an injected token sequence that is parsed, and where (GCC
-  /// injected_buffer::dump_by and site): the macro, the decorator or hook
+  /// Who made an injected token sequence that is parsed, and where: the
+  /// macro, the decorator or hook
   /// whose result or queue_injection added it, the caller of
   /// queue_injection; the macro call, the decorator,
   /// the call of queue_injection.
@@ -143,7 +143,7 @@ public:
 
   /// While it lives, the operations of the decorator or hook \p Callable
   /// that ran on \p Decorated are applied: what they add was added by it at
-  /// \p Loc (GCC parses what a decorator queued at the decorator, too).
+  /// \p Loc.
   /// Nothing if \p Dump is null.
   class OriginScope {
   public:
@@ -158,7 +158,7 @@ public:
   };
 
   /// The tokens relocated into the expansion \p FID were queued by the call
-  /// \p Call (noteInjectionBy): they are located elsewhere (spec 0.3a).
+  /// \p Call (noteInjectionBy): they are located elsewhere.
   void noteExpansionCall(FileID FID, SourceLocation Call) {
     ExpansionCalls.try_emplace(FID, Call);
   }
@@ -195,11 +195,11 @@ public:
 
   ///@}
 
-  /// The generated view of the translation unit (recon/spec/behavior.md
-  /// 18.3, -fprint-generated): what blocks, macros, decorators and replace
-  /// produced, as C++ source, unformatted. \p Source names the source file
-  /// in its first line. Of a dump made by create or createRecorder for the
-  /// final class definitions, at the end of the translation unit.
+  /// The generated view of the translation unit (-fprint-generated): what
+  /// blocks, macros, decorators and replace produced, as C++ source,
+  /// unformatted. \p Source names the source file in its first line. Of a dump
+  /// made by create or createRecorder for the final class definitions, at the
+  /// end of the translation unit.
   /// \p Entries, if given, gets the offset in \p Out of each declaration
   /// the view shows as generated or changed, and of each name the view
   /// writes that refers to a declaration (Reference), with the viewKey of

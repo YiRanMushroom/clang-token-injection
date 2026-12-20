@@ -114,7 +114,7 @@ enum class ReflectionKind : std::uint8_t {
   /// FunctionTemplateDecl when the template itself was asked. Equal for the
   /// same function; never equal to the function. Every metafunction but the
   /// token reflection queries and display_string_of sees it as it sees a
-  /// token sequence (as GCC).
+  /// token sequence.
   FunctionBody,
 
   /// The definition of a class (token reflections: class_definition_of).
@@ -126,30 +126,30 @@ enum class ReflectionKind : std::uint8_t {
   /// DataMemberSpec a value not attached to any class. Operand:
   /// const ReflectedBaseDescription *. Equal when the type, the access and
   /// the virtualness are; std::meta::add_base takes it, display_string_of
-  /// prints it, every other query rejects it (as GCC).
+  /// prints it, every other query rejects it.
   BaseDescription,
 
-  /// A module (recon/spec/behavior.md 5.2: reflect_module!, current_module).
+  /// A module (reflect_module!, current_module).
   /// Operand: const Module * (a named module or a partition). Equal for the
   /// same module.
   Module,
 
   /// A preprocessor context or one of its parts: its macro definitions, its
-  /// translation unit, its evaluation place (recon/spec/behavior.md 3.9).
+  /// translation unit, its evaluation place.
   /// Operand: const ReflectedPreprocessorPart *
   /// (clang/AST/ReflectionPreprocessor.h). Equal for the same node only.
   Preprocessor,
 
-  /// A macro declaration (recon/spec/behavior.md 3, 5.4a: members_of gives
-  /// them). Operand: const FunctionDecl * with a TIMacroAttr, one per
-  /// declaration (each overload is one). Equal for the same declaration.
+  /// A macro declaration (members_of gives them). Operand: const
+  /// FunctionDecl * with a TIMacroAttr, one per declaration (each overload
+  /// is one). Equal for the same declaration.
   /// identifier_of, display_string_of (the declaration as written),
   /// is_exported and add_module_export take it; predicates are false for it
   /// and every other query rejects it.
   Macro,
 
-  /// A using-declaration of a namespace (recon/spec/behavior.md 5.4a:
-  /// members_of gives them), a using-enum-declaration included. Operand:
+  /// A using-declaration of a namespace (members_of gives them), a
+  /// using-enum-declaration included. Operand:
   /// const BaseUsingDecl * (a UsingDecl or a UsingEnumDecl). Equal for the
   /// same declaration. identifier_of (the name it introduces; a using enum
   /// has none), display_string_of (the using-declaration in its qualified
@@ -160,9 +160,9 @@ enum class ReflectionKind : std::uint8_t {
   LastKind = UsingDeclaration
 };
 
-/// Whether \p D is exported from its module (std::meta::is_exported,
-/// recon/spec/behavior.md 5.4): a namespace-scope declaration attached to a
-/// named module and visible to importers (MetaModules.cpp).
+/// Whether \p D is exported from its module (std::meta::is_exported): a
+/// namespace-scope declaration attached to a named module and visible to
+/// importers (MetaModules.cpp).
 bool isExportedEntity(const Decl *D);
 
 /// Returns the name of a reflection kind ("type", "declaration", ...).

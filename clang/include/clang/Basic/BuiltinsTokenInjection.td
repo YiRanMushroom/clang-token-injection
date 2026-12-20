@@ -56,7 +56,7 @@ class TokenInjectionBuiltin<string name, string prototype,
 //                           token t (integer, floating, character, true,
 //                           false; or a value token), as reflect_constant
 //                           gives it
-//   15 ()                   current_input (spec 2.9): the place after the
+//   15 ()                   current_input: the place after the
 //                           consteval block or macro call being evaluated
 //   16 (p)                  token_at: the token at the place p (a sequence
 //                           of one token, empty at the end)
@@ -85,9 +85,9 @@ def TITokenSeq : TokenInjectionBuiltin<"token_seq", "std::meta::info(...)",
 //    8 whether the token is joint: the next token of its sequence follows it
 //      directly (std::meta::is_joint)
 //    9 (s) is_well_formed: 1 if s, queued now with queue_injection, would
-//      leave the program well-formed up to its last token (behavior.md
-//      2.7); only where queue_injection may be called
-//   10 (s ignored) try_queue_injection (2.8): opens a session; 11 (s): checks
+//      leave the program well-formed up to its last token; only where
+//      queue_injection may be called
+//   10 (s ignored) try_queue_injection: opens a session; 11 (s): checks
 //      s as 9 does, after the items accepted in the session, and queues it if
 //      it is well-formed: 1 if so; 12 (s ignored): ends the session
 def TITokenQuery : TokenInjectionBuiltin<"token_query", "long int(...)",
@@ -110,7 +110,7 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
                                         [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Injection (T1-INJECT). void __builtin_ti_inject(op, args...): an effect of
+// Injection. void __builtin_ti_inject(op, args...): an effect of
 // the evaluation of a consteval block (clang/AST/TokenInjectionSema.h), for
 // the <meta> functions of clang/lib/Headers/cxx/__meta/inject.h. Evaluated in
 // clang/lib/AST/Meta/MetaTokens.cpp, checked in
@@ -124,16 +124,15 @@ def TITokenText : TokenInjectionBuiltin<"token_text", "char const*(...)",
 //               initialization (parsed at the end of the translation unit);
 //               d: 1 if a sequence equal to an earlier one is queued again
 //    4 (r, f)   queue_meta_function(r, f): f(r) is applied when the block
-//               ends, r counting as complete (recon/spec/behavior.md 15.3)
+//               ends, r counting as complete
 //    5 (p)      queue_resume_at(p): the tokens from current_input() to the
-//               place p are removed when the queued tokens are put in
-//               (spec 2.9)
+//               place p are removed when the queued tokens are put in.
 //===----------------------------------------------------------------------===//
 def TIInject : TokenInjectionBuiltin<"inject", "void(...)",
                                      [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Raw-token macro calls (T2-CALL, T2-RECV). long __builtin_ti_macro_query(op):
+// Raw-token macro calls. long __builtin_ti_macro_query(op):
 // a property of the macro call whose expansion is being evaluated, for the
 // <meta> functions of clang/lib/Headers/cxx/__meta/tokens.h. Evaluated in
 // clang/lib/AST/Meta/MetaTokens.cpp (TokenInjectionSema::macroCallQuery),
@@ -146,7 +145,7 @@ def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
                                          [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Token reflections (T7-REC, -ftoken-reflections): the tokens of parts of
+// Token reflections (-ftoken-reflections): the tokens of parts of
 // declarations as written in this translation unit, for the <meta> functions
 // of clang/lib/Headers/cxx/__meta/token-reflections.h.
 // Evaluated in clang/lib/AST/Meta/MetaTokens.cpp, checked in
@@ -177,7 +176,7 @@ def TIMacroQuery : TokenInjectionBuiltin<"macro_query", "long int(...)",
 //               with the '=', '{...}', '(...)'), or the one set_initializer
 //               gave; empty when there is none
 //   11 (r, f)   the macro declaration(s) std::meta::macro makes for the
-//               implementation r (spec 3.2): f 0 both forms, 1 the receiver
+//               implementation r: f 0 both forms, 1 the receiver
 //               form, 2 the plain form; 'export' if r is exported, the
 //               template-head of a function template as written
 def TITokenReflection : TokenInjectionBuiltin<"token_reflection",
@@ -196,7 +195,7 @@ def TITokenReflectionQuery : TokenInjectionBuiltin<"token_reflection_query",
                                                     CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Edits of entities (T4-ADD). std::meta::info __builtin_ti_edit(op, args...),
+// Edits of entities. std::meta::info __builtin_ti_edit(op, args...),
 // for the <meta> functions of clang/lib/Headers/cxx/__meta/annotations.h.
 // Evaluated in clang/lib/AST/Meta/MetaTokens.cpp (TokenInjectionSema), checked
 // in clang/lib/Sema/SemaMetaTokens.cpp. Allowed where queue_injection is (a
@@ -238,7 +237,7 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
                                    [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Native compile-time code (recon/spec/behavior.md 4.3), for
+// Native compile-time code, for
 // clang/lib/Headers/cxx/__meta/native.h. char const *__builtin_ti_native(op,
 // args...), evaluated in clang/lib/AST/Meta/MetaNative.cpp (Sema:
 // TokenInjectionSema::nativeDecorate / nativeCall, SemaNative.cpp):
@@ -263,10 +262,10 @@ def TIEdit : TokenInjectionBuiltin<"edit", "std::meta::info(...)",
 //                 or consteval.
 //    6 (c, p, n)  the text of an alias template p[0, n) with the template
 //                 parameters of the class template c, naming c.
-//    9 (r)        std::meta::native (4.4): a handle for the reflection r
+//    9 (r)        std::meta::native: a handle for the reflection r
 //                 in the next native call (its arguments): 8 bytes,
 //                 little-endian.
-//   10 (r, p, n)  why std::meta::lookup(r, p[0, n)) fails (4.4); null if
+//   10 (r, p, n)  why std::meta::lookup(r, p[0, n)) fails; null if
 //                 it does not.
 //   11 (p, n)     depends_on(p[0, n)): the file goes to the dependency
 //                 output; a relative path is relative to the directory of
@@ -281,19 +280,19 @@ def TINative : TokenInjectionBuiltin<"native", "char const*(...)",
 // MetaNative.cpp (Sema: SemaNative::typeNamed):
 //    0 (p, n)  the type of the program known in native code under the name
 //              p[0, n) (std::meta::__builtin_ti_native_ref 3 spells it so):
-//              the type an exception that crossed is thrown as (4.3). The
+//              the type an exception that crossed is thrown as. The
 //              null reflection if there is none.
 //    1 (h)     the reflection the handle h of a running native call, or of
-//              the one that ended last, stands for (4.4).
+//              the one that ended last, stands for.
 //    2 ()      where the std::meta::native::exception that left the last
 //              native call points (the null reflection if nowhere).
-//    3 (r, p, n) std::meta::lookup(r, p[0, n)) (4.4); the null
+//    3 (r, p, n) std::meta::lookup(r, p[0, n)); the null
 //              reflection if nothing is found or the lookup fails.
 def TINativeType : TokenInjectionBuiltin<"native_type", "std::meta::info(...)",
                                          [NoThrow, CustomTypeChecking]>;
 
 //===----------------------------------------------------------------------===//
-// Modules (recon/spec/behavior.md 5.2-5.4), for the <meta> functions of
+// Modules, for the <meta> functions of
 // clang/lib/Headers/cxx/__meta/modules.h. Evaluated in
 // clang/lib/AST/Meta/MetaModules.cpp.
 // std::meta::info __builtin_ti_module(op, args...):
@@ -305,14 +304,14 @@ def TINativeType : TokenInjectionBuiltin<"native_type", "std::meta::info(...)",
 //    2 (r)      add_module_export(r): an effect; null reflection
 // long __builtin_ti_module_query(op, args...):
 //    0 (r)      is_exported(r)
-//    1 ()       is_native_module(): whether this is the native build (4.5)
+//    1 ()       is_native_module(): whether this is the native build
 //===----------------------------------------------------------------------===//
 def TIModule : TokenInjectionBuiltin<"module", "std::meta::info(...)",
                                      [NoThrow, CustomTypeChecking]>;
 def TIModuleQuery : TokenInjectionBuiltin<"module_query", "long int(...)",
                                           [NoThrow, CustomTypeChecking]>;
 
-// Preprocessor macros from code (recon/spec/behavior.md 3.9), for the <meta>
+// Preprocessor macros from code, for the <meta>
 // functions of clang/lib/Headers/cxx/__meta/preprocessor.h. Evaluated in
 // clang/lib/AST/Meta/MetaPreprocessor.cpp.
 // std::meta::info __builtin_ti_preprocessor(op, args...):
@@ -350,7 +349,7 @@ def TIPreprocessorText : TokenInjectionBuiltin<"preprocessor_text",
 //                 of a native function template for the template arguments
 //                 targs, all of them: a type T as __tin_type<T>{} (declared
 //                 in the unit's prelude), a value as itself.
-//    3 ((T *)nullptr)  the name T is known under (4.2), a string literal.
+//    3 ((T *)nullptr)  the name T is known under, a string literal.
 //    4 ((T *)nullptr)  std::meta::__native_types<U...>{}: the types U of the
 //                 complete specializations of std::meta::wire where it is
 //                 instantiated (T only delays it to the instantiation).
@@ -368,7 +367,7 @@ def TINativeRef : LangBuiltin<"TOKEN_INJECTION_LANG"> {
 }
 
 //===----------------------------------------------------------------------===//
-// Queries about edits of entities (T4-SELF). long __builtin_ti_edit_query(op,
+// Queries about edits of entities. long __builtin_ti_edit_query(op,
 // args...), allowed in any constant evaluation; the answer depends on how far
 // the translation unit is parsed.
 //    0 (r)        is_open(r): 1 if the entity r reflects may still be changed
@@ -445,7 +444,7 @@ def TITestParseExpr : TokenInjectionTestBuiltin<"parse_expr", "int(...)",
 // bytecode interpreter) and documents it here. Until then a call is not a
 // constant expression.
 //
-// generic0 (T0-NODES): __builtin_ti_test_generic0(mode, "text", args...)
+// generic0: __builtin_ti_test_generic0(mode, "text", args...)
 // builds the token injection AST nodes for dump and serialization tests:
 // mode 0 gives a CXXTokenSequenceExpr of the tokens (identifiers __interp are
 // interpolation slots for args); mode 1, in a template only, gives
@@ -453,7 +452,7 @@ def TITestParseExpr : TokenInjectionTestBuiltin<"parse_expr", "int(...)",
 // (clang/lib/Sema/TokenInjectionNodeTest.cpp).
 def TITestGeneric0 : TokenInjectionTestBuiltin<"generic0", "int(...)",
                                                [CustomTypeChecking]>;
-// generic1 (INF-LOC): int __builtin_ti_test_generic1(mode, "declarations")
+// generic1: int __builtin_ti_test_generic1(mode, "declarations")
 // gives the tokens expansion locations of kind `mode` (SrcMgr::ExpansionKind;
 // 16 + kind: relocated twice; -1: lowers the injection location limit) at the
 // call and parses them as declarations of the enclosing namespace.
@@ -466,14 +465,14 @@ def TITestGeneric1 : TokenInjectionTestBuiltin<"generic1", "int(...)",
 // only; ByteCode/InterpBuiltinMeta.cpp).
 def TITestGeneric2 : TokenInjectionTestBuiltin<"generic2", "int(...)",
                                                [CustomTypeChecking]>;
-// generic3 (INF-MUT): int __builtin_ti_test_generic3(mode, arg), in the member
+// generic3: int __builtin_ti_test_generic3(mode, arg), in the member
 // specification of a class that is not a template, edits that class: mode 0
 // removes the members named by the string literal arg ("~X": destructor),
 // mode 1 adds the class *arg as a base, mode 2 as a virtual base
 // (clang/lib/Sema/SemaClassMutation.cpp).
 def TITestGeneric3 : TokenInjectionTestBuiltin<"generic3", "int(...)",
                                                [CustomTypeChecking]>;
-// generic4 (INJ-PARSE): __builtin_ti_test_generic4(position, target,
+// generic4: __builtin_ti_test_generic4(position, target,
 // "tokens") parses the tokens at the InjectedPosition position, at the call
 // (TokenInjectionHandler.h; SemaTokenInjectionTest.cpp). target: (C *)0 for
 // MemberSpecification; a function, &C::f or (C *)0 (the first undefined
