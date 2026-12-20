@@ -875,9 +875,6 @@ unsigned Lexer::getTokenPrefixLength(SourceLocation TokStart, unsigned CharNo,
 /// location should refer to. The default offset (0) produces a source
 /// location pointing just past the end of the token; an offset of 1 produces
 /// a source location pointing to the last character in the token, etc.
-static bool isInTokenInjectionExpansion(SourceLocation Loc,
-                                        const SourceManager &SM);
-
 SourceLocation Lexer::getLocForEndOfToken(SourceLocation Loc, unsigned Offset,
                                           const SourceManager &SM,
                                           const LangOptions &LangOpts) {
@@ -1114,12 +1111,7 @@ StringRef Lexer::getSourceText(CharSourceRange Range,
   return file.substr(beginInfo.second, EndOffs - beginInfo.second);
 }
 
-/// Whether the innermost expansion of \p Loc other than a macro argument
-/// expansion is one of the token injection kinds: tokens injected by a token
-/// sequence or a macro call `name!(...)` are not the expansion of a
-/// preprocessor macro, and the token at the start of their expansion range is
-/// not a macro name.
-static bool isInTokenInjectionExpansion(SourceLocation Loc,
+bool Lexer::isInTokenInjectionExpansion(SourceLocation Loc,
                                         const SourceManager &SM) {
   while (SM.isMacroArgExpansion(Loc))
     Loc = SM.getImmediateExpansionRange(Loc).getBegin();

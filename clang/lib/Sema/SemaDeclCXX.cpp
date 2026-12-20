@@ -2733,10 +2733,13 @@ bool Sema::CheckImmediateEscalatingFunctionDefinition(
                   Caller->EscalationsPendingDefinition),
               FD->getCanonicalDecl());
         });
+    // The definition makes the program ill-formed: the error is there, the
+    // use that needed an ordinary function is a note.
     if (it != UndefinedButUsed.end() && !CallBeingResolved) {
-      Diag(it->second, diag::err_immediate_function_used_before_definition)
+      Diag(FD->getLocation(),
+           diag::err_immediate_function_used_before_definition)
           << it->first;
-      Diag(FD->getLocation(), diag::note_defined_here) << FD;
+      Diag(it->second, diag::note_used_here);
       if (FD->isImmediateFunction() && !FD->isConsteval())
         DiagnoseImmediateEscalatingReason(FD);
       return false;

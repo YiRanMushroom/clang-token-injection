@@ -68,19 +68,19 @@ auto *addr_bad = &c2; // expected-error {{'addr_bad' is initialized with a const
 // definition.
 constexpr int late(int x);
 #ifndef CODEGEN
-int use_late(int i) { return late(i); } // expected-error {{immediate function 'late' used before it is defined}}
+int use_late(int i) { return late(i); } // expected-note {{used here}}
 #endif
 #ifndef CODEGEN
-constexpr int late(int x) { return id(x); } // expected-note {{defined here}} \
+constexpr int late(int x) { return id(x); } // expected-error {{immediate function 'late' used before it is defined}} \
                                             // expected-note {{'late' is an immediate function because its body contains a call to a consteval function 'id' and that call is not a constant expression}}
 #endif
 
 constexpr int late_ptr(int x);
 #ifndef CODEGEN
-int (*p_late)(int) = &late_ptr; // expected-error {{immediate function 'late_ptr' used before it is defined}}
+int (*p_late)(int) = &late_ptr; // expected-note {{used here}}
 #endif
 #ifndef CODEGEN
-constexpr int late_ptr(int x) { return id(x); } // expected-note {{defined here}} \
+constexpr int late_ptr(int x) { return id(x); } // expected-error {{immediate function 'late_ptr' used before it is defined}} \
                                                 // expected-note {{'late_ptr' is an immediate function because its body contains a call to a consteval function 'id' and that call is not a constant expression}}
 #endif
 

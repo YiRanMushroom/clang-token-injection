@@ -59,7 +59,7 @@ auto n3 = -str.len!();
 @std::meta::macro consteval seq dual(seq, seq) { return ^^{ 10 }; }
 consteval seq dual_impl(seq, seq)              { return ^^{ 20 }; }
 consteval dual!(int) = dual_impl;
-int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro dual! is '...' in a declaration found for the call and has a written type in another}}
+int dual1 = dual!(1); // expected-error {{argument 1 of the call of macro 'dual!' is '...' in a declaration found for the call and has a written type in another}}
 
 // 3.5: qualified, and using.
 namespace lib {

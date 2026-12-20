@@ -17,6 +17,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/CharInfo.h"
 #include "clang/Basic/Diagnostic.h"
+#include "clang/Basic/DiagnosticOptions.h"
 #include "clang/Basic/FileManager.h"
 #include "clang/Basic/OperatorKinds.h"
 #include "clang/Basic/SourceManager.h"
@@ -49,41 +50,64 @@ static std::string macroCallName(StringRef Text, bool &IsOperator) {
   return ("operator" + Op).str();
 }
 
+/// Reports the note of the level \p L of an expansion chain that an
+/// injection made, at the site of that level.
+static void reportTokenInjectionExpansion(DiagnosticsEngine &Diags,
+                                          SourceLocation L) {
+  const SourceManager &SM = Diags.getSourceManager();
+  const SrcMgr::ExpansionInfo &Expansion =
+      SM.getSLocEntry(SM.getFileID(L)).getExpansion();
+  SourceLocation Site = Expansion.getExpansionLocStart();
+  // A macro call: the site starts at the macro name, or at the operator.
+  std::string Name;
+  bool IsOperator = false;
+  if (Expansion.getKind() == SrcMgr::ExpansionKind::MacroCall) {
+    bool Invalid = false;
+    StringRef Text =
+        SM.getBufferData(SM.getFileID(SM.getSpellingLoc(Site)), &Invalid);
+    if (!Invalid)
+      Name = macroCallName(
+          Text.drop_front(SM.getFileOffset(SM.getSpellingLoc(Site))),
+          IsOperator);
+  }
+  Diags.Report(Site, diag::note_ti_expansion)
+      << unsigned(Expansion.getKind()) - 1 << Name << IsOperator;
+}
+
 /// Token injection: reports, after a diagnostic at \p Loc, a note for each
 /// level of the expansion chain of \p Loc that an injection made (the kinds
 /// of SrcMgr::ExpansionKind other than Macro), at the site of that level,
 /// from the innermost level outward. They are diagnostics of their own, so
 /// that -verify sees them, and reported here, so that they follow every
-/// diagnostic, the parser's and Sema's alike.
+/// diagnostic, the parser's and Sema's alike. A chain longer than
+/// -fmacro-backtrace-limit shows its innermost and outermost levels, as a
+/// macro backtrace does.
 static void reportTokenInjectionExpansions(DiagnosticsEngine &Diags,
                                            SourceLocation Loc) {
   if (!Loc.isMacroID() || !Diags.hasSourceManager())
     return;
   const SourceManager &SM = Diags.getSourceManager();
+  SmallVector<SourceLocation, 8> Levels;
   for (SourceLocation L = Loc; L.isMacroID();
-       L = SM.getImmediateMacroCallerLoc(L)) {
-    if (SM.isMacroArgExpansion(L))
-      continue;
-    const SrcMgr::ExpansionInfo &Expansion =
-        SM.getSLocEntry(SM.getFileID(L)).getExpansion();
-    if (!Expansion.isTokenInjectionExpansion())
-      continue;
-    SourceLocation Site = Expansion.getExpansionLocStart();
-    // A macro call: the site starts at the macro name, or at the operator.
-    std::string Name;
-    bool IsOperator = false;
-    if (Expansion.getKind() == SrcMgr::ExpansionKind::MacroCall) {
-      bool Invalid = false;
-      StringRef Text =
-          SM.getBufferData(SM.getFileID(SM.getSpellingLoc(Site)), &Invalid);
-      if (!Invalid)
-        Name = macroCallName(
-            Text.drop_front(SM.getFileOffset(SM.getSpellingLoc(Site))),
-            IsOperator);
-    }
-    Diags.Report(Site, diag::note_ti_expansion)
-        << unsigned(Expansion.getKind()) - 1 << Name << IsOperator;
+       L = SM.getImmediateMacroCallerLoc(L))
+    if (!SM.isMacroArgExpansion(L) && SM.getSLocEntry(SM.getFileID(L))
+                                          .getExpansion()
+                                          .isTokenInjectionExpansion())
+      Levels.push_back(L);
+  unsigned Limit = Diags.getDiagnosticOptions().MacroBacktraceLimit;
+  if (Limit == 0 || Levels.size() <= Limit) {
+    for (SourceLocation L : Levels)
+      reportTokenInjectionExpansion(Diags, L);
+    return;
   }
+  unsigned Inner = Limit / 2, Outer = Limit - Inner;
+  for (SourceLocation L : ArrayRef(Levels).take_front(Inner))
+    reportTokenInjectionExpansion(Diags, L);
+  // At the call in the file that the whole chain expands.
+  Diags.Report(SM.getExpansionLoc(Loc), diag::note_ti_expansions_skipped)
+      << unsigned(Levels.size() - Limit);
+  for (SourceLocation L : ArrayRef(Levels).take_back(Outer))
+    reportTokenInjectionExpansion(Diags, L);
 }
 
 /// Where a diagnostic at \p Loc, spelled in a text origin buffer, goes: the
@@ -132,6 +156,7 @@ void DiagnosticsEngine::reportTokenInjectionNotes(Level DiagLevel,
     return;
   }
   if (DiagID != diag::note_ti_expansion &&
+      DiagID != diag::note_ti_expansions_skipped &&
       DiagID != diag::note_ti_text_origin)
     reportTokenInjectionExpansions(*this, Loc);
 }
