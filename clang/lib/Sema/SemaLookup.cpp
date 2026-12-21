@@ -2544,6 +2544,13 @@ bool Sema::LookupQualifiedName(LookupResult &R, DeclContext *LookupCtx,
   if (R.isForRedeclaration())
     return false;
 
+  // Token injection: members given to a specialization and read as template
+  // code of the class are in a copy of its pattern; the copy's other names
+  // are the specialization's.
+  if (LookupRec && getLangOpts().TokenInjection)
+    if (CXXRecordDecl *Spec = TokenInjection().givenMembersClass(LookupRec))
+      return LookupQualifiedName(R, Spec, InUnqualifiedLookup);
+
   // If this is a namespace, look it up in the implied namespaces.
   if (LookupCtx->isFileContext())
     return LookupQualifiedNameInUsingDirectives(*this, R, LookupCtx);

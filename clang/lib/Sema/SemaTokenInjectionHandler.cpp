@@ -28,6 +28,7 @@
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
 #include "clang/Lex/Lexer.h"
+#include "clang/Lex/Preprocessor.h"
 #include "clang/Sema/DeclSpec.h"
 #include "clang/Sema/EffectJournal.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
@@ -510,10 +511,16 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
   SmallVector<Stmt *, 8> Parsed;
   if (CodeArgs && !Target)
     TI.injectStatementsAsTemplateCode(Seq, At, CodeSite, *CodeArgs, Parsed);
-  else if (!Stmts && !Target && Pattern &&
-           TI.diagnosePackInSpecializationMembers(Pattern, Seq))
+  else if (!Stmts && !Target && Pattern && TI.findPackName(Pattern, Seq)) {
+    // Members that name a pack are template code of the class: read into a
+    // copy of the pattern and instantiated.
+    auto *Instantiation = cast<CXXRecordDecl>(Context);
+    assert(InstantiateCopy && "a class's member walk instantiates a copy");
+    if (CXXRecordDecl *Copy = TI.readMembersAsTemplateCode(
+            Instantiation, Pattern, Seq, Access, *TemplateArgs, At))
+      InstantiateCopy(Copy);
     return;
-  else
+  } else
     H->InjectAtInstantiation(
         Target, Seq, At, S, Access,
         [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
@@ -1401,8 +1408,8 @@ public:
 };
 } // namespace
 
-bool SemaTokenInjection::diagnosePackInSpecializationMembers(
-    const Decl *Pattern, const TokenSequence *Seq) {
+const Token *SemaTokenInjection::findPackName(const Decl *Pattern,
+                                              const TokenSequence *Seq) {
   SmallVector<TemplateParameterList *, 4> Lists;
   collectTemplateParameterLists(Pattern, Lists);
   llvm::SmallPtrSet<const IdentifierInfo *, 4> Packs;
@@ -1411,21 +1418,27 @@ bool SemaTokenInjection::diagnosePackInSpecializationMembers(
       if (P->isTemplateParameterPack() && P->getIdentifier())
         Packs.insert(P->getIdentifier());
   if (Packs.empty())
-    return false;
+    return nullptr;
   // A template parameter cannot be redeclared in its scope, so the name
   // means the pack unless it names a member (x.Ts, p->Ts, N::Ts).
   ArrayRef<Token> Toks = Seq->tokens();
   for (size_t I = 0, N = Toks.size(); I != N; ++I) {
     const Token &T = Toks[I];
-    if (T.isNot(tok::identifier) || !Packs.contains(T.getIdentifierInfo()))
-      continue;
-    if (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon))
-      continue;
-    Diag(T.getLocation(), diag::err_ti_pack_in_specialization_members)
-        << T.getIdentifierInfo();
-    return true;
+    if (T.is(tok::identifier) && Packs.contains(T.getIdentifierInfo()) &&
+        !(I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon)))
+      return &T;
   }
-  return false;
+  return nullptr;
+}
+
+bool SemaTokenInjection::diagnosePackInSpecializationMembers(
+    const Decl *Pattern, const TokenSequence *Seq) {
+  const Token *T = findPackName(Pattern, Seq);
+  if (!T)
+    return false;
+  Diag(T->getLocation(), diag::err_ti_pack_in_specialization_members)
+      << T->getIdentifierInfo();
+  return true;
 }
 
 bool SemaTokenInjection::ranAtDefinition(
@@ -1985,6 +1998,52 @@ CXXRecordDecl *SemaTokenInjection::readClassMembersAt(
     attachCopyToModule(Copy, M);
   checkGuideConstructorsRead(SR, Copy, Pattern, Instantiation, Loc);
   return Copy;
+}
+
+CXXRecordDecl *SemaTokenInjection::readMembersAsTemplateCode(
+    CXXRecordDecl *Instantiation, const CXXRecordDecl *Pattern,
+    const TokenSequence *Seq, AccessSpecifier Access,
+    const MultiLevelTemplateArgumentList &Args, SourceRange At) {
+  Sema &SR = SemaRef;
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(At.getBegin());
+  if (!H)
+    return nullptr;
+  auto *P = const_cast<CXXRecordDecl *>(Pattern);
+  // As readClassMembersAt: a class of the template that lookup does not
+  // find, so its members are template code.
+  CXXRecordDecl *Copy = createClassMemberCopy(getASTContext(), P);
+  GivenMemberCopies[Copy] = Instantiation;
+  GivenCopiesOf[Instantiation].push_back(Copy);
+  InjectionSite Site =
+      makeTemplateCodeSite(Pattern, P->getDeclContext(), At.getBegin());
+  Site.LookupMark = definitionMark(Pattern);
+  // The members begin with the access in effect where they are added (none:
+  // the default of the class-key).
+  Preprocessor &PP = SR.getPreprocessor();
+  SmallVector<Token, 32> Toks;
+  auto Add = [&](tok::TokenKind K) {
+    Token &T = Toks.emplace_back();
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(At.getBegin());
+    if (K != tok::colon)
+      T.setIdentifierInfo(PP.getIdentifierInfo(tok::getKeywordSpelling(K)));
+  };
+  if (Access != AS_none) {
+    Add(Access == AS_public    ? tok::kw_public
+        : Access == AS_private ? tok::kw_private
+                               : tok::kw_protected);
+    Add(tok::colon);
+  }
+  Toks.append(Seq->tokens().begin(), Seq->tokens().end());
+  PP.relocateInjectedTokens(Toks, At, SrcMgr::ExpansionKind::Injection);
+  Sema::ContextRAII InSpecialization(SR, Instantiation,
+                                     /*NewThisContext=*/false);
+  TemplateCodeReadScope Read(*this, Args, Copy, Site.LookupMark,
+                             /*RelaxedNames=*/true);
+  H->ReadClassMembersAtInstantiation(Copy, /*Bases=*/{}, Toks, Site,
+                                     Pattern->getBraceRange());
+  return Copy->isInvalidDecl() ? nullptr : Copy;
 }
 
 InjectionSite

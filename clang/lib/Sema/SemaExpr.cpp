@@ -6117,16 +6117,26 @@ static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
   // Token injection: a member list read for the specialization.
   if (CXXRecordDecl *Read = S.TokenInjection().classMembersRead(ParentRD))
     ClassPattern = Read;
-  DeclContext::lookup_result Lookup =
-      ClassPattern->lookup(Field->getDeclName());
-  auto Rng = llvm::make_filter_range(
-      Lookup, [](auto &&L) { return isa<FieldDecl>(*L); });
-  if (Rng.empty())
-    return nullptr;
-  // FIXME: this breaks clang/test/Modules/pr28812.cpp
-  // assert(std::distance(Rng.begin(), Rng.end()) <= 1
-  //       && "Duplicated instantiation pattern for field decl");
-  return cast<FieldDecl>(*Rng.begin());
+  auto FieldIn = [&](const CXXRecordDecl *RD) -> FieldDecl * {
+    DeclContext::lookup_result Lookup = RD->lookup(Field->getDeclName());
+    auto Rng = llvm::make_filter_range(
+        Lookup, [](auto &&L) { return isa<FieldDecl>(*L); });
+    if (Rng.empty())
+      return nullptr;
+    // FIXME: this breaks clang/test/Modules/pr28812.cpp
+    // assert(std::distance(Rng.begin(), Rng.end()) <= 1
+    //       && "Duplicated instantiation pattern for field decl");
+    return cast<FieldDecl>(*Rng.begin());
+  };
+  if (FieldDecl *Pattern = FieldIn(ClassPattern))
+    return Pattern;
+  // Token injection: a field given to the specialization as template code.
+  if (S.getLangOpts().TokenInjection)
+    for (const CXXRecordDecl *Copy :
+         S.TokenInjection().givenMemberCopies(ParentRD))
+      if (FieldDecl *Pattern = FieldIn(Copy))
+        return Pattern;
+  return nullptr;
 }
 
 ExprResult Sema::BuildCXXDefaultInitInternal(SourceLocation Loc,
