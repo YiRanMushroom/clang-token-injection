@@ -24,6 +24,7 @@ namespace meta {
 // a default argument: then the caller's; a consteval block is not a scope of
 // its own).
 
+/// The function the current scope is; throws if it is not a function.
 consteval info current_function() {
   info __s = __builtin_meta_access_context();
   if (!is_function(__s))
@@ -31,6 +32,8 @@ consteval info current_function() {
   return __s;
 }
 
+/// The class the current scope is, or the class of the member function it
+/// is; throws otherwise.
 consteval info current_class() {
   info __s = __builtin_meta_access_context();
   if (is_function(__s) && is_class_member(__s))
@@ -41,6 +44,7 @@ consteval info current_class() {
   return __s;
 }
 
+/// The innermost namespace that encloses the current scope (or is it).
 consteval info current_namespace() {
   info __s = __builtin_meta_access_context();
   while (!is_namespace(__s))

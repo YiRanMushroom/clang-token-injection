@@ -56,6 +56,17 @@ export namespace gen {
   std::unordered_set<info> s{type_of(a)};
   return s.count(type_of(b)) == 1 && type_of(a) == type_of(b);
 }
+// Equal types spelled differently are equal handles, hash alike, and each
+// keeps its spelling.
+@impl std::string spellings(info f) {
+  std::vector<info> ps = parameters_of(f);
+  std::unordered_set<info> first{type_of(ps[0])};
+  std::string out;
+  for (info p : ps)
+    out += display_string_of(type_of(p)) +
+           (first.count(type_of(p)) && type_of(p) == type_of(ps[0]) ? "=" : "!") + ",";
+  return out;
+}
 @impl std::size_t size(info t) { return size_of(t); }
 @impl bool is_null(info r) { return r == info{}; }
 // A query that fails throws native::exception in native code.
@@ -97,6 +108,7 @@ namespace gen {
 @nc consteval std::string members_csv(std::meta::info);
 @nc consteval std::string public_csv(std::meta::info);
 @nc consteval bool same_type(std::meta::info, std::meta::info);
+@nc consteval std::string spellings(std::meta::info);
 @nc consteval std::size_t size(std::meta::info);
 @nc consteval bool is_null(std::meta::info);
 @nc consteval std::string no_name(std::meta::info);
@@ -117,6 +129,11 @@ static_assert(gen::members_csv(^^Row) == "id,name,secret,");
 static_assert(gen::public_csv(^^Row) == "id,name,");
 static_assert(gen::same_type(^^Row::id, ^^Row::id));
 static_assert(!gen::same_type(^^Row::id, ^^Row::name));
+using host_size = unsigned long long;
+using dev_size = unsigned long long;
+void sizes(host_size *, dev_size *, unsigned long long *, int *);
+static_assert(gen::spellings(^^sizes) ==
+              "host_size *=,dev_size *=,unsigned long long *=,int *!,");
 static_assert(gen::size(^^int) == sizeof(int));
 static_assert(gen::is_null(std::meta::info{}));
 static_assert(!gen::is_null(^^int));

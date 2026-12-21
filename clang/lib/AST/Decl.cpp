@@ -3403,8 +3403,11 @@ bool FunctionDecl::isImmediateEscalating() const {
   // An immediate-escalating function is
   //  - the call operator of a lambda that is not declared with the consteval
   //  specifier,
+  // gcpp: not the lambda a static block of a namespace or a block is run as
+  // (TIStaticBlock): the block is run-time code, and an immediate invocation
+  // in it is a constant expression where it is written.
   if (isLambdaCallOperator(this) && !isConsteval())
-    return true;
+    return !hasAttr<TIStaticBlockAttr>();
   // - a defaulted function that is not user-provided and is not declared
   // with the consteval specifier (CWG3153: not one defaulted after its first
   // declaration, which is user-provided),

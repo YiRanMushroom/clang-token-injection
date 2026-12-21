@@ -148,7 +148,7 @@ constexpr int in_function() {
 static_assert(in_function() == 46);
 
 // Errors.
-IF!(true) constexpr int bad = 1; // expected-error {{expansion of macro 'IF!' is not a constant expression}}
+IF!(true) constexpr int bad = 1; // expected-error {{expected a block after 'IF!'}}
 consteval { // expected-error {{could not evaluate consteval block}}
   queue_resume_at(next_input(next_input(next_input(current_input()))));
 }
@@ -161,8 +161,8 @@ consteval seq past_impl(seq, seq) {
   return token_at(next_input(current_input())).is_empty() ? ^^{ 1 } : ^^{ 2 };
 }
 consteval past!(...) = past_impl;
-struct W { int w = past!(); }; // expected-error {{expansion of macro 'past!' is not a constant expression}}
-struct X { int x = eat!(); }; // expected-error {{expansion of macro 'eat!' is not a constant expression}}
+struct W { int w = past!(); }; // expected-error {{the compiler has read past the place}}
+struct X { int x = eat!(); }; // expected-error {{the compiler has read past the place}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s

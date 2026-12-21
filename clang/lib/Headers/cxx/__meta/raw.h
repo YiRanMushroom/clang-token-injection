@@ -28,7 +28,8 @@
 #include <__meta/predicates.h>
 #include <__meta/types.h>
 
-// Library code on the standard library: without it, nothing (as wire.h).
+// Needs the standard library headers below; without them this header
+// declares nothing (as wire.h).
 #if __has_include(<bit>) && __has_include(<string_view>) &&                   \
     __has_include(<type_traits>)
 
@@ -42,9 +43,12 @@ namespace std {
 namespace meta {
 namespace raw {
 
+/// An address of raw memory: a real address of the compiler, 64 bits on
+/// every target.
 using address = std::uint64_t;
 
 namespace __detail {
+// Whether the type __t is raw-storable (see storable below).
 consteval bool __storable(::std::meta::info __t) {
   using namespace std::meta;
   __t = remove_cv(dealias(__t));
@@ -85,6 +89,7 @@ consteval address alloc(std::size_t __bytes) {
 consteval void free(address __a) { __builtin_meta_raw_free(__a); }
 
 namespace __detail {
+// The _Np bytes (1, 2, 4 or 8) at __a as an unsigned integer, and back.
 template <std::size_t _Np> consteval auto __load_bits(address __a) {
   if constexpr (_Np == 1)
     return __builtin_meta_raw_load8(__a);
@@ -208,17 +213,16 @@ consteval std::size_t find(address __a, std::size_t __bytes,
   return __builtin_meta_raw_find(__a, __bytes, __value);
 }
 /// The offset of the last byte equal to \p __value in [__a, __a + __bytes),
-/// or \p __bytes if there is none (a primitive: a loop over load<char> takes
-/// about 1.5 us a byte, Linux x86_64 Release+asserts, 2026-12-15).
+/// or \p __bytes if there is none (a builtin: a loop over load<char> is
+/// slow).
 consteval std::size_t rfind(address __a, std::size_t __bytes,
                             unsigned char __value) {
   return __builtin_meta_raw_rfind(__a, __bytes, __value);
 }
 /// The offset of the first occurrence of [__b, __b + __bn) in
-/// [__a + __pos, __a + __an), or std::size_t(-1). A primitive: the library
-/// search (raw::find for the first byte, then raw::compare) takes about 1 ms
-/// for 20000 bytes of text and 16 ms when every place starts like the needle;
-/// this one, nothing measurable (Linux x86_64 Release+asserts, 2026-12-15).
+/// [__a + __pos, __a + __an), or std::size_t(-1). A builtin: the library
+/// search (raw::find for the first byte, then raw::compare) is slow on long
+/// text.
 consteval std::size_t search(address __a, std::size_t __an, address __b,
                              std::size_t __bn, std::size_t __pos = 0) {
   return __builtin_meta_raw_search(__a, __an, __b, __bn, __pos);
@@ -253,12 +257,13 @@ enum class list : unsigned {
 
 /// Writes the reflections the std::meta function \p __which returns for
 /// \p __r (in the access context of \p __ctx for the member and base lists) to
-/// \p __dst, sizeof(::std::meta::info) bytes each, if they are at most
-/// \p __capacity;
-/// returns their number either way.
+/// \p __dst, sizeof(::std::meta::info) bytes each, if they fit in
+/// \p __capacity; returns their number either way.
 consteval std::size_t
-gather(address __dst, std::size_t __capacity, ::std::meta::info __r, list __which,
-       ::std::meta::access_context __ctx = ::std::meta::access_context::unchecked()) {
+gather(address __dst, std::size_t __capacity, ::std::meta::info __r,
+       list __which,
+       ::std::meta::access_context __ctx =
+           ::std::meta::access_context::unchecked()) {
   // Only the member and base lists take an access context.
   bool __access = __which <= list::nonstatic_data_members;
   return __builtin_meta_raw_gather(
@@ -268,9 +273,8 @@ gather(address __dst, std::size_t __capacity, ::std::meta::info __r, list __whic
 }
 /// The annotations of \p __r whose type is \p __type: gather's list of
 /// annotations with the type filter <meta>'s annotations_of_with_type has (the
-/// type in the scope argument). The library filter (all the annotations, then
-/// type_of compared) takes about 1.2 ms for 200 annotations, this one 0.2 ms
-/// (Linux x86_64 Release+asserts, 2026-12-15).
+/// type in the scope argument). The builtin filters by type; the library
+/// filter (every annotation, then type_of compared) is several times slower.
 consteval std::size_t gather_annotations(address __dst, std::size_t __capacity,
                                          ::std::meta::info __r,
                                          ::std::meta::info __type) {

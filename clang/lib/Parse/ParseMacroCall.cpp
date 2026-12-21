@@ -264,12 +264,15 @@ static std::optional<MacroCallShape> macroCallName(Parser &P, unsigned I,
       I += 2;
       continue;
     }
-    // A qualifier with template arguments names a template, not a variable.
+    // A qualifier with template arguments names a template, not a variable;
+    // the macro is a member of a class.
     const Token &Q = peekToken(P, I);
+    SemaTokenInjection &TI = P.getActions().TokenInjection();
     unsigned After =
         peekToken(P, I + 1).is(tok::less) &&
-                P.getActions().TokenInjection().mayNameTemplate(
-                    P.getCurScope(), Q.getIdentifierInfo(), Q.getLocation())
+                TI.mayHaveMacros(SemaTokenInjection::MemberMacros) &&
+                TI.mayNameTemplate(P.getCurScope(), Q.getIdentifierInfo(),
+                                   Q.getLocation())
             ? afterTemplateArguments(P, I + 1)
             : 0;
     if (!After || !peekToken(P, After).is(tok::coloncolon))
@@ -336,6 +339,14 @@ public:
   void parseFromName() {
     parseName();
     parseArguments();
+  }
+
+  /// Parses the call as parseFromName does and consumes it, without
+  /// evaluating it.
+  void skipFromName() {
+    parseFromName();
+    if (!KeepCurrent)
+      P.ConsumeAnyToken();
   }
 
   /// A receiver call: the current token is the '.' or '->' after the
@@ -1367,7 +1378,8 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
   // annotated already, the name possibly with template arguments. The common
   // case costs one lookahead.
   if (P.Tok.is(tok::identifier) &&
-      !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon, tok::less))
+      ((P.Tok.getFlag(Token::NoCallSuffix) && P.Tok.getLocation().isFileID()) ||
+       !P.NextToken().isOneOf(tok::exclaim, tok::coloncolon, tok::less)))
     return false;
   std::optional<MacroCallShape> Shape =
       macroCallName(P, 0, /*Bracketless=*/true, /*CheckTemplate=*/true);
@@ -1403,6 +1415,17 @@ bool TokenInjectionParser::spliceRawMacroCall(MacroCallSite Site) {
 
 bool TokenInjectionParser::decoratorMacroAhead() {
   return macroCallName(P, 0, /*Bracketless=*/true) || namesDecoratorMacro();
+}
+
+void TokenInjectionParser::skipDecoratorMacro() {
+  std::optional<MacroCallShape> Shape =
+      macroCallName(P, 0, /*Bracketless=*/true);
+  if (Shape && Shape->Name != 0 && P.Tok.isNot(tok::annot_cxxscope))
+    P.TryAnnotateCXXScopeToken();
+  MacroCallParser Call(*this);
+  if (!Shape)
+    Call.setImplicitBang();
+  Call.skipFromName();
 }
 
 bool TokenInjectionParser::spliceDecoratorMacro() {
@@ -1478,7 +1501,7 @@ void TokenInjectionParser::logInjectedTokens(ArrayRef<Token> Toks) {
   if (!LogInjected)
     return;
   unsigned Entry = InjectedLog.size();
-  InjectedLog.push_back({SmallVector<Token, 0>(Toks.begin(), Toks.end()), {}});
+  InjectedLog.emplace_back().Tokens.assign(Toks.begin(), Toks.end());
   // -fdump-lang-class-final: who made them and where, by the expansion the
   // newest relocated tokens are in (tokens re-injected from an earlier
   // expansion keep theirs).
@@ -2063,7 +2086,9 @@ TokenInjectionParser::ExprStmtHookResult
 TokenInjectionParser::onExpressionStatement(Parser::ParsedStmtContext StmtCtx,
                                             StmtResult &Result,
                                             ExprResult &Expr) {
-  if (!ReceiverSitesActive)
+  // A statement macro has a receiver.
+  if (!ReceiverSitesActive || !P.Actions.TokenInjection().mayHaveMacros(
+                                  SemaTokenInjection::ReceiverMacros))
     return ExprStmtHookResult::None;
   StatementCall SC;
   if (!MacroCallParser::findStatementCall(*this, SC))
@@ -2561,7 +2586,9 @@ void TokenInjectionParser::expandPeekedPlainMacros(const InputSession &S,
 bool TokenInjectionParser::qualifiedPlainMacroAhead() {
   // [::] (identifier ::)* name, the qualifier possibly annotated already,
   // name naming macros declared without '!'.
-  if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope))
+  if (!P.Tok.isOneOf(tok::identifier, tok::coloncolon, tok::annot_cxxscope) ||
+      !P.Actions.TokenInjection().mayHaveMacros(
+          SemaTokenInjection::PlainMacros))
     return false;
   unsigned I = 0;
   if (P.Tok.is(tok::annot_cxxscope)) {
@@ -2640,6 +2667,18 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   return true;
 }
 
+bool TokenInjectionParser::spliceKeywordMacroCall(MacroCallSite Site) {
+  if (!P.Actions.TokenInjection().mayHaveMacros(
+          SemaTokenInjection::KeywordMacros) ||
+      P.Tok.isAnnotation())
+    return false;
+  const IdentifierInfo *II = P.Tok.getIdentifierInfo();
+  if (!II || !II->isTIKeywordMacroName())
+    return false;
+  convertKeywordMacroName();
+  return P.Tok.is(tok::identifier) && spliceMacroCall(Site);
+}
+
 void TokenInjectionParser::convertKeywordMacroName() {
   if (P.NextToken().is(tok::exclaim) &&
       P.GetLookAheadToken(2).isOneOf(tok::l_paren, tok::l_square,
@@ -2662,6 +2701,8 @@ bool TokenInjectionParser::spliceMacroCall(MacroCallSite Site) {
   if (LangOpts.ProcMacro &&
       (splicePlainMacroCall(Site) || spliceRawMacroCall(Site) ||
        (ReceiverSitesActive &&
+        P.Actions.TokenInjection().mayHaveMacros(
+            SemaTokenInjection::ReceiverMacros) &&
         MacroCallParser::spliceLeadingReceiverCall(*this, Site))))
     return true;
   if (LangOpts.TokenSpliceStress)
@@ -2693,12 +2734,15 @@ bool TokenInjectionParser::spliceConstevalBlock(MacroCallSite Site) {
       (P.TemplateParameterDepth > 0 ||
        P.Actions.CurContext->isDependentContext()) &&
           !P.Actions.TokenInjection().isParsingTemplateCode());
+  SourceLocation OuterParenBlock =
+      std::exchange(ParenBlockLoc, P.NextToken().getLocation());
   P.ConsumeParen();
   SourceLocation DeclEnd;
   InParenBlock = true;
   ParenBlockTokens.clear();
   unsigned Errors = P.PP.getDiagnostics().getNumErrors();
   P.ParseConstevalBlockDeclaration(DeclEnd);
+  ParenBlockLoc = OuterParenBlock;
   // An invalid block does not reach onAfterConstevalBlock.
   InParenBlock = false;
   SmallVector<Token, 32> Expansion = std::move(ParenBlockTokens);
@@ -2784,6 +2828,10 @@ static Token makeRewriteToken(Preprocessor &PP, tok::TokenKind K,
 ///   friend_opt consteval name ( ... ) = impl ;
 /// A deleted declaration has 'delete' for impl.
 struct TokenInjectionParser::MacroDeclarationRewriter {
+  MacroDeclarationRewriter(TokenInjectionParser &TIP, Parser &P,
+                           Parser::DeclSpecContext DSC)
+      : TIP(TIP), P(P), DSC(DSC) {}
+
   TokenInjectionParser &TIP;
   Parser &P;
   Parser::DeclSpecContext DSC;
@@ -3182,7 +3230,7 @@ void TokenInjectionParser::rewriteMacroDeclaration(
   if (DSC != Ctx::DSC_normal && DSC != Ctx::DSC_class &&
       DSC != Ctx::DSC_top_level)
     return;
-  MacroDeclarationRewriter{*this, P, DSC}.run(DS);
+  MacroDeclarationRewriter(*this, P, DSC).run(DS);
 }
 
 /// Whether \p D, or a member of the class \p D, at any depth, has decorators

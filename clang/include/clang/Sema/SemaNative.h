@@ -250,12 +250,15 @@ private:
                                QualType Want, SourceLocation Loc);
   /// The template of the qualified name \p Name, or null.
   TemplateDecl *lookupTemplate(StringRef Name, SourceLocation Loc);
-  std::string printType(QualType T) const;
+  /// \p T by the names its types are known under. \p Native: as the native
+  /// code has it, the reflection types as their native counterparts wherever
+  /// they occur (std::vector<::std::meta::native::info>).
+  std::string printType(QualType T, bool Native = false);
   /// \p FT with \p Declarator ("" or "(*)") before its parameters.
   std::string printFunctionType(const FunctionProtoType *FT,
-                                StringRef Declarator) const;
+                                StringRef Declarator, bool Native);
   std::string printSpecialization(const ClassTemplateSpecializationDecl *Spec,
-                                  const PrintingPolicy &P) const;
+                                  const PrintingPolicy &P, bool Native);
   /// std::meta::__native_translation<T>::type where the native call is
   /// formed at \p Loc: what the native code reads a T as.
   QualType programTranslation(QualType T, SourceLocation Loc);
@@ -286,22 +289,32 @@ private:
 
   /// \name std::meta::native
   ///@{
-  /// The reflections of one native call, by handle.
+  /// The values of one native call, by handle. A handle names the call,
+  /// the value's identity (equal values share it: native code compares and
+  /// hashes only that) and the value itself (a type with the spelling it
+  /// was reflected with, which loads back).
   struct QueryFrame {
     QueryFrame() {}
     uint32_t Generation = 0;
+    /// The values, and the number of the identity of each.
     std::vector<APValue> Handles;
-    /// The handles of the values other than token sequences, by the hash
-    /// of the value: a value asked for again gets its handle again.
+    std::vector<uint32_t> IdentityOf;
+    uint32_t Identities = 0;
+    /// The first value of each identity but token sequences', by the hash
+    /// of the identity.
     llvm::DenseMap<unsigned, llvm::SmallVector<
                                  std::pair<llvm::FoldingSetNodeID, size_t>, 1>>
         ByHash;
+    /// Each reflection given a handle, by kind and operand.
+    llvm::DenseMap<std::pair<unsigned, const void *>, size_t> ByValue;
     /// The place of the native call.
     SourceLocation Loc;
     /// What the evaluation that made the call evaluates (a consteval block,
     /// a decorator run): the queries are evaluated as part of it.
     InjectionSource Source;
     uint64_t add(const APValue &R);
+    size_t push(const APValue &R, uint32_t Identity);
+    uint64_t handleOf(size_t Value) const;
   };
   /// The running native calls, innermost last.
   std::vector<QueryFrame> Frames;

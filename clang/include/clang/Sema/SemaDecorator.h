@@ -52,6 +52,7 @@ class DeclContext;
 class DeclaratorDecl;
 class Expr;
 enum class InjectedPosition;
+class Declarator;
 class FieldDecl;
 class FriendDecl;
 struct InjectionContext;
@@ -63,6 +64,7 @@ class Scope;
 class Sema;
 class TemplateDecl;
 class TIDecoratorsAttr;
+class TIParameterRewriteAttr;
 class TIGivenCodeAttr;
 class Token;
 class TokenSequence;
@@ -228,6 +230,15 @@ public:
   /// reads its result into \p Ops. False after a diagnostic.
   bool callOnTokens(Expr *Callable, ArrayRef<Token> Toks, SourceLocation Loc,
                     SmallVectorImpl<Operation> &Ops);
+  /// Runs the decorators \p Work, which take tokens, in order on \p Toks,
+  /// the tokens of a parameter-declaration of a function in \p DC.
+  /// replace() gives \p Toks new tokens (\p Replaced); discard(), or no
+  /// tokens, leaves no parameter (\p Discarded). then() adds a decorator to
+  /// \p Work, or one that takes a reflection to \p Info.
+  void runOnParameterTokens(SmallVectorImpl<Expr *> &Work,
+                            SmallVectorImpl<Token> &Toks, DeclContext *DC,
+                            bool &Replaced, bool &Discarded,
+                            SmallVectorImpl<Expr *> &Info);
   /// An expression that names \p Metafn at \p Loc in \p DC; null after a
   /// diagnostic.
   Expr *nameMetafunctionIn(DeclContext *DC, const Decl *Metafn,
@@ -347,8 +358,10 @@ public:
   /// \p Field of a class template specialization gave it a default member
   /// initializer, parses it as \p Field's (instantiated from \p Pattern with
   /// \p Args) and returns true.
-  bool initializeFieldSpecialization(FieldDecl *Field, const FieldDecl *Pattern,
-                                     const MultiLevelTemplateArgumentList &Args);
+  bool
+  initializeFieldSpecialization(SourceLocation PointOfInstantiation,
+                                FieldDecl *Field, const FieldDecl *Pattern,
+                                const MultiLevelTemplateArgumentList &Args);
   ///@}
 
   /// \name Specializations of decorated templates
@@ -570,6 +583,21 @@ public:
   /// \p Pattern on those of \p CallOp. Those of a generic lambda run on each
   /// specialization of its call operator (specializationUsed).
   void lambdaInstantiated(const CXXMethodDecl *Pattern, CXXMethodDecl *CallOp);
+  /// The parameter-declaration-clause of the member function declarator \p D
+  /// had parameters rewritten by token decorators or macros, written as
+  /// \p Written: kept for the function \p D declares (takeWrittenParameters).
+  void noteWrittenParameters(const Declarator &D, const TokenSequence *Written);
+  /// Gives the function \p FD that \p D declares the parameters noted for
+  /// \p D, if any (TIWrittenParameters).
+  void takeWrittenParameters(const Declarator &D, FunctionDecl *FD);
+  /// \p FD is declared: a definition of a member function outside its class
+  /// writes the rewritten parameters with the tokens of the declaration in
+  /// the class; an error otherwise.
+  void checkWrittenParameters(FunctionDecl *FD);
+  /// The block-scope function declaration \p FD in template code has been
+  /// instantiated from \p Pattern: runs the decorators of the parameters of
+  /// \p Pattern on those of \p FD.
+  void localFunctionInstantiated(const FunctionDecl *Pattern, FunctionDecl *FD);
   /// Whether a decorator of the parameter \p Param is running, on any
   /// declaration of its function.
   bool isDecoratingParameter(const ParmVarDecl *Param) const;
@@ -628,6 +656,140 @@ private:
   void runInstantiatedParameterDecorators(
       const FunctionDecl *Pattern, FunctionDecl *FD,
       const MultiLevelTemplateArgumentList &Args, RunContext &Ctx);
+  /// The parameters of a specialization of a function that stand for one
+  /// parameter of the function's pattern: \p Count from the \p First; the
+  /// expansion of a pack if \p Expansion.
+  struct ParameterPlace {
+    unsigned First = 0;
+    unsigned Count = 0;
+    bool Expansion = false;
+  };
+  /// The places of the parameters of \p FD, the instantiation of \p Pattern
+  /// with \p Args, one for each parameter of \p Pattern; false if a pack's
+  /// expansion is not known.
+  bool placeInstantiatedParameters(const FunctionDecl *Pattern,
+                                   const FunctionDecl *FD,
+                                   const MultiLevelTemplateArgumentList &Args,
+                                   SmallVectorImpl<ParameterPlace> &Places);
+  /// The parameters of \p Pattern that decorators taking tokens rewrite
+  /// for each specialization (TIParameterRewrite): runs them for \p FD, its
+  /// instantiation with \p Args, whose parameters are at \p Places. If one
+  /// changes its parameter-declaration, \p FD gets the parameters read from
+  /// the new tokens, the type they make and its body as written, read again
+  /// with them; \p Places then holds the places of the new parameters.
+  /// Decorators that take a reflection brought in by then() run on the first
+  /// parameter in its place. False after an error.
+  bool rewriteInstantiatedParameters(const FunctionDecl *Pattern,
+                                     FunctionDecl *FD,
+                                     const MultiLevelTemplateArgumentList &Args,
+                                     RunContext &Ctx,
+                                     SmallVectorImpl<ParameterPlace> &Places);
+  /// The parameters a rewrite gives a specialization's member function: as
+  /// instantiated, and for a variadic pattern also as read (template code,
+  /// the pattern's own where kept), which a body given to it is read with.
+  struct RewrittenParameters {
+    SmallVector<ParmVarDecl *, 2> Instantiated;
+    SmallVector<ParmVarDecl *, 2> AsRead;
+  };
+  /// The parameters of \p FD that the \p I-th parameter of \p Pattern, at
+  /// \p Place, gives, into \p New (none: taken away); \p Kept if they are its
+  /// instantiation. Decorators that take a reflection, brought in by then(),
+  /// go to \p Info.
+  bool rewriteInstantiatedParameter(const FunctionDecl *Pattern,
+                                    FunctionDecl *FD, unsigned I,
+                                    const ParameterPlace &Place,
+                                    const MultiLevelTemplateArgumentList &Args,
+                                    RewrittenParameters &New,
+                                    SmallVectorImpl<Expr *> &Info, bool &Kept);
+  /// The parameter-declaration of \p Pattern with a macro on it, as written
+  /// (\p A), read for its instantiation \p FD, into \p New.
+  bool readWrittenParameter(const TIParameterRewriteAttr *A,
+                            const FunctionDecl *Pattern, FunctionDecl *FD,
+                            const MultiLevelTemplateArgumentList &Args,
+                            RewrittenParameters &New);
+  /// Gives \p New the decorators of \p A, substituted with \p Args, to run
+  /// on each specialization made from \p New or once on \p New.
+  void giveDecorators(const TIDecoratorsAttr *A, Decl *New,
+                      const MultiLevelTemplateArgumentList &Args,
+                      bool PerSpecialization);
+  /// The instantiations with \p Args of the parameters \p Params read as
+  /// template code, a pack expanded into its elements, into \p Out, with
+  /// the decorators written on them.
+  bool instantiateParameters(ArrayRef<ParmVarDecl *> Params,
+                             const MultiLevelTemplateArgumentList &Args,
+                             SourceLocation Loc,
+                             SmallVectorImpl<ParmVarDecl *> &Out);
+  /// The parameters \p Toks give the member function \p FD of a
+  /// specialization of the class of \p Pattern, read there with \p Args;
+  /// false after an error.
+  bool parseSpecializationParameters(ArrayRef<Token> Toks,
+                                     const FunctionDecl *Pattern,
+                                     FunctionDecl *FD,
+                                     const MultiLevelTemplateArgumentList &Args,
+                                     SourceLocation Site,
+                                     RewrittenParameters &Out);
+  /// Makes \p Params the parameters of \p FD, and its type the one they
+  /// give.
+  void setParameters(FunctionDecl *FD, ArrayRef<ParmVarDecl *> Params);
+  /// The specializations' member functions whose parameters a rewrite
+  /// changed with no body written in the class to read again (canonical).
+  llvm::SmallPtrSet<const FunctionDecl *, 4> RewrittenWithoutBody;
+  /// Reads the initializer \p G given to a specialization of a variadic
+  /// \p Pattern as the initializer of \p Pattern (template code, with
+  /// \p Args known).
+  bool readGivenInitializer(const GivenCode &G, DeclaratorDecl *Pattern,
+                            const MultiLevelTemplateArgumentList &Args);
+  /// The initializer \p G given to the specialization \p Var, or the member
+  /// \p Field of one, of a variadic \p Pattern: read as the pattern's
+  /// (readGivenInitializer) and instantiated as Clang instantiates an
+  /// initializer.
+  void instantiateGivenInitializer(const GivenCode &G, VarDecl *Var,
+                                   VarDecl *Pattern,
+                                   const MultiLevelTemplateArgumentList &Args);
+  void instantiateGivenInitializer(const GivenCode &G,
+                                   SourceLocation PointOfInstantiation,
+                                   FieldDecl *Field, FieldDecl *Pattern,
+                                   const MultiLevelTemplateArgumentList &Args);
+  /// The type-id \p Toks a replacement gives a specialization of \p Pattern
+  /// (null: an explicit specialization), the entity \p Entity, whose
+  /// arguments are \p Args: read in \p IC, which binds them, or for a
+  /// variadic pattern as template code, and instantiated. Null after an
+  /// error.
+  TypeSourceInfo *
+  parseSpecializationType(ArrayRef<Token> Toks, const InjectionContext &IC,
+                          const Decl *Pattern, Decl *Entity,
+                          const MultiLevelTemplateArgumentList &Args,
+                          SourceLocation Site);
+  /// The body \p G given to the specialization \p FD of a variadic
+  /// \p Pattern: read as the pattern's body (template code, its packs as
+  /// written) and instantiated as Clang instantiates a definition.
+  void instantiateGivenBody(const GivenCode &G, FunctionDecl *FD,
+                            FunctionDecl *Pattern,
+                            const MultiLevelTemplateArgumentList &Args);
+  /// The specialization whose given body, read as its pattern's, is being
+  /// instantiated (instantiateGivenBody).
+  const FunctionDecl *GivenBodyInstantiation = nullptr;
+  /// The variable or member whose given initializer, read as its pattern's,
+  /// is being instantiated (instantiateGivenInitializer).
+  const Decl *GivenInitializerInstantiation = nullptr;
+  /// The parameters of the specializations of variadic patterns that a
+  /// rewrite changed, as read (RewrittenParameters::AsRead).
+  llvm::DenseMap<const FunctionDecl *, SmallVector<ParmVarDecl *, 4>>
+      RewrittenAsRead;
+  /// Gives the specialization \p FD, whose parameters were rewritten, the
+  /// body as written of the definition of \p Pattern (TIWrittenBody); false
+  /// if \p Pattern has no such definition yet.
+  bool giveWrittenBody(const FunctionDecl *Pattern, FunctionDecl *FD);
+  /// noteWrittenParameters: the declarator, its name's location and the
+  /// tokens.
+  struct PendingWritten {
+    const Declarator *D = nullptr;
+    SourceLocation NameLoc;
+    const TokenSequence *Written = nullptr;
+  } PendingWrittenParameters;
+  /// The parameters a rewrite gave specializations' member functions: their
+  /// default arguments are their own.
+  llvm::SmallPtrSet<const ParmVarDecl *, 4> RewriteGiven;
   /// The on_substitution metafunctions of each template (canonical), in the
   /// order they were attached.
   llvm::DenseMap<const Decl *,
@@ -924,6 +1086,9 @@ private:
   bool substitute(const TIDecoratorsAttr *A, Decl *Spec,
                   const MultiLevelTemplateArgumentList &Args,
                   SmallVectorImpl<Expr *> &Out);
+  bool substitute(ArrayRef<Expr *> Decorators, SourceLocation Loc, Decl *Spec,
+                  const MultiLevelTemplateArgumentList &Args,
+                  SmallVectorImpl<Expr *> &Out);
   /// Runs the decorators \p A of a pattern, substituted with \p Args, on its
   /// specialization \p Spec, unless they ran on it already.
   void runOnSpecialization(const TIDecoratorsAttr *A, Decl *Spec,
@@ -1003,9 +1168,12 @@ private:
   Expr *nameMetafunction(Decl *D, const Decl *Metafn, SourceLocation Loc);
   /// The operations of what a decorator (or decorator macro, or metafunction
   /// for \p M) of \p D queued with queue_injection, \p Queued, appended to
-  /// \p Ops: false after a diagnostic.
+  /// \p Ops, located at \p Site (the decorator, or the call of the
+  /// metafunction), as the operations of its result are: false after a
+  /// diagnostic.
   bool queuedOperations(Decl *D, ArrayRef<sema::PendingInjection> Queued,
-                        Mode M, SmallVectorImpl<Operation> &Ops);
+                        Mode M, SourceLocation Site,
+                        SmallVectorImpl<Operation> &Ops);
   /// Reads the chain of the decorator result \p V (of type \p RD) into
   /// \p Ops.
   bool readResult(const APValue &V, const CXXRecordDecl *RD,

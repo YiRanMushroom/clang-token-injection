@@ -18,7 +18,7 @@ static_assert(^^{ a  +  b } == ^^{ a + /*c*/ b }); // OK: equality ignores white
 static_assert(^^{ a + b } != ^^{ a + c });         // OK
 static_assert(seq{}.empty() && ^^{ }.size() == 0); // OK
 static_assert(^^{ a b c }.subseq(1, 1) == ^^{ b });// OK
-constexpr auto t = ^^{ a }[5];                     // expected-error {{must be initialized by a constant expression}}
+constexpr auto t = ^^{ a }[5];                     // expected-error {{token_sequence index out of range}}
 
 static_assert(g2(g1()) == ^^{ a z } && g1() == ^^{ a });
 static_assert(H::m == ^^{ q } && f() == ^^{ a });

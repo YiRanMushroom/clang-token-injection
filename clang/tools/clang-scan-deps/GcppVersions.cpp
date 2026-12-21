@@ -1662,7 +1662,9 @@ private:
           P.A.Outputs.push_back(Stem + "." + P.V->Suffix.str() + Ext.str());
           if (Interface) {
             P.A.Outputs.push_back(Stem + "." + P.V->Suffix.str() + ".pcm");
-            ModuleFileOf[*P.Provides] = P.A.Outputs.back();
+            ModuleFileOf[providedKey(TargetOf[I], *P.Provides)] =
+                P.A.Outputs.back();
+            ModuleFileOfAny.try_emplace(*P.Provides, P.A.Outputs.back());
           }
         }
         Plan.push_back(std::move(P));
@@ -1689,10 +1691,14 @@ private:
       Add(requiredName(Imp.Name, Un.Module, P.V->NV, P.V->NM));
   }
 
-  /// The module file of the required name \p R: a planned compile's or an
-  /// imported module's; empty if neither has it.
-  std::string moduleFileOf(const std::string &R) const {
-    std::string MF = ModuleFileOf.lookup(R);
+  /// The module file of the required name \p R for a compile of target
+  /// \p T: a planned compile's of that target, else of the target that
+  /// compiles the module (a target importing another target's module), else
+  /// an imported module's; empty if none has it.
+  std::string moduleFileOf(size_t T, const std::string &R) const {
+    std::string MF = ModuleFileOf.lookup(providedKey(T, R));
+    if (MF.empty())
+      MF = ModuleFileOfAny.lookup(R);
     if (MF.empty())
       if (auto It = ImportIndex.find(R); It != ImportIndex.end())
         MF = Imports[It->second].Output;
@@ -1845,11 +1851,10 @@ private:
   std::vector<size_t> sameTargetImports(size_t I, size_t V) {
     std::vector<size_t> Out;
     for (const std::string &R : compileOf(I, V).Requires)
-      if (auto It = ProvidedBy.find(R); It != ProvidedBy.end() &&
-                                        It->second != I &&
-                                        TargetOf[It->second] == TargetOf[I] &&
-                                        primaryOf(It->second) != primaryOf(I) &&
-                                        !llvm::is_contained(Out, It->second))
+      if (auto It = ProvidedBy.find(providedKey(TargetOf[I], R));
+          It != ProvidedBy.end() && It->second != I &&
+          primaryOf(It->second) != primaryOf(I) &&
+          !llvm::is_contained(Out, It->second))
         Out.push_back(It->second);
     return Out;
   }
@@ -1890,7 +1895,7 @@ private:
     for (size_t I = 0; I != Cmds.size(); ++I)
       for (size_t V = 1; V != 3; ++V)
         if (const PlannedCompile &P = compileOf(I, V); P.Needed && P.Provides)
-          ProvidedBy[*P.Provides] = I;
+          ProvidedBy[providedKey(TargetOf[I], *P.Provides)] = I;
     HasNativeMemo.assign(Cmds.size(), -1);
     HasStep.assign(Cmds.size(), false);
     for (size_t I = 0; I != Cmds.size(); ++I)
@@ -1963,7 +1968,7 @@ private:
         C.push_back("-fnative-module-dir=" + in("native-modules"));
     }
     P.A.Inputs.push_back(P.File);
-    addModuleFiles(P.Requires, C, P.A.Inputs);
+    addModuleFiles(TargetOf[I], P.Requires, C, P.A.Inputs);
     // The load arguments of the links, in their order.
     P.A.Order.emplace();
     for (const std::string &L : Libs) {
@@ -1979,13 +1984,13 @@ private:
     P.A.Command = std::move(C);
   }
 
-  /// The module file of each of \p Requires that has one, given to \p C and
-  /// added to \p Inputs.
-  void addModuleFiles(ArrayRef<std::string> Requires,
+  /// The module file of each of \p Requires that has one for a compile of
+  /// target \p T, given to \p C and added to \p Inputs.
+  void addModuleFiles(size_t T, ArrayRef<std::string> Requires,
                       std::vector<std::string> &C,
                       std::vector<std::string> &Inputs) const {
     for (const std::string &R : Requires) {
-      std::string MF = moduleFileOf(R);
+      std::string MF = moduleFileOf(T, R);
       if (MF.empty())
         continue;
       C.push_back("-fmodule-file=" + R + "=" + MF);
@@ -2013,7 +2018,7 @@ private:
       C.push_back("-o");
       C.push_back(M.Output);
       M.A.Inputs.push_back(M.Source);
-      addModuleFiles(M.Requires, C, M.A.Inputs);
+      addModuleFiles(TargetOf[ImportFrom[K].first], M.Requires, C, M.A.Inputs);
       M.A.Depfile = M.Output + ".d";
       addDepfile(M.A.Depfile, C);
       M.A.Command = std::move(C);
@@ -2394,16 +2399,23 @@ private:
   std::vector<std::vector<std::string>> ImportBase;
 
   /// The three compiles of each unit, and the module file of each module a
-  /// needed compile provides.
+  /// needed compile provides, by providedKey.
   std::vector<PlannedCompile> Plan;
   llvm::StringMap<std::string> ModuleFileOf;
+  /// By module: the module file of the first target that compiles it.
+  llvm::StringMap<std::string> ModuleFileOfAny;
 
   std::vector<std::string> LibFile, LibLinkInput, CopyFile, CopyLinkInput;
   std::vector<std::vector<std::string>> LibObjects, CopyObjects;
 
   /// The unit that provides each module a needed native-machine compile
   /// provides; which units have a step library, and its files.
+  /// The unit of each target that provides each module, by providedKey: two
+  /// targets may each compile the same module source.
   llvm::StringMap<size_t> ProvidedBy;
+  static std::string providedKey(size_t Target, StringRef Module) {
+    return std::to_string(Target) + ":" + Module.str();
+  }
   std::vector<signed char> HasNativeMemo;
   std::vector<bool> HasStep;
   std::vector<std::string> StepFile, StepLinkInput;

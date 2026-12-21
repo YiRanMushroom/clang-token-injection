@@ -21,9 +21,11 @@
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Scope.h"
+#include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "llvm/ADT/ScopeExit.h"
+#include "llvm/Support/SaveAndRestore.h"
 
 using namespace clang;
 
@@ -144,15 +146,22 @@ ExprResult TokenInjectionParser::parseNamedDecorator(bool &Stop) {
 bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
                                           bool OnParameter) {
   Token &Tok = P.Tok;
-  P.ConsumeToken(); // '@'
+  SourceLocation AtLoc = P.ConsumeToken(); // '@'
   // A macro of the name after '@' is looked for first; its call is
-  // expanded in front of the declaration and adds no decorator itself.
+  // expanded in front of the declaration and adds no decorator itself. In a
+  // class template it runs for each specialization: not now.
   if (OnParameter && decoratorMacroAhead()) {
-    P.Diag(Tok, diag::err_ti_decorator_on_parameter) << /*macro=*/1;
-    skipBadDecorator(P, Tok);
-    return false;
+    if (!canRewriteParameter(AtLoc, /*ByMacro=*/true)) {
+      skipDecoratorMacro();
+      return true;
+    }
+    CurParameter->Macro = true;
+    if (CurParameter->Mode == ParameterRewrite::PerSpecialization) {
+      skipDecoratorMacro();
+      return true;
+    }
   }
-  if (!OnParameter && spliceDecoratorMacro())
+  if (spliceDecoratorMacro())
     return true;
   SourceLocation Start = Tok.getLocation();
   // The decorator is called in a constant evaluation (SemaDecorator::call):
@@ -193,37 +202,255 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
     return false;
   }
   if (OnParameter &&
-      P.Actions.TokenInjection().decorators().takesTokens(E.get())) {
-    P.Diag(Start, diag::err_ti_decorator_on_parameter)
-        << /*takes tokens=*/0 << E.get()->getSourceRange();
+      P.Actions.TokenInjection().decorators().takesTokens(E.get()) &&
+      !canRewriteParameter(AtLoc, /*ByMacro=*/false))
     return true;
-  }
   Out.push_back(E.get());
   return true;
 }
 
-void TokenInjectionParser::parseParameterDecorators(ParameterDecorators &Out,
-                                                    bool OfFunction) {
+//===----------------------------------------------------------------------===//
+// Decorated parameters
+//===----------------------------------------------------------------------===//
+
+void TokenInjectionParser::parseParameterDecorators(
+    ParameterDecorators &Out, Declarator *Function,
+    ParameterRewrites &Rewrites) {
   if (P.Tok.isNot(tok::at))
     return;
   SourceLocation AtLoc = P.Tok.getLocation();
   if (Out.AtLoc.isInvalid())
     Out.AtLoc = AtLoc;
+  if (!Function) {
+    while (P.Tok.is(tok::at))
+      if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
+        break;
+    P.Diag(AtLoc, diag::err_ti_decorator_function_type_parameter);
+    P.Diag(AtLoc, diag::note_ti_decorator_function_type_parameter);
+    Out.Callables.clear();
+    return;
+  }
+  ParameterSite Site{*Function, Rewrites, parameterRewriteMode(*Function)};
+  llvm::SaveAndRestore SiteRAII(CurParameter, &Site);
+  SmallVector<Token, 16> Written;
+  if (keepsWrittenParameters(*Function) ||
+      Function->getContext() == DeclaratorContext::Block)
+    readWrittenParameter(Written);
   while (P.Tok.is(tok::at))
     if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
       break;
-  if (OfFunction)
+  // With a macro in a class template, the parameter-declaration as written
+  // is read for each specialization, its decorators with it.
+  if (Site.Macro && Site.Mode == ParameterRewrite::PerSpecialization) {
+    Out.Callables.clear();
+    Out.Tokens = TokenSequence::create(P.Actions.Context, Written);
+    appendWrittenParameter(Rewrites, Written);
     return;
-  P.Diag(AtLoc, diag::err_ti_decorator_function_type_parameter);
-  P.Diag(AtLoc, diag::note_ti_decorator_function_type_parameter);
-  Out.Callables.clear();
+  }
+  // Those that take tokens run now, in the order written; the others run
+  // on the parameter once the function is declared.
+  SemaDecorator &SD = P.Actions.TokenInjection().decorators();
+  SmallVector<Expr *, 2> Work;
+  llvm::erase_if(Out.Callables, [&](Expr *E) {
+    if (!SD.takesTokens(E))
+      return false;
+    Work.push_back(E);
+    return true;
+  });
+  if (Work.empty() && !Site.Macro)
+    return;
+  appendWrittenParameter(Rewrites, Written);
+  if (Work.empty())
+    return;
+  if (Site.Mode == ParameterRewrite::Now)
+    rewriteParameter(Work, Out);
+  else
+    keepParameterTokens(Work, Out);
+}
+
+bool TokenInjectionParser::declaresTemplate(const Declarator &Function) {
+  if (Function.getContext() == DeclaratorContext::LambdaExpr)
+    return !P.Actions.getCurLambda()->TemplateParams.empty();
+  return !P.Actions.InventedParameterInfos.back().TemplateParams.empty();
+}
+
+TokenInjectionParser::ParameterRewrite
+TokenInjectionParser::parameterRewriteMode(const Declarator &Function) {
+  if (declaresTemplate(Function))
+    return ParameterRewrite::OfTemplate;
+  // Template code read with the arguments known (a kept body, a
+  // specialization's parameters) is rewritten as it is read.
+  if ((P.TemplateParameterDepth != 0 ||
+       P.Actions.CurContext->isDependentContext()) &&
+      !P.Actions.TokenInjection().isParsingTemplateCode())
+    return ParameterRewrite::PerSpecialization;
+  return ParameterRewrite::Now;
+}
+
+bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
+                                               bool ByMacro) {
+  // A parameter of a function type: the decorators are an error there, and
+  // a macro is not expanded.
+  if (!CurParameter)
+    return !ByMacro;
+  switch (CurParameter->Mode) {
+  case ParameterRewrite::Now:
+    if (CurParameter->Rewrites.At.isInvalid()) {
+      CurParameter->Rewrites.At = At;
+      CurParameter->Rewrites.ByMacro = ByMacro;
+    }
+    return true;
+  case ParameterRewrite::PerSpecialization:
+    // A member function of a class template, declared in the class or
+    // defined outside it: rewritten for each specialization of the class, as
+    // it is declared there. A block-scope function declaration in template
+    // code: for each instantiation of the code around it.
+    if (keepsWrittenParameters(CurParameter->Function) &&
+        (isa<CXXRecordDecl>(P.Actions.CurContext) ||
+         CurParameter->Function.getCXXScopeSpec().isNotEmpty()))
+      return true;
+    if (CurParameter->Function.getContext() == DeclaratorContext::Block)
+      return true;
+    P.Diag(At, diag::err_ti_decorator_on_parameter) << ByMacro;
+    return false;
+  case ParameterRewrite::OfTemplate:
+    diagnoseParameterRewriteOfTemplate(CurParameter->Function, At, ByMacro);
+    return false;
+  }
+  llvm_unreachable("unknown parameter rewrite");
+}
+
+void TokenInjectionParser::diagnoseParameterRewriteOfTemplate(
+    Declarator &Function, SourceLocation At, bool ByMacro) {
+  bool Lambda = Function.getContext() == DeclaratorContext::LambdaExpr;
+  DeclarationName Name;
+  if (!Lambda)
+    Name = P.Actions.GetNameForDeclarator(Function).getName();
+  P.Diag(At, diag::err_ti_parameter_rewrite_of_template)
+      << ByMacro << Lambda << Name;
+  P.Diag(At, diag::note_ti_parameter_rewrite_of_template);
+}
+
+void TokenInjectionParser::checkParameterRewrites(
+    Declarator &Function, const ParameterRewrites &Rewrites) {
+  if (Rewrites.At.isValid() && declaresTemplate(Function))
+    diagnoseParameterRewriteOfTemplate(Function, Rewrites.At,
+                                       Rewrites.ByMacro);
+  if (!Rewrites.Written.empty())
+    P.Actions.TokenInjection().decorators().noteWrittenParameters(
+        Function, TokenSequence::create(P.Actions.Context, Rewrites.Written));
+}
+
+void TokenInjectionParser::appendWrittenParameter(ParameterRewrites &Rewrites,
+                                                  ArrayRef<Token> Written) {
+  if (Written.empty())
+    return;
+  if (!Rewrites.Written.empty()) {
+    Token &Comma = Rewrites.Written.emplace_back();
+    Comma.startToken();
+    Comma.setKind(tok::comma);
+    Comma.setLocation(Written.front().getLocation());
+  }
+  Rewrites.Written.append(Written.begin(), Written.end());
+}
+
+bool TokenInjectionParser::keepsWrittenParameters(const Declarator &Function) {
+  if (Function.getDeclSpec().isFriendSpecified())
+    return false;
+  return Function.getContext() == DeclaratorContext::Member ||
+         (Function.getContext() == DeclaratorContext::File &&
+          Function.getCXXScopeSpec().isNotEmpty());
+}
+
+void TokenInjectionParser::readWrittenParameter(SmallVectorImpl<Token> &Out) {
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  collectParameterTokens(Out);
+  SmallVector<Token, 16> Again(Out.begin(), Out.end());
+  Again.push_back(P.Tok);
+  spliceTokens(Begin, Again);
+}
+
+void TokenInjectionParser::collectParameterTokens(SmallVectorImpl<Token> &Out) {
+  CachedTokens Written;
+  P.ConsumeAndStoreInitializer(Written, CachedInitKind::DefaultArgument);
+  Out.append(Written.begin(), Written.end());
+}
+
+void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
+                                            ParameterDecorators &Out) {
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SourceLocation First = P.Tok.getLocation();
+  SmallVector<Token, 16> Toks;
+  collectParameterTokens(Toks);
+  SourceRange WrittenRange(First, P.PrevTokLocation);
+  bool Replaced = false, Discarded = false;
+  P.Actions.TokenInjection().decorators().runOnParameterTokens(
+      Work, Toks, P.Actions.CurContext, Replaced, Discarded, Out.Callables);
+  if (Discarded) {
+    Toks.clear();
+    Out.Callables.clear();
+    Out.Discarded = true;
+  } else if (Replaced) {
+    P.PP.relocateInjectedTokens(Toks, WrittenRange,
+                                SrcMgr::ExpansionKind::Injection);
+    prepareInjectedTokens(Toks);
+  }
+  Toks.push_back(P.Tok);
+  spliceTokens(Begin, Toks);
+}
+
+void TokenInjectionParser::keepParameterTokens(ArrayRef<Expr *> Work,
+                                               ParameterDecorators &Out) {
+  Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
+  SmallVector<Token, 16> Toks;
+  collectParameterTokens(Toks);
+  Out.PerSpecialization.assign(Work.begin(), Work.end());
+  Out.Tokens = TokenSequence::create(P.Actions.Context, Toks);
+  Toks.push_back(P.Tok);
+  spliceTokens(Begin, Toks);
+}
+
+void TokenInjectionParser::keepWrittenBody(FunctionDecl *FD,
+                                           CachedTokens &Body) {
+  if (Body.empty() ||
+      llvm::none_of(FD->parameters(), [](const ParmVarDecl *Param) {
+        return Param->hasAttr<TIParameterRewriteAttr>();
+      }))
+    return;
+  // Without the end-of-file token that closes the cache.
+  ArrayRef<Token> Toks(Body);
+  while (!Toks.empty() && Toks.back().is(tok::eof))
+    Toks = Toks.drop_back();
+  if (Toks.empty())
+    return;
+  SourceLocation Loc = Toks.front().getLocation();
+  FD->addAttr(TIWrittenBodyAttr::CreateImplicit(
+      P.Actions.Context, TokenSequence::create(P.Actions.Context, Toks),
+      SourceRange(Loc)));
+  // The template's own body is empty: each specialization reads the written
+  // one with its own parameters, which may have other names.
+  SmallVector<Token, 3> Empty;
+  for (tok::TokenKind K : {tok::l_brace, tok::r_brace}) {
+    Token &T = Empty.emplace_back();
+    T.startToken();
+    T.setKind(K);
+    T.setLocation(Loc);
+    T.setLength(0);
+  }
+  Empty.append(Body.end() - (Body.size() - Toks.size()), Body.end());
+  Body.assign(Empty.begin(), Empty.end());
 }
 
 void TokenInjectionParser::attachParameterDecorators(
     Decl *Param, const ParameterDecorators &D) {
-  P.Actions.TokenInjection().decorators().attach(Param, D.Callables, D.AtLoc,
-                                                 /*PerSpecialization=*/false,
-                                                 /*AfterTemplateHead=*/false);
+  if (D.Tokens)
+    Param->addAttr(TIParameterRewriteAttr::CreateImplicit(
+        P.Actions.Context, const_cast<Expr **>(D.PerSpecialization.data()),
+        D.PerSpecialization.size(), D.Tokens, SourceRange(D.AtLoc)));
+  if (!D.Callables.empty())
+    P.Actions.TokenInjection().decorators().attach(Param, D.Callables, D.AtLoc,
+                                                   /*PerSpecialization=*/false,
+                                                   /*AfterTemplateHead=*/false);
 }
 
 //===----------------------------------------------------------------------===//
@@ -1206,6 +1433,19 @@ void TokenInjectionParser::deferParameterDefaultArgument(
   ParameterDefaultArgs.emplace_back(Param, std::move(Toks));
 }
 
+void TokenInjectionParser::moveParameterDefaultArgument(
+    const ParmVarDecl *From, ArrayRef<ParmVarDecl *> To) {
+  auto It = llvm::find_if(ParameterDefaultArgs,
+                          [&](const auto &W) { return W.first == From; });
+  if (It == ParameterDefaultArgs.end())
+    return;
+  std::unique_ptr<CachedTokens> Toks = std::move(It->second);
+  ParameterDefaultArgs.erase(It);
+  for (ParmVarDecl *Param : To)
+    ParameterDefaultArgs.emplace_back(
+        Param, Toks ? std::make_unique<CachedTokens>(*Toks) : nullptr);
+}
+
 void TokenInjectionParser::parseParameterDefaultArguments(FunctionDecl *FD) {
   DeferredDefaultArguments Deferred;
   llvm::erase_if(ParameterDefaultArgs, [&](auto &Waiting) {
@@ -1323,30 +1563,21 @@ TokenInjectionParser::BodyAction
 TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body) {
   DecoratedDeclaration *D = PendingDecorated;
   if (!D || D->Taken || !FnDecl)
-    return BodyAction::Input;
+    return keepOutOfClassBody(FnDecl, Body);
   if (!D->hasWork() || FnDecl->isInvalidDecl()) {
     takeAndRunDecorators(*D, FnDecl);
-    return BodyAction::Input;
+    return keepOutOfClassBody(FnDecl, Body);
   }
   // The written body, cached as for a member function defined in its class:
   // the decorators read it (function_body_of) and may replace it.
   // The declaration as written ends before the body.
   recordDeclarationTokens(*D, FnDecl);
-  bool Try = P.Tok.is(tok::kw_try);
   SourceLocation First = P.Tok.getLocation();
-  if (P.ConsumeAndStoreFunctionPrologue(Body)) {
+  if (!storeFunctionBody(Body)) {
     // The error is reported; the decorators run, the body is dropped.
     takeAndRunDecorators(*D, FnDecl, /*RecordTokens=*/false);
-    Body.clear();
-    P.SkipMalformedDecl();
     return BodyAction::Input;
   }
-  P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
-  if (Try)
-    while (P.Tok.is(tok::kw_catch)) {
-      P.ConsumeAndStoreUntil(tok::l_brace, Body, /*StopAtSemi=*/false);
-      P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
-    }
   FunctionDecl *FD = FnDecl->getAsFunction();
   if (FD)
     onTokensOf(TokenRecorder::Part::FunctionBody, FD, First);
@@ -1356,9 +1587,42 @@ TokenInjectionParser::onFunctionBodyStart(Decl *FnDecl, CachedTokens &Body) {
     Body.clear();
     return BodyAction::Skip;
   }
-  if (FD)
+  if (FD) {
     takeSetBody(FD, Body);
+    if (FD->isOutOfLine())
+      keepWrittenBody(FD, Body);
+  }
   return Body.empty() ? BodyAction::Input : BodyAction::Cached;
+}
+
+bool TokenInjectionParser::storeFunctionBody(CachedTokens &Body) {
+  bool Try = P.Tok.is(tok::kw_try);
+  if (P.ConsumeAndStoreFunctionPrologue(Body)) {
+    Body.clear();
+    P.SkipMalformedDecl();
+    return false;
+  }
+  P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
+  if (Try)
+    while (P.Tok.is(tok::kw_catch)) {
+      P.ConsumeAndStoreUntil(tok::l_brace, Body, /*StopAtSemi=*/false);
+      P.ConsumeAndStoreUntil(tok::r_brace, Body, /*StopAtSemi=*/false);
+    }
+  return true;
+}
+
+TokenInjectionParser::BodyAction
+TokenInjectionParser::keepOutOfClassBody(Decl *FnDecl, CachedTokens &Body) {
+  FunctionDecl *FD = FnDecl ? FnDecl->getAsFunction() : nullptr;
+  if (!FD || !FD->isOutOfLine() || FD->isInvalidDecl() ||
+      llvm::none_of(FD->parameters(), [](const ParmVarDecl *Param) {
+        return Param->hasAttr<TIParameterRewriteAttr>();
+      }))
+    return BodyAction::Input;
+  if (!storeFunctionBody(Body))
+    return BodyAction::Input;
+  keepWrittenBody(FD, Body);
+  return BodyAction::Cached;
 }
 
 bool TokenInjectionParser::onDeletedOrDefaulted(Decl *FnDecl) {

@@ -45,8 +45,8 @@ static bool getPart(MetaContext &Ctx, ReflectionValue R, Part::PartKind Kind,
                        : Kind == Part::TranslationUnit  ? "a translation unit"
                                                         : "an evaluation place";
   Ctx.fail(diag::note_meta_library_error)
-      << (Fn + ": expected " + Expected + " or std::meta::info{}, not " +
-          describeReflection(R))
+      << ("cannot pass " + describeReflection(R) + " to '" + Fn +
+          "': it takes " + Expected + " or 'std::meta::info{}'")
              .str();
   return false;
 }
@@ -74,7 +74,7 @@ static bool preprocess(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   ReflectionValue Seq = Args[4].getReflection();
   if (!Seq.isTokenSequence()) {
     Ctx.failHard(diag::note_meta_library_error)
-        << "preprocess: the tokens are not a token sequence";
+        << "cannot preprocess a reflection that is not a token sequence";
     return false;
   }
   // Nothing can be replaced: the tokens as they are.
@@ -90,7 +90,8 @@ static bool preprocess(MetaContext &Ctx, ArrayRef<MetaArg> Args,
       TIS->preprocess(Defs, TU, Place, Seq.castAsTokenSequence(),
                       Ctx.getMetafunctionCallRange().getBegin(), Error);
   if (!Out) {
-    Ctx.fail(diag::note_meta_library_error) << ("preprocess: " + Error);
+    Ctx.fail(diag::note_meta_library_error)
+        << ("cannot preprocess the tokens: " + Error);
     return false;
   }
   Result = APValue(ReflectionValue::makeTokenSequence(Out));
@@ -184,7 +185,7 @@ bool meta::evaluatePreprocessorText(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   int64_t I = Args[2].getInt().getSExtValue();
   if (I < 0 || static_cast<uint64_t>(I) >= All.size()) {
     Ctx.failHard(diag::note_meta_library_error)
-        << "preprocessor_definitions: index out of range";
+        << "preprocessor definition index out of range";
     return false;
   }
   Result = Ctx.makeStaticString(Op == 0 ? All[I].Name : All[I].Replacement,

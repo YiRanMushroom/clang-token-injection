@@ -314,6 +314,12 @@ public:
   /// buffer: Preprocessor::convertTIKeywordMacroName.
   bool isBangBracketNext() const;
 
+  /// Whether the next token may be '!', '::' or '<', or a name (a macro that
+  /// may expand to one of them), by the next character of the buffer after
+  /// white space and comments: false for a punctuator that starts another
+  /// token, a literal, ...
+  bool isCallSuffixNext() const;
+
   /// Returns the current lexing offset.
   unsigned getCurrentBufferOffset() {
     assert(BufferPtr >= BufferStart && "Invalid buffer state");
@@ -524,6 +530,14 @@ public:
   static StringRef getImmediateMacroName(SourceLocation Loc,
                                          const SourceManager &SM,
                                          const LangOptions &LangOpts);
+
+  /// Whether the innermost expansion of \p Loc other than a macro argument
+  /// expansion is one of the token injection kinds: tokens injected by a token
+  /// sequence or a macro call `name!(...)` are not the expansion of a
+  /// preprocessor macro, and the token at the start of their expansion range is
+  /// not a macro name.
+  static bool isInTokenInjectionExpansion(SourceLocation Loc,
+                                          const SourceManager &SM);
 
   /// Retrieve the name of the immediate macro expansion.
   ///

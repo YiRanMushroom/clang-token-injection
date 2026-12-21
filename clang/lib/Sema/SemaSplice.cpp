@@ -37,9 +37,10 @@
 #include "clang/Sema/EnterExpressionEvaluationContext.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
-#include "clang/Sema/Sema.h"
 #include "clang/Sema/MandatedEvaluation.h"
+#include "clang/Sema/Sema.h"
 #include "clang/Sema/SemaReflection.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 #include "TypeLocBuilder.h"
 using namespace clang;
@@ -262,7 +263,7 @@ static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
        DC = DC->getParent()) {
     if (auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && RD->isLambda()) {
       S.Diag(Range.getBegin(), diag::err_splice_intervening_lambda)
-          << VD << Range;
+          << VD << RD->isLambdaForConstevalBlock() << Range;
       S.Diag(VD->getLocation(), diag::note_entity_declared_at) << VD;
       return true;
     }
@@ -494,10 +495,15 @@ static ExprResult spliceTemplate(Sema &S, ReflectionValue R,
 
 /// A splice of the parameter \p R reflects: in a body of the parameter's
 /// function (any of its declarations; also inside a lambda there), the
-/// parameter at the same position of the definition, also an unnamed one.
+/// parameter at the same position of the definition, also an unnamed one; in
+/// template code read for a specialization, the pattern's parameter that
+/// gives it.
 static ExprResult spliceParameter(Sema &S, ReflectionValue R,
                                   SourceLocation Loc, SourceRange Range) {
   const ParmVarDecl *P = R.castAsParameter();
+  if (ExprResult E = S.TokenInjection().parameterOfSpecialization(P, Loc);
+      !E.isUnset())
+    return E;
   const auto *Fn = dyn_cast<FunctionDecl>(P->getDeclContext());
   for (DeclContext *DC = S.CurContext; Fn && DC; DC = DC->getParent()) {
     auto *Cur = dyn_cast<FunctionDecl>(DC);

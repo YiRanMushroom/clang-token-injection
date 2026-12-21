@@ -12,8 +12,7 @@ private:
   int x = 0;
 };
 constexpr NS ns;
-constexpr NS x = std::meta::extract<NS>(^^ns); // expected-error {{constexpr variable 'x' must be initialized by a constant expression}} expected-note {{in call to 'extract<NS>(}}
-// expected-note@* {{uncaught exception}}
+constexpr NS x = std::meta::extract<NS>(^^ns); // expected-error {{values of non-structural type 'NS' cannot be represented as reflections}} expected-note {{in call to 'extract<NS>(}}
 
 struct P {
   int a, b;
@@ -32,8 +31,7 @@ static_assert(std::meta::extract<const int *>(^^arr)[2] == 3);
 // A pointer into a string literal is not a template argument, so
 // reflect_constant cannot represent it; the reference path reads the variable.
 constexpr const char *lit = "ab";
-constexpr const char *e = std::meta::extract<const char *>(^^lit); // expected-error {{constexpr variable 'e' must be initialized by a constant expression}} expected-note {{in call to 'extract<const char *>(^^lit)'}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'provided value cannot be represented by a reflection'}}
+constexpr const char *e = std::meta::extract<const char *>(^^lit); // expected-error {{provided value cannot be represented by a reflection}} expected-note {{in call to 'extract<const char *>(^^lit)'}}
 static_assert(std::meta::extract<const char *const &>(^^lit) == lit);
 static_assert(std::meta::extract<const char *const &>(^^lit)[1] == 'b');
 consteval int local() {
@@ -41,4 +39,3 @@ consteval int local() {
   return std::meta::extract<int>(^^y);
 }
 static_assert(local() == 3);
-// expected-note@*:* 2 {{in call to '__throw_meta_exception(}}

@@ -7,20 +7,26 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/vector: gtl::vector<T> is a vector on
-// std::meta::raw memory when T is a type std::meta::raw::load/store accept (integers,
-// characters, bool, enumerations, floating-point types, std::meta::info);
-// elements are values in raw memory, so element access gives values (and an
-// assignable proxy from the non-const operator[]), not references. For every
-// other T it is a vector of objects on the evaluator's memory
-// (std::allocator<T>) that moves them with std::meta::raw::relocate_range when
-// it grows, inserts or erases, never one by one. Library code, not built in;
-// std::vector's interface for use in constant evaluation, and it converts to
-// and from std::vector<T>.
+// std::meta::raw memory when T is a type std::meta::raw::load/store accept
+// (integers, characters, bool, enumerations, floating-point types,
+// std::meta::info); elements are values in raw memory, so element access gives
+// values (and an assignable proxy from the non-const operator[]), not
+// references. For every other T it is a vector of objects on the evaluator's
+// memory (std::allocator<T>) that moves them with
+// std::meta::raw::relocate_range when it grows, inserts or erases, never one by
+// one. Library code, not built in; std::vector's interface for use in constant
+// evaluation, and it converts to and from std::vector<T>.
 //
 // gtl::members_of, bases_of, static_data_members_of, nonstatic_data_members_of,
-// enumerators_of, parameters_of, template_arguments_of and annotations_of take
-// the arguments of the std::meta functions of the same name and return
-// gtl::vector<std::meta::info>, written by std::meta::raw::gather.
+// enumerators_of, parameters_of, template_arguments_of, annotations_of and
+// annotations_of_with_type take the arguments of the std::meta functions of the
+// same name and return gtl::vector<std::meta::info>, written by
+// std::meta::raw::gather.
+//
+// gtl::sort(v, less) and gtl::sort(first, last, less) sort a gtl::vector or a
+// range of objects, stably. A comparator that uses gtl::string or gtl::vector
+// is an immediate function (their operations are consteval), which a standard
+// library's sort that is not constexpr all the way down cannot call.
 
 #ifndef GTL_VECTOR
 #define GTL_VECTOR
@@ -41,7 +47,8 @@ namespace gtl {
 
 /// gtl::vector<T>, one class template: a vector on raw memory for the
 /// types std::meta::raw::load/store accept, a vector of objects for every
-/// other T. The second parameter, which chooses, is not written.
+/// other T. The second parameter selects the implementation and defaults from
+/// T; write false to get the vector of objects for a storable T.
 template <class _Tp, bool = std::meta::raw::storable<_Tp>> class vector;
 
 /// A vector of storable elements in raw memory.
@@ -50,13 +57,17 @@ template <class _Tp> class vector<_Tp, true> {
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
-  // A reflection, so the value is consteval-only ([expr.const], P4101): the
-  // object exists only in constant evaluation, so a variable outside an
-  // immediate function context that holds one is ill-formed where it is
-  // declared, and a constexpr function or lambda that holds one is immediate.
+  // A reflection, so the value is consteval-only: the object exists only in
+  // constant evaluation, so a variable outside an immediate function context
+  // that holds one is ill-formed where it is declared, and a constexpr
+  // function or lambda that holds one is immediate.
   std::meta::info __consteval_only_ = ^^int;
 
-  consteval std::meta::raw::address __at(std::size_t __i) const { return __p_ + __i * __sz; }
+  /// The address of the element __i.
+  consteval std::meta::raw::address __at(std::size_t __i) const {
+    return __p_ + __i * __sz;
+  }
+  /// Room for __need elements, the elements kept.
   consteval void __grow(std::size_t __need) {
     __detail::__raw_grow(__p_, __cap_, __n_, __need, __sz, 4);
   }
@@ -90,6 +101,8 @@ public:
 
   public:
     using iterator_concept = std::random_access_iterator_tag;
+    // Elements are values, not references: a C++17 forward iterator needs
+    // references.
     using iterator_category = std::input_iterator_tag;
     using value_type = _Tp;
     using difference_type = std::ptrdiff_t;
@@ -300,6 +313,8 @@ public:
                                    const vector &__b) {
     if (__a.__n_ != __b.__n_)
       return false;
+    // Bytes compare as values only for integers and enumerations (not for
+    // -0.0 or NaN, nor for reflections).
     if constexpr (std::is_integral_v<_Tp> || std::is_enum_v<_Tp>)
       return std::meta::raw::compare(__a.__p_, __b.__p_, __a.__n_ * __sz) == 0;
     else {
@@ -319,19 +334,26 @@ public:
     return true;
   }
 
-  /// gather: \p __which for \p __r, in one primitive when the room is enough.
-  static consteval vector __gather(std::meta::info __r, std::meta::raw::list __which,
-                                         std::meta::access_context __ctx,
-                                         std::meta::info __type = {})
+  /// The list __which of __r (with __type: its annotations of that type),
+  /// gathered into raw memory; gathered again with the room gather reports
+  /// when 8 is not enough.
+  static consteval vector __gather(std::meta::info __r,
+                                   std::meta::raw::list __which,
+                                   std::meta::access_context __ctx,
+                                   std::meta::info __type = {})
     requires std::is_same_v<_Tp, std::meta::info>
   {
     vector __v;
     __v.__grow(8);
     bool __ann = __type != std::meta::info();
     for (;;) {
-      std::size_t __n =
-          __ann ? std::meta::raw::gather_annotations(__v.__p_, __v.__cap_, __r, __type)
-                : std::meta::raw::gather(__v.__p_, __v.__cap_, __r, __which, __ctx);
+      std::size_t __n;
+      if (__ann)
+        __n = std::meta::raw::gather_annotations(__v.__p_, __v.__cap_, __r,
+                                                 __type);
+      else
+        __n = std::meta::raw::gather(__v.__p_, __v.__cap_, __r, __which,
+                                     __ctx);
       if (__n <= __v.__cap_) {
         __v.__n_ = __n;
         return __v;
@@ -348,22 +370,21 @@ template <class _Tp> class vector<_Tp, false> {
   _Tp *__b_ = nullptr;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
-  // A reflection, so the value is consteval-only ([expr.const], P4101): the
-  // object exists only in constant evaluation, so a variable outside an
-  // immediate function context that holds one is ill-formed where it is
-  // declared, and a constexpr function or lambda that holds one is immediate.
+  // Makes the class consteval-only, as gtl::vector<_Tp, true>'s.
   std::meta::info __consteval_only_ = ^^int;
 
+  /// Storage for __c elements, none constructed.
   static constexpr _Tp *__allocate(std::size_t __c) {
     return std::allocator<_Tp>().allocate(__c);
   }
-  /// The capacity for at least \p __need elements.
+  /// The capacity for at least __need elements: the growth of
+  /// __detail::__raw_grow, for object storage.
   constexpr std::size_t __capacity_for(std::size_t __need) const {
     std::size_t __c = __cap_ * 2 > __need ? __cap_ * 2 : __need;
     return __c < 4 ? 4 : __c;
   }
-  /// Moves the elements to \p __q, storage of \p __c elements, and frees the
-  /// old storage.
+  /// Moves the elements to __q, storage of __c elements, and frees the old
+  /// storage.
   consteval void __move_to(_Tp *__q, std::size_t __c) {
     if (__b_) {
       if (__n_)
@@ -379,6 +400,7 @@ template <class _Tp> class vector<_Tp, false> {
     std::size_t __c = __capacity_for(__need);
     __move_to(__allocate(__c), __c);
   }
+  /// Destroys the elements and frees the storage.
   constexpr void __release() {
     if (__b_) {
       std::destroy(__b_, __b_ + __n_);
@@ -494,7 +516,9 @@ public:
     return __b_[__n_++];
   }
   consteval void push_back(const _Tp &__v) { emplace_back(__v); }
-  consteval void push_back(_Tp &&__v) { emplace_back(static_cast<_Tp &&>(__v)); }
+  consteval void push_back(_Tp &&__v) {
+    emplace_back(static_cast<_Tp &&>(__v));
+  }
   consteval void pop_back() {
     if (__n_ == 0)
       __detail::__error("cannot call 'pop_back' on an empty vector");
@@ -608,11 +632,13 @@ vector(_It, _It) -> vector<std::iter_value_t<_It>>;
 
 namespace __vec {
 using __infos = vector<std::meta::info>;
+/// The access context of the lists that take none.
 consteval std::meta::access_context __unchecked() {
   return std::meta::access_context::unchecked();
 }
 } // namespace __vec
 
+/// As std::meta's functions of the same names, gathered into a gtl::vector.
 consteval vector<std::meta::info> members_of(std::meta::info __r,
                                              std::meta::access_context __ctx) {
   return __vec::__infos::__gather(__r, std::meta::raw::list::members, __ctx);
@@ -623,12 +649,14 @@ consteval vector<std::meta::info> bases_of(std::meta::info __r,
 }
 consteval vector<std::meta::info>
 static_data_members_of(std::meta::info __r, std::meta::access_context __ctx) {
-  return __vec::__infos::__gather(__r, std::meta::raw::list::static_data_members, __ctx);
+  return __vec::__infos::__gather(
+      __r, std::meta::raw::list::static_data_members, __ctx);
 }
 consteval vector<std::meta::info>
-nonstatic_data_members_of(std::meta::info __r, std::meta::access_context __ctx) {
-  return __vec::__infos::__gather(__r, std::meta::raw::list::nonstatic_data_members,
-                                  __ctx);
+nonstatic_data_members_of(std::meta::info __r,
+                          std::meta::access_context __ctx) {
+  return __vec::__infos::__gather(
+      __r, std::meta::raw::list::nonstatic_data_members, __ctx);
 }
 consteval vector<std::meta::info> enumerators_of(std::meta::info __r) {
   return __vec::__infos::__gather(__r, std::meta::raw::list::enumerators,
@@ -646,10 +674,80 @@ consteval vector<std::meta::info> annotations_of(std::meta::info __r) {
   return __vec::__infos::__gather(__r, std::meta::raw::list::annotations,
                                   __vec::__unchecked());
 }
-consteval vector<std::meta::info> annotations_of_with_type(std::meta::info __r,
-                                                           std::meta::info __type) {
+consteval vector<std::meta::info>
+annotations_of_with_type(std::meta::info __r, std::meta::info __type) {
   return __vec::__infos::__gather(__r, std::meta::raw::list::annotations,
                                   __vec::__unchecked(), __type);
+}
+
+namespace __sort {
+/// a < b, the default order.
+struct __less_than {
+  template <class _Ap, class _Bp>
+  constexpr bool operator()(const _Ap &__a, const _Bp &__b) const {
+    return __a < __b;
+  }
+};
+
+/// Sorts the __n elements that __get(i) reads and __set(i, x) writes, by
+/// __less: a merge sort, stable (equal elements keep their order), O(n log n)
+/// comparisons, with a buffer of n elements.
+template <class _Tp, class _Get, class _Set, class _Less>
+consteval void __merge_sort(std::size_t __n, _Get __get, _Set __set,
+                            _Less &__less) {
+  vector<_Tp> __buf;
+  __buf.reserve(__n);
+  // Runs of __w sorted elements, merged in pairs through the buffer.
+  for (std::size_t __w = 1; __w < __n; __w *= 2) {
+    for (std::size_t __lo = 0; __lo + __w < __n; __lo += 2 * __w) {
+      std::size_t __mid = __lo + __w;
+      std::size_t __hi = __n - __mid > __w ? __mid + __w : __n;
+      __buf.clear();
+      std::size_t __i = __lo, __j = __mid;
+      while (__i != __mid && __j != __hi)
+        __buf.push_back(static_cast<_Tp &&>(
+            __less(__get(__j), __get(__i)) ? __get(__j++) : __get(__i++)));
+      while (__i != __mid)
+        __buf.push_back(static_cast<_Tp &&>(__get(__i++)));
+      while (__j != __hi)
+        __buf.push_back(static_cast<_Tp &&>(__get(__j++)));
+      // Back in place: raw-storable elements are read as values, objects
+      // are moved.
+      for (std::size_t __k = 0; __k != __buf.size(); ++__k) {
+        if constexpr (std::meta::raw::storable<_Tp>)
+          __set(__lo + __k, static_cast<const vector<_Tp> &>(__buf)[__k]);
+        else
+          __set(__lo + __k, static_cast<_Tp &&>(__buf[__k]));
+      }
+    }
+  }
+}
+} // namespace __sort
+
+/// Sorts the objects [__first, __last) by __less (default: <).
+template <class _Tp, class _Less = __sort::__less_than>
+consteval void sort(_Tp *__first, _Tp *__last, _Less __less = {}) {
+  __sort::__merge_sort<_Tp>(
+      std::size_t(__last - __first),
+      [&](std::size_t __i) -> _Tp & { return __first[__i]; },
+      [&](std::size_t __i, _Tp &&__x) {
+        __first[__i] = static_cast<_Tp &&>(__x);
+      },
+      __less);
+}
+
+/// Sorts the elements of __v by __less (default: <).
+template <class _Tp, class _Less = __sort::__less_than>
+consteval void sort(vector<_Tp> &__v, _Less __less = {}) {
+  if constexpr (std::meta::raw::storable<_Tp>)
+    __sort::__merge_sort<_Tp>(
+        __v.size(),
+        [&](std::size_t __i) -> _Tp {
+          return static_cast<const vector<_Tp> &>(__v)[__i];
+        },
+        [&](std::size_t __i, _Tp &&__x) { __v[__i] = __x; }, __less);
+  else
+    gtl::sort(__v.data(), __v.data() + __v.size(), __less);
 }
 
 } // namespace gtl

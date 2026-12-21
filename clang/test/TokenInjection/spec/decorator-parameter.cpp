@@ -68,12 +68,13 @@ void r1(@rep int x); // expected-error {{'replace' cannot replace a function par
 consteval decorator_result dis(info) { return discard(); }
 void r2(@dis int x); // expected-error {{'discard' cannot take away a function parameter}}
 
-// A decorator that takes the tokens, and a macro.
+// A decorator that takes the tokens, and a macro, rewrite the parameter
+// (decorator-parameter-tokens.cpp).
 consteval decorator_result on_tokens(seq) { return keep(); }
-void u1(@on_tokens int x); // expected-error {{a decorator that takes the tokens of the declaration is not supported on a parameter}}
+void u1(@on_tokens int x);
 consteval seq mac_impl(seq, seq) { return ^^{}; }
 consteval mac!(...) = mac_impl;
-void u2(@mac! int x); // expected-error {{a decorator macro is not supported on a parameter}}
+void u2(@mac! int x);
 
 // Not supported: a parameter of a function type, which has no function
 // whose parameter the decorator could receive.
@@ -112,6 +113,13 @@ template <class... Ts> constexpr int pack(@count Ts... xs) {
 }
 static_assert(pack(1, 2L, 3u) == 6);
 static_assert(counted() == 11);
+// A block-scope function declaration's, with the template code around it.
+template <class T> constexpr int local_decl() {
+  int local(@count T x);
+  return 0;
+}
+static_assert(local_decl<int>() + local_decl<long>() + local_decl<int>() == 0);
+static_assert(counted() == 13);
 // A specialization's default arguments are those of its template.
 consteval decorator_result late_dflt(info p) {
   set_initializer(p, ^^{ = 5 }); // expected-note {{in call to}}

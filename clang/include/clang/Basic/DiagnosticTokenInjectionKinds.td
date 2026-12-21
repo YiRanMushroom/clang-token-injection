@@ -156,6 +156,10 @@ def note_ti_expansion : Note<
   "in token sequence injected here|"
   "in code queued by at_runtime here|in body set here by set_body|"
   "in initializer set here by set_initializer}0">;
+def note_ti_meta_exception_thrown : Note<"thrown here">;
+def note_ti_expansions_skipped : Note<
+  "(skipping %0 expansions in backtrace; use -fmacro-backtrace-limit=0 to "
+  "see all)">;
 
 // Source locations of injected tokens.
 def warn_ti_injection_locations_exhausted : Warning<
@@ -473,7 +477,7 @@ def note_ti_macro_impl : Note<
 def err_ti_macro_name_dependent : Error<
   "the name of macro %0 depends on a template parameter">;
 def err_ti_macro_reflected : Error<
-  "cannot take the reflection of a macro">;
+  "cannot take the reflection of macro %0">;
 def note_ti_macro_of_name : Note<
   "%0 is a macro">;
 
@@ -507,8 +511,19 @@ def err_ti_decorator_both_kinds : Error<
 def err_ti_decorator_no_declaration : Error<
   "a decorator must be followed by a declaration">;
 def err_ti_decorator_on_parameter : Error<
-  "a decorator %select{that takes the tokens of the declaration|macro}0 is "
-  "not supported on a parameter">;
+  "a %select{decorator that takes tokens|macro}0 on a parameter of a function "
+  "in a template is not supported yet">;
+def err_ti_written_parameters_mismatch : Error<
+  "the definition of %0 outside its class does not write the rewritten "
+  "parameters with the tokens of its declaration">;
+def note_ti_written_parameters : Note<
+  "%select{the declaration rewrites these parameters|the declaration rewrites "
+  "no parameter}0">;
+def err_ti_parameter_rewrite_of_template : Error<
+  "cannot apply a %select{token decorator|macro}0 to a parameter of "
+  "%select{function template %2|a generic lambda}1">;
+def note_ti_parameter_rewrite_of_template : Note<
+  "template argument deduction uses the parameters of the template">;
 def err_ti_decorator_function_type_parameter : Error<
   "cannot decorate a parameter of a function type">;
 def note_ti_decorator_function_type_parameter : Note<
@@ -538,11 +553,13 @@ def err_ti_decorator_bad_return : Error<
 def err_ti_metafunction_bad_return : Error<
   "a metafunction run by a decorator result must return 'void' or "
   "'std::meta::decorator_result', not %0">;
-// A std::meta::exception that escapes a consteval block or a decorator
-// call. The note is what the evaluation reports, at the throw (not shown: %2
-// the entity the exception carries, its from(), or null; %3 the raw location
-// its where() names, or 0); the caller turns it into the error at where(),
-// with the message as its text, and a note at from().
+// A std::meta::exception that escapes a consteval block, a decorator call,
+// a macro or a constant initializer. The note is what the evaluation
+// reports, at the throw (not shown: %2 the entity the exception carries, its
+// from(), or null; %3 the raw location its where() names, or 0; %4 whether
+// that location is in the function that threw); the caller turns it into
+// the error at where(), with the message as its text, and a note at
+// from().
 def note_ti_uncaught_meta_exception : Note<
   "uncaught exception of type %0: '%1'">;
 def err_ti_meta_exception_escaped : Error<"%0">;

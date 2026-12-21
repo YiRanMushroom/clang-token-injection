@@ -1128,6 +1128,42 @@ def TIReplacementTokens : Attr {
   let Documentation = [InternalOnly];
 }
 
+// A parameter of a member function of a class template written with
+// decorators that take tokens (Decorators): they rewrite its
+// parameter-declaration, whose tokens are Tokens, for each specialization
+// of the class (SemaDecorator::rewriteInstantiatedParameters).
+def TIParameterRewrite : Attr {
+  let Spellings = [];
+  let Args = [VariadicExprArgument<"Decorators">,
+              TokenSequenceArgument<"Tokens">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// The parameter-declarations of a member function that a decorator taking
+// tokens or a macro rewrites, as written from the '@' to the ',' or ')' that
+// ends each, one after the other with a ',' between them: a definition of the
+// function outside its class writes the same tokens.
+def TIWrittenParameters : Attr {
+  let Spellings = [];
+  let Args = [TokenSequenceArgument<"Tokens">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
+// The body as written of a member function defined in its class template
+// whose parameters a TIParameterRewrite rewrites: a specialization whose
+// parameters changed reads it again, with its own parameters.
+def TIWrittenBody : Attr {
+  let Spellings = [];
+  let Args = [TokenSequenceArgument<"Tokens">];
+  let Clone = 0;
+  let SemaHandler = 0;
+  let Documentation = [InternalOnly];
+}
+
 // A friend in a class template that declares one function: its
 // annotations are given to the function once, with the first specialization
 // that declares it; TIFriendAnnotationGiven marks each one given (by its
@@ -1154,8 +1190,9 @@ def TIGainsMembers : Attr {
 
 // A declaration a static block is made into
 // (TokenInjectionParser::enterStaticBlock): the variable whose initializer
-// runs the block, or the static member function whose body is the block; in
-// a class, the variable that calls that function is the Runner.
+// runs the block, the static member function or the lambda call operator
+// whose body is the block; in a class, the variable that calls that function
+// is the Runner.
 def TIStaticBlock : Attr {
   let Spellings = [];
   let Args = [BoolArgument<"Runner">];

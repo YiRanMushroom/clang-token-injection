@@ -622,9 +622,13 @@ public:
                        const MultiLevelTemplateArgumentList &TemplateArgs);
     /// One placeholder in the function being instantiated (Sema's current
     /// context), whose names are bound by \p Site; the statements parsed
-    /// are appended to \p Stmts.
+    /// are appended to \p Stmts. With \p CodeArgs, the statements are read
+    /// as the pattern's code at \p CodeSite and substituted with those
+    /// arguments.
     InstantiationScope(SemaTokenInjection &TI, InjectionSite Site,
-                       SmallVectorImpl<Stmt *> &Stmts);
+                       SmallVectorImpl<Stmt *> &Stmts,
+                       const MultiLevelTemplateArgumentList *CodeArgs = nullptr,
+                       InjectionSite CodeSite = InjectionSite());
     ~InstantiationScope();
     InstantiationScope(const InstantiationScope &) = delete;
     InstantiationScope &operator=(const InstantiationScope &) = delete;
@@ -651,8 +655,11 @@ public:
     const CXXRecordDecl *Pattern = nullptr;
     const MultiLevelTemplateArgumentList *TemplateArgs = nullptr;
     std::optional<InjectionSite> Site;
-    /// The function: where the statements go.
+    /// The function: where the statements go; and, if they are read as the
+    /// pattern's code, the arguments they are substituted with and the site.
     SmallVectorImpl<Stmt *> *Stmts = nullptr;
+    const MultiLevelTemplateArgumentList *CodeArgs = nullptr;
+    InjectionSite CodeSite;
     /// The class: the access in effect by the pattern's access-specifiers,
     /// and the access injected tokens left in effect (AS_none: none).
     AccessSpecifier PatternAccess = AS_none;
@@ -690,7 +697,9 @@ public:
   /// names; the diagnostic of a lookup of its name that finds nothing says
   /// so (takeSkippedBaseMember()).
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
-  /// The member noteSkippedBaseMember() recorded if it is named \p Name.
+  /// The member noteSkippedBaseMember() recorded if it is named \p Name; in
+  /// template code read with the arguments known, a member \p Name of a
+  /// base of the class being instantiated.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
   /// \p Name, which a lookup in the expansion of an operator macro
   /// read in a lambda did not find, names a local variable or parameter of a
@@ -760,6 +769,29 @@ public:
   makeSpecializationSite(const Decl *Pattern, DeclContext *Context,
                          const MultiLevelTemplateArgumentList &Args,
                          SourceLocation Loc);
+  /// Whether code given to a specialization of \p Pattern is read as
+  /// template code (parseAsTemplateCode) and then instantiated: a template
+  /// parameter of \p Pattern or of a template enclosing it is a pack, which
+  /// a specialization site cannot bind.
+  bool readsAsTemplateCode(const Decl *Pattern) const;
+  /// Parses \p Seq, injected at \p Range, as statements of the function
+  /// pattern at the template-code site \p At, and appends each substituted
+  /// with \p Args to \p Out.
+  void injectStatementsAsTemplateCode(
+      const TokenSequence *Seq, SourceRange Range, const InjectionSite &At,
+      const MultiLevelTemplateArgumentList &Args, SmallVectorImpl<Stmt *> &Out);
+  /// Parses \p Toks, code given to a specialization of \p Pattern, at
+  /// position \p P as template code: in \p Context, a context of the
+  /// pattern, with the template parameters of \p Pattern and of the templates
+  /// enclosing it in scope, and macro calls and blocks that need one decided
+  /// with the specialization's arguments \p Args (as template code parsed at
+  /// an instantiation). What it declares is dependent; the caller
+  /// instantiates it with \p Args.
+  bool parseAsTemplateCode(const Decl *Pattern, DeclContext *Context,
+                           InjectedPosition P, ArrayRef<Token> Toks,
+                           Decl *Owner,
+                           const MultiLevelTemplateArgumentList &Args,
+                           SourceLocation Loc, InjectedResult &Result);
   /// Adds to \p Site a frame naming what is visible at the local variable
   /// \p Inst, instantiated from \p Pattern, as the instantiations of the
   /// names visible at \p Pattern in the body of its function: the
@@ -915,6 +947,13 @@ public:
   /// made). Returns the body, null if there is none (an error).
   Stmt *readTemplateBodyAt(FunctionDecl *FD,
                            const MultiLevelTemplateArgumentList &Args);
+  /// Reads \p Toks, a body given to a specialization of the function
+  /// template pattern \p FD at \p Loc, as the body of \p FD until
+  /// endTemplateBodyRead: template code, with \p Args known. False if it
+  /// cannot be read.
+  bool readGivenBodyAt(FunctionDecl *FD, ArrayRef<Token> Toks,
+                       SourceLocation Loc,
+                       const MultiLevelTemplateArgumentList &Args);
   void endTemplateBodyRead(FunctionDecl *FD);
   /// The names visible to the kept code \p S, read as template code with the
   /// arguments \p Args known (defined with the template instantiator).
@@ -929,6 +968,13 @@ public:
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
                                    const InjectionSite &Site,
                                    const MultiLevelTemplateArgumentList &Args);
+
+  /// In template code read for a specialization of a function template (a
+  /// body given to it), the parameter \p P of the specialization: the
+  /// pattern's parameter that gives it, an element of a pack indexed in it.
+  /// Empty if \p P is not one.
+  ExprResult parameterOfSpecialization(const ParmVarDecl *P,
+                                       SourceLocation Loc);
 
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
@@ -958,6 +1004,19 @@ private:
   llvm::DenseSet<const Decl *> InstantiatedInRead;
   /// noteSourceLocationOf.
   llvm::DenseMap<SourceLocation, SourceLocation> ExpansionLocationsOf;
+  /// The notes of \p Notes other than \p Reported, without the calls made
+  /// in system headers.
+  void noteUserCalls(ArrayRef<PartialDiagnosticAt> Notes,
+                     const PartialDiagnosticAt *Reported);
+  /// Whether the exception thrown at \p Thrown has been reported for the
+  /// evaluation of the expression at \p Evaluated in the current
+  /// instantiation; records it if not.
+  bool reportedBefore(SourceLocation Evaluated, SourceLocation Thrown);
+  /// The escaped exceptions reported: the evaluated expression's place, the
+  /// throw and the point of instantiation.
+  llvm::DenseSet<std::tuple<SourceLocation::UIntTy, SourceLocation::UIntTy,
+                            SourceLocation::UIntTy>>
+      ReportedEscapes;
 
 public:
   /// Whether a kept member list of a class template, or a kept out-of-class
@@ -1017,11 +1076,22 @@ public:
   /// declared by the whole definition of the template.
   void noteTemplatedClassEnd(const CXXRecordDecl *RD);
   /// If \p Notes (of an evaluation that failed) say that a
-  /// std::meta::exception escaped, reports its message as the error, at the
-  /// declaration of the entity the exception carries or else at
-  /// \p Fallback, followed by the other notes; false otherwise (M9).
+  /// std::meta::exception escaped, reports its message as the error, at its
+  /// where() in user code, else at the declaration of the entity the
+  /// exception carries, else at the user's call that reached the library,
+  /// else at \p Fallback; followed by the notes of the calls in user code.
+  /// \p AtCall (a macro, whose call is \p Fallback): a where() in the
+  /// function that threw, the default one, gives the call instead, with a
+  /// note at the throw. False otherwise.
   bool diagnoseEscapedMetaException(ArrayRef<PartialDiagnosticAt> Notes,
-                                    SourceLocation Fallback);
+                                    SourceLocation Fallback,
+                                    bool AtCall = false);
+  /// If the first of \p Notes, those of an evaluation that failed, is the
+  /// reason a library function gave at its call in a system header
+  /// (std::meta::queue_resume_at), reports it as the error at \p At,
+  /// followed by the notes of the calls in user code, and returns true.
+  bool diagnoseLibraryFailure(ArrayRef<PartialDiagnosticAt> Notes,
+                              SourceLocation At);
   /// Makes \p Mark (0: none) the active lookup mark for its lifetime. A
   /// mark applies only at the level of instantiation it was made active at:
   /// instantiations that the parse causes look up as usual. Declarations
@@ -1201,6 +1271,31 @@ public:
   /// probes for them are skipped: code without operator macros pays nothing.
   bool mayHaveOperatorMacros() const { return OperatorMacros; }
   void noteOperatorMacro() { OperatorMacros = true; }
+
+  /// Kinds of macros whose calls the parser looks for only once a macro of
+  /// the kind is declared in this translation unit or in an AST file it
+  /// reads (a macro is declared before its calls). Until then a call of the
+  /// kind cannot be valid, and code without such macros pays nothing for
+  /// them.
+  enum MacroKind : unsigned {
+    /// Declared without '!', called by their name alone.
+    PlainMacros = 1 << 0,
+    /// Declared in a class: named through a qualifier, which may have
+    /// template arguments.
+    MemberMacros = 1 << 1,
+    /// With a receiver (obj.name!(args)).
+    ReceiverMacros = 1 << 2,
+    /// Named by a keyword (kw!(args)).
+    KeywordMacros = 1 << 3,
+  };
+  bool mayHaveMacros(MacroKind K) const { return MacroKinds & K; }
+  unsigned getMacroKinds() const { return MacroKinds; }
+  void noteMacros(unsigned Kinds) { MacroKinds |= Kinds; }
+  /// The kinds of the macro \p FD declared in the form \p Form
+  /// (TIMacroAttr::MacroForm), with a receiver of any type if
+  /// \p AnyReceiver.
+  unsigned macroKinds(const FunctionDecl *FD, unsigned Form,
+                      bool AnyReceiver) const;
   /// Whether \p SS \p II, with \p SS dependent, names a type in the known
   /// scope: the name is then taken as if 'typename' had been written (as
   /// Sema::getTypeName).
@@ -1336,6 +1431,8 @@ private:
   std::shared_ptr<TokenRecorder> Recorder;
   /// See mayHaveOperatorMacros.
   bool OperatorMacros = false;
+  /// See mayHaveMacros.
+  unsigned MacroKinds = 0;
   /// See noteStaticBlock.
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
   /// For each macro call being evaluated, innermost last: whether it is
@@ -1437,6 +1534,8 @@ private:
     bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
+  /// While it lives, template code is parsed with the arguments known.
+  class TemplateCodeReadScope;
   FunctionDecl *CompletionBody = nullptr;
   InjectionSite CompletionSite;
   /// The reads of kept bodies going on (innermost last): the function, its
@@ -1448,6 +1547,13 @@ private:
     SmallVector<Decl *, 8> Decls;
   };
   SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
+  /// Reads \p Toks at \p Site as the body of the pattern \p FD, kept as
+  /// \p Kept (null for a body given to a specialization), with \p Args
+  /// known (readTemplateBodyAt, readGivenBodyAt).
+  bool readBodyAt(FunctionDecl *FD, InjectedTokensStmt *Kept,
+                  ArrayRef<Token> Toks, const InjectionSite &Site,
+                  const MultiLevelTemplateArgumentList &Args,
+                  bool RelaxedNames);
   /// The reads of kept member lists going on: the copy, its pattern, and the
   /// expansions of the calls that ran once (by the location of the name).
   struct ClassMemberRead {

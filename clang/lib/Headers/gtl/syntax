@@ -1,4 +1,4 @@
-//===--- gtl/syntax - compile-time branches, as #if ---------*- C++ -*-===//
+//===--- gtl/syntax - compile-time branches, as #if -------------*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -32,16 +32,21 @@ namespace __conditional {
 
 using std::meta::token_sequence;
 
+/// The spelling of __t (display_string_of gives a __token_text) as a
+/// string_view.
 consteval std::string_view __text_of(std::meta::token __t) {
   auto __x = std::meta::display_string_of(__t);
   return std::string_view(__x.data(), __x.size());
 }
 
+/// Whether the token __i of __s is spelled __text.
 consteval bool __is(const token_sequence &__s, std::size_t __i,
                     std::string_view __text) {
   return __i < __s.size() && __text_of(__s[__i]) == __text;
 }
 
+/// The error __what at the token __i of __s (at the call past the end); ends
+/// the evaluation.
 [[noreturn]] consteval void __error(const token_sequence &__s, std::size_t __i,
                                     const char *__what) {
   if (__i < __s.size())
@@ -95,7 +100,7 @@ consteval token_sequence __queue(const token_sequence &__block) {
 /// one (consteval { }) block with the chain, each branch queueing its block:
 /// in a template it runs at the definition by default, so the code after the
 /// call sees the declarations, and a condition on a template parameter is
-/// ill-formed (3a.4); with -fexperimental-macro-support it runs for each
+/// ill-formed; with -fexperimental-macro-support it runs for each
 /// specialization.
 consteval token_sequence __compile(token_sequence, token_sequence __a) {
   token_sequence __chain;
@@ -117,8 +122,7 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
       continue;
     __chain += __queue(__group(__a, __i, "{"));
     if (__i != __n)
-      __error(__a, __i,
-              "nothing may follow the 'else' block");
+      __error(__a, __i, "nothing may follow the 'else' block");
     break;
   }
   return ^^{ (consteval { \(__chain) }) };
@@ -130,7 +134,8 @@ consteval token_sequence __compile(token_sequence, token_sequence __a) {
 /// expansion of declared! names only gtl.
 consteval bool
 __declared(std::string_view __name,
-           std::meta::info __scope = std::meta::access_context::current().scope()) {
+           std::meta::info __scope =
+               std::meta::access_context::current().scope()) {
   try {
     return std::meta::lookup(__scope, __name) != std::meta::info();
   } catch (...) {
@@ -138,6 +143,7 @@ __declared(std::string_view __name,
   }
 }
 
+/// declared!(name): a call of __declared with the spelling of the name.
 consteval token_sequence __declared_call(token_sequence, token_sequence __a) {
   std::string __name;
   for (auto __t : __a)
@@ -149,7 +155,8 @@ consteval token_sequence __declared_call(token_sequence, token_sequence __a) {
 }
 
 /// The tokens inside the group that opens at __p, and __p moved past it;
-/// an error naming __macro if the group does not open with __open.
+/// the error __what if the next token is not __open. (gtl::take_block in
+/// <gtl/tokens> does the same for the block after the call.)
 consteval token_sequence __take_group(std::meta::info &__p, const char *__open,
                                       const char *__what) {
   using namespace std::meta;
@@ -174,21 +181,23 @@ consteval token_sequence __if(token_sequence, token_sequence __c) {
   info __p = current_input();
   token_sequence __chain =
       ^^{ if (static_cast<bool>(\(__c))) } +
-      __queue(__take_group(__p, "{", "gtl::IF!: a block must follow"));
+      __queue(__take_group(__p, "{", "expected a block after 'IF!'"));
   while (__word_bang(__p, "ELIF")) {
     __p = next_input(next_input(__p));
-    token_sequence __cond = __take_group(
-        __p, "(", "gtl::ELIF!: expected '(' and a condition");
-    __chain += ^^{ else if (static_cast<bool>(\(__cond))) } +
-               __queue(__take_group(__p, "{", "gtl::ELIF!: a block must follow"));
+    token_sequence __cond =
+        __take_group(__p, "(", "expected '(' and a condition after 'ELIF!'");
+    __chain +=
+        ^^{ else if (static_cast<bool>(\(__cond))) } +
+        __queue(__take_group(__p, "{", "expected a block after 'ELIF!'"));
   }
   if (__word_bang(__p, "ELSE")) {
     __p = next_input(next_input(__p));
     if (token_at(__p).is("(") &&
         !__take_group(__p, "(", "").empty())
-      __token_error("gtl::ELSE!: takes no condition");
-    __chain += ^^{ else } +
-               __queue(__take_group(__p, "{", "gtl::ELSE!: a block must follow"));
+      __token_error("cannot give 'ELSE!' a condition");
+    __chain +=
+        ^^{ else } +
+        __queue(__take_group(__p, "{", "expected a block after 'ELSE!'"));
   }
   queue_resume_at(__p);
   return ^^{ (consteval { \(__chain) }) };
@@ -196,10 +205,12 @@ consteval token_sequence __if(token_sequence, token_sequence __c) {
 
 } // namespace __conditional
 
+/// conditional_compile!{ if (c) { ... } else ... }: see the header comment.
 consteval conditional_compile!(...) = __conditional::__compile;
 /// IF!(c) { ... } ELIF!(c) { ... } ELSE! { ... } (ELIF and ELSE are words
 /// IF! reads, not macros).
 consteval IF!(...) = __conditional::__if;
+/// declared!(name): whether name lookup at the call finds a declaration.
 consteval declared!(...) = __conditional::__declared_call;
 
 } // namespace gtl

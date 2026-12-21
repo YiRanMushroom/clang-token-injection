@@ -1065,6 +1065,9 @@ CXXMethodDecl *Sema::CreateLambdaCallOperator(SourceRange IntroducerRange,
       /*isInline=*/true, ConstexprSpecKind::Unspecified, SourceLocation(),
       /*TrailingRequiresClause=*/{});
   Method->setAccess(AS_public);
+  if (TokenInjection().isStaticBlockFunction(Method))
+    Method->addAttr(
+        TIStaticBlockAttr::CreateImplicit(Context, /*Runner=*/false));
   return Method;
 }
 

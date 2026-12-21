@@ -32,22 +32,6 @@ concept __integral = __is_integral(_Tp);
 template <class _Tp>
 concept __floating = __is_floating_point(_Tp);
 
-/// The largest value of the integral type _Tp, not bool, found without an
-/// unsigned counterpart (the library has none for some types): for a signed
-/// type the highest power of two below the sign bit, twice less one
-/// (shifting into the sign bit is modular).
-template <__integral _Tp>
-inline constexpr _Tp __max_of = [] {
-  if constexpr (!__is_signed(_Tp)) {
-    return _Tp(~_Tp(0));
-  } else {
-    _Tp __m = 1;
-    while (_Tp(__m << 1) > _Tp(0))
-      __m = _Tp(__m << 1);
-    return _Tp(__m + (__m - 1));
-  }
-}();
-
 /// Whether the integer __v fits the integral type _Tp: it converts and back
 /// (conversions are modular) with its sign.
 template <__integral _Tp, __integral _Up> constexpr bool __fits(_Up __v) {

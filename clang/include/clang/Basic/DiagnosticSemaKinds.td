@@ -8722,7 +8722,7 @@ def err_reflect_local_requires_param : Error<
   "cannot take the reflection of a local parameter of a requires-expression">;
 def err_reflect_intervening_lambda : Error<
   "cannot take the reflection of a local entity for which there is an "
-  "intervening lambda expression">;
+  "intervening %select{lambda expression|consteval block}0">;
 // C++26 splices.
 def err_splice_operand_not_constant : Error<
   "splice operand is not a constant expression">;
@@ -8748,8 +8748,8 @@ def err_splice_anon_union_member : Error<
   "cannot splice member %0 of an anonymous union that is not a member of a "
   "named class">;
 def err_splice_intervening_lambda : Error<
-  "splice of local entity %0 for which there is an intervening lambda "
-  "expression">;
+  "splice of local entity %0 for which there is an intervening "
+  "%select{lambda expression|consteval block}1">;
 def err_member_splice_not_member : Error<
   "splice in a member access must designate a member of a class, not %0">;
 def err_member_splice_not_derived : Error<

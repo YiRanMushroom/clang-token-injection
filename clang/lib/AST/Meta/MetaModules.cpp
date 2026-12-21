@@ -29,7 +29,6 @@ using namespace clang::meta;
 /// (after an error, which is an exception) for a namespace, a namespace
 /// alias and what is not an entity.
 static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
-                                       StringRef Name,
                                        bool AllowNamespace = false) {
   // add_module_export of a namespace: as if export were written on it.
   if (AllowNamespace && R.isNamespace())
@@ -37,7 +36,9 @@ static const Decl *getExportableEntity(MetaContext &Ctx, ReflectionValue R,
       return NS;
   if (R.isNamespace()) {
     Ctx.fail(diag::note_meta_library_error)
-        << (Name + ": a namespace or namespace alias cannot be asked").str();
+        << (AllowNamespace
+                ? "cannot export a namespace alias or the global namespace"
+                : "cannot ask whether a namespace is exported");
     return nullptr;
   }
   const Decl *D = nullptr;
@@ -96,14 +97,12 @@ static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
     else if (T.isOneOf(tok::period, tok::colon))
       Name += tok::getPunctuatorSpelling(T.getKind());
     else {
-      Ctx.failHard(diag::note_meta_library_error)
-          << "reflect_module!: the argument is not a module name";
+      Ctx.failHard(diag::note_meta_library_error) << "expected a module name";
       return false;
     }
   }
   if (Name.empty()) {
-    Ctx.failHard(diag::note_meta_library_error)
-        << "reflect_module!: the argument is not a module name";
+    Ctx.failHard(diag::note_meta_library_error) << "expected a module name";
     return false;
   }
   return true;
@@ -113,14 +112,15 @@ static bool getModuleName(MetaContext &Ctx, ReflectionValue R,
 /// nothing, or the error, \p NotExportable if it cannot be exported.
 static bool moduleExportResult(MetaContext &Ctx,
                                TokenInjectionSema::ModuleExportResult Which,
-                               const char *NotExportable, APValue &Result) {
+                               const std::string &NotExportable,
+                               APValue &Result) {
   switch (Which) {
   case TokenInjectionSema::ModuleExportResult::Exported:
     Result = APValue(ReflectionValue());
     return true;
   case TokenInjectionSema::ModuleExportResult::NotInterfaceUnit:
     Ctx.fail(diag::note_meta_library_error)
-        << "add_module_export: this translation unit is not a module "
+        << "cannot export from this translation unit: it is not a module "
            "interface unit";
     return false;
   case TokenInjectionSema::ModuleExportResult::NotExportable:
@@ -128,6 +128,13 @@ static bool moduleExportResult(MetaContext &Ctx,
     return false;
   }
   llvm_unreachable("unknown module export result");
+}
+
+/// The name of \p D in an error, qualified.
+static std::string exportedName(const Decl *D) {
+  if (const auto *ND = dyn_cast<NamedDecl>(D))
+    return ND->getQualifiedNameAsString();
+  return "the declaration";
 }
 
 /// add_module_export(r): a module as `export import`, a using-declaration
@@ -138,20 +145,21 @@ static bool addModuleExport(MetaContext &Ctx, TokenInjectionSema &TIS,
     return moduleExportResult(
         Ctx,
         TIS.addModuleReexport(R.castAsModule(), Ctx.getMetafunctionCallRange()),
-        "add_module_export: not a module this translation unit imports",
+        "cannot export module '" + R.castAsModule()->getFullModuleName() +
+            "': this translation unit does not import it",
         Result);
   const Decl *D = R.isUsingDeclaration()
                       ? R.castAsUsingDeclaration()
-                      : getExportableEntity(Ctx, R, "add_module_export",
-                                            /*AllowNamespace=*/true);
+                      : getExportableEntity(Ctx, R, /*AllowNamespace=*/true);
   if (!D)
     return false;
   return moduleExportResult(
       Ctx,
       TIS.addModuleExport(const_cast<Decl *>(D),
                           Ctx.getMetafunctionCallRange()),
-      "add_module_export: not a namespace-scope entity of this module that "
-      "can be exported",
+      "cannot export '" + exportedName(D) +
+          "': it is not a namespace-scope entity of this module that can be "
+          "exported",
       Result);
 }
 
@@ -203,9 +211,8 @@ bool meta::evaluateModuleQuery(MetaContext &Ctx, ArrayRef<MetaArg> Args,
   // A using-declaration: whether it is exported (written with export, or
   // after add_module_export), as an entity is.
   const ReflectionValue &R = Args[1].getReflection();
-  const Decl *D = R.isUsingDeclaration()
-                      ? R.castAsUsingDeclaration()
-                      : getExportableEntity(Ctx, R, "is_exported");
+  const Decl *D = R.isUsingDeclaration() ? R.castAsUsingDeclaration()
+                                         : getExportableEntity(Ctx, R);
   if (!D)
     return false;
   Result = Ctx.makeInt(isExportedEntity(D) ? 1 : 0);

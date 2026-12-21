@@ -47,6 +47,7 @@
 #include <vector>
 #include <limits>
 #include <type_traits>
+#include <utility>
 #include <cstdlib>
 
 // The lookup of a symbol among the loaded modules, for __find_host:
@@ -95,7 +96,7 @@ template <class _Tp>
 struct wire<_Tp> {
   static consteval __lazy_t<_Tp, wire_data> to(info __r) {
     const char *__p = __builtin_ti_native(9, __r);
-    return __lazy_t<_Tp, wire_data>(__wire_get8(__p, __p + 8));
+    return __lazy_t<_Tp, wire_data>(__wire_read64(__p, __p + 8));
   }
   static consteval info from(const __lazy_t<_Tp, wire_data> &__d) {
     return __builtin_ti_native_type(1, __d.template as<unsigned long long>());
@@ -103,7 +104,7 @@ struct wire<_Tp> {
 };
 // The native code has native::info where the program has info: a
 // reflection crosses both ways (wire<info> has to and from), so this is not
-// translate_wire (only for types without from, 4.2), but the same spelling
+// translate_wire (which is for types without from), but the same spelling
 // mechanism.
 template <> struct __native_translation<info> {
   using type = native::info;
@@ -115,7 +116,7 @@ struct wire<_Tp> {
     return __lazy_t<_Tp, wire_data>(__r.__handle());
   }
   static constexpr native::info from(const __lazy_t<_Tp, wire_data> &__d) {
-    return native::info(__d.template as<unsigned long long>(), 0);
+    return native::__handles::__info(__d.template as<unsigned long long>());
   }
 };
 
@@ -127,7 +128,7 @@ consteval token_sequence __native_tokens_of(info __r) {
   return __r == info() ? token_sequence() : token_sequence(__token_tag(), __r);
 }
 
-// ---- program side: a token's spelling (17) --------------------------------
+// ---- program side: a token's spelling ----------------------------------
 
 /// The characters of the token __t: for a token from source, as written (a
 /// literal with its prefix and quotes); for a token of tokenize, its
@@ -138,7 +139,7 @@ consteval ::std::string_view spelling_of(token __t) {
   return ::std::string_view(__s.data(), __s.size());
 }
 
-// ---- new in 4.4, in std::meta and in std::meta::native ------------------
+// ---- program side: lookup, dependencies, diagnostics in files ----------
 
 /// What the name \p __name means at \p __scope, looked up as if written
 /// there (a qualified name as written; a type-id or an id-expression is
@@ -189,13 +190,18 @@ namespace native {
 // The native side is instantiated only by native code: its functions are
 // templates whose bodies depend on a template parameter (see wire.h).
 
+/// The access context of native code, as std::meta::access_context: a
+/// scope and a designating class. current() and unprivileged() are
+/// answered by the compiler.
 class access_context {
+  friend struct __handles;
   info __scope_, __designating_class_;
+
+  constexpr access_context(info __s, info __d, int) noexcept
+      : __scope_(__s), __designating_class_(__d) {}
 
 public:
   access_context() = delete;
-  constexpr access_context(info __s, info __d, int) noexcept
-      : __scope_(__s), __designating_class_(__d) {}
   info scope() const noexcept { return __scope_; }
   info designating_class() const noexcept { return __designating_class_; }
   /// The place of the native call.
@@ -207,7 +213,7 @@ public:
   template <class _Dp = void> access_context via(info __cls) const;
 };
 
-/// source_location_of(r).
+/// Where a declaration is, as source_location_of(r) answers in native code.
 struct source_location {
   ::std::string __file, __function;
   unsigned __line = 0, __column = 0;
@@ -224,13 +230,15 @@ using __host_fn = int (*)(const char *, unsigned long long, char **,
                           unsigned long long *);
 using __host_free_fn = void (*)(char *);
 
-/// The host table of the process (clang/Sema/NativeHost.h, in its order:
-/// the compiler's find() looks in the same one), or null when no module
-/// exports one.
+/// The host table of the process (clang/Sema/NativeHost.h): the compiler's
+/// answer function and the function that frees its answers.
 struct __host_table {
   __host_fn __query;
   __host_free_fn __free;
 };
+/// The process's host table, looked for in the order of
+/// clang/Sema/NativeHost.h (the compiler's find() uses the same one); null
+/// when no module exports one.
 template <class = void> __host_table *__find_host() {
   constexpr const char *__name = "__gcpp_native_host";
   void *__sym = nullptr;
@@ -360,11 +368,9 @@ template <class _Dp = void> wire_data __arg(::std::string_view __s) {
       {wire_data(::std::string_view("s")), wire_data(__s)});
 }
 template <class _Dp = void> wire_data __arg(const char *__s) {
-  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return __arg(::std::string_view(__s));
 }
 template <class _Dp = void> wire_data __arg(const ::std::string &__s) {
-  using wire_data = __lazy_t<_Dp, ::std::meta::wire_data>;
   return __arg(::std::string_view(__s));
 }
 template <class _Tp>
@@ -400,7 +406,7 @@ wire_data __arg(const _Rg &__r) {
 
 /// The answer's value as the result kind of the table.
 template <class _W> info __result_info(const _W &__v) {
-  return info(__v[1].template as<unsigned long long>(), 0);
+  return __handles::__info(__v[1].template as<unsigned long long>());
 }
 template <class _W> bool __result_bool(const _W &__v) {
   return __v[1].template as<unsigned long long>() != 0;
@@ -415,12 +421,13 @@ template <class _W> ::std::vector<info> __result_infos(const _W &__v) {
   auto __l = __v[1];
   __lazy_t<_W, ::std::vector<info>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.push_back(info(__l[__i].template as<unsigned long long>(), 0));
+    __r.push_back(
+        __handles::__info(__l[__i].template as<unsigned long long>()));
   return __r;
 }
 template <class _W> access_context __result_access(const _W &__v) {
-  return access_context(info(__v[1].template as<unsigned long long>(), 0),
-                        info(__v[2].template as<unsigned long long>(), 0), 0);
+  return __handles::__access(__v[1].template as<unsigned long long>(),
+                             __v[2].template as<unsigned long long>());
 }
 template <class _W> member_offset __result_offset(const _W &__v) {
   return member_offset{__v[1].template as<__PTRDIFF_TYPE__>(),
@@ -456,9 +463,12 @@ wire_data __query(::std::string_view __name, const _Args &...__a) {
 template <class _Dp>
 concept __native_preferred = true;
 
+// __query whose wire_data type depends on _Dp, so that a caller that is not
+// otherwise a template (a member with _Dp = void) instantiates nothing until
+// it is called.
 template <class _Dp, class... _Args>
-__lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
-                                  const _Args &...__a) {
+__lazy_t<_Dp, wire_data> __lazy_query(::std::string_view __name,
+                                      const _Args &...__a) {
   return __query(__name, __a...);
 }
 
@@ -468,19 +478,24 @@ __lazy_t<_Dp, wire_data> __lquery(::std::string_view __name,
 // (SemaNativeQuery.cpp, LibraryValues): scalars, enumerations, info, token
 // sequences, arrays, classes whose bases and non-static data members are all
 // public and none mutable (the list of the bases, then the members, in
-// order), and a type structural through its structural_interface
-// as its r: to_structural and from_structural run here.
+// order), and a type with a structural_interface, encoded as its
+// representation r (to_structural and from_structural run here, in native
+// code).
 
 class token_sequence;
 
-/// The type r of a _Tp has (its structural_interface's to_structural).
+/// The type of the representation r of a _Tp (what its
+/// structural_interface's to_structural returns).
 template <class _Tp>
 using __structural_r = remove_cvref_t<decltype(
-    ::std::meta::structural_interface<_Tp>::to_structural(declval<const _Tp &>()))>;
+    ::std::meta::structural_interface<_Tp>::to_structural(
+        declval<const _Tp &>()))>;
+/// Whether _Tp has a structural_interface with both directions.
 template <class _Tp>
-concept __has_interface = requires(const _Tp &__v, const __structural_r<_Tp> &__r) {
-  ::std::meta::structural_interface<_Tp>::from_structural(__r);
-};
+concept __has_interface =
+    requires(const _Tp &__v, const __structural_r<_Tp> &__r) {
+      ::std::meta::structural_interface<_Tp>::from_structural(__r);
+    };
 
 template <class _Tp> consteval bool __structural_check();
 
@@ -488,7 +503,7 @@ template <class _Tp> consteval bool __structural_check();
 /// compiler's conditions on the class itself (the same as the program
 /// side's, Sema::isStructuralClassShape), then its bases and members cross.
 /// A union does not: which member is active is not known.
-template <class _Tp> consteval bool __by_rule() {
+template <class _Tp> consteval bool __structural_by_rule() {
   if constexpr (!is_class_v<_Tp> || is_union_v<_Tp> ||
                 !__builtin_ti_native_ref(6, (_Tp *)nullptr)) {
     return false;
@@ -497,14 +512,17 @@ template <class _Tp> consteval bool __by_rule() {
     bool __ok = true;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
                       ::std::meta::bases_of(^^_Tp, __ctx)))
-      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__b):]>();
+      __ok = __ok &&
+             __structural_check<typename[:::std::meta::type_of(__b):]>();
     template for (constexpr ::std::meta::info __d : ::std::define_static_array(
                       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx)))
-      __ok = __ok && __structural_check<typename[:::std::meta::type_of(__d):]>();
+      __ok = __ok &&
+             __structural_check<typename[:::std::meta::type_of(__d):]>();
     return __ok;
   }
 }
 
+/// Whether a _Tp crosses as a structural value (extract, reflect_constant).
 template <class _Tp> consteval bool __structural_check() {
   using _Up = remove_cv_t<_Tp>;
   if constexpr (__is_arithmetic(_Up) || is_enum_v<_Up> ||
@@ -512,7 +530,7 @@ template <class _Tp> consteval bool __structural_check() {
     return true;
   else if constexpr (is_array_v<_Up>)
     return extent_v<_Up> != 0 && __structural_check<remove_extent_t<_Up>>();
-  else if constexpr (__by_rule<_Up>())
+  else if constexpr (__structural_by_rule<_Up>())
     return true;
   else if constexpr (__has_interface<_Up>)
     return __structural_check<__structural_r<_Up>>();
@@ -522,6 +540,7 @@ template <class _Tp> consteval bool __structural_check() {
 template <class _Tp>
 concept __structural = __structural_check<_Tp>();
 
+/// The encoding of the structural value __v, as the compiler reads it.
 template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
   using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
   if constexpr (__is_arithmetic(_Tp)) {
@@ -542,7 +561,7 @@ template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
         __l.push_back(__structural_to(__x));
       return wire_data::list(__l);
     }
-  } else if constexpr (__by_rule<_Tp>()) {
+  } else if constexpr (__structural_by_rule<_Tp>()) {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     ::std::vector<wire_data> __l;
     template for (constexpr ::std::meta::info __b : ::std::define_static_array(
@@ -562,6 +581,7 @@ template <__structural _Tp> wire_data __structural_to(const _Tp &__v) {
 template <__structural _Tp>
 _Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d);
 
+/// Sets __x, a _Tp that exists, to the value encoded in __d.
 template <__structural _Tp>
 void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
   if constexpr (__is_arithmetic(_Tp)) {
@@ -569,14 +589,14 @@ void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
   } else if constexpr (is_enum_v<_Tp>) {
     __x = static_cast<_Tp>(__d.template as<underlying_type_t<_Tp>>());
   } else if constexpr (is_same_v<_Tp, info>) {
-    __x = info(__d.template as<unsigned long long>(), 0);
+    __x = __handles::__info(__d.template as<unsigned long long>());
   } else if constexpr (is_same_v<_Tp, token_sequence>) {
-    __x = _Tp(info(__d.template as<unsigned long long>(), 0), 0);
+    __x = __handles::__sequence(__d.template as<unsigned long long>());
   } else if constexpr (is_array_v<_Tp>) {
     __wire_check_size<_Tp>(__d, extent_v<_Tp>);
     for (::std::size_t __i = 0; __i != extent_v<_Tp>; ++__i)
       __structural_assign(__x[__i], __d[__i]);
-  } else if constexpr (__by_rule<_Tp>()) {
+  } else if constexpr (__structural_by_rule<_Tp>()) {
     constexpr auto __ctx = ::std::meta::access_context::unchecked();
     constexpr ::std::size_t __n =
         ::std::meta::bases_of(^^_Tp, __ctx).size() +
@@ -595,13 +615,57 @@ void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
     __x = __structural_from<_Tp>(__d);
   }
 }
-/// A value built from its encoding: by its interface, from_structural(r);
-/// else value-initialized, then each member assigned.
+/// Whether the class \p _Tp, structural by the standard rule, is built by
+/// aggregate initialization from its bases and members in order, so that
+/// none of them needs a default constructor (a member structural by its
+/// interface often has none). Not for array members: a function cannot
+/// return one.
+template <class _Tp> consteval bool __structural_by_aggregate() {
+  if constexpr (!is_class_v<_Tp> || !is_aggregate_v<_Tp>) {
+    return false;
+  } else {
+    for (::std::meta::info __m : ::std::meta::nonstatic_data_members_of(
+             ^^_Tp, ::std::meta::access_context::unchecked()))
+      if (::std::meta::is_array_type(::std::meta::type_of(__m)))
+        return false;
+    return true;
+  }
+}
+/// The types of \p _Tp's bases, then of its members: the elements of its
+/// aggregate initialization.
+template <class _Tp>
+consteval ::std::vector<::std::meta::info> __structural_parts() {
+  constexpr auto __ctx = ::std::meta::access_context::unchecked();
+  ::std::vector<::std::meta::info> __p;
+  for (::std::meta::info __b : ::std::meta::bases_of(^^_Tp, __ctx))
+    __p.push_back(::std::meta::type_of(__b));
+  for (::std::meta::info __m :
+       ::std::meta::nonstatic_data_members_of(^^_Tp, __ctx))
+    __p.push_back(::std::meta::remove_cv(::std::meta::type_of(__m)));
+  return __p;
+}
+/// A _Tp built by aggregate initialization from the parts encoded in __d.
+template <class _Tp, ::std::size_t... _Ip>
+_Tp __structural_aggregate(const __lazy_t<_Tp, wire_data> &__d,
+                           ::std::index_sequence<_Ip...>) {
+  static constexpr auto __parts =
+      ::std::define_static_array(__structural_parts<_Tp>());
+  return _Tp{__structural_from<typename[:__parts[_Ip]:]>(__d[_Ip])...};
+}
+
+/// A value built from its encoding: by its interface, from_structural(r); an
+/// aggregate from its parts; else value-initialized, then each member
+/// assigned.
 template <__structural _Tp>
 _Tp __structural_from(const __lazy_t<_Tp, wire_data> &__d) {
-  if constexpr (is_class_v<_Tp> && !__by_rule<_Tp>()) {
+  if constexpr (is_class_v<_Tp> && !__structural_by_rule<_Tp>()) {
     return ::std::meta::structural_interface<_Tp>::from_structural(
         __structural_from<__structural_r<_Tp>>(__d));
+  } else if constexpr (__structural_by_aggregate<_Tp>()) {
+    constexpr ::std::size_t __n = __structural_parts<_Tp>().size();
+    __wire_check_size<_Tp>(__d, __n);
+    return __structural_aggregate<_Tp>(__d,
+                                       ::std::make_index_sequence<__n>());
   } else {
     _Tp __x{};
     __structural_assign(__x, __d);
@@ -615,7 +679,8 @@ template <class _Tp> _Tp extract(info __r) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
   if constexpr (__structural<_Tp>) {
-    return __structural_from<_Tp>(__lquery<_Tp>("extract", __name, __r));
+    return __structural_from<_Tp>(
+        __lazy_query<_Tp>("extract", __name, __r));
   } else {
     static_assert(__structural<_Tp>, "the type is not a structural type");
     __builtin_unreachable();
@@ -632,10 +697,14 @@ template <class _Dp = void> wire_data __arg(const token_sequence &__s);
 /// A token in native code, valid only during the native call that
 /// obtained it: a handle of the program's token.
 class token {
+  friend struct __handles;
   info __r_;
 
-public:
   constexpr explicit token(info __r, int) noexcept : __r_(__r) {}
+
+public:
+  /// The null token, as std::meta::token{}: the end of an empty sequence.
+  constexpr token() noexcept = default;
   constexpr info __info() const noexcept { return __r_; }
 };
 
@@ -643,7 +712,10 @@ public:
 /// that obtained it; token_sequence{} is the empty sequence. The operations
 /// are those of std::meta::token_sequence, answered by the compiler.
 class token_sequence {
+  friend struct __handles;
   info __r_;
+
+  constexpr explicit token_sequence(info __r, int) noexcept : __r_(__r) {}
 
 public:
   using value_type = token;
@@ -675,12 +747,32 @@ public:
     template <class _Dp = void> token operator[](difference_type __n) const {
       return (*this + __n).template operator*<_Dp>();
     }
-    iterator &operator++() noexcept { ++__i_; return *this; }
-    iterator operator++(int) noexcept { iterator __t = *this; ++__i_; return __t; }
-    iterator &operator--() noexcept { --__i_; return *this; }
-    iterator operator--(int) noexcept { iterator __t = *this; --__i_; return __t; }
-    iterator &operator+=(difference_type __n) noexcept { __i_ += __n; return *this; }
-    iterator &operator-=(difference_type __n) noexcept { __i_ -= __n; return *this; }
+    iterator &operator++() noexcept {
+      ++__i_;
+      return *this;
+    }
+    iterator operator++(int) noexcept {
+      iterator __t = *this;
+      ++__i_;
+      return __t;
+    }
+    iterator &operator--() noexcept {
+      --__i_;
+      return *this;
+    }
+    iterator operator--(int) noexcept {
+      iterator __t = *this;
+      --__i_;
+      return __t;
+    }
+    iterator &operator+=(difference_type __n) noexcept {
+      __i_ += __n;
+      return *this;
+    }
+    iterator &operator-=(difference_type __n) noexcept {
+      __i_ -= __n;
+      return *this;
+    }
     friend iterator operator+(iterator __it, difference_type __n) noexcept {
       return __it += __n;
     }
@@ -703,7 +795,6 @@ public:
   using const_iterator = iterator;
 
   constexpr token_sequence() noexcept = default;
-  constexpr explicit token_sequence(info __r, int) noexcept : __r_(__r) {}
   template <class _Dp = void> explicit token_sequence(const token &__t);
   constexpr info __info() const noexcept { return __r_; }
 
@@ -719,11 +810,14 @@ public:
   template <class _Dp = void> token operator[](size_type __i) const;
   template <class _Dp = void> token front() const;
   template <class _Dp = void> token back() const;
-  template <class _Dp = void> token_sequence subseq(size_type __pos, size_type __n = npos) const;
+  template <class _Dp = void>
+  token_sequence subseq(size_type __pos, size_type __n = npos) const;
 
-  template <class _Dp = void> token_sequence operator+(const token_sequence &__o) const;
+  template <class _Dp = void>
+  token_sequence operator+(const token_sequence &__o) const;
   template <class _Dp = void> token_sequence operator+(const token &__t) const;
-  template <class _Dp = void> token_sequence &operator+=(const token_sequence &__o) {
+  template <class _Dp = void>
+  token_sequence &operator+=(const token_sequence &__o) {
     return *this = this->template operator+<_Dp>(__o);
   }
   template <class _Dp = void> token_sequence &operator+=(const token &__t) {
@@ -743,18 +837,34 @@ template <class _Dp> wire_data __arg(const token_sequence &__s) {
   return wire_data::list(
       {wire_data(::std::string_view("q")), wire_data(__s.__info().__handle())});
 }
+constexpr info __handles::__info(unsigned long long __h) noexcept {
+  return info(__h, 0);
+}
+constexpr token __handles::__token(unsigned long long __h) noexcept {
+  return token(__info(__h), 0);
+}
+constexpr token_sequence
+__handles::__sequence(unsigned long long __h) noexcept {
+  return token_sequence(__info(__h), 0);
+}
+constexpr access_context
+__handles::__access(unsigned long long __scope,
+                    unsigned long long __cls) noexcept {
+  return access_context(__info(__scope), __info(__cls), 0);
+}
+
 template <class _W> token __result_token(const _W &__v) {
-  return token(info(__v[1].template as<unsigned long long>(), 0), 0);
+  return __handles::__token(__v[1].template as<unsigned long long>());
 }
 template <class _W> token_sequence __result_tokens(const _W &__v) {
-  return token_sequence(info(__v[1].template as<unsigned long long>(), 0), 0);
+  return __handles::__sequence(__v[1].template as<unsigned long long>());
 }
 
 template <class _Dp = void>
 bool operator==(const token &__a, const token &__b) {
   // Equal handles are equal tokens; other tokens may still be equal.
   return __a.__info() == __b.__info() ||
-         __result_bool(__lquery<_Dp>("__native_token_eq", __a, __b));
+         __result_bool(__lazy_query<_Dp>("__native_token_eq", __a, __b));
 }
 template <class _Dp>
 token_sequence::token_sequence(const token &__t)
@@ -763,45 +873,49 @@ template <class _Dp>
 token_sequence::size_type token_sequence::size() const {
   if (__r_ == info())
     return 0;
-  return __result_size(__lquery<_Dp>("__native_tokens_size", *this));
+  return __result_size(__lazy_query<_Dp>("__native_tokens_size", *this));
 }
 template <class _Dp>
 token token_sequence::operator[](size_type __i) const {
-  return __result_token(__lquery<_Dp>("__native_tokens_at", *this, __i));
+  return __result_token(__lazy_query<_Dp>("__native_tokens_at", *this, __i));
 }
 template <class _Dp>
 token token_sequence::front() const {
-  return __result_token(__lquery<_Dp>("__native_tokens_front", *this));
+  return __result_token(__lazy_query<_Dp>("__native_tokens_front", *this));
 }
 template <class _Dp>
 token token_sequence::back() const {
-  return __result_token(__lquery<_Dp>("__native_tokens_back", *this));
+  return __result_token(__lazy_query<_Dp>("__native_tokens_back", *this));
 }
 template <class _Dp>
-token_sequence token_sequence::subseq(size_type __pos,
-                                             size_type __n) const {
-  return __result_tokens(__lquery<_Dp>("__native_tokens_subseq", *this, __pos, __n));
+token_sequence token_sequence::subseq(size_type __pos, size_type __n) const {
+  return __result_tokens(
+      __lazy_query<_Dp>("__native_tokens_subseq", *this, __pos, __n));
 }
 template <class _Dp>
 token_sequence token_sequence::operator+(const token_sequence &__o) const {
-  return __result_tokens(__lquery<_Dp>("__native_tokens_plus", *this, __o));
+  return __result_tokens(
+      __lazy_query<_Dp>("__native_tokens_plus", *this, __o));
 }
 template <class _Dp>
 token_sequence token_sequence::operator+(const token &__t) const {
-  return __result_tokens(__lquery<_Dp>("__native_tokens_plus_token", *this, __t));
+  return __result_tokens(
+      __lazy_query<_Dp>("__native_tokens_plus_token", *this, __t));
 }
 template <class _Dp = void>
 token_sequence operator+(const token &__t, const token_sequence &__s) {
-  return __result_tokens(__lquery<_Dp>("__native_token_plus_tokens", __t, __s));
+  return __result_tokens(
+      __lazy_query<_Dp>("__native_token_plus_tokens", __t, __s));
 }
 template <class _Dp>
 bool token_sequence::operator==(const token_sequence &__o) const {
   return __r_ == __o.__r_ ||
-         __result_bool(__lquery<_Dp>("__native_tokens_eq", *this, __o));
+         __result_bool(__lazy_query<_Dp>("__native_tokens_eq", *this, __o));
 }
 template <class _Dp>
 bool token_sequence::operator==(const token &__t) const {
-  return __result_bool(__lquery<_Dp>("__native_tokens_eq_token", *this, __t));
+  return __result_bool(
+      __lazy_query<_Dp>("__native_tokens_eq_token", *this, __t));
 }
 
 using ::std::meta::punctuator;
@@ -836,77 +950,83 @@ token_sequence tokenize(text_origin __origin, const _Ts &...__pieces) {
 }
 template <class _Dp = void>
 ::std::string source_text_of(const token_sequence &__s) {
-  return __result_text(__lquery<_Dp>("source_text_of", __s));
+  return __result_text(__lazy_query<_Dp>("source_text_of", __s));
 }
 template <class _Dp = void>
 ::std::string pretty_string_of(const token_sequence &__s) {
-  return __result_text(__lquery<_Dp>("pretty_string_of", __s));
+  return __result_text(__lazy_query<_Dp>("pretty_string_of", __s));
 }
 template <class _Dp = void>
 token_kind token_kind_of(const token &__t) {
   return static_cast<token_kind>(
-      __lquery<_Dp>("token_kind_of", __t)[1].template as<long long>());
+      __lazy_query<_Dp>("token_kind_of", __t)[1].template as<long long>());
 }
 template <class _Dp = void>
 punctuator punctuator_of(const token &__t) {
   return static_cast<punctuator>(
-      __lquery<_Dp>("punctuator_of", __t)[1].template as<long long>());
+      __lazy_query<_Dp>("punctuator_of", __t)[1].template as<long long>());
 }
 template <class _Dp = void>
   requires(__native_preferred<_Dp>)
 ::std::string symbol_of(operators __o) {
-  return __result_text(__lquery<_Dp>("__native_symbol_of_operator", __o));
+  return __result_text(
+      __lazy_query<_Dp>("__native_symbol_of_operator", __o));
 }
 template <class _Dp = void>
   requires(__native_preferred<_Dp>)
 ::std::string u8symbol_of(operators __o) {
-  return __result_text(__lquery<_Dp>("__native_u8symbol_of_operator", __o));
+  return __result_text(
+      __lazy_query<_Dp>("__native_u8symbol_of_operator", __o));
 }
 template <class _Dp = void>
   requires(__native_preferred<_Dp>)
 ::std::string symbol_of(punctuator __p) {
-  return __result_text(__lquery<_Dp>("__native_symbol_of_punctuator", __p));
+  return __result_text(
+      __lazy_query<_Dp>("__native_symbol_of_punctuator", __p));
 }
 template <class _Dp = void>
 bool is_entity_token(const token &__t) {
-  return __result_bool(__lquery<_Dp>("is_entity_token", __t));
+  return __result_bool(__lazy_query<_Dp>("is_entity_token", __t));
 }
 template <class _Dp = void>
 bool is_value_token(const token &__t) {
-  return __result_bool(__lquery<_Dp>("is_value_token", __t));
+  return __result_bool(__lazy_query<_Dp>("is_value_token", __t));
 }
 /// Whether __t and the token after it were written with no space between
 /// them.
 template <class _Dp = void>
 bool is_joint(const token &__t) {
-  return __result_bool(__lquery<_Dp>("is_joint", __t));
+  return __result_bool(__lazy_query<_Dp>("is_joint", __t));
 }
-/// The characters of the token __t (17; std::meta::spelling_of).
-template <class _Dp = void>::std::string spelling_of(const token &__t) {
-  return __result_text(__lquery<_Dp>("spelling_of", __t));
+/// The characters of the token __t (as std::meta::spelling_of).
+template <class _Dp = void> ::std::string spelling_of(const token &__t) {
+  return __result_text(__lazy_query<_Dp>("spelling_of", __t));
 }
-/// The value of the literal token __t (17; std::meta::literal_of), as the
+/// The value of the literal token __t (as std::meta::literal_of), as the
 /// compiler reads it.
 template <class _Dp = void> info literal_of(const token &__t) {
-  return __result_info(__lquery<_Dp>("literal_of", __t));
+  return __result_info(__lazy_query<_Dp>("literal_of", __t));
 }
-/// gtl::literal_value<_Tp>(__t): the value of the literal token __t
-/// as the compiler reads it, converted to _Tp (arithmetic) there by the rules
-/// of the compile-time literal_value; __literal_text: the text of an
-/// ordinary or UTF-8 string literal.
+/// gtl::literal_value<_Tp>(__t) in native code: the value of the literal
+/// token __t as the compiler reads it, converted to _Tp (arithmetic) there
+/// by the rules of the compile-time literal_value.
 template <class _Tp> _Tp __literal_value(const token &__t) {
   static constexpr const char *__name =
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
-  return __structural_from<_Tp>(__lquery<_Tp>("literal_value", __name, __t));
+  return __structural_from<_Tp>(
+      __lazy_query<_Tp>("literal_value", __name, __t));
 }
-template <class _Dp = void>::std::string __literal_text(const token &__t) {
-  return __result_text(__lquery<_Dp>("__literal_text", __t));
+/// The text of the ordinary or UTF-8 string literal token __t.
+template <class _Dp = void> ::std::string __literal_text(const token &__t) {
+  return __result_text(__lazy_query<_Dp>("__literal_text", __t));
 }
 /// The entity an entity token holds.
 template <class _Dp = void>
 info entity_of(const token &__t) {
-  return __result_info(__lquery<_Dp>("entity_of", __t));
+  return __result_info(__lazy_query<_Dp>("entity_of", __t));
 }
+/// A warning, or a note attached to the diagnostic reported before it, at
+/// the token or token sequence __t (as std::meta::warning_at and note_at).
 template <class _Tp>
   requires is_same_v<_Tp, token> || is_same_v<_Tp, token_sequence>
 void warning_at(const _Tp &__t, ::std::string_view __msg) {
@@ -917,9 +1037,14 @@ template <class _Tp>
 void note_at(const _Tp &__t, ::std::string_view __msg) {
   (void)__query("note_at", __t, __msg);
 }
-template <class _Dp = void>
-void note_at(const token_sequence &__s) { (void)__lquery<_Dp>("note_at", __s); }
+/// A note at the first token of __s whose text is pretty_string_of(__s), as
+/// std::meta::note_at(__s): shows a sequence a macro made.
+template <class _Dp = void> void note_at(const token_sequence &__s) {
+  note_at(__s, pretty_string_of<_Dp>(__s));
+}
 
+// The result type and the decoding of the answer for each result kind of
+// native_queries.def.
 #define __TIN_KIND_info info
 #define __TIN_KIND_bool bool
 #define __TIN_KIND_size ::std::size_t
@@ -945,6 +1070,8 @@ void note_at(const token_sequence &__s) { (void)__lquery<_Dp>("note_at", __s); }
 #define __TIN_RESULT_void(v) (void)(v)
 #define __TIN_RESULT_tokens(v) return __result_tokens(v)
 
+// One function of std::meta::native per row of the table: the query of
+// that name, its arguments encoded by their types.
 #define __TIN_NATIVE_QUERY(__name, __kind)                                     \
   template <class... _Args>                                                    \
   __TIN_KIND_##__kind __name(const _Args &...__a) {                            \
@@ -952,32 +1079,60 @@ void note_at(const token_sequence &__s) { (void)__lquery<_Dp>("note_at", __s); }
   }
 #include <__meta/native_queries.def>
 #undef __TIN_NATIVE_QUERY
+#undef __TIN_KIND_info
+#undef __TIN_KIND_bool
+#undef __TIN_KIND_size
+#undef __TIN_KIND_text
+#undef __TIN_KIND_infos
+#undef __TIN_KIND_access
+#undef __TIN_KIND_offset
+#undef __TIN_KIND_location
+#undef __TIN_KIND_operator
+#undef __TIN_KIND_ordering
+#undef __TIN_KIND_void
+#undef __TIN_KIND_tokens
+#undef __TIN_RESULT_info
+#undef __TIN_RESULT_bool
+#undef __TIN_RESULT_size
+#undef __TIN_RESULT_text
+#undef __TIN_RESULT_infos
+#undef __TIN_RESULT_access
+#undef __TIN_RESULT_offset
+#undef __TIN_RESULT_location
+#undef __TIN_RESULT_operator
+#undef __TIN_RESULT_ordering
+#undef __TIN_RESULT_void
+#undef __TIN_RESULT_tokens
 
 // Results that the table's kinds do not cover.
 template <class _Dp = void>
 access_kind current_access() {
-  return static_cast<access_kind>(__lquery<_Dp>("current_access")[1].template as<long long>());
+  return static_cast<access_kind>(
+      __lazy_query<_Dp>("current_access")[1].template as<long long>());
 }
 template <class _Dp = void>
   requires(__native_preferred<_Dp>)
 token_sequence access_specifier(access_kind __k) {
-  return __result_tokens(__lquery<_Dp>("__native_access_specifier", __k));
+  return __result_tokens(
+      __lazy_query<_Dp>("__native_access_specifier", __k));
 }
 #if defined(__cpp_impl_token_reflections)
 template <class _Dp = void>
 class_key class_key_of(info __d) {
-  return static_cast<class_key>(__lquery<_Dp>("class_key_of", __d)[1].template as<long long>());
+  return static_cast<class_key>(
+      __lazy_query<_Dp>("class_key_of", __d)[1].template as<long long>());
 }
 /// One entry per mem-initializer of the function-body \p __b: what it
 /// initializes and its initializer.
 template <class _Dp = void>
 ::std::vector<::std::pair<info, token_sequence>>
 member_initializers_of(info __b) {
-  auto __l = __lquery<_Dp>("member_initializers_of", __b)[1];
+  auto __l = __lazy_query<_Dp>("member_initializers_of", __b)[1];
   __lazy_t<_Dp, ::std::vector<::std::pair<info, token_sequence>>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.emplace_back(info(__l[__i][0].template as<unsigned long long>(), 0),
-                     token_sequence(info(__l[__i][1].template as<unsigned long long>(), 0), 0));
+    __r.emplace_back(
+        __handles::__info(__l[__i][0].template as<unsigned long long>()),
+        __handles::__sequence(__l[__i][1].template as<unsigned long long>()));
   return __r;
 }
 #endif
@@ -985,8 +1140,9 @@ member_initializers_of(info __b) {
 template <class _Dp = void>
 ::std::vector<::std::pair<::std::string, ::std::string>>
 preprocessor_definitions(info __d) {
-  auto __l = __lquery<_Dp>("preprocessor_definitions", __d)[1];
-  __lazy_t<_Dp, ::std::vector<::std::pair<::std::string, ::std::string>>> __r;
+  auto __l = __lazy_query<_Dp>("preprocessor_definitions", __d)[1];
+  __lazy_t<_Dp, ::std::vector<::std::pair<::std::string, ::std::string>>>
+      __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
     __r.emplace_back(__l[__i][0].template as<::std::string>(),
                      __l[__i][1].template as<::std::string>());
@@ -998,7 +1154,7 @@ template <class _Tp> info reflect_constant(const _Tp &__v) {
       __builtin_ti_native_ref(3, (_Tp *)nullptr);
   if constexpr (__structural<_Tp>) {
     using wire_data = __lazy_t<_Tp, ::std::meta::wire_data>;
-    return __result_info(__lquery<_Tp>(
+    return __result_info(__lazy_query<_Tp>(
         "reflect_constant", __name,
         wire_data::list(
             {wire_data(::std::string_view("v")), __structural_to(__v)})));
@@ -1017,7 +1173,7 @@ template <class _Rg> info reflect_constant_array(const _Rg &__r) {
     ::std::vector<wire_data> __l;
     for (const auto &__x : __r)
       __l.push_back(__structural_to(static_cast<const _Ep &>(__x)));
-    return __result_info(__lquery<_Rg>(
+    return __result_info(__lazy_query<_Rg>(
         "reflect_constant_array", __name,
         wire_data::list({wire_data(::std::string_view("v")),
                          wire_data::list(__l)})));
@@ -1030,15 +1186,15 @@ template <class _Rg> info reflect_constant_array(const _Rg &__r) {
 
 template <class _Dp>
 access_context access_context::current() {
-  return __result_access(__lquery<_Dp>("access_context::current"));
+  return __result_access(__lazy_query<_Dp>("access_context::current"));
 }
 template <class _Dp>
 access_context access_context::unprivileged() {
-  return __result_access(__lquery<_Dp>("access_context::unprivileged"));
+  return __result_access(__lazy_query<_Dp>("access_context::unprivileged"));
 }
 template <class _Dp>
 access_context access_context::via(info __cls) const {
-  return __result_access(__lquery<_Dp>(".via", *this, __cls));
+  return __result_access(__lazy_query<_Dp>(".via", *this, __cls));
 }
 
 // The functions <meta> defines through others (types.h, scope.h), defined
@@ -1057,19 +1213,24 @@ template <class _Dp> info __std_template(const char *__name) {
 }
 /// \p __lead, then the elements of \p __r.
 template <class _Dp, class _Rg>
-__lazy_t<_Dp, ::std::vector<info>> __infos(::std::initializer_list<info> __lead,
-                                           _Rg &&__r) {
+__lazy_t<_Dp, ::std::vector<info>>
+__infos(::std::initializer_list<info> __lead, _Rg &&__r) {
   __lazy_t<_Dp, ::std::vector<info>> __v(__lead);
   for (info __x : __r)
     __v.push_back(__x);
   return __v;
 }
+/// std::<__t><__a...>, a variable template: its value.
 template <class _Dp>
-bool __substitute_bool(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
-  return extract<__lazy_t<_Dp, bool>>(substitute(__std_template<_Dp>(__t), __a));
+bool __substitute_bool(const char *__t,
+                       const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+  return extract<__lazy_t<_Dp, bool>>(
+      substitute(__std_template<_Dp>(__t), __a));
 }
+/// std::<__t><__a...>, an alias template: the type, dealiased.
 template <class _Dp>
-info __substitute_type(const char *__t, const __lazy_t<_Dp, ::std::vector<info>> &__a) {
+info __substitute_type(const char *__t,
+                       const __lazy_t<_Dp, ::std::vector<info>> &__a) {
   return dealias(substitute(__std_template<_Dp>(__t), __a));
 }
 
@@ -1078,26 +1239,35 @@ template <class _Dp = void> bool is_default_constructible_type(info __t) {
 }
 template <class _Dp = void> bool is_copy_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_constructible_type(__u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
+  return is_constructible_type(
+      __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
 }
 template <class _Dp = void> bool is_move_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+  return is_constructible_type(
+      __u, ::std::vector<info>{add_rvalue_reference(__u)});
 }
-template <class _Dp = void> bool is_trivially_default_constructible_type(info __t) {
-  return is_trivially_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+template <class _Dp = void>
+bool is_trivially_default_constructible_type(info __t) {
+  return is_trivially_constructible_type(
+      __t, __lazy_t<_Dp, ::std::vector<info>>());
 }
-template <class _Dp = void> bool is_trivially_copy_constructible_type(info __t) {
+template <class _Dp = void>
+bool is_trivially_copy_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
   return is_trivially_constructible_type(
       __u, ::std::vector<info>{add_lvalue_reference(add_const(__u))});
 }
-template <class _Dp = void> bool is_trivially_move_constructible_type(info __t) {
+template <class _Dp = void>
+bool is_trivially_move_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_trivially_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+  return is_trivially_constructible_type(
+      __u, ::std::vector<info>{add_rvalue_reference(__u)});
 }
-template <class _Dp = void> bool is_nothrow_default_constructible_type(info __t) {
-  return is_nothrow_constructible_type(__t, __lazy_t<_Dp, ::std::vector<info>>());
+template <class _Dp = void>
+bool is_nothrow_default_constructible_type(info __t) {
+  return is_nothrow_constructible_type(
+      __t, __lazy_t<_Dp, ::std::vector<info>>());
 }
 template <class _Dp = void> bool is_nothrow_copy_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
@@ -1106,16 +1276,19 @@ template <class _Dp = void> bool is_nothrow_copy_constructible_type(info __t) {
 }
 template <class _Dp = void> bool is_nothrow_move_constructible_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_nothrow_constructible_type(__u, ::std::vector<info>{add_rvalue_reference(__u)});
+  return is_nothrow_constructible_type(
+      __u, ::std::vector<info>{add_rvalue_reference(__u)});
 }
 
 template <class _Dp = void> bool is_copy_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_assignable_type(add_lvalue_reference(__u), add_lvalue_reference(add_const(__u)));
+  return is_assignable_type(add_lvalue_reference(__u),
+                            add_lvalue_reference(add_const(__u)));
 }
 template <class _Dp = void> bool is_move_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+  return is_assignable_type(add_lvalue_reference(__u),
+                            add_rvalue_reference(__u));
 }
 template <class _Dp = void> bool is_trivially_copy_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
@@ -1124,7 +1297,8 @@ template <class _Dp = void> bool is_trivially_copy_assignable_type(info __t) {
 }
 template <class _Dp = void> bool is_trivially_move_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_trivially_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+  return is_trivially_assignable_type(add_lvalue_reference(__u),
+                                      add_rvalue_reference(__u));
 }
 template <class _Dp = void> bool is_nothrow_copy_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
@@ -1133,16 +1307,19 @@ template <class _Dp = void> bool is_nothrow_copy_assignable_type(info __t) {
 }
 template <class _Dp = void> bool is_nothrow_move_assignable_type(info __t) {
   __lazy_t<_Dp, info> __u = __t;
-  return is_nothrow_assignable_type(add_lvalue_reference(__u), add_rvalue_reference(__u));
+  return is_nothrow_assignable_type(add_lvalue_reference(__u),
+                                    add_rvalue_reference(__u));
 }
 
-template <class _Dp = void> bool is_swappable_with_type(info __dst, info __src) {
+template <class _Dp = void>
+bool is_swappable_with_type(info __dst, info __src) {
   return __substitute_bool<_Dp>("is_swappable_with_v", {__dst, __src});
 }
 template <class _Dp = void> bool is_swappable_type(info __t) {
   return __substitute_bool<_Dp>("is_swappable_v", {__t});
 }
-template <class _Dp = void> bool is_nothrow_swappable_with_type(info __dst, info __src) {
+template <class _Dp = void>
+bool is_nothrow_swappable_with_type(info __dst, info __src) {
   return __substitute_bool<_Dp>("is_nothrow_swappable_with_v", {__dst, __src});
 }
 template <class _Dp = void> bool is_nothrow_swappable_type(info __t) {
@@ -1157,15 +1334,18 @@ template <class _Dp = void> info unwrap_ref_decay(info __t) {
 
 template <class _Rg = ::std::initializer_list<info>>
 bool is_invocable_type(info __t, _Rg &&__args) {
-  return __substitute_bool<_Rg>("is_invocable_v", __infos<_Rg>({__t}, __args));
+  return __substitute_bool<_Rg>("is_invocable_v",
+                                __infos<_Rg>({__t}, __args));
 }
 template <class _Rg = ::std::initializer_list<info>>
 bool is_invocable_r_type(info __r, info __t, _Rg &&__args) {
-  return __substitute_bool<_Rg>("is_invocable_r_v", __infos<_Rg>({__r, __t}, __args));
+  return __substitute_bool<_Rg>("is_invocable_r_v",
+                                __infos<_Rg>({__r, __t}, __args));
 }
 template <class _Rg = ::std::initializer_list<info>>
 bool is_nothrow_invocable_type(info __t, _Rg &&__args) {
-  return __substitute_bool<_Rg>("is_nothrow_invocable_v", __infos<_Rg>({__t}, __args));
+  return __substitute_bool<_Rg>("is_nothrow_invocable_v",
+                                __infos<_Rg>({__t}, __args));
 }
 template <class _Rg = ::std::initializer_list<info>>
 bool is_nothrow_invocable_r_type(info __r, info __t, _Rg &&__args) {
@@ -1178,28 +1358,33 @@ info common_type(_Rg &&__args) {
 }
 template <class _Rg = ::std::initializer_list<info>>
 info common_reference(_Rg &&__args) {
-  return __substitute_type<_Rg>("common_reference_t", __infos<_Rg>({}, __args));
+  return __substitute_type<_Rg>("common_reference_t",
+                                __infos<_Rg>({}, __args));
 }
 template <class _Rg = ::std::initializer_list<info>>
 info invoke_result(info __t, _Rg &&__args) {
-  return __substitute_type<_Rg>("invoke_result_t", __infos<_Rg>({__t}, __args));
+  return __substitute_type<_Rg>("invoke_result_t",
+                                __infos<_Rg>({__t}, __args));
 }
 
 template <class _Dp = void> ::std::size_t tuple_size(info __t) {
-  return extract<__lazy_t<_Dp, ::std::size_t>>(
-      substitute(__std_template<_Dp>("tuple_size_v"), ::std::vector<info>{__t}));
+  return extract<__lazy_t<_Dp, ::std::size_t>>(substitute(
+      __std_template<_Dp>("tuple_size_v"), ::std::vector<info>{__t}));
 }
 template <class _Dp = void> info tuple_element(::std::size_t __i, info __t) {
   return __substitute_type<_Dp>(
-      "tuple_element_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+      "tuple_element_t",
+      {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
 }
 template <class _Dp = void> ::std::size_t variant_size(info __t) {
-  return extract<__lazy_t<_Dp, ::std::size_t>>(
-      substitute(__std_template<_Dp>("variant_size_v"), ::std::vector<info>{__t}));
+  return extract<__lazy_t<_Dp, ::std::size_t>>(substitute(
+      __std_template<_Dp>("variant_size_v"), ::std::vector<info>{__t}));
 }
-template <class _Dp = void> info variant_alternative(::std::size_t __i, info __t) {
+template <class _Dp = void>
+info variant_alternative(::std::size_t __i, info __t) {
   return __substitute_type<_Dp>(
-      "variant_alternative_t", {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
+      "variant_alternative_t",
+      {reflect_constant(__lazy_t<_Dp, ::std::size_t>(__i)), __t});
 }
 
 /// The function, class or namespace of the place of the native call
@@ -1236,7 +1421,7 @@ template <class _Tp>
 struct wire<_Tp> {
   static consteval __lazy_t<_Tp, wire_data> to(const token_sequence &__s) {
     const char *__p = __builtin_ti_native(9, __s.__info());
-    return __lazy_t<_Tp, wire_data>(__wire_get8(__p, __p + 8));
+    return __lazy_t<_Tp, wire_data>(__wire_read64(__p, __p + 8));
   }
   static consteval token_sequence from(const __lazy_t<_Tp, wire_data> &__d) {
     return __native_tokens_of(
@@ -1249,12 +1434,14 @@ template <> struct __native_translation<token_sequence> {
 template <class _Tp>
   requires same_as<_Tp, native::token_sequence>
 struct wire<_Tp> {
-  static constexpr __lazy_t<_Tp, wire_data> to(const native::token_sequence &__s) {
+  static constexpr __lazy_t<_Tp, wire_data>
+  to(const native::token_sequence &__s) {
     return __lazy_t<_Tp, wire_data>(__s.__info().__handle());
   }
-  static constexpr native::token_sequence from(const __lazy_t<_Tp, wire_data> &__d) {
-    return native::token_sequence(
-        native::info(__d.template as<unsigned long long>(), 0), 0);
+  static constexpr native::token_sequence
+  from(const __lazy_t<_Tp, wire_data> &__d) {
+    return native::__handles::__sequence(
+        __d.template as<unsigned long long>());
   }
 };
 } // namespace meta
@@ -1262,7 +1449,7 @@ struct wire<_Tp> {
 
 template <> struct std::hash<std::meta::native::info> {
   ::std::size_t operator()(std::meta::native::info __r) const noexcept {
-    return ::std::hash<unsigned long long>()(__r.__handle());
+    return ::std::hash<unsigned long long>()(__r.__identity());
   }
 };
 

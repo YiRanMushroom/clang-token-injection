@@ -13,8 +13,9 @@
  * compile time by the compiler and at run time by the native code, which is
  * compiled by this compiler with this header.
  *
- * A wire_data is one block of memory holding its encoded bytes: raw memory (std::meta::raw) in constant evaluation, the heap
- * in native code. Each scalar is one store, a list copies its elements' bytes,
+ * A wire_data is one block of memory holding its encoded bytes: raw memory
+ * (std::meta::raw) in constant evaluation, the heap in native code. Each
+ * scalar is one store, a list copies its elements' bytes,
  * and a native call is given the block's address and length; in process the
  * native side reads it in place. The format is private to this header, the
  * code the compiler generates and the compiler (SemaNativeQuery.cpp):
@@ -115,7 +116,8 @@ concept __wire_arithmetic =
 template <class _Dp, class _Tp> struct __lazy {
   using type = _Tp;
 };
-template <class _Dp, class _Tp> using __lazy_t = typename __lazy<_Dp, _Tp>::type;
+template <class _Dp, class _Tp>
+using __lazy_t = typename __lazy<_Dp, _Tp>::type;
 
 // 2^__n in the floating-point type _Tp: exact, or an infinity or zero.
 template <class _Tp> constexpr _Tp __wire_pow2(int __n) {
@@ -149,8 +151,10 @@ constexpr int __wire_step = [] {
 }();
 
 // A number as it crosses: (-1)^__neg * __m * 2^__e (__cls 0), an infinity
-// (1) or a NaN (2). __canonical makes __m odd (0 with __e 0), so that equal
-// values compare equal whatever type they came from.
+// (1), a NaN (2), or (3) an integer whose odd part is wider than 128 bits (an
+// 'I' value only a _BitInt wider than 128 bits holds; as<T> reads it from
+// the words). __canonical makes __m odd (0 with __e 0), so that equal values
+// compare equal whatever type they came from.
 struct __wire_number {
   unsigned char __cls = 0;
   bool __neg = false;
@@ -167,8 +171,6 @@ struct __wire_number {
   }
   constexpr bool operator==(const __wire_number &) const = default;
 };
-// __cls 3: an integer whose odd part is wider than 128 bits (an 'I' value
-// only a _BitInt wider than 128 bits holds; as<T> reads it from the words).
 
 // The width of a bit-precise integer type (a _BitInt wider than 128 bits
 // crosses through the unsigned type of its width, word by word).
@@ -243,7 +245,10 @@ template <class _Tp> constexpr __wire_number __wire_number_of(_Tp __v) {
   return __n;
 }
 
-constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
+// The little-endian 8-byte number at __p, which advances past it; a bad_wire
+// if fewer than 8 bytes are left before __end.
+constexpr unsigned long long __wire_read64(const char *&__p,
+                                           const char *__end) {
   if (__end - __p < 8)
     throw bad_wire("the wire data is truncated");
   unsigned long long __v = 0;
@@ -256,11 +261,12 @@ constexpr unsigned long long __wire_get8(const char *&__p, const char *__end) {
 }
 
 // The memory of a wire_data: one block holding its encoded bytes. In
-// constant evaluation it is raw memory (std::meta::raw, 17.6; the builtins are
-// used directly), at run time (native code) the heap. Either way an address is
-// an integer, and the compiler and native code read a block in place.
+// constant evaluation it is raw memory (the std::meta::raw builtins, called
+// directly), at run time (native code) the heap. Either way an address is an
+// integer, and the compiler and native code read a block in place.
 using __wire_address = unsigned long long;
 
+// Native code: the pointer an address holds.
 inline void *__wire_ptr(__wire_address __a) {
   return reinterpret_cast<void *>(static_cast<__UINTPTR_TYPE__>(__a));
 }
@@ -425,7 +431,8 @@ constexpr void __wire_copy_from(__wire_address __d, const char *__p,
 }
 /// The bytes [__a, __a + __n) as characters (in constant evaluation a new
 /// string literal holding them).
-constexpr ::std::string_view __wire_view(__wire_address __a, ::std::size_t __n) {
+constexpr ::std::string_view __wire_view(__wire_address __a,
+                                         ::std::size_t __n) {
   if consteval {
     return ::std::string_view(__builtin_meta_raw_view(__a, __n), __n);
   } else {
@@ -456,7 +463,7 @@ private:
   // (__view), whose bytes are elsewhere and not freed. 0 when moved from.
   __wire_address __p_ = 0;
 
-  struct __take {}; // the constructor below: not a value
+  struct __take {}; // selects the constructor that adopts the block __p
   constexpr __wire_data(__take, __wire_address __p) : __p_(__p) {}
   constexpr static __wire_address __header(__wire_address __data,
                                            ::std::size_t __n,
@@ -513,6 +520,14 @@ public:
   }
   constexpr ~__wire_data() { __destroy(); }
 
+  /// What the value is: one arithmetic value, one string or a list (each of
+  /// a moved-from wire_data throws bad_wire).
+  constexpr bool is_number() const {
+    __kind __k = __get_kind();
+    return __k != __kind::__str && __k != __kind::__lst;
+  }
+  constexpr bool is_string() const { return __get_kind() == __kind::__str; }
+  constexpr bool is_list() const { return __get_kind() == __kind::__lst; }
   /// The value as _Tp (arithmetic, exactly representable; or std::string).
   template <class _Tp> constexpr _Tp as() const;
   /// The length of the list.
@@ -542,7 +557,8 @@ public:
   constexpr __wire_address __address() const { return __wire_load64(__p_); }
   constexpr ::std::size_t __length() const { return __wire_load64(__p_ + 8); }
   /// A copy of the encoded bytes [__a, __a + __n) (well formed).
-  constexpr static __wire_data __copy_of(__wire_address __a, ::std::size_t __n) {
+  constexpr static __wire_data __copy_of(__wire_address __a,
+                                         ::std::size_t __n) {
     __wire_address __h = __block(__n);
     __wire_copy(__h + 32, __a, __n);
     return __wire_data(__take{}, __h);
@@ -554,8 +570,13 @@ public:
 private:
   // as<_Tp>(), by the kind of _Tp.
   static constexpr const char *__inexact =
-      "std::meta::wire_data::as<T>: the value cannot be represented exactly "
-      "in T";
+      "cannot convert 'std::meta::wire_data' to the requested type: the "
+      "value cannot be represented exactly";
+  // The encoded bytes end too early, or are not an encoding.
+  static constexpr const char *__truncated =
+      "cannot read 'std::meta::wire_data': the bytes are truncated";
+  static constexpr const char *__malformed =
+      "cannot read 'std::meta::wire_data': the bytes are malformed";
   constexpr ::std::string __string() const;
   template <class _Tp>
   constexpr static _Tp __float_of(const __wire_number &__n);
@@ -639,7 +660,8 @@ constexpr __wire_data<_Dp>::__wire_data(::std::string_view __s)
 }
 
 template <class _Dp>
-constexpr __wire_data<_Dp> __wire_data<_Dp>::list(::std::span<const __wire_data> __l) {
+constexpr __wire_data<_Dp>
+__wire_data<_Dp>::list(::std::span<const __wire_data> __l) {
   ::std::size_t __n = 9;
   for (const __wire_data &__e : __l) {
     __e.__get_kind();
@@ -680,7 +702,7 @@ constexpr ::std::size_t __wire_data<_Dp>::__skip(__wire_address __a) {
     return __off;
   }
   }
-  __fail("std::meta::wire_data: malformed data");
+  __fail(__malformed);
 }
 
 template <class _Dp>
@@ -688,10 +710,10 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
                                                     const char *__end) {
   ::std::size_t __left = static_cast<::std::size_t>(__end - __p);
   if (__left == 0)
-    __fail("std::meta::wire_data: truncated data");
+    __fail(__truncated);
   if (*__p == 'a') {
     if (__left < 11)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     unsigned char __c = static_cast<unsigned char>(__p[1]);
     unsigned __s = static_cast<unsigned char>(__p[2]);
     bool __ok = __c == 'f' ? __s == 4 || __s == 8
@@ -699,65 +721,67 @@ constexpr ::std::size_t __wire_data<_Dp>::__measure(const char *__p,
                 : (__c == 'i' || __c == 'u') &&
                       (__s == 1 || __s == 2 || __s == 4 || __s == 8);
     if (!__ok)
-      __fail("std::meta::wire_data: malformed data");
+      __fail(__malformed);
     const char *__q = __p + 3;
-    unsigned long long __c8 = __wire_get8(__q, __end);
+    unsigned long long __c8 = __wire_read64(__q, __end);
     if (__c8 > (__left - 11) / __s)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     return 11 + __c8 * __s;
   }
   switch (static_cast<__kind>(*__p)) {
   case __kind::__sint:
   case __kind::__uint:
     if (__left < 9)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     return 9;
   case __kind::__big: {
     if (__left < 10)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     if (static_cast<unsigned char>(__p[1]) > 1)
-      __fail("std::meta::wire_data: malformed data");
+      __fail(__malformed);
     const char *__q = __p + 2;
-    unsigned long long __c = __wire_get8(__q, __end);
+    unsigned long long __c = __wire_read64(__q, __end);
     if (__c > (__left - 10) / 8)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     return 10 + 8 * __c;
   }
   case __kind::__float: {
     if (__left < 2)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     unsigned char __c = static_cast<unsigned char>(__p[1]) & 0x7f;
     if (__c > 2)
-      __fail("std::meta::wire_data: malformed data");
+      __fail(__malformed);
     if (__c != 0)
       return 2;
     if (__left < 26)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     return 26;
   }
   case __kind::__str: {
     const char *__q = __p + 1;
-    unsigned long long __len = __wire_get8(__q, __end);
+    unsigned long long __len = __wire_read64(__q, __end);
     if (static_cast<unsigned long long>(__end - __q) < __len)
-      __fail("std::meta::wire_data: truncated data");
+      __fail(__truncated);
     return 9 + __len;
   }
   case __kind::__lst: {
     const char *__q = __p + 1;
-    unsigned long long __c = __wire_get8(__q, __end);
+    unsigned long long __c = __wire_read64(__q, __end);
     ::std::size_t __off = 9;
     for (unsigned long long __i = 0; __i != __c; ++__i)
       __off += __measure(__p + __off, __end);
     return __off;
   }
   }
-  __fail("std::meta::wire_data: malformed data");
+  __fail(__malformed);
 }
 
+// A packed list ('a') is a list.
 template <class _Dp>
-constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const {
+constexpr typename __wire_data<_Dp>::__kind
+__wire_data<_Dp>::__get_kind() const {
   if (!__p_)
-    __fail("std::meta::wire_data: use of a moved-from value");
+    __fail("use of a moved-from 'std::meta::wire_data'");
   unsigned char __k = __wire_load8(__bytes());
   return __k == 'a' ? __kind::__lst : static_cast<__kind>(__k);
 }
@@ -765,7 +789,8 @@ constexpr typename __wire_data<_Dp>::__kind __wire_data<_Dp>::__get_kind() const
 template <class _Dp>
 constexpr ::std::size_t __wire_data<_Dp>::size() const {
   if (__get_kind() != __kind::__lst)
-    __fail("std::meta::wire_data::size: not a list");
+    __fail(
+        "cannot take the size of a 'std::meta::wire_data' that is not a list");
   __wire_address __b = __bytes();
   return __wire_load8(__b) == 'a' ? __wire_load64(__b + 3)
                                   : __wire_load64(__b + 1);
@@ -790,20 +815,22 @@ template <class _Tp>
 constexpr ::std::size_t __wire_data<_Dp>::__packed_size() const {
   __get_kind();
   __wire_address __b = __bytes();
-  if (__wire_load8(__b) != 'a' || __wire_load8(__b + 1) != __wire_class<_Tp>() ||
+  if (__wire_load8(__b) != 'a' ||
+      __wire_load8(__b + 1) != __wire_class<_Tp>() ||
       __wire_load8(__b + 2) != sizeof(_Tp))
     return static_cast<::std::size_t>(-1);
   return __wire_load64(__b + 3);
 }
 
 template <class _Dp>
-constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const {
+constexpr __wire_data<_Dp>
+__wire_data<_Dp>::operator[](::std::size_t __i) const {
   if (__get_kind() != __kind::__lst)
-    __fail("std::meta::wire_data::operator[]: not a list");
+    __fail("cannot index a 'std::meta::wire_data' that is not a list");
   __wire_address __b = __bytes();
   if (__wire_load8(__b) == 'a') {
     if (__i >= __wire_load64(__b + 3))
-      __fail("std::meta::wire_data::operator[]: index out of range");
+      __fail("'std::meta::wire_data' index out of range");
     unsigned char __c = __wire_load8(__b + 1);
     unsigned __s = __wire_load8(__b + 2);
     unsigned long long __v = __wire_load_n(__b + 11 + __i * __s, __s);
@@ -824,9 +851,10 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::operator[](::std::size_t __i) const
     }
   }
   if (__i >= __wire_load64(__b + 1))
-    __fail("std::meta::wire_data::operator[]: index out of range");
+    __fail("'std::meta::wire_data' index out of range");
   // The cursor in the header: the element last reached and its offset.
-  ::std::size_t __at = __wire_load64(__p_ + 16), __off = __wire_load64(__p_ + 24);
+  ::std::size_t __at = __wire_load64(__p_ + 16),
+                __off = __wire_load64(__p_ + 24);
   if (__i < __at) {
     __at = 0;
     __off = 9;
@@ -843,10 +871,10 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
   __wire_number __n;
   switch (__get_kind()) {
   case __kind::__lst:
-    __fail("std::meta::wire_data::as<T>: a list is not a value");
+    __fail("cannot convert a 'std::meta::wire_data' list to a value");
   case __kind::__str:
-    __fail("std::meta::wire_data::as<T>: a string is not an arithmetic "
-           "value");
+    __fail("cannot convert a 'std::meta::wire_data' string to an "
+           "arithmetic type");
   case __kind::__sint: {
     long long __v = static_cast<long long>(__wire_load64(__bytes() + 1));
     __n.__neg = __v < 0;
@@ -897,7 +925,7 @@ constexpr __wire_number __wire_data<_Dp>::__number() const {
     __n.__neg = __c & 0x80;
     __n.__cls = __c & 0x7f;
     if (__n.__cls > 2)
-      __fail("std::meta::wire_data: malformed data");
+      __fail(__malformed);
     if (__n.__cls == 0) {
       __n.__e = static_cast<long long>(__wire_load64(__bytes() + 2));
       __n.__m = static_cast<__wire_u128>(__wire_load64(__bytes() + 10))
@@ -917,8 +945,8 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
     return __string();
   } else {
     static_assert(__wire_arithmetic<_Tp>,
-                  "std::meta::wire_data::as<T>: T must be an arithmetic type "
-                  "or std::string");
+                  "'std::meta::wire_data::as<T>' requires 'T' to be an "
+                  "arithmetic type or 'std::string'");
     __wire_number __n = __number();
     if constexpr (__is_floating_point(_Tp))
       return __float_of<_Tp>(__n);
@@ -932,7 +960,8 @@ template <class _Tp> constexpr _Tp __wire_data<_Dp>::as() const {
 template <class _Dp>
 constexpr ::std::string __wire_data<_Dp>::__string() const {
   if (__get_kind() != __kind::__str)
-    __fail("std::meta::wire_data::as<std::string>: not a string");
+    __fail("cannot convert a 'std::meta::wire_data' that is not a "
+           "string to 'std::string'");
   __wire_address __b = __bytes();
   ::std::size_t __n = __wire_load64(__b + 1);
   if consteval {
@@ -1045,8 +1074,9 @@ constexpr _Tp __wire_data<_Dp>::__int_of(const __wire_number &__n) {
   }
 }
 
+// Appends __v to __output as 8 little-endian bytes.
 template <class _Sp>
-constexpr void __wire_put8(_Sp &__output, unsigned long long __v) {
+constexpr void __wire_append64(_Sp &__output, unsigned long long __v) {
   for (int __i = 0; __i < 8; ++__i)
     __output.push_back(static_cast<char>((__v >> (8 * __i)) & 0xff));
 }
@@ -1058,7 +1088,8 @@ constexpr void __wire_data<_Dp>::__serialize(::std::string &__output) const {
 }
 
 template <class _Dp>
-constexpr __wire_data<_Dp> __wire_data<_Dp>::__parse(const char *&__p, const char *__end) {
+constexpr __wire_data<_Dp> __wire_data<_Dp>::__parse(const char *&__p,
+                                                     const char *__end) {
   ::std::size_t __n = __measure(__p, __end);
   __wire_address __h = __block(__n);
   __wire_copy_from(__h + 32, __p, __n);
@@ -1069,11 +1100,14 @@ constexpr __wire_data<_Dp> __wire_data<_Dp>::__parse(const char *&__p, const cha
 template <class _Dp>
 __wire_data<_Dp> __wire_data<_Dp>::__view(const char *__p, ::std::size_t __n) {
   if (__measure(__p, __p + __n) != __n)
-    __fail("std::meta::wire_data: malformed data");
+    __fail(__malformed);
   return __wire_data(__take{}, __header(reinterpret_cast<__UINTPTR_TYPE__>(__p),
                                         __n, __wire_alloc(32)));
 }
 
+/// How a value of type T crosses between the program and native code: a
+/// specialization has static wire_data to(const T &) and, to be read back
+/// as T, static T from(const wire_data &).
 template <class _Tp> struct wire;
 
 /// Whether _Tp crosses: wire<_Tp> is defined and has to and from.
@@ -1126,12 +1160,15 @@ template <class _Tp> consteval bool __wire_is_std(string_view __name) {
   return __p == ^^::std;
 }
 
+// _Tp is not cv-qualified and not a reference.
 template <class _Tp>
 concept __wire_object = same_as<_Tp, remove_cvref_t<_Tp>>;
 
 // The arithmetic types.
 template <__wire_arithmetic _Tp> struct wire<_Tp> {
-  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) { return __lazy_t<_Tp, wire_data>(__v); }
+  static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__v) {
+    return __lazy_t<_Tp, wire_data>(__v);
+  }
   static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     return __d.template as<_Tp>();
   }
@@ -1177,7 +1214,8 @@ template <> struct translate_wire<::std::string_view> {
 template <class _Tp, ::std::size_t _Ext>
   requires __wire_sendable<remove_cv_t<_Tp>>
 struct wire<::std::span<_Tp, _Ext>> {
-  static constexpr __lazy_t<_Tp, wire_data> to(const ::std::span<_Tp, _Ext> &__v) {
+  static constexpr __lazy_t<_Tp, wire_data>
+  to(const ::std::span<_Tp, _Ext> &__v) {
     if constexpr (__wire_packable<remove_cv_t<_Tp>>)
       return __lazy_t<_Tp, wire_data>::__packed(__v.data(), __v.size());
     ::std::vector<__lazy_t<_Tp, wire_data>> __l;
@@ -1191,9 +1229,11 @@ struct translate_wire<::std::span<_Tp, _Ext>> {
   using type = ::std::vector<remove_cv_t<_Tp>>;
 };
 
-// Every element of a list, rebuilt.
+// Throws bad_wire unless the list __d has exactly __n elements (in
+// wire<_Tp>::from).
 template <class _Tp>
-constexpr void __wire_check_size(const __lazy_t<_Tp, wire_data> &__d, ::std::size_t __n) {
+constexpr void __wire_check_size(const __lazy_t<_Tp, wire_data> &__d,
+                                 ::std::size_t __n) {
   if (__d.size() != __n)
     throw bad_wire(::std::string("std::meta::wire<") +
                    ::std::string(display_string_of(^^_Tp)) +
@@ -1239,7 +1279,8 @@ struct wire<_Tp> {
     if (!__v)
       return __lazy_t<_Tp, wire_data>::list({});
     __lazy_t<_Tp, wire_data> __x = wire<__e>::to(*__v);
-    return __lazy_t<_Tp, wire_data>::list(::std::span<const __lazy_t<_Tp, wire_data>>(&__x, 1));
+    return __lazy_t<_Tp, wire_data>::list(
+        ::std::span<const __lazy_t<_Tp, wire_data>>(&__x, 1));
   }
   static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
     if (__d.size() == 0)
@@ -1258,9 +1299,9 @@ struct wire<_Tp> {
   using __v = typename _Tp::value_type;
   using __e = typename _Tp::error_type;
   static constexpr __lazy_t<_Tp, wire_data> to(const _Tp &__x) {
-    __lazy_t<_Tp, wire_data> __l[] = {__lazy_t<_Tp, wire_data>(__x.has_value()),
-                       __x.has_value() ? wire<__v>::to(*__x)
-                                       : wire<__e>::to(__x.error())};
+    __lazy_t<_Tp, wire_data> __l[] = {
+        __lazy_t<_Tp, wire_data>(__x.has_value()),
+        __x.has_value() ? wire<__v>::to(*__x) : wire<__e>::to(__x.error())};
     return __lazy_t<_Tp, wire_data>::list(__l);
   }
   static constexpr _Tp from(const __lazy_t<_Tp, wire_data> &__d) {
@@ -1301,8 +1342,7 @@ struct wire<_Tp> {
   }
 };
 
-// The other standard containers: a list of the elements (for a map, each
-// element is the list {key, value}).
+// Whether _Tp is one of the standard containers below.
 template <class _Tp>
 consteval bool __wire_is_std_container() {
   for (string_view __n :
@@ -1314,6 +1354,8 @@ consteval bool __wire_is_std_container() {
   return false;
 }
 
+// The element type of a container as it crosses: value_type, or
+// pair<key, mapped> for a map (whose value_type has a const key).
 template <class _Tp> struct __wire_element {
   using type = typename _Tp::value_type;
 };
@@ -1324,6 +1366,8 @@ struct __wire_element<_Tp> {
       pair<typename _Tp::key_type, typename _Tp::mapped_type>;
 };
 
+// The other standard containers: a list of the elements (for a map, each
+// element is the list {key, value}).
 template <class _Tp>
   requires __wire_object<_Tp> && (__wire_is_std_container<_Tp>()) &&
            __wire_crosses<typename __wire_element<_Tp>::type>

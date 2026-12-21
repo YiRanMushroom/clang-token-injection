@@ -2974,9 +2974,11 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
       reachesConsumerWithEnclosing(Pos, Ctx.Owner);
   assert((!Ctx.InPlace || Pos == InjectedPosition::DeclarationSeq ||
           Pos == InjectedPosition::MemberSpecification ||
-          Pos == InjectedPosition::StatementSeq) ==
+          Pos == InjectedPosition::StatementSeq ||
+          Pos == InjectedPosition::Expression) ==
              (Pos != InjectedPosition::Decorators) &&
-         "only sequences are parsed in place; decorators always are");
+         "only sequences and trial expressions are parsed in place; "
+         "decorators always are");
   // Injected tokens never declare the entity of a decorated declaration
   // being parsed around them (a hook of on_substitution that runs while its
   // declarator is parsed, say); decorators parsed for it are its own.
@@ -3023,6 +3025,9 @@ bool TokenInjectionParser::ParseInjected(InjectedPosition Pos,
     break;
   case InjectedPosition::StatementVariable:
     parseStatementVariable(IPS, Toks, Ctx, Result);
+    break;
+  case InjectedPosition::Parameters:
+    parseParameters(IPS, Toks, Ctx, Result);
     break;
   }
   return IPS.succeeded();
@@ -3072,6 +3077,7 @@ bool TokenInjectionParser::reachesConsumerWithEnclosing(
   case InjectedPosition::TypeId:
   case InjectedPosition::Enumerators:
   case InjectedPosition::StatementVariable:
+  case InjectedPosition::Parameters:
     return false;
   }
   return DC->getRedeclContext()->isFileContext() && isBeingParsed(DC);
@@ -3137,6 +3143,26 @@ void TokenInjectionParser::parseMemberSpecification(
     injectIntoOpenClass(IPS, Toks, Ctx, Result);
 }
 
+/// The consumer walks a class's static data members and nested classes when
+/// it sees the class. It has seen a complete class already, so what is added
+/// to it is handed over here: a static data member, which may be a definition
+/// (an inline one), and a nested class, with those of its own. A class
+/// instantiated from a template is not walked: the consumer sees the static
+/// data members of the template through their instantiation, an added one
+/// only here.
+void TokenInjectionParser::handOverAddedMembers(const CXXRecordDecl *Class,
+                                                bool Complete, DeclGroupRef G) {
+  bool Instantiated =
+      Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation;
+  if (!Complete && !Instantiated)
+    return;
+  for (Decl *D : G) {
+    auto *VD = dyn_cast<VarDecl>(D);
+    if ((VD && VD->isStaticDataMember()) || (Complete && isa<CXXRecordDecl>(D)))
+      P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(D));
+  }
+}
+
 void TokenInjectionParser::parseInjectedMembers(InjectedParseScope &IPS,
                                                 CXXRecordDecl *Class,
                                                 AccessSpecifier AS,
@@ -3154,15 +3180,8 @@ void TokenInjectionParser::parseInjectedMembers(InjectedParseScope &IPS,
     ParsedAttributes AccessAttrs(P.AttrFactory);
     Parser::DeclGroupPtrTy G = P.ParseCXXClassMemberDeclarationWithPragmas(
         AS, AccessAttrs, TagType, Class);
-    // A static data member of a class instantiated from a template: the
-    // consumer sees those of the template through their instantiation, this
-    // one only here (a class not instantiated is walked by the consumer with
-    // its members).
-    if (G && !CheckingWellFormed &&
-        Class->getTemplateSpecializationKind() == TSK_ImplicitInstantiation)
-      for (Decl *D : G.get())
-        if (auto *VD = dyn_cast<VarDecl>(D); VD && VD->isStaticDataMember())
-          P.Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(VD));
+    if (G && !CheckingWellFormed)
+      handOverAddedMembers(Class, Complete, G.get());
     // Before the next one, which may name what it declared.
     if (Complete)
       P.Actions.OpenEntity().checkCompleteClassAddition();
@@ -3517,7 +3536,10 @@ void TokenInjectionParser::parseExpression(InjectedParseScope &IPS,
                                            ArrayRef<Token> Toks,
                                            const InjectionContext &Ctx,
                                            InjectedResult &Result) {
-  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
+  // In place, the tokens continue the outer parse (a well-formedness trial
+  // of a (consteval { })).
+  if (!Ctx.InPlace)
+    IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/true);
   // Template code read at an instantiation (a kept part): its packs first.
   SmallVector<Token, 64> Expanded(Toks.begin(), Toks.end());
   expandPackPatterns(Expanded);
@@ -3681,6 +3703,44 @@ void TokenInjectionParser::parseTypeId(InjectedParseScope &IPS,
   }
   Result.Type =
       TSI ? TSI : P.Actions.Context.getTrivialTypeSourceInfo(Ty, Toks[0].getLocation());
+}
+
+void TokenInjectionParser::parseParameters(InjectedParseScope &IPS,
+                                           ArrayRef<Token> Toks,
+                                           const InjectionContext &Ctx,
+                                           InjectedResult &Result) {
+  // As the parameter-declaration-clause of a member function declared in
+  // the class: its decorators run on the parameters once they are the
+  // function's (SemaDecorator::rewriteInstantiatedParameters).
+  Sema::ContextRAII SavedContext(P.Actions, Ctx.Context);
+  IPS.enterSite(Ctx.Context, Ctx, /*LocalFrames=*/false);
+  IPS.enterScope(Scope::FunctionPrototypeScope | Scope::DeclScope |
+                     Scope::FunctionDeclarationScope,
+                 nullptr, nullptr);
+  IPS.enterTokens(Toks);
+  DeclSpec DS(P.AttrFactory);
+  Declarator Function(DS, ParsedAttributesView::none(),
+                      DeclaratorContext::Member);
+  P.Actions.ActOnStartFunctionDeclarationDeclarator(Function,
+                                                    P.TemplateParameterDepth);
+  ParsedAttributes FirstArgAttrs(P.AttrFactory);
+  SmallVector<DeclaratorChunk::ParamInfo, 8> ParamInfo;
+  SourceLocation EllipsisLoc;
+  if (!IPS.atEnd())
+    P.ParseParameterDeclarationClause(
+        DeclaratorContext::Prototype, FirstArgAttrs, ParamInfo, EllipsisLoc,
+        /*IsACXXFunctionDeclaration=*/false, /*OuterLateParamAttrs=*/nullptr,
+        /*DeferDefaultArgs=*/false, &Function);
+  P.Actions.ActOnFinishFunctionDeclarationDeclarator(Function);
+  if (EllipsisLoc.isValid())
+    P.Diag(EllipsisLoc, diag::err_ti_unexpected_injected_token);
+  if (!IPS.finishUnit(diag::err_ti_unexpected_injected_token) ||
+      EllipsisLoc.isValid()) {
+    IPS.setFailed();
+    return;
+  }
+  for (const DeclaratorChunk::ParamInfo &PI : ParamInfo)
+    Result.Decls.push_back(PI.Param);
 }
 
 void TokenInjectionParser::parseFunctionBody(InjectedParseScope &IPS,
@@ -4629,6 +4689,12 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   Sema::ContextRAII SavedContext(P.Actions, Copy->getLexicalParent());
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  // The members are not part of the expression that needed the class (a
+  // static_assert's condition, a consteval function's body): the immediate
+  // invocations in their initializers are their own.
+  P.Actions.currentEvaluationContext().InImmediateFunctionContext = false;
+  P.Actions.currentEvaluationContext().InImmediateEscalatingFunctionContext =
+      false;
   IPS.enterSite(Parent, At, /*LocalFrames=*/false);
   PackStatementBody Packs;
   SmallVector<Token, 64> Body =
@@ -4716,8 +4782,10 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
   }
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
   // (A local variable is emitted with its function: of a specialization,
-  // whose body is being instantiated.)
-  if (!ReachConsumerWithEnclosing && !Var->isLocalVarDecl())
+  // whose body is being instantiated; a variable of a template, whose
+  // initializer is read as template code, with its specializations.)
+  if (!ReachConsumerWithEnclosing && !Var->isLocalVarDecl() &&
+      !Var->isTemplated())
     Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Var));
 }
 
@@ -4987,6 +5055,8 @@ struct TokenInjectionParser::TrialSession {
   TrialSession(TokenInjectionParser &TIP, Sema &S) : Diagnostics(TIP, S) {}
   DeclContext *Place = nullptr;
   bool InPlace = false;
+  /// The block is (consteval { }): the tokens are an expression.
+  bool Expression = false;
   const InjectionSite *InstantiationSite = nullptr;
   AccessSpecifier Access = AS_none;
   WellFormedDiagnostics Diagnostics;
@@ -5008,6 +5078,7 @@ void TokenInjectionParser::BeginWellFormedTrials(const InjectionSource &Source,
   Sema &S = P.Actions;
   auto T = std::make_unique<TrialSession>(*this, S);
   T->Place = Place;
+  T->Expression = Source.Block && Source.Block->getLocation() == ParenBlockLoc;
   // A consteval block's tokens follow it where the parser is, as do those of
   // a decorator of a local class (in its block); elsewhere (a
   // decorator in a namespace, a block of a template instantiation) the site
@@ -5076,6 +5147,12 @@ void TokenInjectionParser::parseTrialTokens(TrialSession &T,
                                             const InjectionContext &Ctx,
                                             bool InKeptBody) {
   Sema &S = P.Actions;
+  InjectedResult Result;
+  // The tokens of a (consteval { }) are read as the expression it becomes.
+  if (T.Expression) {
+    ParseInjected(InjectedPosition::Expression, Toks, Ctx, Result);
+    return;
+  }
   if (auto *RD = dyn_cast<CXXRecordDecl>(T.Place)) {
     // Members of the class being defined, at the access of the block.
     if (sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD)) {
@@ -5090,7 +5167,6 @@ void TokenInjectionParser::parseTrialTokens(TrialSession &T,
     }
     return;
   }
-  InjectedResult Result;
   ParseInjected(T.Place->isFunctionOrMethod()
                     ? InjectedPosition::StatementSeq
                     : InjectedPosition::DeclarationSeq,

@@ -1,4 +1,4 @@
-//===--- gtl/text - constexpr text helpers for library authors -*- C++ -*-===//
+//===--- gtl/text - constexpr text helpers for library authors --*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -9,10 +9,12 @@
 // gtl/text: constexpr text, where
 // std::to_string and std::format are not.
 //
-//   gtl::to_string(v)   an integer in decimal; a floating value in the
-//                       shortest form that reads back the same (as
-//                       std::to_chars without a format: fixed or scientific,
-//                       whichever is shorter, fixed on a tie; "inf", "nan")
+//   gtl::to_string(v)   an integer in decimal; a floating value as the same
+//                       characters as std::to_chars without a format (the
+//                       shortest form that reads back the same, fixed or
+//                       scientific, whichever is shorter, fixed on a tie; a
+//                       whole number in fixed form with its exact digits;
+//                       "inf", "nan")
 //   gtl::cat(a...)      strings, string views, character pointers,
 //                       characters and arithmetic values, joined
 
@@ -42,10 +44,12 @@ struct __big {
       __v >>= 32;
     }
   }
+  /// Drops the most significant limbs that are zero.
   constexpr void __trim() {
     while (!__l.empty() && __l.back() == 0)
       __l.pop_back();
   }
+  /// *this *= __m.
   constexpr void __mul(std::uint32_t __m) {
     std::uint64_t __c = 0;
     for (std::uint32_t &__x : __l) {
@@ -56,6 +60,7 @@ struct __big {
     if (__c)
       __l.push_back(std::uint32_t(__c));
   }
+  /// *this <<= __n bits.
   constexpr void __shl(unsigned __n) {
     if (__l.empty())
       return;
@@ -72,6 +77,7 @@ struct __big {
     if (__c)
       __l.push_back(__c);
   }
+  /// *this += __o.
   constexpr void __add(const __big &__o) {
     if (__l.size() < __o.__l.size())
       __l.resize(__o.__l.size(), 0u);
@@ -85,6 +91,17 @@ struct __big {
     if (__c)
       __l.push_back(std::uint32_t(__c));
   }
+  /// *this /= __m; returns the remainder.
+  constexpr std::uint32_t __div(std::uint32_t __m) {
+    std::uint64_t __r = 0;
+    for (std::size_t __i = __l.size(); __i-- > 0;) {
+      std::uint64_t __cur = (__r << 32) | __l[__i];
+      __l[__i] = std::uint32_t(__cur / __m);
+      __r = __cur % __m;
+    }
+    __trim();
+    return std::uint32_t(__r);
+  }
   /// *this -= __o; *this >= __o.
   constexpr void __sub(const __big &__o) {
     std::int64_t __b = 0;
@@ -96,6 +113,7 @@ struct __big {
     }
     __trim();
   }
+  /// -1, 0 or 1 as __a <, == or > __b.
   friend constexpr int __cmp(const __big &__a, const __big &__b) {
     if (__a.__l.size() != __b.__l.size())
       return __a.__l.size() < __b.__l.size() ? -1 : 1;
@@ -104,129 +122,208 @@ struct __big {
         return __a.__l[__i] < __b.__l[__i] ? -1 : 1;
     return 0;
   }
+  /// __a + __b.
   friend constexpr __big __sum(__big __a, const __big &__b) {
     __a.__add(__b);
     return __a;
   }
 };
 
+/// A positive finite value as __f * 2^__e exactly, __f an integer of at most
+/// __digits<_Tp> bits; __lower_closer when the gap to the value below is half
+/// the gap to the value above (__f is the least normal significand).
+struct __binary {
+  __detail::__u128 __f;
+  int __e;
+  bool __lower_closer;
+};
+
+/// The positive finite value __v as a __binary.
+template <class _Tp> constexpr __binary __to_binary(_Tp __v) {
+  constexpr int __p = __detail::__digits<_Tp>;
+  // The least exponent of the significand as an integer: subnormals have it.
+  constexpr int __emin = __detail::__min_exponent<_Tp> - __p;
+  // Scaling by 2 is exact.
+  int __e = 0;
+  _Tp __top = _Tp(1);
+  for (int __i = 1; __i < __p; ++__i)
+    __top *= 2; // 2^(p-1)
+  while (__v >= __top * 2) {
+    __v /= 2;
+    ++__e;
+  }
+  while (__v < __top && __e > __emin) {
+    __v *= 2;
+    --__e;
+  }
+  // __v is an integer below 2^p: its bits, from the top.
+  __detail::__u128 __f = 0;
+  _Tp __bit = __top;
+  for (int __i = __p - 1; __i >= 0; --__i, __bit /= 2)
+    if (__v >= __bit) {
+      __v -= __bit;
+      __f |= (__detail::__u128)1 << __i;
+    }
+  return {__f, __e, __f == ((__detail::__u128)1 << (__p - 1)) && __e > __emin};
+}
+
+/// About the decimal exponent of __b: (e + its bits) * log10(2), which
+/// __fractions::__scale corrects.
+constexpr int __estimate_exponent(const __binary &__b) {
+  int __bits = 0;
+  for (__detail::__u128 __t = __b.__f; __t; __t >>= 1)
+    ++__bits;
+  return int((long(__b.__e + __bits) * 30103L) / 100000L);
+}
+
+/// The value and the halfway points to its neighbors as fractions over one
+/// denominator: v = r / s, the points (r - m-) / s and (r + m+) / s. With an
+/// even significand a halfway point reads back to the value, so it counts as
+/// reached.
+struct __fractions {
+  __big __r, __s, __mp, __mm;
+  bool __even;
+
+  constexpr explicit __fractions(const __binary &__b)
+      : __r(__b.__f), __s(1), __mp(1), __mm(1), __even(!(__b.__f & 1)) {
+    unsigned __half = __b.__lower_closer ? 2 : 1;
+    __r.__shl(__half);
+    __s.__shl(__half);
+    if (__b.__lower_closer)
+      __mp.__shl(1);
+    if (__b.__e >= 0) {
+      __r.__shl(unsigned(__b.__e));
+      __mp.__shl(unsigned(__b.__e));
+      __mm.__shl(unsigned(__b.__e));
+    } else {
+      __s.__shl(unsigned(-__b.__e));
+    }
+  }
+
+  /// Whether a comparison with a halfway point, __c, reaches it.
+  constexpr bool __reaches(int __c) const {
+    return __even ? __c >= 0 : __c > 0;
+  }
+
+  /// Whether __times * (r + m+) / s reaches 1.
+  constexpr bool __high_reaches_one(std::uint32_t __times) const {
+    __big __t = __sum(__r, __mp);
+    __t.__mul(__times);
+    return __reaches(__cmp(__t, __s));
+  }
+
+  /// r, m+ and m- times 10.
+  constexpr void __times_ten() {
+    __r.__mul(10);
+    __mp.__mul(10);
+    __mm.__mul(10);
+  }
+
+  /// Scales by 10^-k so that 0.1 <= (r + m+) / s < 1 (as __reaches counts the
+  /// bounds), from __est, about k; returns k.
+  constexpr int __scale(int __est) {
+    for (int __i = 0; __i < __est; ++__i)
+      __s.__mul(10);
+    for (int __i = __est; __i < 0; ++__i)
+      __times_ten();
+    int __k = __est;
+    for (; __high_reaches_one(1); ++__k)
+      __s.__mul(10);
+    for (; !__high_reaches_one(10); --__k)
+      __times_ten();
+    return __k;
+  }
+
+  /// Appends the next digit to __digits; returns whether it is the last: the
+  /// digits so far, rounded down or up, reach a halfway point.
+  constexpr bool __next_digit(std::string &__digits) {
+    __times_ten();
+    int __d = 0;
+    for (; __cmp(__r, __s) >= 0; ++__d)
+      __r.__sub(__s);
+    bool __low = __reaches(__cmp(__mm, __r));
+    bool __high = __reaches(__cmp(__sum(__r, __mp), __s));
+    if (__low && __high) {
+      // Both read back: the nearer, on a tie the even one.
+      __big __twice = __r;
+      __twice.__shl(1);
+      int __c = __cmp(__twice, __s);
+      __d += __c > 0 || (__c == 0 && (__d & 1));
+    } else {
+      __d += __high;
+    }
+    __digits += char('0' + __d);
+    return __low || __high;
+  }
+};
+
+/// The decimal digits of the whole number __b, exactly.
+constexpr std::string __whole_digits(const __binary &__b) {
+  __big __x(__b.__e >= 0 ? __b.__f : __b.__f >> -__b.__e);
+  if (__b.__e > 0)
+    __x.__shl(unsigned(__b.__e));
+  // Nine digits at a time, the least significant first.
+  std::string __rev;
+  do {
+    std::uint32_t __chunk = __x.__div(1000000000u);
+    for (int __i = 0; __i != 9; ++__i, __chunk /= 10)
+      __rev += char('0' + __chunk % 10);
+  } while (!__x.__l.empty());
+  while (__rev.size() > 1 && __rev.back() == '0')
+    __rev.pop_back();
+  return std::string(__rev.rbegin(), __rev.rend());
+}
+
 /// The shortest decimal digits of the positive finite value __v and the
 /// position of the decimal point: __v reads back from 0.__digits * 10^__k.
 template <class _Tp>
 constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
-  constexpr int __p = __detail::__digits<_Tp>;
-  // The least exponent of the significand as an integer: subnormals have it.
-  constexpr int __emin = __detail::__min_exponent<_Tp> - __p;
-  // __v = __f * 2^__e, __f an integer of at most __p bits, exactly (scaling
-  // by 2 is exact).
-  int __e = 0;
-  _Tp __x = __v;
-  _Tp __top = _Tp(1);
-  for (int __i = 1; __i < __p; ++__i)
-    __top *= 2; // 2^(p-1)
-  while (__x >= __top * 2) {
-    __x /= 2;
-    ++__e;
-  }
-  while (__x < __top && __e > __emin) {
-    __x *= 2;
-    --__e;
-  }
-  __detail::__u128 __f = 0;
-  {
-    // __x is an integer below 2^p: its bits, from the top.
-    _Tp __bit = __top;
-    for (int __i = __p - 1; __i >= 0; --__i, __bit /= 2)
-      if (__x >= __bit) {
-        __x -= __bit;
-        __f |= (__detail::__u128)1 << __i;
-      }
-  }
-  bool __even = !(__f & 1);
-  bool __lower_closer = __f == ((__detail::__u128)1 << (__p - 1)) &&
-                        __e > __emin; // the gap below is half the gap above
-  // v = r / s; the halfway points to the neighbors are (r - m-)/s and
-  // (r + m+)/s.
-  __big __r(__f), __s(1), __mp(1), __mm(1);
-  __r.__shl(__lower_closer ? 2 : 1);
-  __s.__shl(__lower_closer ? 2 : 1);
-  if (__lower_closer)
-    __mp.__shl(1);
-  if (__e >= 0) {
-    __r.__shl(unsigned(__e));
-    __mp.__shl(unsigned(__e));
-    __mm.__shl(unsigned(__e));
-  } else {
-    __s.__shl(unsigned(-__e));
-  }
-  // Scale by 10^-k so that 0.1 <= (r + m+)/s < 1 (<= 1 when even).
-  // Estimate k from the binary exponent, then correct it.
-  int __bits = 0;
-  for (__detail::__u128 __t = __f; __t; __t >>= 1)
-    ++__bits;
-  long __est = ((long)(__e + __bits) * 30103L) / 100000L; // log10(2)
-  __k = int(__est);
-  for (long __i = 0; __i < __est; ++__i)
-    __s.__mul(10);
-  for (long __i = __est; __i < 0; ++__i) {
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-  }
-  auto __too_big = [&] {
-    int __c = __cmp(__sum(__r, __mp), __s);
-    return __even ? __c >= 0 : __c > 0;
-  };
-  while (__too_big()) {
-    __s.__mul(10);
-    ++__k;
-  }
-  while (true) {
-    __big __t = __sum(__r, __mp);
-    __t.__mul(10);
-    int __c = __cmp(__t, __s);
-    if (__even ? __c >= 0 : __c > 0)
-      break;
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-    --__k;
-  }
-  // The digits: each step takes the next one; stop as soon as the digits so
-  // far, rounded down or up, are within the halfway points.
+  __binary __b = __to_binary(__v);
+  __fractions __q(__b);
+  __k = __q.__scale(__estimate_exponent(__b));
   __digits.clear();
-  while (true) {
-    __r.__mul(10);
-    __mp.__mul(10);
-    __mm.__mul(10);
-    int __d = 0;
-    while (__cmp(__r, __s) >= 0) {
-      __r.__sub(__s);
-      ++__d;
-    }
-    int __lo = __cmp(__r, __mm);
-    int __hi = __cmp(__sum(__r, __mp), __s);
-    bool __low = __even ? __lo <= 0 : __lo < 0;
-    bool __high = __even ? __hi >= 0 : __hi > 0;
-    if (!__low && !__high) {
-      __digits += char('0' + __d);
-      continue;
-    }
-    if (__low && __high) {
-      __big __twice = __r;
-      __twice.__shl(1);
-      int __c = __cmp(__twice, __s);
-      if (__c > 0 || (__c == 0 && (__d & 1)))
-        ++__d;
-    } else if (__high) {
-      ++__d;
-    }
-    __digits += char('0' + __d);
-    break;
+  while (!__q.__next_digit(__digits)) {
   }
 }
 
-template <class _Tp> constexpr std::string __floating(_Tp __v) {
+/// The fixed form of the positive finite value __v, whose shortest digits
+/// are __d with the decimal point at __k (__shortest).
+template <class _Tp>
+constexpr std::string __fixed_form(_Tp __v, const std::string &__d, int __k) {
+  int __n = int(__d.size());
+  if (__k <= 0)
+    return "0." + std::string(std::size_t(-__k), '0') + __d;
+  if (__k < __n)
+    return __d.substr(0, std::size_t(__k)) + "." +
+           __d.substr(std::size_t(__k));
+  if (__k == __n)
+    return __d;
+  // A whole number beyond its shortest digits: all of them.
+  return __whole_digits(__to_binary(__v));
+}
+
+/// The scientific form (d.ddde+XX, at least two exponent digits) of the
+/// shortest digits __d with the decimal point at __k (__shortest).
+constexpr std::string __scientific_form(const std::string &__d, int __k) {
+  int __x = __k - 1;
+  std::string __sci = __d.substr(0, 1);
+  if (__d.size() > 1)
+    __sci += "." + __d.substr(1);
+  __sci += __x < 0 ? "e-" : "e+";
+  int __ax = __x < 0 ? -__x : __x;
+  std::string __xd;
+  do {
+    __xd.insert(__xd.begin(), char('0' + __ax % 10));
+    __ax /= 10;
+  } while (__ax);
+  if (__xd.size() < 2)
+    __xd.insert(__xd.begin(), '0');
+  return __sci + __xd;
+}
+
+/// The floating value __v as std::to_chars writes it without a format: the
+/// shorter of the fixed and the scientific form, fixed on a tie.
+template <class _Tp> constexpr std::string __floating_to_string(_Tp __v) {
   // The sign bit, also of -0.0 and of a NaN.
   bool __neg = __builtin_signbit(__v);
   if (__v != __v)
@@ -241,32 +338,13 @@ template <class _Tp> constexpr std::string __floating(_Tp __v) {
   std::string __d;
   int __k = 0;
   __shortest(__v, __d, __k);
-  int __n = int(__d.size());
-  std::string __fixed;
-  if (__k <= 0)
-    __fixed = "0." + std::string(std::size_t(-__k), '0') + __d;
-  else if (__k < __n)
-    __fixed = __d.substr(0, std::size_t(__k)) + "." + __d.substr(std::size_t(__k));
-  else
-    __fixed = __d + std::string(std::size_t(__k - __n), '0');
-  int __x = __k - 1;
-  std::string __sci = __d.substr(0, 1);
-  if (__n > 1)
-    __sci += "." + __d.substr(1);
-  __sci += __x < 0 ? "e-" : "e+";
-  int __ax = __x < 0 ? -__x : __x;
-  std::string __xd;
-  do {
-    __xd.insert(__xd.begin(), char('0' + __ax % 10));
-    __ax /= 10;
-  } while (__ax);
-  if (__xd.size() < 2)
-    __xd.insert(__xd.begin(), '0');
-  __sci += __xd;
+  std::string __fixed = __fixed_form(__v, __d, __k);
+  std::string __sci = __scientific_form(__d, __k);
   return __sign + (__sci.size() < __fixed.size() ? __sci : __fixed);
 }
 
-template <class _Tp> constexpr std::string __integer(_Tp __v) {
+/// The integer __v in decimal.
+template <class _Tp> constexpr std::string __integer_to_string(_Tp __v) {
   // The digits from the value itself (a negative one's remainders are not
   // positive), so that no unsigned counterpart is needed: the library has
   // none for some types (__int128 in a strict mode, _BitInt).
@@ -284,17 +362,19 @@ template <class _Tp> constexpr std::string __integer(_Tp __v) {
 
 } // namespace __text
 
+/// __v in decimal: see the header comment.
 template <__detail::__arithmetic _Tp>
 constexpr std::string to_string(_Tp __v) {
   if constexpr (__is_floating_point(_Tp))
-    return __text::__floating(__v);
+    return __text::__floating_to_string(__v);
   else if constexpr (std::is_same_v<_Tp, bool>)
     return __v ? "1" : "0"; // as std::to_string
   else
-    return __text::__integer(__v);
+    return __text::__integer_to_string(__v);
 }
 
 namespace __text {
+/// Appends the piece __a of gtl::cat to __s.
 template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
   using _Dp = std::remove_cvref_t<_Tp>;
   if constexpr (std::is_same_v<_Dp, char>)
@@ -304,12 +384,12 @@ template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
   else if constexpr (__is_arithmetic(_Dp))
     __s += gtl::to_string(__a);
   else
-    static_assert(__is_arithmetic(_Dp),
-                  "a string, string view, character pointer, "
-                  "character or arithmetic value");
+    static_assert(false, "gtl::cat takes strings, string views, character "
+                         "pointers, characters and arithmetic values");
 }
 } // namespace __text
 
+/// The pieces __args joined into one std::string.
 template <class... _Args> constexpr std::string cat(const _Args &...__args) {
   std::string __s;
   (__text::__append(__s, __args), ...);

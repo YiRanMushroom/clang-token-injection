@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the names and source locations metafunction builtins (G1): the checks of their calls
+// Sema for the names and source locations metafunction builtins: the checks of their calls
 // and the MetaSemaImpl services the group uses.
 //
 //===----------------------------------------------------------------------===//

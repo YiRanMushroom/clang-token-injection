@@ -253,10 +253,30 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
   }
   if (Form == TIMacroAttr::OperatorForm)
     noteOperatorMacro();
+  noteMacros(macroKinds(FD, Form, AnyReceiver));
   Expr *Checked =
       Impl ? checkMacroImplementation(SemaRef, FD, Form, Impl) : nullptr;
   FD->addAttr(TIMacroAttr::CreateImplicit(getASTContext(), Checked, Form,
                                           AnyReceiver, FD->getLocation()));
+}
+
+unsigned SemaTokenInjection::macroKinds(const FunctionDecl *FD, unsigned Form,
+                                        bool AnyReceiver) const {
+  unsigned Kinds = 0;
+  if (Form == TIMacroAttr::NoBangForm)
+    Kinds |= PlainMacros;
+  if (Form == TIMacroAttr::ReceiverForm || AnyReceiver)
+    Kinds |= ReceiverMacros;
+  if (FD->getDeclContext()->getRedeclContext()->isRecord())
+    Kinds |= MemberMacros;
+  // A macro named X! whose X is a keyword.
+  if (const IdentifierInfo *II = FD->getIdentifier();
+      II && II->getName().ends_with("!") &&
+      getASTContext()
+          .Idents.get(II->getName().drop_back())
+          .isTIKeywordMacroName())
+    Kinds |= KeywordMacros;
+  return Kinds;
 }
 
 void SemaTokenInjection::checkMacroRedeclaration(FunctionDecl *FD) {
@@ -284,6 +304,7 @@ void SemaTokenInjection::instantiateMacroAttr(
     return;
   if (A->getForm() == TIMacroAttr::OperatorForm)
     noteOperatorMacro();
+  noteMacros(macroKinds(FD, A->getForm(), A->getAnyReceiver()));
   Expr *Impl = A->getImpl();
   if (Impl && Impl->isInstantiationDependent()) {
     EnterExpressionEvaluationContext Eval(
@@ -355,7 +376,8 @@ SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
   // is declared as "name!"); right after '^^' the latter is no call.
   if (!llvm::any_of(Found, isExpressionMacro))
     return std::nullopt;
-  Diag(Found.getNameLoc(), diag::err_ti_macro_reflected) << Range;
+  Diag(Found.getNameLoc(), diag::err_ti_macro_reflected)
+      << Found.getLookupName() << Range;
   return ExprError();
 }
 
@@ -473,7 +495,7 @@ static void diagnoseMixedPosition(Sema &S, SourceLocation Loc,
                                   const NamedDecl *Dots,
                                   const NamedDecl *Typed) {
   S.Diag(Loc, diag::err_ti_macro_mixed_position)
-      << I + 1 << Name.getAsString() << (Typed ? 0 : 1);
+      << I + 1 << Name << (Typed ? 0 : 1);
   S.Diag(Dots->getLocation(), diag::note_ti_macro_position_dots) << I + 1;
   if (Typed)
     S.Diag(Typed->getLocation(), diag::note_ti_macro_position_typed) << I + 1;
@@ -1277,7 +1299,6 @@ const TokenSequence *SemaTokenInjection::callMacro(
     ArrayRef<Token> ReceiverTokens, bool IsArrow,
     ArrayRef<Token> Args, SourceRange Site, StringRef DumpKind,
     const ConstevalBlockDecl **Block) {
-  Sema &S = SemaRef;
   // A call of a constructor declaration (for class template argument
   // deduction) that was read at
   // the definition is not run again by a read of the member list.
@@ -1672,7 +1693,10 @@ const TokenSequence *SemaTokenInjection::evaluateMacroCall(
   if (!Result.EffectsKept) {
     if (Result.isConstant()) {
       Diag(NameLoc, diag::err_ti_macro_bad_result) << Name;
-    } else if (!Result.alreadyDiagnosed()) {
+    } else if (!Result.alreadyDiagnosed() &&
+               !diagnoseEscapedMetaException(Result.Notes, NameLoc,
+                                             /*AtCall=*/true) &&
+               !diagnoseLibraryFailure(Result.Notes, NameLoc)) {
       Diag(NameLoc, diag::err_ti_macro_not_constant) << Name << Site;
       for (const PartialDiagnosticAt &Note : Result.Notes)
         Diag(Note.first, Note.second);

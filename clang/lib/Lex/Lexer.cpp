@@ -875,9 +875,6 @@ unsigned Lexer::getTokenPrefixLength(SourceLocation TokStart, unsigned CharNo,
 /// location should refer to. The default offset (0) produces a source
 /// location pointing just past the end of the token; an offset of 1 produces
 /// a source location pointing to the last character in the token, etc.
-static bool isInTokenInjectionExpansion(SourceLocation Loc,
-                                        const SourceManager &SM);
-
 SourceLocation Lexer::getLocForEndOfToken(SourceLocation Loc, unsigned Offset,
                                           const SourceManager &SM,
                                           const LangOptions &LangOpts) {
@@ -1114,12 +1111,7 @@ StringRef Lexer::getSourceText(CharSourceRange Range,
   return file.substr(beginInfo.second, EndOffs - beginInfo.second);
 }
 
-/// Whether the innermost expansion of \p Loc other than a macro argument
-/// expansion is one of the token injection kinds: tokens injected by a token
-/// sequence or a macro call `name!(...)` are not the expansion of a
-/// preprocessor macro, and the token at the start of their expansion range is
-/// not a macro name.
-static bool isInTokenInjectionExpansion(SourceLocation Loc,
+bool Lexer::isInTokenInjectionExpansion(SourceLocation Loc,
                                         const SourceManager &SM) {
   while (SM.isMacroArgExpansion(Loc))
     Loc = SM.getImmediateExpansionRange(Loc).getBegin();
@@ -2135,6 +2127,15 @@ bool Lexer::LexIdentifierContinue(Token &Result, const char *CurPtr) {
     BufferPtr = CurPtr;
     return true;
   }
+
+  // Token injection: what the parser need not look ahead for, and a keyword
+  // that names a macro (Preprocessor::HandleIdentifier does this for one it
+  // handles).
+  if (LangOpts.TokenInjection && II->getTokenID() == tok::identifier &&
+      !isCallSuffixNext())
+    Result.setFlag(Token::NoCallSuffix);
+  if (II->isTIKeywordMacroName() && !II->isHandleIdentifierCase())
+    PP->convertTIKeywordMacroName(Result, isBangBracketNext());
 
   // Finally, now that we know we have an identifier, pass this off to the
   // preprocessor, which may macro expand it or something.
@@ -3335,36 +3336,83 @@ bool Lexer::LexEndOfFile(Token &Result, const char *CurPtr) {
   return PP->HandleEndOfFile(Result, isPragmaLexer());
 }
 
+/// The first character from \p P on before \p End that is not white space
+/// or in a comment; \p End if there is none.
+static const char *skipSpaceAndComments(const char *P, const char *End) {
+  while (P != End) {
+    if (isWhitespace(*P)) {
+      ++P;
+    } else if (*P == '/' && P + 1 != End && P[1] == '/') {
+      while (P != End && *P != '\n')
+        ++P;
+    } else if (*P == '/' && P + 1 != End && P[1] == '*') {
+      P += 2;
+      while (P != End && !(*P == '*' && P + 1 != End && P[1] == '/'))
+        ++P;
+      if (P == End)
+        return End;
+      P += 2;
+    } else {
+      return P;
+    }
+  }
+  return End;
+}
+
 bool Lexer::isBangBracketNext() const {
   // '!' and an opening bracket of any of the three kinds,
   // white space and comments between them.
-  const char *P = BufferPtr;
-  auto SkipSpace = [&] {
-    while (P != BufferEnd) {
-      if (isWhitespace(*P)) {
-        ++P;
-      } else if (*P == '/' && P + 1 != BufferEnd && P[1] == '/') {
-        while (P != BufferEnd && *P != '\n')
-          ++P;
-      } else if (*P == '/' && P + 1 != BufferEnd && P[1] == '*') {
-        P += 2;
-        while (P != BufferEnd && !(*P == '*' && P + 1 != BufferEnd &&
-                                   P[1] == '/'))
-          ++P;
-        if (P == BufferEnd)
-          return;
-        P += 2;
-      } else {
-        return;
-      }
-    }
-  };
-  SkipSpace();
+  const char *P = skipSpaceAndComments(BufferPtr, BufferEnd);
   if (P == BufferEnd || *P != '!' || (P + 1 != BufferEnd && P[1] == '='))
     return false;
-  ++P;
-  SkipSpace();
+  P = skipSpaceAndComments(P + 1, BufferEnd);
   return P != BufferEnd && (*P == '(' || *P == '[' || *P == '{');
+}
+
+bool Lexer::isCallSuffixNext() const {
+  const char *P = skipSpaceAndComments(BufferPtr, BufferEnd);
+  if (P == BufferEnd)
+    return true;
+  switch (*P) {
+  // Punctuators that start no '!', '::', '<' or name, and literals. A '?'
+  // may start a trigraph.
+  case '(':
+  case ')':
+  case '[':
+  case ']':
+  case '{':
+  case '}':
+  case ',':
+  case ';':
+  case '=':
+  case '+':
+  case '-':
+  case '*':
+  case '/':
+  case '&':
+  case '|':
+  case '^':
+  case '~':
+  case '>':
+  case '.':
+  case '"':
+  case '\'':
+  case '0':
+  case '1':
+  case '2':
+  case '3':
+  case '4':
+  case '5':
+  case '6':
+  case '7':
+  case '8':
+  case '9':
+    return false;
+  case '?':
+    return P + 1 != BufferEnd && P[1] == '?';
+  default:
+    return true;
+  }
 }
 
 /// peekNextPPToken - Return std::nullopt if there are no more tokens in the

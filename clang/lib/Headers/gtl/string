@@ -11,12 +11,12 @@
 // characters are in raw memory, and each operation on them is one primitive,
 // not interpreted character loops. Not built in.
 //
-// It converts to std::string_view and std::string and is a piece of id,
-// str_lit and tokenize. A string_view of it is a new string literal (std::meta::raw::
-// view): it stays valid after the string changes. Like every string it is a
-// value, not tokens: \(s) is an error; tokenize(s) gives its tokens
-// and str_lit(s) a string literal. It exists only during constant evaluation:
-// a constexpr variable cannot hold a non-empty one.
+// It converts to std::string_view and std::string and can be a piece passed
+// to std::meta::tokenize, str_lit and id. A string_view of it is a new string
+// literal (std::meta::raw::view): it stays valid after the string changes.
+// Like every string it is a value, not tokens: \(s) is an error; tokenize(s)
+// gives its tokens and str_lit(s) a string literal. It exists only during
+// constant evaluation: a constexpr variable cannot hold a non-empty one.
 // gtl::identifier_of(r) is identifier_of(r) as a gtl::string; gtl::cat with a
 // gtl::string argument returns a gtl::string.
 
@@ -55,40 +55,40 @@ concept __view =
     __text_like<_Tp> && !std::is_convertible_v<const _Tp &, const char *>;
 } // namespace __str
 
+/// std::string's interface for constant evaluation, the characters in
+/// std::meta::raw memory.
 class string {
   std::meta::raw::address __p_ = 0;
   std::size_t __n_ = 0;
   std::size_t __cap_ = 0;
-  // A reflection, so the value is consteval-only ([expr.const], P4101): the
-  // object exists only in constant evaluation, so a variable outside an
-  // immediate function context that holds one is ill-formed where it is
-  // declared, and a constexpr function or lambda that holds one is immediate.
+  // Makes the class consteval-only, as gtl::vector's.
   std::meta::info __consteval_only_ = ^^int;
   /// data(): the text as a string literal, made when first asked for after a
   /// change.
   mutable const char *__view_ = nullptr;
 
+  /// The text changed: data() makes a new string literal when next asked.
   consteval void __changed() { __view_ = nullptr; }
-  /// Room for \p __need characters, the text kept.
+  /// Room for __need characters, the text kept.
   consteval void __grow(std::size_t __need) {
     __detail::__raw_grow(__p_, __cap_, __n_, __need, 1, 16);
   }
-  // A position past the end: std::out_of_range, as std::string throws.
-  consteval void __check_pos(std::size_t __pos, const char *__what) const {
+  /// A position past the end: std::out_of_range, as std::string throws.
+  consteval void __check_pos(std::size_t __pos) const {
     if (__pos > __n_)
-      throw std::out_of_range(__what);
+      throw std::out_of_range("position out of range");
   }
-  /// \p __len more characters at the end, to fill; returns where they start.
+  /// __len more characters at the end, to fill; returns where they start.
   /// The common change, without __open's general case.
   consteval std::meta::raw::address __extend(std::size_t __len) {
     std::size_t __n = __n_;
     if (__n + __len > __cap_)
       __grow(__n + __len);
     __n_ = __n + __len;
-    __view_ = nullptr;
+    __changed();
     return __p_ + __n;
   }
-  /// Makes [__pos, __pos + __count) a gap of \p __len characters to fill.
+  /// Makes [__pos, __pos + __count) a gap of __len characters to fill.
   consteval void __open(std::size_t __pos, std::size_t __count,
                         std::size_t __len) {
     if (__count > __n_ - __pos)
@@ -96,9 +96,55 @@ class string {
     std::size_t __tail = __n_ - __pos - __count;
     __grow(__n_ - __count + __len);
     if (__tail && __len != __count)
-      std::meta::raw::copy(__p_ + __pos + __len, __p_ + __pos + __count, __tail);
+      std::meta::raw::copy(__p_ + __pos + __len, __p_ + __pos + __count,
+                           __tail);
     __n_ = __n_ - __count + __len;
     __changed();
+  }
+  /// A search for the evaluator's characters __s, in place: each place of its
+  /// first character (raw::find), then the rest compared.
+  consteval std::size_t __find_text(std::string_view __s,
+                                    std::size_t __pos) const {
+    if (__pos > __n_ || __s.size() > __n_ - __pos)
+      return npos;
+    if (__s.empty())
+      return __pos;
+    unsigned char __c = static_cast<unsigned char>(__s[0]);
+    std::size_t __last = __n_ - __s.size();
+    while (__pos <= __last) {
+      std::size_t __k = __last - __pos + 1;
+      std::size_t __j = std::meta::raw::find(__p_ + __pos, __k, __c);
+      if (__j == __k)
+        return npos;
+      __pos += __j;
+      if (std::meta::raw::compare(__p_ + __pos, __s) == 0)
+        return __pos;
+      ++__pos;
+    }
+    return npos;
+  }
+  /// rfind for the evaluator's characters __s: each last place of its first
+  /// character at or before __pos (raw::rfind), then the rest compared.
+  consteval std::size_t __rfind_text(std::string_view __s,
+                                     std::size_t __pos) const {
+    if (__s.size() > __n_)
+      return npos;
+    std::size_t __i = __n_ - __s.size();
+    if (__pos < __i)
+      __i = __pos;
+    if (__s.empty())
+      return __i;
+    unsigned char __c = static_cast<unsigned char>(__s[0]);
+    for (;;) {
+      std::size_t __j = std::meta::raw::rfind(__p_, __i + 1, __c);
+      if (__j == __i + 1)
+        return npos;
+      if (std::meta::raw::compare(__p_ + __j, __s) == 0)
+        return __j;
+      if (__j == 0)
+        return npos;
+      __i = __j - 1;
+    }
   }
 
 public:
@@ -177,8 +223,7 @@ public:
   consteval string(size_type __n, char __c) { append(__n, __c); }
   consteval string(std::initializer_list<char> __l)
       : string(std::string_view(__l.begin(), __l.size())) {}
-  template <__str::__text_like _Tp>
-    requires(!std::is_convertible_v<const _Tp &, const char *>)
+  template <__str::__view _Tp>
   consteval explicit string(const _Tp &__t)
       : string(std::string_view(__t)) {}
 
@@ -289,9 +334,10 @@ public:
     __changed();
   }
 
-  template <__str::__view _Tp> consteval string &insert(size_type __pos, const _Tp &__t) {
+  template <__str::__view _Tp>
+  consteval string &insert(size_type __pos, const _Tp &__t) {
     std::string_view __s(__t);
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, 0, __s.size());
     std::meta::raw::copy_from(__p_ + __pos, __s);
     return *this;
@@ -299,7 +345,7 @@ public:
   consteval string &insert(size_type __pos, const string &__s) {
     if (this == &__s)
       return insert(__pos, string(__s));
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, 0, __s.__n_);
     if (__s.__n_)
       std::meta::raw::copy(__p_ + __pos, __s.__p_, __s.__n_);
@@ -309,20 +355,20 @@ public:
     return insert(__pos, std::string_view(__s));
   }
   consteval string &insert(size_type __pos, size_type __n, char __c) {
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, 0, __n);
     std::meta::raw::set(__p_ + __pos, static_cast<unsigned char>(__c), __n);
     return *this;
   }
   consteval string &erase(size_type __pos = 0, size_type __n = npos) {
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, __n, 0);
     return *this;
   }
-  template <__str::__view _Tp> consteval string &replace(size_type __pos, size_type __n,
-                                                    const _Tp &__t) {
+  template <__str::__view _Tp>
+  consteval string &replace(size_type __pos, size_type __n, const _Tp &__t) {
     std::string_view __s(__t);
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, __n, __s.size());
     std::meta::raw::copy_from(__p_ + __pos, __s);
     return *this;
@@ -330,7 +376,7 @@ public:
   consteval string &replace(size_type __pos, size_type __n, const string &__s) {
     if (this == &__s)
       return replace(__pos, __n, string(__s));
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, __n, __s.__n_);
     if (__s.__n_)
       std::meta::raw::copy(__p_ + __pos, __s.__p_, __s.__n_);
@@ -341,7 +387,7 @@ public:
   }
   consteval string &replace(size_type __pos, size_type __n, size_type __count,
                             char __c) {
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     __open(__pos, __n, __count);
     std::meta::raw::set(__p_ + __pos, static_cast<unsigned char>(__c), __count);
     return *this;
@@ -366,7 +412,7 @@ public:
 
   // Queries.
   consteval string substr(size_type __pos = 0, size_type __n = npos) const {
-    __check_pos(__pos, "position out of range");
+    __check_pos(__pos);
     if (__n > __n_ - __pos)
       __n = __n_ - __pos;
     string __r;
@@ -376,53 +422,13 @@ public:
     __r.__n_ = __n;
     return __r;
   }
-  /// A search for the evaluator's characters \p __s, in place: each place of
-  /// its first character (raw::find / raw::rfind), then the rest compared.
-  consteval size_type __find_text(std::string_view __s, size_type __pos) const {
-    if (__pos > __n_ || __s.size() > __n_ - __pos)
-      return npos;
-    if (__s.empty())
-      return __pos;
-    unsigned char __c = static_cast<unsigned char>(__s[0]);
-    std::size_t __last = __n_ - __s.size();
-    while (__pos <= __last) {
-      std::size_t __k = __last - __pos + 1;
-      std::size_t __j = std::meta::raw::find(__p_ + __pos, __k, __c);
-      if (__j == __k)
-        return npos;
-      __pos += __j;
-      if (std::meta::raw::compare(__p_ + __pos, __s) == 0)
-        return __pos;
-      ++__pos;
-    }
-    return npos;
-  }
-  consteval size_type __rfind_text(std::string_view __s, size_type __pos) const {
-    if (__s.size() > __n_)
-      return npos;
-    std::size_t __i = __n_ - __s.size();
-    if (__pos < __i)
-      __i = __pos;
-    if (__s.empty())
-      return __i;
-    unsigned char __c = static_cast<unsigned char>(__s[0]);
-    for (;;) {
-      std::size_t __j = std::meta::raw::rfind(__p_, __i + 1, __c);
-      if (__j == __i + 1)
-        return npos;
-      if (std::meta::raw::compare(__p_ + __j, __s) == 0)
-        return __j;
-      if (__j == 0)
-        return npos;
-      __i = __j - 1;
-    }
-  }
   consteval size_type find(const string &__s, size_type __pos = 0) const {
     if (__pos > __n_)
       return npos;
     return std::meta::raw::search(__p_, __n_, __s.__p_, __s.__n_, __pos);
   }
-  template <__str::__view _Tp> consteval size_type find(const _Tp &__t, size_type __pos = 0) const {
+  template <__str::__view _Tp>
+  consteval size_type find(const _Tp &__t, size_type __pos = 0) const {
     return __find_text(std::string_view(__t), __pos);
   }
   consteval size_type find(const char *__s, size_type __pos = 0) const {
@@ -443,7 +449,8 @@ public:
       __i = __pos;
     if (__s.__n_ == 0)
       return __i;
-    // The last place of its first character at or before __i, then the rest.
+    // As __rfind_text, comparing raw memory, so that no view is made: the
+    // last place of its first character at or before __i, then the rest.
     unsigned char __c = std::meta::raw::load<unsigned char>(__s.__p_);
     for (;;) {
       std::size_t __j = std::meta::raw::rfind(__p_, __i + 1, __c);
@@ -456,8 +463,8 @@ public:
       __i = __j - 1;
     }
   }
-  template <__str::__view _Tp> consteval size_type rfind(const _Tp &__t,
-                                                     size_type __pos = npos) const {
+  template <__str::__view _Tp>
+  consteval size_type rfind(const _Tp &__t, size_type __pos = npos) const {
     return __rfind_text(std::string_view(__t), __pos);
   }
   consteval size_type rfind(const char *__s, size_type __pos = npos) const {
@@ -469,22 +476,49 @@ public:
         std::meta::raw::rfind(__p_, __k, static_cast<unsigned char>(__c));
     return __j == __k ? npos : __j;
   }
-  consteval bool starts_with(std::string_view __s) const {
+  // starts_with, ends_with and contains take a gtl::string (compared in raw
+  // memory, so that no view is made), a string view, a character pointer or
+  // a character, as find does.
+  consteval bool starts_with(const string &__s) const {
+    return __s.__n_ <= __n_ &&
+           std::meta::raw::compare(__p_, __s.__p_, __s.__n_) == 0;
+  }
+  template <__str::__view _Tp>
+  consteval bool starts_with(const _Tp &__t) const {
+    std::string_view __s(__t);
     return __s.size() <= __n_ && std::meta::raw::compare(__p_, __s) == 0;
+  }
+  consteval bool starts_with(const char *__s) const {
+    return starts_with(std::string_view(__s));
   }
   consteval bool starts_with(char __c) const {
     return __n_ != 0 && (*this)[0] == __c;
   }
-  consteval bool ends_with(std::string_view __s) const {
+  consteval bool ends_with(const string &__s) const {
+    return __s.__n_ <= __n_ &&
+           std::meta::raw::compare(__p_ + (__n_ - __s.__n_), __s.__p_,
+                                   __s.__n_) == 0;
+  }
+  template <__str::__view _Tp>
+  consteval bool ends_with(const _Tp &__t) const {
+    std::string_view __s(__t);
     return __s.size() <= __n_ &&
            std::meta::raw::compare(__p_ + (__n_ - __s.size()), __s) == 0;
+  }
+  consteval bool ends_with(const char *__s) const {
+    return ends_with(std::string_view(__s));
   }
   consteval bool ends_with(char __c) const {
     return __n_ != 0 && (*this)[__n_ - 1] == __c;
   }
-  consteval bool contains(std::string_view __s) const {
+  consteval bool contains(const string &__s) const {
     return find(__s) != npos;
   }
+  template <__str::__view _Tp>
+  consteval bool contains(const _Tp &__t) const {
+    return find(__t) != npos;
+  }
+  consteval bool contains(const char *__s) const { return find(__s) != npos; }
   consteval bool contains(char __c) const { return find(__c) != npos; }
   consteval int compare(const string &__s) const {
     std::size_t __m = __n_ < __s.__n_ ? __n_ : __s.__n_;
@@ -507,12 +541,14 @@ public:
 
   // Comparison and concatenation, also with what converts to string_view.
   friend consteval bool operator==(const string &__a, const string &__b) {
-    return __a.__n_ == __b.__n_ && std::meta::raw::compare(__a.__p_, __b.__p_, __a.__n_) == 0;
+    return __a.__n_ == __b.__n_ &&
+           std::meta::raw::compare(__a.__p_, __b.__p_, __a.__n_) == 0;
   }
   template <__str::__text_like _Tp>
   friend consteval bool operator==(const string &__a, const _Tp &__b) {
     std::string_view __v(__b);
-    return __a.__n_ == __v.size() && std::meta::raw::compare(__a.__p_, __v) == 0;
+    return __a.__n_ == __v.size() &&
+           std::meta::raw::compare(__a.__p_, __v) == 0;
   }
   friend consteval std::strong_ordering operator<=>(const string &__a,
                                                     const string &__b) {
@@ -561,6 +597,7 @@ consteval string identifier_of(std::meta::info __r) {
 }
 
 namespace __str {
+/// As __text::__append, also taking gtl::string, into a gtl::string.
 template <class _Tp> consteval void __append(gtl::string &__s, const _Tp &__a) {
   using _Dp = std::remove_cvref_t<_Tp>;
   if constexpr (std::is_same_v<_Dp, char>)
@@ -572,9 +609,8 @@ template <class _Tp> consteval void __append(gtl::string &__s, const _Tp &__a) {
   else if constexpr (__is_arithmetic(_Dp))
     __s += std::string_view(gtl::to_string(__a));
   else
-    static_assert(__is_arithmetic(_Dp),
-                  "a string, string view, character pointer, "
-                  "character or arithmetic value");
+    static_assert(false, "gtl::cat takes strings, string views, character "
+                         "pointers, characters and arithmetic values");
 }
 } // namespace __str
 

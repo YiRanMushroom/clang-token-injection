@@ -6,7 +6,7 @@
 //
 //===----------------------------------------------------------------------===//
 //
-// Sema for the types, traits and layout metafunction builtins (G5): the checks
+// Sema for the types, traits and layout metafunction builtins: the checks
 // of their calls and the MetaSemaImpl services the group uses.
 //
 //===----------------------------------------------------------------------===//

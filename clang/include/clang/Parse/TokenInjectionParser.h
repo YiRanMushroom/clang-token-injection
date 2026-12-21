@@ -57,6 +57,8 @@ public:
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
                                    bool InStatement = false) override;
   void parseParameterDefaultArguments(FunctionDecl *FD) override;
+  void moveParameterDefaultArgument(const ParmVarDecl *From,
+                                    ArrayRef<ParmVarDecl *> To) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(
       const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
@@ -568,16 +570,46 @@ public:
     SmallVector<Expr *, 2> Callables;
     /// The first '@'.
     SourceLocation AtLoc;
+    /// A decorator that takes tokens rewrote the parameter into none.
+    bool Discarded = false;
+    /// In a class template: the decorators that take tokens, and the tokens
+    /// of the parameter-declaration they rewrite for each specialization;
+    /// with a macro, no decorators and the parameter-declaration as written
+    /// from its first '@', read again for each specialization.
+    SmallVector<Expr *, 1> PerSpecialization;
+    const TokenSequence *Tokens = nullptr;
     bool empty() const { return Callables.empty(); }
   };
-  /// Parses the decorators at the current token, if any, of a parameter of a
-  /// function or lambda being declared (\p OfFunction; on a parameter of a
-  /// function type they are an error). One that takes the tokens of the
-  /// declaration, or a macro, is an error.
-  void parseParameterDecorators(ParameterDecorators &Out, bool OfFunction);
+  /// The first parameter of a parameter-declaration-clause that a decorator
+  /// taking tokens or a macro rewrote.
+  struct ParameterRewrites {
+    SourceLocation At;
+    bool ByMacro = false;
+    /// Of a member function: the rewritten parameter-declarations as written
+    /// (TIWrittenParameters).
+    SmallVector<Token, 16> Written;
+  };
+  /// Parses the decorators at the current token, if any, of a parameter of
+  /// the function or lambda \p Function (null: of a function type, where
+  /// they are an error). A decorator that takes tokens, or a macro, rewrites
+  /// the parameter-declaration at once, before it is parsed; noted in
+  /// \p Rewrites.
+  void parseParameterDecorators(ParameterDecorators &Out, Declarator *Function,
+                                ParameterRewrites &Rewrites);
+  /// At the end of the parameter-declaration-clause of \p Function: a
+  /// rewrite in \p Rewrites is an error if a parameter declared with 'auto'
+  /// made \p Function a template.
+  void checkParameterRewrites(Declarator &Function,
+                              const ParameterRewrites &Rewrites);
   /// Gives the parameter \p Param its decorators \p D; they run once its
-  /// function is declared (SemaDecorator::runParameterDecorators).
+  /// function is declared (SemaDecorator::runParameterDecorators), or on
+  /// each specialization of its class.
   void attachParameterDecorators(Decl *Param, const ParameterDecorators &D);
+  /// The cached body \p Body of the member function \p FD defined in its
+  /// class: if decorators rewrite its parameters for each specialization,
+  /// kept for them (TIWrittenBody), and the template's own body becomes
+  /// empty.
+  void keepWrittenBody(FunctionDecl *FD, CachedTokens &Body);
   /// The cached default argument \p Toks (null: none written) of the
   /// decorated parameter \p Param of a function that makes no default
   /// argument wait: read after the decorators of its parameters
@@ -997,14 +1029,18 @@ public:
   bool trySpliceMacroCall(MacroCallSite Site) {
     if (!SpliceSitesActive || NoSplice)
       return false;
-    if (!P.Tok.isAnnotation() && P.Tok.isNot(tok::identifier))
-      if (const IdentifierInfo *II = P.Tok.getIdentifierInfo();
-          II && II->isTIKeywordMacroName())
-        convertKeywordMacroName();
-    return P.Tok.isOneOf(tok::identifier, tok::annot_cxxscope,
-                         tok::coloncolon, tok::annot_template_id,
-                         tok::l_splice, tok::annot_splice, tok::l_paren) &&
-           spliceMacroCall(Site);
+    switch (P.Tok.getKind()) {
+    case tok::identifier:
+    case tok::annot_cxxscope:
+    case tok::coloncolon:
+    case tok::annot_template_id:
+    case tok::l_splice:
+    case tok::annot_splice:
+    case tok::l_paren:
+      return spliceMacroCall(Site);
+    default:
+      return spliceKeywordMacroCall(Site);
+    }
   }
 
   /// Expands the macro calls at the current token, and those their
@@ -1228,6 +1264,10 @@ private:
   void parseInjectedMembers(InjectedParseScope &IPS, CXXRecordDecl *Class,
                             AccessSpecifier AS, bool Complete,
                             InjectedResult &Result);
+  /// Hands what the member-declaration \p G added to \p Class to the
+  /// consumer, if it does not see it with the class.
+  void handOverAddedMembers(const CXXRecordDecl *Class, bool Complete,
+                            DeclGroupRef G);
   /// At a 'namespace' among injected members: diagnoses it and skips it.
   void skipInjectedNamespace();
   /// Parses the late-parsed parts collected in \p PC except the member
@@ -1299,9 +1339,11 @@ private:
   void parseStatementVariable(InjectedParseScope &IPS, ArrayRef<Token> Toks,
                               const InjectionContext &Ctx,
                               InjectedResult &Result);
+  void parseParameters(InjectedParseScope &IPS, ArrayRef<Token> Toks,
+                       const InjectionContext &Ctx, InjectedResult &Result);
 
   /// Exports the namespaces from \p Target outward that an injected
-  /// exported declaration made exported (M1).
+  /// exported declaration made exported.
   void exportInjectedNamespaces(DeclContext *Target);
 
   /// The start of every injection of \p Seq at \p Site: returns false if
@@ -1372,6 +1414,11 @@ private:
   /// tokens come from (the lexer decides it only for the characters of a
   /// file and the tokens of a macro or a token stream).
   void convertKeywordMacroName();
+  /// trySpliceMacroCall at a token that is not a name: a keyword that names
+  /// a macro (the preprocessor makes the keyword of a call written in a file
+  /// an identifier; until such a macro is declared, the call of one in other
+  /// tokens is no valid call).
+  bool spliceKeywordMacroCall(MacroCallSite Site);
 
   /// '( consteval { ... } )' at the current token. The block runs
   /// now, and the whole construct, brackets included, is replaced by the
@@ -1381,6 +1428,9 @@ private:
   /// spliceConstevalBlock is parsing the block: onAfterConstevalBlock leaves
   /// what it queued in ParenBlockTokens.
   bool InParenBlock = false;
+  /// The 'consteval' of the innermost (consteval { }) whose block is being
+  /// parsed or run: is_well_formed there checks an expression.
+  SourceLocation ParenBlockLoc;
   /// A block in a substatement whose statements, in braces, follow it
   /// (onAfterConstevalBlock): onStatementEnd parses them as its compound
   /// statement.
@@ -1762,9 +1812,67 @@ private:
   /// to \p Out: one entry, or two for a decorator macro (its function and
   /// a token sequence literal of its arguments, see TIDecorators). Returns
   /// false after an error (the decorator is skipped). \p OnParameter: of a
-  /// parameter-declaration, where only a decorator that takes a reflection
-  /// is supported.
+  /// parameter-declaration (CurParameter says where a rewrite is allowed).
   bool parseDecorator(SmallVectorImpl<Expr *> &Out, bool OnParameter = false);
+  /// How a parameter-declaration is rewritten by a decorator that takes
+  /// tokens or a macro: as it is parsed, for each specialization of the
+  /// template it is in, or not at all, on a parameter of a function template
+  /// (deduction uses the template's parameters).
+  enum class ParameterRewrite { Now, PerSpecialization, OfTemplate };
+  /// The parameter whose decorators are being parsed.
+  struct ParameterSite {
+    Declarator &Function;
+    ParameterRewrites &Rewrites;
+    ParameterRewrite Mode;
+    /// A macro is called on the parameter (expanded now, or kept with the
+    /// parameter-declaration for each specialization).
+    bool Macro = false;
+  };
+  ParameterSite *CurParameter = nullptr;
+  /// Whether the function or lambda \p Function, whose parameters are
+  /// being parsed, is a template: explicit template parameters, or a
+  /// parameter declared with 'auto' so far.
+  bool declaresTemplate(const Declarator &Function);
+  ParameterRewrite parameterRewriteMode(const Declarator &Function);
+  /// Whether the decorator at \p At (a macro: \p ByMacro) may rewrite the
+  /// current parameter now; an error otherwise.
+  bool canRewriteParameter(SourceLocation At, bool ByMacro);
+  void diagnoseParameterRewriteOfTemplate(Declarator &Function,
+                                          SourceLocation At, bool ByMacro);
+  /// Consumes the tokens of the parameter-declaration at the current token,
+  /// up to the ',' or ')' that ends it (the extent Clang finds for a
+  /// default argument).
+  void collectParameterTokens(SmallVectorImpl<Token> &Out);
+  /// Whether the written rewritten parameters of \p Function are kept for
+  /// its definition outside the class (TIWrittenParameters): a member
+  /// function's declaration, in its class or outside it.
+  static bool keepsWrittenParameters(const Declarator &Function);
+  /// Adds the parameter-declaration \p Written, as written, to those of
+  /// \p Rewrites.
+  static void appendWrittenParameter(ParameterRewrites &Rewrites,
+                                     ArrayRef<Token> Written);
+  /// Reads the parameter-declaration at the current token, from its first
+  /// decorator, into \p Out, and puts it back to be parsed.
+  void readWrittenParameter(SmallVectorImpl<Token> &Out);
+  /// Consumes the body of the function definition at the current token, its
+  /// ctor-initializer and handlers included, into \p Body; false (the error
+  /// reported, the declaration skipped) if its prologue is malformed.
+  bool storeFunctionBody(CachedTokens &Body);
+  /// A member function of a class template defined outside the class, whose
+  /// parameters are rewritten for each specialization: its body as written is
+  /// kept (keepWrittenBody) and \p Body holds the template's own. Input if
+  /// \p FnDecl is not one.
+  BodyAction keepOutOfClassBody(Decl *FnDecl, CachedTokens &Body);
+  /// Runs the decorators \p Work, which take tokens, on the tokens of the
+  /// parameter-declaration at the current token and puts what they give in
+  /// its place. A decorator that takes a reflection, brought in by then(),
+  /// joins \p Out.
+  void rewriteParameter(SmallVectorImpl<Expr *> &Work,
+                        ParameterDecorators &Out);
+  /// In a class template: keeps \p Work and the tokens of the
+  /// parameter-declaration at the current token in \p Out, for each
+  /// specialization, and leaves the tokens to be parsed as written.
+  void keepParameterTokens(ArrayRef<Expr *> Work, ParameterDecorators &Out);
   /// A decorator after '@' that is not parenthesized: \p Stop is set after
   /// an error that has been dealt with.
   ExprResult parseNamedDecorator(bool &Stop);
@@ -1775,6 +1883,9 @@ private:
   bool spliceDecoratorMacro();
   /// Whether a macro call follows the '@' just consumed, in either form.
   bool decoratorMacroAhead();
+  /// Consumes the macro call after the '@' just consumed, without expanding
+  /// it.
+  void skipDecoratorMacro();
   /// Whether the name at the current token, written without '!', denotes
   /// macros. A nested-name-specifier before it becomes its annotation token.
   bool namesDecoratorMacro();

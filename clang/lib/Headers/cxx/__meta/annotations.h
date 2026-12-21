@@ -1,4 +1,4 @@
-/*===---- __meta/annotations.h - <meta>: annotations (P3394) ---===
+/*===---- __meta/annotations.h - <meta>: annotations (P3394) ---------------===
  *
  * Copyright 2026 Jump Trading LLC
  *
@@ -58,7 +58,9 @@ consteval void remove(info __r) { __builtin_ti_edit(3, __r); }
 /// decorators: a class being defined; a function without a body, a variable
 /// or data member without an initializer, while its decorators run or its
 /// class is being defined. Allowed in any constant evaluation.
-consteval bool is_open(info __r) { return __builtin_ti_edit_query(0, __r) != 0; }
+consteval bool is_open(info __r) {
+  return __builtin_ti_edit_query(0, __r) != 0;
+}
 
 } // namespace meta
 } // namespace std
@@ -74,12 +76,14 @@ namespace meta {
 consteval vector<info> annotations_of(info __r) {
   return __gather_members(__r, 8);
 }
-/// \return the annotations of \p __r whose type is the type \p __type
-/// represents, cv-qualifiers ignored (query 8 with the type in the scope
-/// argument).
+
 // Adapted from annotations_of_with_type of brevzin/llvm-project, branch
 // compiler-explorer/barry, commit 954c3daea842, libcxx/include/meta: the
 // filter by type is done natively by the gather.
+
+/// \return the annotations of \p __r whose type is the type \p __type
+/// represents, cv-qualifiers ignored (query 8 with the type in the scope
+/// argument).
 consteval vector<info> annotations_of_with_type(info __r, info __type) {
   return __gather_members(__r, 8, __type);
 }

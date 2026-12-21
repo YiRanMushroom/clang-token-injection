@@ -28,16 +28,9 @@ void TokenInjectionParser::onTokensOf(TokenRecorder::Part Part, Decl *D,
   // The part ends before the current token, which follows it in the source
   // (a ',', ')', ';' or the token after a '}'): the recorder has it already,
   // and unlike the last token of the part it is never the second half of a
-  // split '>>'.
-  std::optional<unsigned> Begin = R->find(First);
-  std::optional<unsigned> End;
-  if (P.Tok.isNot(tok::eof))
-    End = R->find(P.Tok.getLocation());
-  // At the end of a token stream: after the last token consumed.
-  if (!End)
-    if (std::optional<unsigned> Last = R->find(P.PrevTokLocation))
-      End = *Last + 1;
-  if (!Begin || !End || *End <= *Begin)
-    return;
-  R->setPart(Part, D, {*Begin, *End - 1});
+  // split '>>'. At the end of a token stream it ends with the last token
+  // consumed.
+  R->setPartAt(Part, D, First,
+               P.Tok.isNot(tok::eof) ? P.Tok.getLocation() : SourceLocation(),
+               P.PrevTokLocation);
 }

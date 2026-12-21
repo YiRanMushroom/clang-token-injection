@@ -14,9 +14,12 @@
 //
 //   namespace gl {
 //     consteval {
-//       gtl::import_c_macros(gl_macros,
-//                            [](std::string_view n, std::string_view) { return n.starts_with("GL_"); },
-//                            [](std::string_view n) { return std::string(n.substr(3)); });
+//       gtl::import_c_macros(
+//           gl_macros,
+//           [](std::string_view n, std::string_view) {
+//             return n.starts_with("GL_");
+//           },
+//           [](std::string_view n) { return std::string(n.substr(3)); });
 //     }
 //   }
 
@@ -57,13 +60,9 @@ struct keep_name {
   }
 };
 
-/// How import_c_macros declares: exported from the module.
-struct import_options {
-  bool exported = false;
-};
-
 namespace __macros {
 
+/// __s without its leading and trailing spaces.
 consteval std::string_view __trim(std::string_view __s) {
   while (!__s.empty() && __s.front() == ' ')
     __s.remove_prefix(1);
@@ -89,32 +88,21 @@ consteval std::vector<std::string> __parameters(std::string_view __head) {
   return __ps;
 }
 
-/// What a use of a macro made by __plain_macro gives: the preprocessor macro
-/// __name of __defs followed by the arguments of the use (the brackets
-/// included, or nothing), preprocessed with the translation unit and the
-/// place of the use __user; qualified names of the other imported macros in
-/// the arguments as plain ones (__plain_names).
-consteval std::meta::token_sequence
-__c_call(std::meta::info __defs, std::meta::info __user, std::string_view __name,
-         std::meta::token_sequence __args, const char *__qualify,
-         std::meta::info __scope) {
-  return ::gtl::__qualify_result(
-      std::meta::preprocess(__defs, std::meta::translation_unit_of(__user),
-                            std::meta::evaluation_place_of(__user),
-                            std::meta::tokenize(__name) +
-                                ::gtl::__plain_names(__defs, __args, __scope)),
-      __qualify);
-}
-
 /// The implementation of every macro __plain_macro declares: the
-/// preprocessor macro __name of __defs, called as __c_call does (__qualify:
-/// see __qualify_result).
+/// preprocessor macro __name of __defs followed by the arguments of the use
+/// (the brackets included, or nothing), preprocessed with the translation
+/// unit and the place of the use; qualified names of the other imported
+/// macros in the arguments as plain ones (__plain_names), and the names the
+/// result uses qualified as __qualify says (__qualify_result).
 template <std::meta::info __defs, const char *__name, const char *__qualify>
 consteval std::meta::token_sequence
 __c_impl(std::meta::token_sequence, std::meta::token_sequence __a,
-         std::meta::access_context __ctx = std::meta::access_context::current()) {
-  return __c_call(__defs, std::meta::current_preprocessor_context(), __name,
-                  __a, __qualify, __ctx.scope());
+         std::meta::access_context __ctx =
+             std::meta::access_context::current()) {
+  return ::gtl::__import_macro_call(
+      __defs, std::meta::current_preprocessor_context(), __name,
+      /*function_like=*/false, __a, __qualify, /*from_c_import=*/true,
+      __ctx.scope());
 }
 
 /// The tokens declaring the macro __new_name, called without '!',
@@ -143,28 +131,39 @@ consteval std::string __scope_prefix(std::meta::info __scope) {
   std::string __prefix = "::";
   for (; __scope != ^^::; __scope = std::meta::parent_of(__scope))
     if (std::meta::has_identifier(__scope))
-      __prefix = "::" + std::string(std::meta::identifier_of(__scope)) + __prefix;
+      __prefix =
+          "::" + std::string(std::meta::identifier_of(__scope)) + __prefix;
   return __prefix;
 }
 
+/// What qualified name lookup of a name finds, as gtl::declared! counts it
+/// (an overload set is a declaration).
+enum class __lookup_result { __nothing, __plain_macro, __other };
+
 /// What __name is in the scope whose qualified name is __prefix
-/// (__scope_prefix), by qualified name lookup, as gtl::declared! (an
-/// overload set counts): 0 nothing, 1 a macro without '!', 2 anything else.
-consteval int __declared(const std::string &__prefix, std::string_view __name,
-                         std::string &__buf) {
-  __buf = __prefix;
-  __buf += __name;
+/// (__scope_prefix), by qualified name lookup; __scratch holds the
+/// qualified name.
+consteval __lookup_result __lookup_kind(const std::string &__prefix,
+                                        std::string_view __name,
+                                        std::string &__scratch) {
+  __scratch = __prefix;
+  __scratch += __name;
   try {
-    std::meta::info __r = std::meta::lookup(^^::, __buf);
-    return __r == std::meta::info() ? 0 : std::meta::is_macro(__r) ? 1 : 2;
+    std::meta::info __r = std::meta::lookup(^^::, __scratch);
+    if (__r == std::meta::info())
+      return __lookup_result::__nothing;
+    return std::meta::is_macro(__r) ? __lookup_result::__plain_macro
+                                    : __lookup_result::__other;
   } catch (...) {
-    return 2;
+    return __lookup_result::__other;
   }
 }
 
-/// The record of one import_c_macros call where the block stands, by which a
-/// later one knows the macros imported already: the variable
-/// __gtl_imported_<hash of the definitions>_<n>, " name=macro " for each.
+/// The qualified name (__prefix) of the record variable number __n for the
+/// definitions with hash __hash: __gtl_imported_<hash>_<n>. Each
+/// import_c_macros call that imports something declares one where its block
+/// stands, holding " name=macro " for each macro it imported, so that a
+/// later call knows them.
 consteval std::string __record_name(const std::string &__prefix,
                                     std::size_t __hash, std::size_t __n) {
   return __prefix + "__gtl_imported_" + ::gtl::to_string(__hash) + "_" +
@@ -182,17 +181,88 @@ __imported_before(const std::string &__prefix, std::size_t __hash,
         std::meta::lookup(^^::, __record_name(__prefix, __hash, __n));
     if (__r == std::meta::info())
       return __n;
+    // The record is " n1=m1 n2=m2 ": each entry between spaces.
     std::string_view __all = std::meta::extract<const char *>(__r);
-    while (!__all.empty()) {
+    while (__all.size() > 1) {
       std::size_t __sp = __all.find(' ', 1);
       std::string_view __e = __all.substr(1, __sp - 1);
       std::size_t __eq = __e.find('=');
       __dest.try_emplace(__e.substr(0, __eq), __e.substr(__eq + 1));
       __all.remove_prefix(__sp);
-      if (__all.size() == 1)
-        break;
     }
   }
+}
+
+/// What a name means for the macro to import under it: free (a macro without
+/// '!'), taken (only name!), or imported for the same macro already (skipped).
+enum class __name_use { __free, __taken, __skip };
+
+/// What earlier declarations and earlier import_c_macros calls of the same
+/// definitions left where the block stands (the scope __here, as
+/// __scope_prefix gives it); the records are read when first needed.
+struct __earlier_imports {
+  std::string __here;
+  std::size_t __hash;
+  ::gtl::hash_map<std::string_view, std::string_view> __before;
+  bool __read = false;
+  std::size_t __records = 0;
+  std::string __scratch; // for the lookups
+
+  /// Reads the records of earlier calls, once.
+  consteval void __read_records() {
+    if (!__read) {
+      __records = __imported_before(__here, __hash, __before);
+      __read = true;
+    }
+  }
+
+  /// The number of records of earlier calls.
+  consteval std::size_t __count() {
+    __read_records();
+    return __records;
+  }
+
+  /// What __name, declared for __macro, finds: nothing (free); the same
+  /// macro imported before (skip); another macro without '!' (an error);
+  /// anything else (taken).
+  consteval __name_use __use(std::string_view __macro,
+                             const std::string &__name) {
+    __lookup_result __what = __lookup_kind(__here, __name, __scratch);
+    if (__what == __lookup_result::__nothing)
+      return __name_use::__free;
+    __read_records();
+    auto __b = __before.find(__name);
+    if (__b != __before.end() && __b->second == __macro)
+      return __name_use::__skip;
+    if (__what == __lookup_result::__plain_macro)
+      std::meta::library_error(::gtl::cat(
+          "cannot import macro '", __macro, "' as '", __name, "': '", __name,
+          "' is already a different macro declared without '!'"));
+    return __name_use::__taken;
+  }
+};
+
+/// The declaration of the record of a call that imported __result: the
+/// variable __var, " name=macro " for each.
+consteval std::meta::token_sequence
+__record(const std::vector<imported_macro> &__result,
+         const std::string &__var) {
+  std::size_t __size = 1;
+  for (const imported_macro &__im : __result)
+    __size += __im.name.size() + __im.macro.size() + 2;
+  std::string __list;
+  __list.reserve(__size);
+  __list += ' ';
+  for (const imported_macro &__im : __result) {
+    __list += __im.name;
+    __list += '=';
+    __list += __im.macro;
+    __list += ' ';
+  }
+  std::meta::info __value =
+      std::meta::reflect_constant(std::define_static_string(__list));
+  return std::meta::tokenize("inline constexpr const char *", __var, " = ") +
+         ^^{ \(__value); };
 }
 
 /// The names the macros' expansions use, each once, numbered in the order
@@ -229,6 +299,40 @@ consteval void __used_names(const std::meta::token_sequence &__v,
   }
 }
 
+/// The names the expansion of the macro __head of __defs uses (__used_names):
+/// an object-like macro preprocessed by its name, a function-like one called
+/// with its parameter names (no variadic arguments). A call the preprocessor
+/// refuses uses none.
+consteval std::vector<unsigned> __expansion_names(std::meta::info __defs,
+                                                  std::string_view __head,
+                                                  __name_table &__used) {
+  std::vector<unsigned> __mine;
+  std::size_t __lp = __head.find('(');
+  std::string_view __macro = __head.substr(0, __lp);
+  if (__lp == std::string_view::npos) {
+    __used_names(
+        std::meta::preprocess(__defs, {}, {}, std::meta::tokenize(__macro)), {},
+        __used, __mine);
+    return __mine;
+  }
+  std::vector<std::string> __ps = __parameters(__head);
+  std::size_t __n = __ps.size();
+  if (__n && __ps.back().ends_with("..."))
+    --__n;
+  std::string __call(__macro);
+  __call += '(';
+  for (std::size_t __i = 0; __i != __n; ++__i)
+    (__call += __i ? ", " : "") += __ps[__i];
+  __call += ')';
+  try {
+    __used_names(
+        std::meta::preprocess(__defs, {}, {}, std::meta::tokenize(__call)),
+        __ps, __used, __mine);
+  } catch (...) {
+  }
+  return __mine;
+}
+
 /// export using ::name; for each of __names that names an entity of the
 /// global namespace that is not exported; returns, by number,
 /// whether it did.
@@ -237,6 +341,8 @@ __export_used(const __name_table &__names,
               std::vector<std::meta::token_sequence> &__decls) {
   std::vector<char> __exp;
   __exp.reserve(__names.size());
+  // The table iterates in insertion order, which is the numbering: __exp[k]
+  // is name k's flag.
   for (const auto &[__n, __k] : __names) {
     std::meta::info __r;
     bool __overloaded = false;
@@ -273,174 +379,159 @@ __qualify_list(const std::string &__prefix, const std::vector<unsigned> &__mine,
   return __q;
 }
 
+/// A macro import_c_macros selected, waiting for its declaration: the
+/// macros are declared after the exports are known, because with exported
+/// their results name the exported names qualified.
+struct __pending_macro {
+  /// Declared without '!' (else only as name!).
+  bool __plain;
+  bool __function_like;
+  /// With exported: the numbers of the names its expansion uses.
+  std::vector<unsigned> __names;
+};
+
+/// What exported adds: the using-declarations, and what each macro's result
+/// needs to write the exported names qualified.
+struct __exports {
+  /// By number in the name table: whether the name is exported, and the
+  /// name.
+  std::vector<char> __flag;
+  std::vector<std::string_view> __name;
+  /// "::N::" of the namespace the block is in.
+  std::string __prefix;
+  /// export using ::name; for each name that needs it.
+  std::vector<std::meta::token_sequence> __usings;
+};
+
+/// The innermost namespace that is or contains __scope.
+consteval std::meta::info __enclosing_namespace(std::meta::info __scope) {
+  while (!std::meta::is_namespace(__scope))
+    __scope = std::meta::parent_of(__scope);
+  return __scope;
+}
+
+/// With exported: the exports of the names the expansions use (__used),
+/// where the block stands (__scope). The using-declarations declare the
+/// names in the namespace the block is in.
+consteval __exports __export_names(const __name_table &__used,
+                                   std::meta::info __scope) {
+  __exports __ex;
+  __ex.__flag = __export_used(__used, __ex.__usings);
+  __ex.__name.resize(__used.size());
+  for (const auto &[__n, __k] : __used)
+    __ex.__name[__k] = __n;
+  __ex.__prefix = __scope_prefix(__enclosing_namespace(__scope));
+  return __ex;
+}
+
+/// What __name means for the macro __macro: taken if an earlier macro of
+/// this call was renamed to it already (only with a renaming:
+/// __declared_here), else what __earlier finds. A name declared already is
+/// checked before anything is queued: after, each check would parse
+/// everything queued again.
+template <class _Rename>
+consteval __name_use
+__classify(std::string_view __macro, const std::string &__name,
+           ::gtl::hash_map<std::string, unsigned> &__declared_here,
+           __earlier_imports &__earlier) {
+  bool __taken = false;
+  if constexpr (!std::is_same_v<_Rename, keep_name>)
+    __taken = !__declared_here.try_emplace(__name, 0u).second;
+  return __taken ? __name_use::__taken : __earlier.__use(__macro, __name);
+}
+
+/// The declaration of the selected macro __im (__p: how it is declared),
+/// forwarding to __defs; with exported, its result writes the exported
+/// names it uses qualified (__ex).
+consteval std::meta::token_sequence
+__declare(std::meta::info __defs, const imported_macro &__im,
+          const __pending_macro &__p, bool __exported, const __exports &__ex) {
+  std::string __qualify;
+  if (!__p.__names.empty())
+    __qualify =
+        __qualify_list(__ex.__prefix, __p.__names, __ex.__name, __ex.__flag);
+  if (__p.__plain)
+    return __plain_macro(__defs, __im.macro, __im.name, __exported,
+                         __qualify);
+  return ::gtl::__import_macro(__defs, __im.macro, __im.name, __exported,
+                               __qualify, __p.__function_like, true);
+}
+
 } // namespace __macros
 
-/// Declares, for each macro of __defs that __select(name, replacement)
-/// accepts, a macro called without '!' named __rename(name) that
-/// forwards to the preprocessor, where the calling consteval block stands
-/// (exported with __options.exported), and returns what it declared, in the
-/// order of preprocessor_definitions. Nothing is checked: a
-/// macro's meaning is decided where it is used, as in C. A name taken
-/// already, or by an earlier macro, is declared only as name!; a name that
-/// an earlier call (in an earlier consteval block: the queued declarations
-/// of the same block are not declared yet) imported for the same macro of
-/// the same definitions is skipped, and one that is another macro without
-/// '!' is an error. With
-/// __options.exported, the names the macros' results use that are declared
-/// in the global namespace and not exported are exported too (export using
-/// ::name; where the block stands, __scope), and the results write them
-/// qualified (::N::name), so that they work for the importer.
+/// Declares, where the calling consteval block stands, a macro called
+/// without '!' for each macro of __defs that __select(name, replacement)
+/// accepts, named __rename(name), that forwards to the preprocessor; returns
+/// what it declared, in the order of preprocessor_definitions.
+///   - Nothing is checked: a macro's meaning is decided where it is used, as
+///     in C.
+///   - A name taken already, or by an earlier macro of this call, is declared
+///     only as name!.
+///   - A name that an earlier call (in an earlier consteval block: the queued
+///     declarations of the same block are not declared yet) imported for the
+///     same macro of the same definitions is skipped; one that is another
+///     macro without '!' is an error.
+///   - With __options.exported the macros are exported, and so are the names
+///     their results use that are declared in the global namespace and not
+///     exported (export using ::name; where the block stands); the results
+///     write them qualified (::N::name), so that they work for the importer.
+///   - __options.scope: leave it; the default is the calling block's scope.
 template <class _Select = select_all, class _Rename = keep_name>
 consteval std::vector<imported_macro>
 import_c_macros(std::meta::info __defs, _Select __select = {},
-                _Rename __rename = {}, import_options __options = {},
-                std::meta::info __scope =
-                    std::meta::access_context::current().scope()) {
-  using std::meta::token_sequence;
-  using std::meta::tokenize;
+                _Rename __rename = {}, import_options __options = {}) {
   auto __all = std::meta::preprocessor_definitions(__defs);
+  bool __exported = __options.exported;
+  std::meta::info __scope = __options.scope;
   std::vector<imported_macro> __result;
   __result.reserve(__all.size());
-  std::vector<token_sequence> __decls;
-  __decls.reserve(__all.size());
-  ::gtl::hash_map<std::string, unsigned> __declared_here; // with a rename
-  bool __exported = __options.exported;
-  // With __exported: the names the expansions use, and those each macro's
-  // uses, by its index in __result; each macro's result qualifies only its
-  // own.
+  // By index in __result: how each macro is declared.
+  std::vector<__macros::__pending_macro> __pending;
+  __pending.reserve(__all.size());
+  // With exported: the names the expansions use, numbered.
   __macros::__name_table __used;
-  std::vector<std::vector<unsigned>> __names_of;
-  __names_of.reserve(__all.size());
-  // The macros, declared after the exports are known (their results name the
-  // exported names qualified): the index in __decls, and the macro.
-  struct __late_macro {
-    std::size_t decl, result;
-    bool plain, function_like;
-  };
-  std::vector<__late_macro> __late;
-  __late.reserve(__all.size());
+  // The names declared with a rename (a set: the value is unused).
+  ::gtl::hash_map<std::string, unsigned> __declared_here;
   // Where the declarations go, for the lookups of the names taken already.
-  const std::string __here = __macros::__scope_prefix(__scope);
-  std::string __buf;
-  // The macros imported before from these definitions (read when a name is
-  // taken), and the number of records of earlier calls.
-  const std::size_t __hash = ::gtl::hash_code(__defs);
-  ::gtl::hash_map<std::string_view, std::string_view> __before;
-  bool __before_read = false;
-  std::size_t __records = 0;
+  __macros::__earlier_imports __earlier{__macros::__scope_prefix(__scope),
+                                        ::gtl::hash_code(__defs)};
   for (auto [__head, __repl] : __all) {
     std::size_t __lp = __head.find('(');
     std::string_view __macro = __head.substr(0, __lp);
     if (!__select(__macro, __repl))
       continue;
     std::string __name(__rename(__macro));
-    // Two macros renamed to the same name: the second only as name!. A name
-    // declared already (checked before anything is queued: after, each check
-    // would parse everything queued again) also gives only name!.
-    bool __taken = false;
-    if constexpr (!std::is_same_v<_Rename, keep_name>)
-      __taken = !__declared_here.try_emplace(__name, 0u).second;
-    bool __free = !__taken;
-    if (__free) {
-      int __what = __macros::__declared(__here, __name, __buf);
-      __free = __what == 0;
-      if (__what != 0) {
-        // Taken: the same macro imported before is skipped; another macro
-        // without '!' is an error; anything else gives name!.
-        if (!__before_read) {
-          __records = __macros::__imported_before(__here, __hash, __before);
-          __before_read = true;
-        }
-        auto __b = __before.find(__name);
-        if (__b != __before.end() && __b->second == __macro)
-          continue;
-        if (__what == 1)
-          std::meta::library_error(
-              ::gtl::cat("cannot import macro '", __macro, "' as '", __name,
-                         "': '", __name,
-                         "' is already a different macro declared without "
-                         "'!'"));
-      }
-    }
-    // The names its expansion uses: an object-like macro preprocessed by its
-    // name, a function-like one called with its parameter names.
-    std::vector<unsigned> __mine;
-    if (__exported) {
-      if (__lp == std::string_view::npos) {
-        __macros::__used_names(
-            std::meta::preprocess(__defs, {}, {}, tokenize(__macro)), {},
-            __used, __mine);
-      } else {
-        std::vector<std::string> __ps = __macros::__parameters(__head);
-        std::vector<std::string> __args = __ps;
-        if (!__args.empty() && __args.back().ends_with("..."))
-          __args.pop_back(); // no variadic arguments
-        std::string __call(__macro);
-        __call += "(";
-        for (std::size_t __i = 0; __i != __args.size(); ++__i)
-          __call += (__i ? ", " : "") + __args[__i];
-        __call += ")";
-        try {
-          __macros::__used_names(
-              std::meta::preprocess(__defs, {}, {}, tokenize(__call)), __ps,
-              __used, __mine);
-        } catch (...) {
-        }
-      }
-    }
-    __names_of.push_back(std::move(__mine));
-    __late.push_back({__decls.size(), __result.size(), __free,
-                      __lp != std::string_view::npos});
-    __decls.push_back({});
+    __macros::__name_use __use = __macros::__classify<_Rename>(
+        __macro, __name, __declared_here, __earlier);
+    if (__use == __macros::__name_use::__skip)
+      continue;
+    __pending.push_back(
+        {__use == __macros::__name_use::__free, __lp != std::string_view::npos,
+         __exported ? __macros::__expansion_names(__defs, __head, __used)
+                    : std::vector<unsigned>()});
     __result.push_back({std::string(__macro), std::move(__name)});
   }
-  // By number in __used: whether it is exported, and the name.
-  std::vector<char> __exp;
-  std::vector<std::string_view> __name_of;
-  std::string __prefix; // of the namespace the block is in
-  if (__exported) {
-    __exp = __macros::__export_used(__used, __decls);
-    __name_of.resize(__used.size());
-    for (const auto &[__n, __k] : __used)
-      __name_of[__k] = __n;
-    // The using-declarations declare the names where the block stands.
-    std::meta::info __ns = __scope;
-    while (!std::meta::is_namespace(__ns))
-      __ns = std::meta::parent_of(__ns);
-    __prefix = __macros::__scope_prefix(__ns);
-  }
-  for (const __late_macro &__l : __late) {
-    const imported_macro &__im = __result[__l.result];
-    std::string __qualify;
-    if (!__names_of[__l.result].empty())
-      __qualify = __macros::__qualify_list(__prefix, __names_of[__l.result],
-                                           __name_of, __exp);
-    __decls[__l.decl] =
-        __l.plain ? __macros::__plain_macro(__defs, __im.macro, __im.name,
-                                            __exported, __qualify)
-                  : gtl::__import_macro(__defs, __im.macro, __im.name,
-                                        __exported, __qualify,
-                                        __l.function_like, true);
-  }
+  __macros::__exports __ex;
+  if (__exported)
+    __ex = __macros::__export_names(__used, __scope);
+  std::vector<std::meta::token_sequence> __decls;
+  __decls.reserve(__result.size());
+  for (std::size_t __i = 0; __i != __result.size(); ++__i)
+    __decls.push_back(__macros::__declare(__defs, __result[__i], __pending[__i],
+                                          __exported, __ex));
   // The record of this call, for a later one.
-  if (!__result.empty()) {
-    if (!__before_read)
-      __records = __macros::__imported_before(__here, __hash, __before);
-    std::size_t __size = 1;
-    for (const imported_macro &__im : __result)
-      __size += __im.name.size() + __im.macro.size() + 2;
-    std::string __list;
-    __list.reserve(__size);
-    __list += ' ';
-    for (const imported_macro &__im : __result)
-      ((((__list += __im.name) += '=') += __im.macro) += ' ');
-    std::string __var = __macros::__record_name("", __hash, __records);
-    __decls.push_back(
-        tokenize("inline constexpr const char *", __var, " = ") +
-        ^^{ \(::std::meta::reflect_constant(::std::define_static_string(__list))); });
-  }
-  for (const token_sequence &__d : __decls)
+  std::meta::token_sequence __rec;
+  if (!__result.empty())
+    __rec = __macros::__record(
+        __result,
+        __macros::__record_name("", __earlier.__hash, __earlier.__count()));
+  // The macros, then the exports they name, then the record.
+  for (const std::meta::token_sequence &__d : __decls)
     std::meta::queue_injection(__d);
+  for (const std::meta::token_sequence &__u : __ex.__usings)
+    std::meta::queue_injection(__u);
+  if (!__result.empty())
+    std::meta::queue_injection(__rec);
   return __result;
 }
 

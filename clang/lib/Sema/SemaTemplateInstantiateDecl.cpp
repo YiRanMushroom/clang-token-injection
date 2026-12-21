@@ -3573,6 +3573,12 @@ Decl *TemplateDeclInstantiator::VisitFunctionDecl(
       PrincipalDecl->isInIdentifierNamespace(Decl::IDNS_Ordinary))
     PrincipalDecl->setNonMemberOperator();
 
+  // Token injection: the decorators of a block-scope function's parameters
+  // run with the template code around it.
+  if (SemaRef.getLangOpts().Decorators && Function->isLocalExternDecl())
+    SemaRef.TokenInjection().decorators().localFunctionInstantiated(D,
+                                                                    Function);
+
   return Function;
 }
 
@@ -6919,6 +6925,15 @@ void Sema::InstantiateVariableInitializer(
   EnterExpressionEvaluationContext Evaluated(
       *this, Sema::ExpressionEvaluationContext::PotentiallyEvaluated, Var,
       ExpressionEvaluationContextRecord::EK_VariableInit);
+  // The initializer of a variable template specialization or of a static
+  // data member is not a subexpression of the expression that instantiated
+  // it (a static_assert's condition, a constexpr function's body): its
+  // immediate invocations are its own, and run native calls. A local
+  // variable's is part of its function's body.
+  if (!Var->isLocalVarDeclOrParm()) {
+    currentEvaluationContext().InImmediateFunctionContext = false;
+    currentEvaluationContext().InImmediateEscalatingFunctionContext = false;
+  }
   if (sema::hasManifestlyConstantEvaluatedInitializer(*Var))
     sema::enterManifestlyConstantEvaluatedInitializer(*this);
   currentEvaluationContext().InLifetimeExtendingContext =

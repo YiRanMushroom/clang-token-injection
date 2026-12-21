@@ -613,8 +613,10 @@ void Parser::ParseLexedMethodDef(LexedMethod &LM) {
 
   // A body given by the function's own decorators (std::meta::set_body).
   if (TokenInjection && getLangOpts().Decorators && LM.D)
-    if (FunctionDecl *FD = LM.D->getAsFunction())
+    if (FunctionDecl *FD = LM.D->getAsFunction()) {
+      TokenInjection->keepWrittenBody(FD, LM.Toks);
       TokenInjection->takeSetBody(FD, LM.Toks);
+    }
 
   // The body of a member function
   // injected into a class template specialization is read when it is used.

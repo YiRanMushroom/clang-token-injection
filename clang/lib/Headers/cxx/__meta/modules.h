@@ -6,9 +6,11 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Modules: module reflections, add_module_export and is_exported;
- * is_native_module; on __builtin_ti_module and __builtin_ti_module_query (clang/include/clang/Basic/
- * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/MetaModules.cpp).
+ * Modules (-ftoken-injection): current_module, reflect_module!,
+ * add_module_export, is_exported and is_native_module, on
+ * __builtin_ti_module and __builtin_ti_module_query
+ * (clang/include/clang/Basic/BuiltinsTokenInjection.td; evaluated in
+ * clang/lib/AST/Meta/MetaModules.cpp).
  */
 
 #ifndef __CLANG_META_MODULES_H
@@ -45,7 +47,9 @@ consteval reflect_module!(...) = __reflect_module_macro;
 /// declared with export; for the reflection of an imported module, exports
 /// the module as `export import` does. Throws outside a module interface
 /// unit, and where export could not be written.
-consteval void add_module_export(info __r) { (void)__builtin_ti_module(2, __r); }
+consteval void add_module_export(info __r) {
+  (void)__builtin_ti_module(2, __r);
+}
 
 /// Whether the entity __r reflects is exported. Throws for a namespace or
 /// namespace alias and for what is not an entity.

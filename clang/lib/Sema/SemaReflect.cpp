@@ -79,7 +79,8 @@ static bool diagnoseUnreflectableVar(Sema &S, const VarDecl *VD,
   for (const DeclContext *DC = S.CurContext; DC && DC != VD->getDeclContext();
        DC = DC->getParent()) {
     if (const auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && RD->isLambda()) {
-      S.Diag(Range.getBegin(), diag::err_reflect_intervening_lambda) << Range;
+      S.Diag(Range.getBegin(), diag::err_reflect_intervening_lambda)
+          << RD->isLambdaForConstevalBlock() << Range;
       return true;
     }
   }

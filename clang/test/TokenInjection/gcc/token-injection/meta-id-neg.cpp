@@ -11,11 +11,11 @@ using namespace std::meta;
 // clang: a failed precondition is the error of the constant expression (the
 // initializer of the constexpr variable); the reason is a note.
 constexpr auto a = id (1, "x");		// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{the first argument must be a string}}
-constexpr auto b = id ("a b");		// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'a b' is not a valid identifier}}
-constexpr auto c = id ("int");		// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'int' is not a valid identifier}}
-constexpr auto d = id ();		// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'' is not a valid identifier}}
-constexpr auto e = id ("1x");		// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{not a valid identifier}}
-constexpr auto f = id ("x", -1);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{'x-1' is not a valid identifier}}
+constexpr auto b = id ("a b");		// expected-error {{'a b' is not a valid identifier}}
+constexpr auto c = id ("int");		// expected-error {{'int' is not a valid identifier}}
+constexpr auto d = id ();		// expected-error {{'' is not a valid identifier}}
+constexpr auto e = id ("1x");		// expected-error {{not a valid identifier}}
+constexpr auto f = id ("x", -1);	// expected-error {{'x-1' is not a valid identifier}}
 constexpr auto g = id ("x", ^^int);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{arguments must be strings or integers}}
 constexpr auto h = str_lit (nullptr);	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{cannot become a token}}
 constexpr auto i = str_lit (L"wide", u"x");	// expected-error {{must be initialized by a constant expression}} expected-note@*:* {{only of str_lit}}

@@ -27,6 +27,5 @@ consteval seq skip_past(seq, seq) {
   return ^^{ 5 };
 }
 consteval operator-(W, W) = skip_past;
-int d = W{} - W{}; // expected-error {{expansion of macro 'operator-' is not a constant expression}}
+int d = W{} - W{}; // expected-error {{the place is at the end of the input}}
                    // expected-note@-1 {{in call to 'skip_past(}}
-// expected-note@*:* {{the place is at the end of the input}}

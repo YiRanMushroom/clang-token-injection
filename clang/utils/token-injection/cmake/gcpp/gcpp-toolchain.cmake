@@ -17,6 +17,11 @@
 # after CMake's checks of the compiler: for the MSVC ABI CMake finds the compiler's features by compiling
 # with each older standard, where -freflection is an error.
 # CMake 4.5 compiles them for each target that imports them, with its options; nothing is added.
+#
+# CMake finds the standard library's module manifest (for import std) by asking the compiler with none of
+# the project's flags, so a library only those flags find (--gcc-toolchain=, --sysroot=) has none, and
+# import std fails. When CMake's question finds nothing and the same question with the project's flags
+# finds the manifest, this file sets CMAKE_CXX_STDLIB_MODULES_JSON to it.
 if(CMAKE_CXX_COMPILER_LOADED)
   # The end of project().
   get_property(_gcpp_try GLOBAL PROPERTY IN_TRY_COMPILE)
@@ -42,6 +47,60 @@ if(NOT _gcpp_root IN_LIST CMAKE_PREFIX_PATH)
   list(APPEND CMAKE_PREFIX_PATH "${_gcpp_root}")
 endif()
 unset(_gcpp_exe)
+
+# The standard library's module manifest, as the compiler finds it with \p ARGN: empty if none.
+function(_gcpp_stdlib_manifest out lib)
+  execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${ARGN} -print-file-name=${lib}.modules.json
+                  OUTPUT_VARIABLE _path OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+  if(NOT IS_ABSOLUTE "${_path}" OR NOT EXISTS "${_path}")
+    set(_path "")
+  endif()
+  set(${out} "${_path}" PARENT_SCOPE)
+endfunction()
+
+# The manifest of the library the project's flags choose, when only those flags find it. For the MSVC
+# ABI CMake finds the Microsoft library's itself.
+get_property(_gcpp_try GLOBAL PROPERTY IN_TRY_COMPILE)
+if(NOT _gcpp_try AND NOT DEFINED CMAKE_CXX_STDLIB_MODULES_JSON
+   AND NOT CMAKE_CXX_COMPILER_TARGET MATCHES "msvc")
+  # The project's flags: CMAKE_CXX_FLAGS, else the environment's CXXFLAGS (which CMake reads after this
+  # file).
+  if(DEFINED CMAKE_CXX_FLAGS)
+    set(_gcpp_cxxflags "${CMAKE_CXX_FLAGS}")
+  else()
+    set(_gcpp_cxxflags "$ENV{CXXFLAGS}")
+  endif()
+  separate_arguments(_gcpp_flags NATIVE_COMMAND "${_gcpp_cxxflags}")
+  if(CMAKE_CXX_COMPILER_TARGET)
+    list(PREPEND _gcpp_flags "--target=${CMAKE_CXX_COMPILER_TARGET}")
+  endif()
+  if(CMAKE_SYSROOT)
+    list(PREPEND _gcpp_flags "--sysroot=${CMAKE_SYSROOT}")
+  endif()
+  # The library: the flags' -stdlib=, else the driver's default for the host.
+  if(_gcpp_cxxflags MATCHES "-stdlib=libc\\+\\+")
+    set(_gcpp_lib libc++)
+  elseif(_gcpp_cxxflags MATCHES "-stdlib=libstdc\\+\\+" OR NOT CMAKE_HOST_WIN32)
+    set(_gcpp_lib libstdc++)
+  else()
+    set(_gcpp_lib libc++)
+  endif()
+  _gcpp_stdlib_manifest(_gcpp_plain ${_gcpp_lib})
+  if(NOT _gcpp_plain)
+    _gcpp_stdlib_manifest(_gcpp_json ${_gcpp_lib} ${_gcpp_flags})
+    if(_gcpp_json)
+      set(CMAKE_CXX_STDLIB_MODULES_JSON "${_gcpp_json}" CACHE FILEPATH
+          "The standard library's module manifest, found with CMAKE_CXX_FLAGS")
+    endif()
+  endif()
+  unset(_gcpp_cxxflags)
+  unset(_gcpp_flags)
+  unset(_gcpp_lib)
+  unset(_gcpp_plain)
+  unset(_gcpp_json)
+endif()
+unset(_gcpp_try)
+
 if(CMAKE_VERSION VERSION_LESS 4.5)
   # A project's own CMAKE_PROJECT_INCLUDE is still included, after the options.
   if(CMAKE_PROJECT_INCLUDE AND NOT CMAKE_PROJECT_INCLUDE STREQUAL CMAKE_CURRENT_LIST_FILE)

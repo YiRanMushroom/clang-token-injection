@@ -81,12 +81,12 @@ struct Out {
 };
 
 // 15.1: no assignment operator after completion, not only copy and move.
-consteval void asg_fn(info c) { queue_injection(c, ^^{ int operator=(int) { return 0; } }); }  // expected-error {{cannot add an assignment operator to the complete class 'A2'}}
+consteval void asg_fn(info c) { queue_injection(c, ^^{ int operator=(int) { return 0; } }); }
 consteval decorator_result asg(info) { return on_finalize(^^asg_fn); }
-@asg struct A2 { };
-consteval void asgt_fn(info c) { queue_injection(c, ^^{ template <class T> int operator=(T) { return 0; } }); }  // expected-error {{cannot add an assignment operator to the complete class 'A3'}}
+@asg struct A2 { }; // expected-error {{cannot add an assignment operator to the complete class 'A2'}}
+consteval void asgt_fn(info c) { queue_injection(c, ^^{ template <class T> int operator=(T) { return 0; } }); }
 consteval decorator_result asgt(info) { return on_finalize(^^asgt_fn); }
-@asgt struct A3 { };
+@asgt struct A3 { }; // expected-error {{cannot add an assignment operator to the complete class 'A3'}}
 consteval void cmp_fn(info c) { queue_injection(c, ^^{ int operator+=(int) { return 0; } }); }
 consteval decorator_result cmp(info) { return on_finalize(^^cmp_fn); }
 @cmp struct A4 { };                 // compound assignment: allowed for now

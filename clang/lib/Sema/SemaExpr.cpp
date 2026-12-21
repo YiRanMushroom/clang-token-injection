@@ -18823,7 +18823,8 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
     }
 
     if (getLangOpts().CPlusPlus) {
-      if (!Diagnoser.Suppress) {
+      if (!Diagnoser.Suppress &&
+          !TokenInjection().diagnoseEscapedMetaException(Notes, DiagLoc)) {
         Diagnoser.diagnoseNotICE(*this, DiagLoc) << E->getSourceRange();
         for (const PartialDiagnosticAt &Note : Notes)
           Diag(Note.first, Note.second);
@@ -18904,7 +18905,8 @@ Sema::VerifyIntegerConstantExpression(Expr *E, llvm::APSInt *Result,
   }
 
   if (!Folded || CanFold == AllowFoldKind::No) {
-    if (!Diagnoser.Suppress) {
+    if (!Diagnoser.Suppress &&
+        !TokenInjection().diagnoseEscapedMetaException(Notes, DiagLoc)) {
       Diagnoser.diagnoseNotICE(*this, DiagLoc) << E->getSourceRange();
       for (const PartialDiagnosticAt &Note : Notes)
         Diag(Note.first, Note.second);
@@ -19319,7 +19321,9 @@ static void EvaluateAndDiagnoseImmediateInvocation(
 
     assert(FD && FD->isImmediateFunction() &&
            "could not find an immediate function in this expression");
-    if (FD->isInvalidDecl())
+    if (FD->isInvalidDecl() ||
+        SemaRef.TokenInjection().diagnoseEscapedMetaException(
+            Eval.Notes, CE->getBeginLoc()))
       return;
     SemaRef.Diag(CE->getBeginLoc(), diag::err_invalid_consteval_call)
         << FD << FD->isConsteval();
@@ -19588,6 +19592,21 @@ HandleImmediateInvocations(Sema &SemaRef,
   }
   // P4101: consteval-only values (SemaConstevalOnly.h).
   resolveConstevalOnlyLeaves(SemaRef, Rec, Evaluated);
+}
+
+bool sema::evaluateInitializerInvocations(Sema &S, VarDecl *Var) {
+  Sema::ExpressionEvaluationContextRecord &Rec = S.ExprEvalContexts.back();
+  if (Rec.ExprContext !=
+          Sema::ExpressionEvaluationContextRecord::EK_VariableInit ||
+      Rec.ManglingContextDecl != Var ||
+      Rec.ImmediateInvocationCandidates.empty())
+    return false;
+  size_t FailedBefore = S.FailedImmediateInvocations.size();
+  HandleImmediateInvocations(S, Rec);
+  Rec.ImmediateInvocationCandidates.clear();
+  Rec.ReferenceToConsteval.clear();
+  Rec.ConstevalOnlyLeaves.clear();
+  return S.FailedImmediateInvocations.size() == FailedBefore;
 }
 
 void Sema::PopExpressionEvaluationContext() {

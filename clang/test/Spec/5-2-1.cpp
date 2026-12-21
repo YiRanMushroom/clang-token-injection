@@ -22,7 +22,7 @@ using namespace std::meta;
 import a.b;
 import c.d;
 constexpr auto r = reflect_module!(a.b);     // OK: the reflection of module a.b
-constexpr auto q = reflect_module!(x.y);     // expected-error {{expansion of macro 'reflect_module!' is not a constant expression}}
+constexpr auto q = reflect_module!(x.y);     // expected-error {{module x.y is not imported by this translation unit}}
 // expected-note@*:* 0+ {{}}
 
 constexpr auto here = current_module();      // the module this translation unit belongs to;
@@ -34,7 +34,7 @@ static_assert(display_string_of(r) == "a.b");
 // A module reflection can be compared.
 static_assert(r == reflect_module!(a.b));
 static_assert(r != reflect_module!(c.d));
-constexpr auto n = identifier_of(r);         // expected-error {{must be initialized by a constant expression}}
+constexpr auto n = identifier_of(r);         // expected-error {{reflection with has_identifier false}}
 
 //--- unit.cppm
 // expected-no-diagnostics

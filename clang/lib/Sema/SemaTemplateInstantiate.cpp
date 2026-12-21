@@ -2379,8 +2379,15 @@ bool TemplateInstantiator::TransformInjectedTokens(
     if (Class)
       SemaRef.TokenInjection().decorators().flushFinal();
   } else {
+    // In a variadic function template, what the block injects is read as
+    // the pattern's code and substituted.
+    bool AsTemplateCode = SemaRef.TokenInjection().readsAsTemplateCode(
+        Decl::castFromDeclContext(S->getContext()));
     SemaTokenInjection::InstantiationScope Scope(
-        SemaRef.TokenInjection(), mapInjectionSite(S), Parsed);
+        SemaRef.TokenInjection(), mapInjectionSite(S), Parsed,
+        AsTemplateCode ? &TemplateArgs : nullptr,
+        AsTemplateCode ? mapInjectionSite(S, /*AsTemplateCode=*/true)
+                       : InjectionSite());
     // The consteval block: evaluated as it is instantiated, which parses
     // what it injects into Parsed.
     if (Stmt *Generator = S->getGenerator()) {
@@ -4627,7 +4634,7 @@ bool Sema::InstantiateInClassInitializer(
   // of the specialization's member gave it replaces the template's.
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().initializeFieldSpecialization(
-          Instantiation, Pattern, TemplateArgs))
+          PointOfInstantiation, Instantiation, Pattern, TemplateArgs))
     return Instantiation->isInvalidDecl();
 
   // If there is no initializer, we don't need to do anything.

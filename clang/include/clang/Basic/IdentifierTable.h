@@ -230,7 +230,8 @@ class alignas(IdentifierInfoAlignment) IdentifierInfo {
 
   // A keyword that may name a macro (kw ! ( never begins standard
   // code); followed by '!' '(', it is an identifier, the name of a call
-  // (Preprocessor::convertTIKeywordMacroName).
+  // (Preprocessor::convertTIKeywordMacroName, which the lexer calls for a
+  // keyword read from a file).
   LLVM_PREFERRED_TYPE(bool)
   unsigned IsTIKeywordMacroName : 1;
 
@@ -346,10 +347,7 @@ public:
 
   /// Whether this keyword may name a macro.
   bool isTIKeywordMacroName() const { return IsTIKeywordMacroName; }
-  void setIsTIKeywordMacroName() {
-    IsTIKeywordMacroName = true;
-    NeedsHandleIdentifier = true;
-  }
+  void setIsTIKeywordMacroName() { IsTIKeywordMacroName = true; }
 
   void setIsDeprecatedMacro(bool Val) {
     if (IsDeprecatedMacro == Val)
@@ -657,7 +655,7 @@ private:
     NeedsHandleIdentifier = isPoisoned() || hasMacroDefinition() ||
                             isExtensionToken() || isFutureCompatKeyword() ||
                             isOutOfDate() || isImportKeyword() ||
-                            isTIPlainMacro() || isTIKeywordMacroName();
+                            isTIPlainMacro();
   }
 };
 

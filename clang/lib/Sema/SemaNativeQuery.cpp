@@ -300,27 +300,56 @@ SemaNative *SemaNative::exchangeActive(SemaNative *N) {
 // Handles
 //===----------------------------------------------------------------------===//
 
+// A handle: bits 63-42 the generation of its call, 41-21 the number of its
+// identity + 1, 20-0 the number of its value + 1. native::info compares and
+// hashes bits 63-21 (__meta/native.h).
+static constexpr unsigned ValueBits = 21, IdentityBits = 21;
+
+uint64_t SemaNative::QueryFrame::handleOf(size_t Value) const {
+  return uint64_t(Generation) << (IdentityBits + ValueBits) |
+         uint64_t(IdentityOf[Value] + 1) << ValueBits | uint64_t(Value + 1);
+}
+
+size_t SemaNative::QueryFrame::push(const APValue &R, uint32_t Identity) {
+  Handles.push_back(R);
+  IdentityOf.push_back(Identity);
+  return Handles.size() - 1;
+}
+
 uint64_t SemaNative::QueryFrame::add(const APValue &R) {
   if (R.isReflection() && R.getReflection().isNull())
     return 0;
-  auto HandleOf = [&](size_t I) {
-    return (uint64_t(Generation) << 32) | uint64_t(I + 1);
-  };
   // Equal token sequences are not the same tokens: their tokens have origins
-  // of their own (an argument's token, a fresh one), so each gets a handle.
-  if (R.isReflection() && R.getReflection().isTokenSequence()) {
-    Handles.push_back(R);
-    return HandleOf(Handles.size() - 1);
+  // of their own (an argument's token, a fresh one), so each is a value and
+  // an identity of its own.
+  if (R.isReflection() && R.getReflection().isTokenSequence())
+    return handleOf(push(R, Identities++));
+  std::optional<std::pair<unsigned, const void *>> Key;
+  if (R.isReflection()) {
+    ReflectionValue V = R.getReflection();
+    Key.emplace(unsigned(V.getKind()), V.getOpaqueOperand());
+    auto It = ByValue.find(*Key);
+    if (It != ByValue.end())
+      return handleOf(It->second);
   }
   llvm::FoldingSetNodeID ID;
   R.Profile(ID);
   auto &Same = ByHash[ID.computeHash()];
-  for (const auto &[Key, I] : Same)
-    if (Key == ID)
-      return HandleOf(I);
-  Same.emplace_back(std::move(ID), Handles.size());
-  Handles.push_back(R);
-  return HandleOf(Handles.size() - 1);
+  size_t I;
+  auto Equal =
+      llvm::find_if(Same, [&](const auto &E) { return E.first == ID; });
+  if (Equal == Same.end()) {
+    I = push(R, Identities++);
+    Same.emplace_back(std::move(ID), I);
+  } else if (!Key) {
+    return handleOf(Equal->second); // an equal value is the same value
+  } else {
+    // An equal reflection spelled otherwise: a value of its own.
+    I = push(R, IdentityOf[Equal->second]);
+  }
+  if (Key)
+    ByValue[*Key] = I;
+  return handleOf(I);
 }
 
 uint64_t SemaNative::handleFor(const APValue &R, bool ForNextCall) {
@@ -337,7 +366,8 @@ uint64_t SemaNative::handleFor(const APValue &R, bool ForNextCall) {
 }
 
 const APValue *SemaNative::reflectionOf(uint64_t H) const {
-  uint32_t Gen = uint32_t(H >> 32), Index = uint32_t(H);
+  uint32_t Gen = uint32_t(H >> (IdentityBits + ValueBits));
+  size_t Index = size_t(H & ((uint64_t(1) << ValueBits) - 1));
   auto From = [&](const QueryFrame &F) -> const APValue * {
     if (F.Generation != Gen || Index == 0 || Index > F.Handles.size())
       return nullptr;
@@ -1498,7 +1528,8 @@ void addTokenBindings(llvm::StringMap<Binding> &M) {
       selected(TQ, {3}, RK::enum_, NonNegative, "token is not a punctuator");
   M["current_access"] =
       selected(TQ, {6, 0}, RK::enum_, NonNegative,
-               "current_access: the consteval block is not in a class body");
+               "cannot get the current access: the consteval block is not in "
+               "a class body");
   M["pretty_string_of"] = selected(TT, {1}, RK::text);
   M["source_text_of"] =
       selected(TT, {4}, RK::text, nullptr,

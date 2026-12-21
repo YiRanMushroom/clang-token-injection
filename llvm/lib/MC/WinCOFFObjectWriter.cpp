@@ -747,6 +747,12 @@ static bool isAssociative(const COFFSection &Section) {
          COFF::IMAGE_COMDAT_SELECT_ASSOCIATIVE;
 }
 
+/// Whether \p Section is a table of the C runtime's initializers or
+/// terminators (.CRT$XCU and the like), whose entries run in section order.
+static bool isInitializerTable(const COFFSection &Section) {
+  return StringRef(Section.Name).starts_with(".CRT$X");
+}
+
 void WinCOFFWriter::assignSectionNumbers() {
   size_t I = 1;
   auto Assign = [&](COFFSection &Section) {
@@ -759,11 +765,16 @@ void WinCOFFWriter::assignSectionNumbers() {
   // Although it is not explicitly requested by the Microsoft COFF spec,
   // we should avoid emitting forward associative section references,
   // because MSVC link.exe as of 2017 cannot handle that.
+  // The linker keeps section order within one .CRT$X* name, and that order
+  // is the order the dynamic initializers run in, so these sections are
+  // numbered with the associative ones, in the order they were made: an
+  // inline variable's initializer (associative with the variable) runs before
+  // a later variable's (in the plain section), as in the source.
   for (const std::unique_ptr<COFFSection> &Section : Sections)
-    if (!isAssociative(*Section))
+    if (!isAssociative(*Section) && !isInitializerTable(*Section))
       Assign(*Section);
   for (const std::unique_ptr<COFFSection> &Section : Sections)
-    if (isAssociative(*Section))
+    if (isAssociative(*Section) || isInitializerTable(*Section))
       Assign(*Section);
 }
 

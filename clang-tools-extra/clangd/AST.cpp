@@ -724,6 +724,21 @@ const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
   return Macro;
 }
 
+SourceLocation tokenInjectionMacroLocation(ParsedAST &AST,
+                                           const NamedDecl *Macro) {
+  const SourceManager &SM = AST.getSourceManager();
+  const NamedDecl *Target = tokenInjectionMacroTarget(AST, Macro);
+  SourceLocation Loc = nameLocation(*Target, SM);
+  if (Target == Macro || !SM.isInSystemHeader(SM.getExpansionLoc(Loc)))
+    return Loc;
+  // The tokens of a declaration that library code injected are located at
+  // the user's code that ran it (a consteval block).
+  SourceLocation Site = SM.getExpansionLoc(Macro->getLocation());
+  if (Site.isValid() && !SM.isInSystemHeader(Site))
+    return Site;
+  return Loc;
+}
+
 std::string tokenInjectionMacroDefinition(ParsedAST &AST,
                                           const NamedDecl *Macro) {
   const SourceManager &SM = AST.getSourceManager();

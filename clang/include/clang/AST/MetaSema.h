@@ -238,22 +238,7 @@ public:
                   Decl *ContainingDecl, SourceLocation DefinitionLoc) = 0;
 
   //===--------------------------------------------------------------------===//
-  // Annotations
-  //===--------------------------------------------------------------------===//
-
-  /// Appertains the annotation \p Value to \p TargetDecl. Returns the new
-  /// annotation attribute, or null on error.
-  virtual Attr *annotate(Decl *TargetDecl, const APValue &Value,
-                         Decl *ContainingDecl,
-                         SourceLocation DefinitionLoc) = 0;
-
-  /// Builds the attribute information of an annotation whose value is given
-  /// by \p CE.
-  virtual AttributeCommonInfo *synthesizeAnnotation(Expr *CE,
-                                                    SourceLocation Loc) = 0;
-
-  //===--------------------------------------------------------------------===//
-  // T7: token reflections (-ftoken-reflections)
+  // Token reflections (-ftoken-reflections)
   //===--------------------------------------------------------------------===//
 
   /// The tokens of the translation unit and the ranges of the parts the

@@ -1802,6 +1802,12 @@ Parser::ParsePostfixExpressionSuffix(ExprResult LHS) {
   while (true) {
     // Each iteration relies on preferred type for the whole expression.
     PreferredType = SavedType;
+    // Token injection: a '(' that opens a (consteval { }) is not the bracket
+    // of a call; the construct is replaced by what the block queued first.
+    if (Tok.is(tok::l_paren) && getLangOpts().TokenInjection &&
+        TokenInjection->trySpliceMacroCall(
+            TokenInjectionParser::MacroCallSite::CastExpression))
+      continue;
     switch (Tok.getKind()) {
     case tok::code_completion:
       if (InMessageExpression)

@@ -55,6 +55,16 @@ public:
   /// The next token of the run: its kind, and whether it is a backslash
   /// (asked only while inLiteralTokens()).
   void note(tok::TokenKind K, bool IsBackslash) {
+    // Code outside literals, where no literal starts.
+    if (Frames.empty() && K != tok::l_brace) {
+      AfterCaretCaret = K == tok::caretcaret;
+      return;
+    }
+    noteInLiteral(K, IsBackslash);
+  }
+
+private:
+  void noteInLiteral(tok::TokenKind K, bool IsBackslash) {
     bool WasCaretCaret = AfterCaretCaret;
     AfterCaretCaret = K == tok::caretcaret;
     if (Frames.empty() || Frames.back().Operand) {

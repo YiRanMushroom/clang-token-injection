@@ -18,4 +18,4 @@ constexpr int k2(T t) { return note!(t); }           // only raw candidates: not
 consteval note!(int) = note_int;                     // after the template
 constexpr int h2() { return k2(1); }                 // still note!(...) (changed for the check: constexpr, returns it)
 static_assert(h2() == 0);
-int n = note!(1);   // expected-error {{argument 1 of the call of macro note! is '...' in a declaration found for the call and has a written type in another}} (added: both are found now; 3.4, no mixing)
+int n = note!(1);   // expected-error {{argument 1 of the call of macro 'note!' is '...' in a declaration found for the call and has a written type in another}} (added: both are found now; 3.4, no mixing)

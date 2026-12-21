@@ -91,14 +91,13 @@ export int a();
 namespace ns { }
 namespace { int d(); }
 struct S { void f(); };
-consteval { add_module_export(^^d); }               // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^S::f); }            // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^std::vector); }     // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(^^from_other); }      // expected-error {{add_module_export: not a namespace-scope entity of this module}}
-consteval { add_module_export(current_module()); }  // expected-error {{add_module_export: not a module this translation unit imports}}
-constexpr bool e1 = is_exported(^^ns);       // expected-error {{must be initialized by a constant expression}}
+consteval { add_module_export(^^d); }               // expected-error {{cannot export '(anonymous namespace)::d': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^S::f); }            // expected-error {{cannot export 'S::f': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^std::vector); }     // expected-error {{cannot export 'std::vector': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(^^from_other); }      // expected-error {{cannot export 'from_other': it is not a namespace-scope entity of this module}}
+consteval { add_module_export(current_module()); }  // expected-error {{cannot export module 'errors': this translation unit does not import it}}
+constexpr bool e1 = is_exported(^^ns);       // expected-error {{cannot ask whether a namespace is exported}}
 constexpr bool e2 = is_exported(^^{ a });    // expected-error {{no matching function}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'is_exported: a namespace or namespace alias cannot be asked'}}
 
 //--- user.cpp
 #include <meta>
@@ -124,7 +123,7 @@ constexpr auto r = reflect_module!(m);
 static_assert(r == reflect_module!(m));
 static_assert(r != reflect_module!(lib));
 static_assert(display_string_of(r) == "m");
-constexpr auto q = reflect_module!(x.y);        // expected-error {{expansion of macro 'reflect_module!' is not a constant expression}}
+constexpr auto q = reflect_module!(x.y);        // expected-error {{module x.y is not imported by this translation unit}}
 static_assert(current_module() == info{});     // outside a module unit: null
 
 //--- user2.cpp
@@ -138,7 +137,7 @@ int a1 = rx_fn() + from_other();
 #include <meta>
 using namespace std::meta;
 int f();
-consteval { add_module_export(^^f); }       // expected-error {{add_module_export: this translation unit is not a module interface unit}}
+consteval { add_module_export(^^f); }       // expected-error {{cannot export from this translation unit: it is not a module interface unit}}
 static_assert(!is_exported(^^f));
 
 //--- part.cppm
@@ -148,8 +147,7 @@ module;
 export module lib2:p;
 using namespace std::meta;
 static_assert(display_string_of(current_module()) == "lib2:p");
-constexpr auto n = identifier_of(current_module());   // expected-error {{must be initialized by a constant expression}}
-// expected-note@*:* {{uncaught exception of type 'std::meta::exception': 'reflection with has_identifier false'}}
+constexpr auto n = identifier_of(current_module());   // expected-error {{reflection with has_identifier false}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

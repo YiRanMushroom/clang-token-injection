@@ -1,4 +1,4 @@
-/*===---- __meta/members.h - <meta>: members, scopes and templates ---===
+/*===---- __meta/members.h - <meta>: members, scopes and templates ---------===
  *
  * Copyright 2025 Bloomberg Finance L.P.
  *
@@ -23,16 +23,30 @@
 namespace std {
 namespace meta {
 
+/// The type of the entity, value, object or data member description
+/// \p __r.
 consteval info type_of(info __r) { return __builtin_meta_type_of(__r); }
+
 /// The type as written in the declaration of the variable, data member or
 /// parameter \p __r: a type alias written as the whole type is kept
 /// (dealias strips it); otherwise type_of(__r).
 consteval info declared_type_of(info __r) {
   return __builtin_meta_declared_type_of(__r);
 }
+
+/// The class, namespace or function whose member \p __r is (for a direct
+/// base relationship: the derived class).
 consteval info parent_of(info __r) { return __builtin_meta_parent_of(__r); }
+
+/// Whether parent_of(\p __r) is defined: false for the global namespace and
+/// for reflections that are not of a declared entity (a value, an object).
 consteval bool has_parent(info __r) { return __builtin_meta_has_parent(__r); }
+
+/// \p __r with its aliases looked through: the entity a type or namespace
+/// alias names; any other reflection unchanged.
 consteval info dealias(info __r) { return __builtin_meta_dealias(__r); }
+
+/// The template that the specialization \p __r is a specialization of.
 consteval info template_of(info __r) { return __builtin_meta_template_of(__r); }
 
 } // namespace meta
@@ -61,25 +75,35 @@ consteval vector<info> __gather_members(info __r, unsigned __query,
   return __v;
 }
 
+/// The members of the class or namespace \p __r that are accessible in
+/// \p __ctx, in the order of their declarations.
 consteval vector<info> members_of(info __r, access_context __ctx) {
   return __gather_members(__r, 0, __ctx.scope(), __ctx.designating_class());
 }
+/// The direct base class relationships of the class \p __r that are
+/// accessible in \p __ctx, in declaration order.
 consteval vector<info> bases_of(info __r, access_context __ctx) {
   return __gather_members(__r, 1, __ctx.scope(), __ctx.designating_class());
 }
+/// The static data members of the class \p __r accessible in \p __ctx.
 consteval vector<info> static_data_members_of(info __r, access_context __ctx) {
   return __gather_members(__r, 2, __ctx.scope(), __ctx.designating_class());
 }
+/// The non-static data members of the class \p __r accessible in \p __ctx.
 consteval vector<info> nonstatic_data_members_of(info __r,
                                                  access_context __ctx) {
   return __gather_members(__r, 3, __ctx.scope(), __ctx.designating_class());
 }
+/// The bases followed by the non-static data members of the class \p __r,
+/// those accessible in \p __ctx.
 consteval vector<info> subobjects_of(info __r, access_context __ctx) {
   return __gather_members(__r, 4, __ctx.scope(), __ctx.designating_class());
 }
+/// The enumerators of the enumeration \p __r, in declaration order.
 consteval vector<info> enumerators_of(info __r) {
   return __gather_members(__r, 5);
 }
+/// The template arguments of the specialization \p __r.
 consteval vector<info> template_arguments_of(info __r) {
   return __gather_members(__r, 6);
 }

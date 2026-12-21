@@ -23,7 +23,10 @@
 # for all targets, and GCPP_OLD_CMAKE_ARGS (its
 # -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> after 3.31);
 # toolchain-msvc-configure: that CMake and toolchain file configure a project
-# for x86_64-pc-windows-msvc (not built). cross-import-std: the
+# for x86_64-pc-windows-msvc (not built). import-std-manifest: import std
+# through the toolchain file with this CMake, GCPP_STD_CXXFLAGS and no
+# CMAKE_CXX_STDLIB_MODULES_JSON: the file finds the manifest with the flags
+# (skipped without GCPP_STD_CXXFLAGS). cross-import-std: the
 # program only (the package's libc++); native code gets this machine's
 # default library in a cross build. upgrade: the import-gtl shape built with a
 # package, which is then upgraded in place (its VERSION changes) and built
@@ -204,6 +207,33 @@ if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
 else
   echo "SKIP import-std-toolchain (GCPP_OLD_CMAKE)"
   echo "SKIP toolchain-msvc-configure (GCPP_OLD_CMAKE)"
+fi
+# import-std-manifest: a package of CXX with its CMake files, its toolchain
+# file and the flags that find the library, no manifest given.
+if [ -n "${GCPP_STD_CXXFLAGS:-}" ]; then
+  M="$W/pkg-manifest"
+  rm -rf "$M" && mkdir -p "$M/lib/cmake"
+  for e in "$(cd "$(dirname "$CXX")/.." && pwd)"/*; do
+    case $(basename "$e") in lib|VERSION) ;; *) ln -sfn "$e" "$M/$(basename "$e")" ;; esac
+  done
+  for e in "$(cd "$(dirname "$CXX")/../lib" && pwd)"/*; do
+    [ "$(basename "$e")" = cmake ] || ln -sfn "$e" "$M/lib/$(basename "$e")"
+  done
+  cp -r "$HERE/../cmake/gcpp" "$M/lib/cmake/gcpp"
+  STD_NO_JSON=$(echo "${GCPP_STD_ARGS:-}" | sed 's/-DCMAKE_CXX_STDLIB_MODULES_JSON=[^ ]*//')
+  RUN_CXXFLAGS="$GCPP_STD_CXXFLAGS" RUN_GCPP_DIR="$M/lib/cmake/gcpp"
+  # shellcheck disable=SC2086 # a list of options
+  run import-std-manifest "-DCMAKE_TOOLCHAIN_FILE=$M/lib/cmake/gcpp/gcpp-toolchain.cmake \
+-DGCPP_EX_IMPORT_STD=ON $STD_NO_JSON" 1 "$M/bin/$(basename "$CXX")"
+  RUN_CXXFLAGS= RUN_GCPP_DIR=
+  if grep -q "^CMAKE_CXX_STDLIB_MODULES_JSON:FILEPATH=/" "$W/import-std-manifest/CMakeCache.txt" 2>/dev/null; then
+    echo "PASS import-std-manifest-found"
+  else
+    echo "FAIL import-std-manifest-found ($W/import-std-manifest/CMakeCache.txt)"
+    failed=1
+  fi
+else
+  echo "SKIP import-std-manifest (GCPP_STD_CXXFLAGS)"
 fi
 # emscripten-wrapper: a package of CXX with its CMake files, an em++-shaped
 # driver and emscan-deps, and a toolchain file as Emscripten's sets them.

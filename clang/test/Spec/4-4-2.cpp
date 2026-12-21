@@ -34,5 +34,5 @@ export std::string fields_csv(std::string type_name) {
 struct Row { int id; std::string name; };
 @std::meta::native_consteval consteval std::string fields_csv(std::string);
 static_assert(fields_csv("Row") == "id,name,");      // OK
-constexpr auto e = fields_csv("Nope");               // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception of type 'exception': 'no type Nope'}}
+constexpr auto e = fields_csv("Nope");               // expected-error {{no type Nope}}
 // expected-note@*:* 0+ {{}}

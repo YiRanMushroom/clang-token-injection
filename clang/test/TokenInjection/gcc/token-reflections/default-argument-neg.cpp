@@ -24,7 +24,7 @@ static_assert(throws(std::meta::info{}));
 // An error when it escapes.
 // clang: an escaping exception is the error of the constant expression (the
 // initializer of the constexpr variable); the uncaught exception is a note.
-constexpr auto t = default_argument_of(parm(^^f, 0));   // expected-error {{must be initialized by a constant expression}} expected-note@*:* {{uncaught exception}}
+constexpr auto t = default_argument_of(parm(^^f, 0));   // expected-error {{parameter has no default argument written in this translation unit}}
 
 // A token sequence is not a reflection: a type error, not an exception.
 constexpr auto u = default_argument_of(^^{ = 1 });      // expected-error {{}}

@@ -1,4 +1,4 @@
-/*===---- __meta/operators.h - <meta>: the operators enumeration -------===
+/*===---- __meta/operators.h - <meta>: the operators enumeration -----------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.

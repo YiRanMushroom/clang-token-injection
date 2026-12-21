@@ -150,6 +150,12 @@ enum class InjectedPosition {
   /// in the tokens is a syntax error there. The variable is returned in
   /// InjectedResult::Decls.
   StatementVariable,
+  /// A parameter-declaration-clause without '...', of the member function
+  /// InjectionContext::Owner of the class InjectionContext::Context: the
+  /// parameters a decorator gave a specialization's member in place of one.
+  /// They are returned in InjectedResult::Decls; their default arguments are
+  /// parsed with them.
+  Parameters,
 };
 
 /// Where and how injected tokens are parsed: the site (its context, frames,
@@ -298,6 +304,11 @@ public:
   /// that waited for the decorators of its parameters: those written, or
   /// those std::meta::set_initializer gave.
   virtual void parseParameterDefaultArguments(FunctionDecl *FD) = 0;
+  /// The default argument of the parameter \p From that waits for its
+  /// decorators waits for those of each of \p To, its instantiations,
+  /// instead.
+  virtual void moveParameterDefaultArgument(const ParmVarDecl *From,
+                                            ArrayRef<ParmVarDecl *> To) = 0;
 
   /// Parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains

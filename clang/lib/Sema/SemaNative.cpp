@@ -67,9 +67,19 @@ SemaNative::SemaNative(Sema &S) : S(S) {}
 static thread_local uint64_t CallsRun = 0;
 uint64_t SemaNative::callsRun() { return CallsRun; }
 
+/// Whether what Sema reads now is in a template: in a dependent context, or
+/// in the initializer of a variable template, whose context is a namespace.
+static bool inTemplate(Sema &S) {
+  if (S.CurContext->isDependentContext())
+    return true;
+  auto *Var = dyn_cast_or_null<VarDecl>(
+      S.currentEvaluationContext().ManglingContextDecl);
+  return Var && Var->isTemplated();
+}
+
 void SemaNative::noteTemplateValue(Sema &S, ConstantExpr *CE,
                                    uint64_t CallsBefore) {
-  if (CallsRun != CallsBefore && S.CurContext->isDependentContext() &&
+  if (CallsRun != CallsBefore && inTemplate(S) &&
       !CE->isInstantiationDependent())
     CE->setNativeTemplateValue();
 }
@@ -480,16 +490,17 @@ static void flattenPacks(ArrayRef<TemplateArgument> Args,
 }
 
 std::string SemaNative::printFunctionType(const FunctionProtoType *FT,
-                                          StringRef Declarator) const {
-  std::string R = printType(FT->getReturnType()) + " " + Declarator.str() + "(";
+                                          StringRef Declarator, bool Native) {
+  std::string R =
+      printType(FT->getReturnType(), Native) + " " + Declarator.str() + "(";
   for (unsigned I = 0, N = FT->getNumParams(); I != N; ++I)
-    R += (I ? ", " : "") + printType(FT->getParamType(I));
+    R += (I ? ", " : "") + printType(FT->getParamType(I), Native);
   return R + ")";
 }
 
 std::string
 SemaNative::printSpecialization(const ClassTemplateSpecializationDecl *Spec,
-                                const PrintingPolicy &P) const {
+                                const PrintingPolicy &P, bool Native) {
   std::string R;
   llvm::raw_string_ostream OS(R);
   OS << "::";
@@ -501,7 +512,7 @@ SemaNative::printSpecialization(const ClassTemplateSpecializationDecl *Spec,
     if (I)
       OS << ", ";
     if (Args[I].getKind() == TemplateArgument::Type)
-      OS << printType(Args[I].getAsType());
+      OS << printType(Args[I].getAsType(), Native);
     else
       Args[I].print(P, OS, /*IncludeType=*/true);
   }
@@ -509,7 +520,7 @@ SemaNative::printSpecialization(const ClassTemplateSpecializationDecl *Spec,
   return R;
 }
 
-std::string SemaNative::printType(QualType T) const {
+std::string SemaNative::printType(QualType T, bool Native) {
   // Types are spelled by the names they are known under: a class given a
   // name by wire_as by that name, everything else by its fully qualified
   // name; template arguments likewise.
@@ -524,13 +535,20 @@ std::string SemaNative::printType(QualType T) const {
     Quals += " const";
   if (T.isVolatileQualified())
     Quals += " volatile";
+  // The reflection types have their native counterparts by the language,
+  // whatever the translation unit of the call included: a macro call needs
+  // no <meta> where it is written.
+  if (Native && T->isMetaInfoType())
+    return "::std::meta::native::info" + Quals;
+  if (Native && isTokenSequence(T.getUnqualifiedType()))
+    return "::std::meta::native::token_sequence" + Quals;
   if (const auto *FT = T->getAs<FunctionProtoType>())
-    return printFunctionType(FT, "");
+    return printFunctionType(FT, "", Native);
   if (const auto *PT = T->getAs<PointerType>()) {
     QualType Pointee = PT->getPointeeType();
     if (const auto *FT = Pointee->getAs<FunctionProtoType>())
-      return printFunctionType(FT, "(*)") + Quals;
-    return printType(Pointee) + " *" + Quals;
+      return printFunctionType(FT, "(*)", Native) + Quals;
+    return printType(Pointee, Native) + " *" + Quals;
   }
   const TagDecl *TD = T->getAsTagDecl();
   if (!TD)
@@ -543,7 +561,7 @@ std::string SemaNative::printType(QualType T) const {
       return "::" + N.str() + Quals;
     }
   if (const auto *Spec = dyn_cast<ClassTemplateSpecializationDecl>(TD))
-    return printSpecialization(Spec, P) + Quals;
+    return printSpecialization(Spec, P, Native) + Quals;
   // A canonical class type has no written scope, so the global prefix is not
   // added by getFullyQualifiedName: add it here (::app::plain).
   std::string N = TypeName::getFullyQualifiedName(
@@ -584,20 +602,10 @@ QualType SemaNative::programTranslation(QualType T, SourceLocation Loc) {
 }
 
 std::string SemaNative::nativeSpelling(QualType T, SourceLocation Loc) {
-  // The reflection types have their native counterparts by the language
-  //, whatever the translation unit of the call included: a macro call
-  // needs no <meta> where it is written.
-  QualType C = T.getCanonicalType();
-  if (!C.hasQualifiers()) {
-    if (C->isMetaInfoType())
-      return "::std::meta::native::info";
-    if (isTokenSequence(C))
-      return "::std::meta::native::token_sequence";
-  }
   // What the native code has where the call has T: T itself, or the
   // type translate_wire<T> names where the call is formed. translate_wire is
   // the compiler's only: the native code does not see it.
-  return printType(programTranslation(T, Loc));
+  return printType(programTranslation(T, Loc), /*Native=*/true);
 }
 
 QualType SemaNative::typeNamed(StringRef Name) {
