@@ -4602,7 +4602,15 @@ ValueDecl *Sema::tryLookupCtorInitMemberDecl(CXXRecordDecl *ClassDecl,
                                              IdentifierInfo *MemberOrBase) {
   if (SS.getScopeRep() || TemplateTypeTy)
     return nullptr;
-  return tryLookupUnambiguousFieldDecl(ClassDecl, MemberOrBase);
+  if (ValueDecl *Member =
+          tryLookupUnambiguousFieldDecl(ClassDecl, MemberOrBase))
+    return Member;
+  // Token injection: in members given to a specialization and read as
+  // template code in a copy of its pattern, a member of the specialization.
+  if (getLangOpts().TokenInjection)
+    if (CXXRecordDecl *Spec = TokenInjection().givenMembersClass(ClassDecl))
+      return tryLookupUnambiguousFieldDecl(Spec, MemberOrBase);
+  return nullptr;
 }
 
 MemInitResult

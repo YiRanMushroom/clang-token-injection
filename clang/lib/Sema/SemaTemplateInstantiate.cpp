@@ -4569,8 +4569,9 @@ bool Sema::InstantiateClassImpl(
                              TemplateArgs);
     Instantiator.enableLateAttributeInstantiation(&LateAttrs);
   };
-  // One member of the pattern; false: stop instantiating members.
-  auto InstantiateMember = [&](Decl *Member) -> bool {
+  // One member of the pattern, or of a copy of it (\p From); false: stop
+  // instantiating members.
+  auto InstantiateMember = [&](Decl *Member, const DeclContext *From) -> bool {
     // Don't instantiate members not belonging in this semantic context.
     // e.g. for:
     // @code
@@ -4580,7 +4581,7 @@ bool Sema::InstantiateClassImpl(
     // @endcode
     // 'class B' has the template as lexical context but semantically it is
     // introduced in namespace scope.
-    if (Member->getDeclContext() != Pattern)
+    if (Member->getDeclContext() != From)
       return true;
 
     // BlockDecls can appear in a default-member-initializer. They must be the
@@ -4657,19 +4658,29 @@ bool Sema::InstantiateClassImpl(
       DecoratedMembersRun = true;
     return true;
   };
+  // Token injection: members given to the open specialization that are read
+  // as template code of the class, in a copy of the pattern.
+  auto InstantiateCopy = [&](CXXRecordDecl *Copy) {
+    for (Decl *Member : Copy->decls())
+      if (!InstantiateMember(Member, Copy))
+        return;
+  };
   // The members not instantiated yet, in order.
   Decl *LastDone = nullptr;
   bool Stopped = false;
   auto CatchUp = [&] {
-    if (!Begun)
+    if (!Begun) {
       Begin();
+      if (InjectionScope)
+        InjectionScope->setCopyInstantiation(InstantiateCopy);
+    }
     for (Decl *Member = LastDone ? LastDone->getNextDeclInContext()
                                  : (Pattern->decls_empty()
                                         ? nullptr
                                         : *Pattern->decls_begin());
          Member && !Stopped; Member = Member->getNextDeclInContext()) {
       LastDone = Member;
-      Stopped = !InstantiateMember(Member);
+      Stopped = !InstantiateMember(Member, Pattern);
     }
   };
   // With -fexperimental-macro-support, a member list kept as tokens

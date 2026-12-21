@@ -685,6 +685,12 @@ public:
     /// pattern up to its next access-specifier.
     void noteInstantiatedMember(Decl *Member, Decl *NewMember);
 
+    /// The member walk instantiates the members of a copy of the pattern
+    /// with \p F (members read as template code: readMembersAsTemplateCode).
+    void setCopyInstantiation(llvm::function_ref<void(CXXRecordDecl *)> F) {
+      InstantiateCopy = F;
+    }
+
   private:
     friend class SemaTokenInjection;
     const InjectionSite &getSite();
@@ -706,6 +712,8 @@ public:
     /// and the access injected tokens left in effect (AS_none: none).
     AccessSpecifier PatternAccess = AS_none;
     AccessSpecifier InjectedAccess = AS_none;
+    /// The class: instantiates the members of a copy of the pattern.
+    llvm::function_ref<void(CXXRecordDecl *)> InstantiateCopy;
     /// InstantiateConstevalBlock waits for its block / the block.
     bool AwaitingBlock = false;
     const ConstevalBlockDecl *Block = nullptr;
@@ -1256,12 +1264,46 @@ public:
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
-  /// Members added to a specialization of \p Pattern are parsed with the
-  /// names of its template parameters bound to the arguments, which a pack
-  /// cannot be. If the tokens \p Seq name a template parameter pack of
-  /// \p Pattern, reports that this is not implemented yet and returns true.
+  /// The first token of \p Seq that names a template parameter pack of
+  /// \p Pattern (or of a template enclosing it), or null.
+  const Token *findPackName(const Decl *Pattern, const TokenSequence *Seq);
+  /// Members added to a complete specialization of \p Pattern are parsed
+  /// with the names of its template parameters bound to the arguments, which
+  /// a pack cannot be. If the tokens \p Seq name a template parameter pack
+  /// of \p Pattern, reports that this is not implemented yet and returns
+  /// true.
   bool diagnosePackInSpecializationMembers(const Decl *Pattern,
                                            const TokenSequence *Seq);
+  /// Reads the members \p Seq, added at \p At to the open specialization
+  /// \p Instantiation of \p Pattern with \p Args, as template code of the
+  /// class with the arguments known (with \p Access in effect), into a
+  /// dependent copy of the pattern, which it returns: the specialization's
+  /// new members are instantiated from it.
+  CXXRecordDecl *readMembersAsTemplateCode(
+      CXXRecordDecl *Instantiation, const CXXRecordDecl *Pattern,
+      const TokenSequence *Seq, AccessSpecifier Access,
+      const MultiLevelTemplateArgumentList &Args, SourceRange At);
+  /// If \p RD is a copy that readMembersAsTemplateCode read members into,
+  /// the specialization they are given to: a name not declared in the copy
+  /// is looked up there, as in members parsed into the specialization; else
+  /// null.
+  CXXRecordDecl *givenMembersClass(const CXXRecordDecl *RD) const {
+    return GivenMemberCopies.lookup(RD);
+  }
+  /// The copies readMembersAsTemplateCode read members of the specialization
+  /// \p Spec into (where the patterns of its fields' initializers are).
+  ArrayRef<CXXRecordDecl *> givenMemberCopies(const CXXRecordDecl *Spec) const {
+    auto It = GivenCopiesOf.find(Spec);
+    return It == GivenCopiesOf.end() ? ArrayRef<CXXRecordDecl *>()
+                                     : ArrayRef(It->second);
+  }
+
+private:
+  llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> GivenMemberCopies;
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<CXXRecordDecl *, 1>>
+      GivenCopiesOf;
+
+public:
   /// Reports at the first expression, variable or type in \p S that depends
   /// on a template parameter that the parameter is not known there, and
   /// returns true; false if there is none.

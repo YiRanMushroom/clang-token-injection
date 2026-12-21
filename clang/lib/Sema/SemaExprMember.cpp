@@ -24,6 +24,7 @@
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaObjC.h"
 #include "clang/Sema/SemaOpenMP.h"
+#include "clang/Sema/SemaTokenInjection.h"
 
 using namespace clang;
 using namespace sema;
@@ -192,6 +193,14 @@ static IMAKind ClassifyImplicitMemberAccess(Sema &SemaRef,
   else
     return AbstractInstanceResult ? AbstractInstanceResult
                                   : IMA_Error_StaticOrExplicitContext;
+
+  // Token injection: members given to a specialization and read as template
+  // code of the class are in a copy of its pattern; a member of the
+  // specialization they name is referred to when they are instantiated
+  // into it.
+  if (SemaRef.getLangOpts().TokenInjection &&
+      SemaRef.TokenInjection().givenMembersClass(contextClass))
+    return IMA_Dependent;
 
   // [class.mfct.non-static]p3:
   // ...is used in the body of a non-static member function of class X,
