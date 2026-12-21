@@ -781,6 +781,14 @@ bool getBitOffsetOf(MetaContext &Ctx, ReflectionValue R, uint64_t &Offset) {
     return false;
   }
   if (FD) {
+    // A member that discard() removed from the layout (spec 11.5).
+    if (!Parent->containsDecl(const_cast<FieldDecl *>(FD))) {
+      return failExpectedReflection(
+          Ctx,
+          "a non-static data member its class has, not one discard() "
+          "removed",
+          R);
+    }
     Offset = getBitOffsetOfField(C, FD);
     return true;
   }
