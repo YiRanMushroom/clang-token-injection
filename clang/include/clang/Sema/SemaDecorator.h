@@ -64,6 +64,7 @@ class Scope;
 class Sema;
 class TemplateDecl;
 class TIDecoratorsAttr;
+class TIParameterRewriteAttr;
 class TIGivenCodeAttr;
 class Token;
 class TokenSequence;
@@ -691,6 +692,13 @@ private:
                                     const MultiLevelTemplateArgumentList &Args,
                                     SmallVectorImpl<ParmVarDecl *> &New,
                                     SmallVectorImpl<Expr *> &Info, bool &Kept);
+  /// The parameter-declaration of \p Pattern with a macro on it, as written
+  /// (\p A), read for its instantiation \p FD at \p Place, into \p New.
+  bool readWrittenParameter(const TIParameterRewriteAttr *A,
+                            const FunctionDecl *Pattern, FunctionDecl *FD,
+                            const ParameterPlace &Place,
+                            const MultiLevelTemplateArgumentList &Args,
+                            SmallVectorImpl<ParmVarDecl *> &New);
   /// The parameters \p Toks give the member function \p FD of a
   /// specialization of the class of \p Pattern, read there with \p Args;
   /// false after an error.

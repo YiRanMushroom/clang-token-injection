@@ -2015,6 +2015,10 @@ bool SemaDecorator::rewriteInstantiatedParameter(
   const auto *A = Pattern->getParamDecl(I)->getAttr<TIParameterRewriteAttr>();
   if (!A)
     return Instantiated();
+  // A macro on the parameter: the parameter-declaration as written, read in
+  // the specialization, where the macro runs.
+  if (A->decorators_size() == 0)
+    return readWrittenParameter(A, Pattern, FD, Place, Args, New);
   SmallVector<Expr *, 2> Work;
   if (!substitute(ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
                   A->getLocation(), FD, Args, Work))
@@ -2035,6 +2039,24 @@ bool SemaDecorator::rewriteInstantiatedParameter(
   }
   if (!parseSpecializationParameters(Toks, Pattern, FD, Args, A->getLocation(),
                                      New))
+    return false;
+  RewriteGiven.insert(New.begin(), New.end());
+  return true;
+}
+
+bool SemaDecorator::readWrittenParameter(
+    const TIParameterRewriteAttr *A, const FunctionDecl *Pattern,
+    FunctionDecl *FD, const ParameterPlace &Place,
+    const MultiLevelTemplateArgumentList &Args,
+    SmallVectorImpl<ParmVarDecl *> &New) {
+  // A pack is not bound where the tokens are read.
+  if (Place.Expansion) {
+    S.Diag(A->getLocation(), diag::err_ti_decorator_on_parameter)
+        << /*macro=*/1;
+    return false;
+  }
+  if (!parseSpecializationParameters(A->getTokens()->tokens(), Pattern, FD,
+                                     Args, A->getLocation(), New))
     return false;
   RewriteGiven.insert(New.begin(), New.end());
   return true;

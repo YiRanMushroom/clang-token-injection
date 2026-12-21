@@ -571,7 +571,9 @@ public:
     /// A decorator that takes tokens rewrote the parameter into none.
     bool Discarded = false;
     /// In a class template: the decorators that take tokens, and the tokens
-    /// of the parameter-declaration they rewrite for each specialization.
+    /// of the parameter-declaration they rewrite for each specialization;
+    /// with a macro, no decorators and the parameter-declaration as written
+    /// from its first '@', read again for each specialization.
     SmallVector<Expr *, 1> PerSpecialization;
     const TokenSequence *Tokens = nullptr;
     bool empty() const { return Callables.empty(); }
@@ -1820,6 +1822,9 @@ private:
     Declarator &Function;
     ParameterRewrites &Rewrites;
     ParameterRewrite Mode;
+    /// A macro is called on the parameter (expanded now, or kept with the
+    /// parameter-declaration for each specialization).
+    bool Macro = false;
   };
   ParameterSite *CurParameter = nullptr;
   /// Whether the function or lambda \p Function, whose parameters are
@@ -1840,6 +1845,10 @@ private:
   /// its definition outside the class (TIWrittenParameters): a member
   /// function's declaration, in its class or outside it.
   static bool keepsWrittenParameters(const Declarator &Function);
+  /// Adds the parameter-declaration \p Written, as written, to those of
+  /// \p Rewrites.
+  static void appendWrittenParameter(ParameterRewrites &Rewrites,
+                                     ArrayRef<Token> Written);
   /// Reads the parameter-declaration at the current token, from its first
   /// decorator, into \p Out, and puts it back to be parsed.
   void readWrittenParameter(SmallVectorImpl<Token> &Out);
