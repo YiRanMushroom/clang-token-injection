@@ -622,9 +622,13 @@ public:
                        const MultiLevelTemplateArgumentList &TemplateArgs);
     /// One placeholder in the function being instantiated (Sema's current
     /// context), whose names are bound by \p Site; the statements parsed
-    /// are appended to \p Stmts.
+    /// are appended to \p Stmts. With \p CodeArgs, the statements are read
+    /// as the pattern's code at \p CodeSite and substituted with those
+    /// arguments.
     InstantiationScope(SemaTokenInjection &TI, InjectionSite Site,
-                       SmallVectorImpl<Stmt *> &Stmts);
+                       SmallVectorImpl<Stmt *> &Stmts,
+                       const MultiLevelTemplateArgumentList *CodeArgs = nullptr,
+                       InjectionSite CodeSite = InjectionSite());
     ~InstantiationScope();
     InstantiationScope(const InstantiationScope &) = delete;
     InstantiationScope &operator=(const InstantiationScope &) = delete;
@@ -651,8 +655,11 @@ public:
     const CXXRecordDecl *Pattern = nullptr;
     const MultiLevelTemplateArgumentList *TemplateArgs = nullptr;
     std::optional<InjectionSite> Site;
-    /// The function: where the statements go.
+    /// The function: where the statements go; and, if they are read as the
+    /// pattern's code, the arguments they are substituted with and the site.
     SmallVectorImpl<Stmt *> *Stmts = nullptr;
+    const MultiLevelTemplateArgumentList *CodeArgs = nullptr;
+    InjectionSite CodeSite;
     /// The class: the access in effect by the pattern's access-specifiers,
     /// and the access injected tokens left in effect (AS_none: none).
     AccessSpecifier PatternAccess = AS_none;
@@ -690,7 +697,9 @@ public:
   /// names; the diagnostic of a lookup of its name that finds nothing says
   /// so (takeSkippedBaseMember()).
   void noteSkippedBaseMember(NamedDecl *D) { SkippedBaseMember = D; }
-  /// The member noteSkippedBaseMember() recorded if it is named \p Name.
+  /// The member noteSkippedBaseMember() recorded if it is named \p Name; in
+  /// template code read with the arguments known, a member \p Name of a
+  /// base of the class being instantiated.
   NamedDecl *takeSkippedBaseMember(DeclarationName Name);
   /// \p Name, which a lookup in the expansion of an operator macro
   /// read in a lambda did not find, names a local variable or parameter of a
@@ -765,6 +774,12 @@ public:
   /// parameter of \p Pattern or of a template enclosing it is a pack, which
   /// a specialization site cannot bind.
   bool readsAsTemplateCode(const Decl *Pattern) const;
+  /// Parses \p Seq, injected at \p Range, as statements of the function
+  /// pattern at the template-code site \p At, and appends each substituted
+  /// with \p Args to \p Out.
+  void injectStatementsAsTemplateCode(
+      const TokenSequence *Seq, SourceRange Range, const InjectionSite &At,
+      const MultiLevelTemplateArgumentList &Args, SmallVectorImpl<Stmt *> &Out);
   /// Parses \p Toks, code given to a specialization of \p Pattern, at
   /// position \p P as template code: in \p Context, a context of the
   /// pattern, with the template parameters of \p Pattern and of the templates

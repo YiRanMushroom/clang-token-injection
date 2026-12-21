@@ -15,6 +15,7 @@
 #include "TypeLocBuilder.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
+#include "clang/AST/CXXInheritance.h"
 #include "clang/AST/DeclBase.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclTemplate.h"
@@ -22,6 +23,7 @@
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/SpliceSpecifier.h"
 #include "clang/AST/StmtTokenInjection.h"
+#include "clang/AST/TokenInjectionDump.h"
 #include "clang/Basic/DiagnosticAST.h"
 #include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/SourceManager.h"
@@ -33,13 +35,12 @@
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
 #include "clang/Sema/Sema.h"
-#include "clang/Sema/TemplateDeduction.h"
-#include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaDecorator.h"
+#include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
-#include "clang/AST/TokenInjectionDump.h"
 #include "clang/Sema/Template.h"
+#include "clang/Sema/TemplateDeduction.h"
 #include "clang/Sema/TokenInjectionHandler.h"
 #include "llvm/ADT/DenseSet.h"
 #include "llvm/ADT/ScopeExit.h"
@@ -118,12 +119,15 @@ SemaTokenInjection::InstantiationScope::InstantiationScope(
 }
 
 SemaTokenInjection::InstantiationScope::InstantiationScope(
-    SemaTokenInjection &TI, InjectionSite S, SmallVectorImpl<Stmt *> &Stmts)
-    : TI(TI), Prev(TI.InnermostInstantiation),
-      Context(TI.SemaRef.CurContext), Site(std::move(S)), Stmts(&Stmts) {
+    SemaTokenInjection &TI, InjectionSite S, SmallVectorImpl<Stmt *> &Stmts,
+    const MultiLevelTemplateArgumentList *CodeArgs, InjectionSite CodeSite)
+    : TI(TI), Prev(TI.InnermostInstantiation), Context(TI.SemaRef.CurContext),
+      Site(std::move(S)), Stmts(&Stmts), CodeArgs(CodeArgs),
+      CodeSite(std::move(CodeSite)) {
   // The declarations of the statements injected here, visible to the
   // statements injected after them.
   Site->Frames.emplace_back();
+  this->CodeSite.Frames.emplace_back();
   TI.InnermostInstantiation = this;
 }
 
@@ -353,6 +357,28 @@ void SemaTokenInjection::addLocalFrame(InjectionSite &Site,
 /// While it lives, template code of the context \p Pattern is parsed with the
 /// arguments \p Args known (InnermostTemplateCode), names at namespace scope
 /// looked up as of \p Mark, outside any pack element.
+namespace {
+/// The evaluation context of code parsed as a pattern's and then
+/// substituted: the immediate invocations the parse registers are dropped,
+/// and those the substitution rebuilds are evaluated, each once.
+class PatternCodeEvaluation {
+public:
+  explicit PatternCodeEvaluation(Sema &S)
+      : S(S), Context(S, S.currentEvaluationContext().Context,
+                      Sema::ReuseLambdaContextDecl) {}
+  ~PatternCodeEvaluation() {
+    Sema::ExpressionEvaluationContextRecord &Rec = S.currentEvaluationContext();
+    Rec.ImmediateInvocationCandidates.clear();
+    Rec.ReferenceToConsteval.clear();
+    Rec.ConstevalOnlyLeaves.clear();
+  }
+
+private:
+  Sema &S;
+  EnterExpressionEvaluationContext Context;
+};
+} // namespace
+
 class SemaTokenInjection::TemplateCodeReadScope {
 public:
   TemplateCodeReadScope(SemaTokenInjection &TI,
@@ -377,6 +403,34 @@ private:
   LookupMarkScope Mark;
   Sema::ArgPackSubstIndexRAII NoElement;
 };
+
+void SemaTokenInjection::injectStatementsAsTemplateCode(
+    const TokenSequence *Seq, SourceRange Range, const InjectionSite &At,
+    const MultiLevelTemplateArgumentList &Args, SmallVectorImpl<Stmt *> &Out) {
+  sema::TokenInjectionHandler *H = requireTokenInjectionHandler(At.Loc);
+  if (!H)
+    return;
+  SmallVector<Stmt *, 8> Pattern;
+  {
+    TemplateCodeReadScope Read(*this, Args, At.Context, At.LookupMark,
+                               /*RelaxedNames=*/true);
+    // The statements are the pattern's: parsed in it, in a function scope of
+    // their own (the substitution records them for the instantiation).
+    Sema::ContextRAII InPattern(SemaRef, At.Context);
+    SemaRef.PushFunctionScope();
+    PatternCodeEvaluation Evaluation(SemaRef);
+    AccessSpecifier Access = AS_none;
+    H->InjectAtInstantiation(
+        /*Target=*/nullptr, Seq, Range, At, Access,
+        [&](ArrayRef<Stmt *> St) { Pattern.append(St.begin(), St.end()); });
+    SemaRef.PopFunctionScopeInfo();
+  }
+  for (Stmt *St : Pattern) {
+    StmtResult R = SemaRef.SubstStmt(St, Args);
+    if (R.isUsable())
+      Out.push_back(R.get());
+  }
+}
 
 bool SemaTokenInjection::parseAsTemplateCode(
     const Decl *Pattern, DeclContext *Context, InjectedPosition P,
@@ -454,9 +508,12 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
       InjectedAccess != AS_none ? InjectedAccess : PatternAccess;
   AccessSpecifier Access = AtBlock;
   SmallVector<Stmt *, 8> Parsed;
-  H->InjectAtInstantiation(
-      Target, Seq, At, S, Access,
-      [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
+  if (CodeArgs && !Target)
+    TI.injectStatementsAsTemplateCode(Seq, At, CodeSite, *CodeArgs, Parsed);
+  else
+    H->InjectAtInstantiation(
+        Target, Seq, At, S, Access,
+        [&](ArrayRef<Stmt *> St) { Parsed.append(St.begin(), St.end()); });
   // An access-specifier that a consteval block of the class injects goes on
   // to the members written after it, as in a class that is not a template;
   // one that a decorator injects applies only to its tokens.
@@ -464,13 +521,15 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
     InjectedAccess = Access;
   if (!Stmts)
     return;
-  // Later injections here see the declarations of these statements.
-  InjectionSite::Frame &Injected = Site->Frames.back();
+  // Later injections here see the declarations of these statements (read as
+  // the pattern's code too: a substitution keeps them).
   for (Stmt *St : Parsed)
     if (auto *DS = dyn_cast<DeclStmt>(St))
       for (Decl *D : DS->decls())
-        if (auto *ND = dyn_cast<NamedDecl>(D); ND && ND->getDeclName())
-          Injected.Decls.push_back(ND);
+        if (auto *ND = dyn_cast<NamedDecl>(D); ND && ND->getDeclName()) {
+          Site->Frames.back().Decls.push_back(ND);
+          CodeSite.Frames.back().Decls.push_back(ND);
+        }
   Stmts->append(Parsed.begin(), Parsed.end());
 }
 
@@ -519,10 +578,36 @@ bool SemaTokenInjection::skipsBase(const CXXBaseSpecifier &Base) const {
 
 NamedDecl *SemaTokenInjection::takeSkippedBaseMember(DeclarationName Name) {
   NamedDecl *D = SkippedBaseMember;
-  if (!D || D->getDeclName() != Name)
+  if (D && D->getDeclName() == Name) {
+    SkippedBaseMember = nullptr;
+    return D;
+  }
+  // Template code read with the arguments known is looked up in the
+  // pattern, whose dependent bases lookup does not look into: the member is
+  // one of a base of the class being instantiated.
+  if (!InnermostTemplateCode)
     return nullptr;
-  SkippedBaseMember = nullptr;
-  return D;
+  NamedDecl *Found = nullptr;
+  auto InBase = [&](const CXXBaseSpecifier *Base, CXXBasePath &) {
+    const CXXRecordDecl *BaseRD = Base->getType()->getAsCXXRecordDecl();
+    if (!BaseRD)
+      return false;
+    for (NamedDecl *ND : BaseRD->lookup(Name))
+      if (ND->isInIdentifierNamespace(Decl::IDNS_Ordinary |
+                                      Decl::IDNS_Member)) {
+        Found = ND;
+        return true;
+      }
+    return false;
+  };
+  for (DeclContext *DC = InnermostTemplateCode->Instantiation; DC;
+       DC = DC->getParent()) {
+    auto *RD = dyn_cast<CXXRecordDecl>(DC);
+    CXXBasePaths Paths;
+    if (RD && RD->hasDefinition() && RD->lookupInBases(InBase, Paths))
+      return Found;
+  }
+  return nullptr;
 }
 
 /// The call in \p S (a statement of the pattern of a consteval block,
@@ -1537,17 +1622,10 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
         SR.getCurFunction()->SwitchStack.push_back(Own);
       }
     SourceRange Range(S->getBeginLoc(), S->getEndLoc());
-    // The immediate invocations in the pattern's code are evaluated as the
-    // substitution rebuilds them, each once, not as they are parsed.
-    EnterExpressionEvaluationContext PatternCode(
-        SR, SR.currentEvaluationContext().Context,
-        Sema::ReuseLambdaContextDecl);
-    Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
-    Sema::ExpressionEvaluationContextRecord &Rec =
-        SR.currentEvaluationContext();
-    Rec.ImmediateInvocationCandidates.clear();
-    Rec.ReferenceToConsteval.clear();
-    Rec.ConstevalOnlyLeaves.clear();
+    {
+      PatternCodeEvaluation Evaluation(SR);
+      Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
+    }
     if (InFunction)
       SR.PopFunctionScopeInfo();
   }
