@@ -4689,6 +4689,12 @@ void TokenInjectionParser::ReadClassMembersAtInstantiation(
   Sema::ContextRAII SavedContext(P.Actions, Copy->getLexicalParent());
   EnterExpressionEvaluationContext EvalContext(
       P.Actions, Sema::ExpressionEvaluationContext::PotentiallyEvaluated);
+  // The members are not part of the expression that needed the class (a
+  // static_assert's condition, a consteval function's body): the immediate
+  // invocations in their initializers are their own.
+  P.Actions.currentEvaluationContext().InImmediateFunctionContext = false;
+  P.Actions.currentEvaluationContext().InImmediateEscalatingFunctionContext =
+      false;
   IPS.enterSite(Parent, At, /*LocalFrames=*/false);
   PackStatementBody Packs;
   SmallVector<Token, 64> Body =
