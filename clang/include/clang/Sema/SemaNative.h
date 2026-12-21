@@ -172,14 +172,6 @@ public:
   /// it becomes such a constant. Not an array, initialized by its list.
   static void noteTemplateInitializer(Sema &S, VarDecl *Var,
                                       uint64_t CallsBefore);
-  /// The constant-initialization check of a variable that is not constexpr
-  /// or constinit runs before the immediate invocations of its initializer
-  /// are evaluated, and only tries, so a native call there is not a
-  /// constant. Checks \p D again once they have their values, if their
-  /// evaluation, begun when callsRun() was \p CallsBefore, ran a native
-  /// call: `const int n = count("abc");` then has constant initialization.
-  static void recheckConstantInitialization(Sema &S, Decl *D,
-                                            uint64_t CallsBefore);
 
   /// An enumerator of a template whose value, computed by its first
   /// instantiation, ran a native call: the value, null if none. Of this

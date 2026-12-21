@@ -14,9 +14,9 @@
 #include "clang/AST/ASTConsumer.h"
 #include "clang/AST/ASTContext.h"
 #include "clang/AST/ASTLambda.h"
-#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/CXXInheritance.h"
 #include "clang/AST/CharUnits.h"
+#include "clang/AST/ConstevalProfiler.h"
 #include "clang/AST/Decl.h"
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclObjC.h"
@@ -24,14 +24,15 @@
 #include "clang/AST/EvaluatedExprVisitor.h"
 #include "clang/AST/Expr.h"
 #include "clang/AST/ExprCXX.h"
-#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/ExprObjC.h"
+#include "clang/AST/IgnoreExpr.h"
 #include "clang/AST/MangleNumberingContext.h"
 #include "clang/AST/NonTrivialTypeVisitor.h"
 #include "clang/AST/Randstruct.h"
 #include "clang/AST/StmtCXX.h"
 #include "clang/AST/Type.h"
 #include "clang/Basic/Builtins.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/HLSLRuntime.h"
 #include "clang/Basic/PartialDiagnostic.h"
 #include "clang/Basic/SourceManager.h"
@@ -46,6 +47,7 @@
 #include "clang/Sema/DelayedDiagnostic.h"
 #include "clang/Sema/Initialization.h"
 #include "clang/Sema/Lookup.h"
+#include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/ParsedTemplate.h"
 #include "clang/Sema/Scope.h"
 #include "clang/Sema/ScopeInfo.h"
@@ -54,21 +56,20 @@
 #include "clang/Sema/SemaBPF.h"
 #include "clang/Sema/SemaCUDA.h"
 #include "clang/Sema/SemaConstevalOnly.h"
+#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaHLSL.h"
 #include "clang/Sema/SemaHexagon.h"
 #include "clang/Sema/SemaInternal.h"
 #include "clang/Sema/SemaNative.h"
 #include "clang/Sema/SemaObjC.h"
-#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenACC.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaOpenMP.h"
 #include "clang/Sema/SemaPPC.h"
 #include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaRISCV.h"
 #include "clang/Sema/SemaSYCL.h"
 #include "clang/Sema/SemaSwift.h"
-#include "clang/Basic/DiagnosticTokenInjection.h"
-#include "clang/Sema/SemaDecorator.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/SemaWasm.h"
 #include "clang/Sema/Template.h"
@@ -15318,6 +15319,21 @@ static void discardImmediateInvocationsIn(Sema &S, Expr *Init) {
   });
 }
 
+/// Whether \p Var has constant initialization, evaluating its initializer:
+/// an evaluation the compiler only tries if \p Tried, which runs no native
+/// call. Its effects are kept if it has.
+static bool
+checkConstantInitialization(Sema &S, VarDecl *Var, bool Tried,
+                            SmallVectorImpl<PartialDiagnosticAt> &Notes) {
+  EvalProxy SProxy(S);
+  if (Tried)
+    SProxy.setTried();
+  if (!Var->checkForConstantInitialization(Notes, SProxy))
+    return false;
+  SProxy.commitEffects();
+  return true;
+}
+
 void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   if (var->isInvalidDecl()) return;
 
@@ -15545,13 +15561,18 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       // Evaluate the initializer to see if it's a constant initializer. For a
       // variable that is not constexpr or constinit the compiler only tries
       // (no native call runs).
-      EvalProxy SProxy(*this);
-      if (!var->isConstexpr() && !var->hasAttr<ConstInitAttr>())
-        SProxy.setTried();
+      bool Tried = !var->isConstexpr() && !var->hasAttr<ConstInitAttr>();
       uint64_t NativeCalls = SemaNative::callsRun();
-      HasConstInit = var->checkForConstantInitialization(Notes, SProxy);
-      if (HasConstInit)
-        SProxy.commitEffects();
+      HasConstInit = checkConstantInitialization(*this, var, Tried, Notes);
+      // The check runs before the immediate invocations of the initializer
+      // are evaluated, and only tried, it runs none of their native calls. Not
+      // constant, the variable has them evaluated anyway: now, and checked
+      // again with their values (`const int n = count("abc");`).
+      if (!HasConstInit && Tried &&
+          sema::evaluateInitializerInvocations(*this, var)) {
+        Notes.clear();
+        HasConstInit = checkConstantInitialization(*this, var, Tried, Notes);
+      }
       // In a template, an initializer that ran a native call: instantiations
       // use its value.
       if (HasConstInit)

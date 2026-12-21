@@ -37,7 +37,6 @@
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
-#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -68,9 +67,19 @@ SemaNative::SemaNative(Sema &S) : S(S) {}
 static thread_local uint64_t CallsRun = 0;
 uint64_t SemaNative::callsRun() { return CallsRun; }
 
+/// Whether what Sema reads now is in a template: in a dependent context, or
+/// in the initializer of a variable template, whose context is a namespace.
+static bool inTemplate(Sema &S) {
+  if (S.CurContext->isDependentContext())
+    return true;
+  auto *Var = dyn_cast_or_null<VarDecl>(
+      S.currentEvaluationContext().ManglingContextDecl);
+  return Var && Var->isTemplated();
+}
+
 void SemaNative::noteTemplateValue(Sema &S, ConstantExpr *CE,
                                    uint64_t CallsBefore) {
-  if (CallsRun != CallsBefore && S.CurContext->isDependentContext() &&
+  if (CallsRun != CallsBefore && inTemplate(S) &&
       !CE->isInstantiationDependent())
     CE->setNativeTemplateValue();
 }
@@ -92,32 +101,6 @@ void SemaNative::noteTemplateInitializer(Sema &S, VarDecl *Var,
     CE->SetResult(*V, S.Context);
   }
   CE->setNativeTemplateValue();
-}
-
-void SemaNative::recheckConstantInitialization(Sema &S, Decl *D,
-                                               uint64_t CallsBefore) {
-  auto *Var = dyn_cast<VarDecl>(D);
-  if (CallsRun == CallsBefore || !Var || Var->isInvalidDecl() ||
-      Var->isConstexpr() || Var->hasAttr<ConstInitAttr>() ||
-      !S.getLangOpts().CPlusPlus11)
-    return;
-  const Expr *Init = Var->getInit();
-  if (!Init || Init->isValueDependent() || Var->getType()->isDependentType())
-    return;
-  // Only a variable checked and found not constant. An evaluation of its
-  // value since then failed the same way, and kept no value: forgotten.
-  EvaluatedStmt *Eval = Var->getEvaluatedStmt();
-  if (!Eval || Eval->HasConstantInitialization || Eval->IsEvaluating ||
-      (Eval->WasEvaluated && Eval->Evaluated.hasValue()))
-    return;
-  Eval->WasEvaluated = false;
-  SmallVector<PartialDiagnosticAt, 8> Notes;
-  sema::EvalProxy SProxy(S);
-  SProxy.setTried();
-  if (Var->checkForConstantInitialization(Notes, SProxy)) {
-    SProxy.commitEffects();
-    noteTemplateInitializer(S, Var, CallsBefore);
-  }
 }
 
 /// The value of the enumerator \p EC (under the conversion to the
