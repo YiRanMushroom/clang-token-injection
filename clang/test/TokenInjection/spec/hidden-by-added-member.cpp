@@ -48,3 +48,11 @@ template <class T> @addq struct T4 : Base {
   struct N { const char* g() { return q(); } }; // expected-warning {{'q' refers to 'Base::q', not to the member 'q' that decorator 'addq' adds to 'T4<int>'}}
 };
 int z = T4<int>::N{}.g()[0];
+
+// A using-declaration of the bound member names that member: no warning.
+consteval decorator_result addu(info) { return add_members(^^{ using UBase::u; }); }
+struct UBase { int u() { return 1; } };
+template <class T> @addu struct T5 : UBase {
+  int f() { return u(); }
+};
+int w5 = T5<int>{}.f();
