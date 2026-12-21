@@ -7,7 +7,7 @@
 //===----------------------------------------------------------------------===//
 
 // gtl/native: @gtl::native_eval, written with
-// std::meta::is_native_module() and the decorators of 4.3.
+// std::meta::is_native_module() and gtl's decorators.
 //
 //   export native target module text;
 //   @gtl::native_eval std::string read_upper(std::string path) { ... }
@@ -16,8 +16,8 @@
 //   @gtl::native_eval std::string read_file(std::string path);  // defined in
 //                                    // a `native module text;` unit
 //
-// It writes the declarations the function needs in both versions (the sql
-// pattern of 4.5 in one decorator):
+// It writes the declarations the function needs in both versions (one
+// decorator writes both):
 //   - in the native version, the function as written, marked
 //     @std::meta::native_consteval_implementation, and always exported: the
 //     compiler uses it;
@@ -47,8 +47,21 @@
 #include <string_view>
 
 namespace gtl {
-namespace __native_eval_detail {
 
+/// The options of @gtl::native_eval(options).
+struct native_eval_options {
+  /// Whether the target version exports the function (the native version
+  /// always does).
+  bool export_from_target = true;
+};
+
+namespace __native {
+
+/// The token operations of std::meta's token sequences (<gtl/tokens>).
+using __ops = __token_ops<std::meta::token_sequence>;
+
+/// The error __msg of a misuse of the decorator, reported and ending the
+/// evaluation at once (std::__meta_error, not a library error).
 [[noreturn]] consteval void __fail(std::string_view __msg) {
   std::__meta_error(__msg);
 }
@@ -58,7 +71,7 @@ consteval std::size_t __skip_group(const std::meta::token_sequence &__s,
                                    std::size_t __i) {
   int __depth = 0;
   for (std::size_t __n = __s.size(); __i < __n; ++__i) {
-    __depth += __token_ops<std::meta::token_sequence>::bracket_step(__s[__i]);
+    __depth += __ops::bracket_step(__s[__i]);
     if (__depth <= 0)
       return __i + 1;
   }
@@ -71,7 +84,7 @@ consteval std::size_t __skip_angles(const std::meta::token_sequence &__s,
                                     std::size_t __i) {
   int __angles = 0;
   for (std::size_t __n = __s.size(); __i < __n;) {
-    if (__token_ops<std::meta::token_sequence>::bracket_step(__s[__i]) > 0) {
+    if (__ops::bracket_step(__s[__i]) > 0) {
       __i = __skip_group(__s, __i);
       continue;
     }
@@ -89,6 +102,7 @@ consteval std::size_t __skip_angles(const std::meta::token_sequence &__s,
   return __i;
 }
 
+/// Whether the token __i of __s is spelled __p.
 consteval bool __is(const std::meta::token_sequence &__s, std::size_t __i,
                     std::string_view __p) {
   return __i < __s.size() && spelling_of(__s[__i]) == __p;
@@ -167,7 +181,7 @@ consteval std::size_t __body_begin(const std::meta::token_sequence &__s) {
       if (__p == "{")
         __body = __i;
     }
-    __depth += __token_ops<std::meta::token_sequence>::bracket_step(__s[__i]);
+    __depth += __ops::bracket_step(__s[__i]);
     if (__depth < 0)
       __depth = 0;
   }
@@ -223,7 +237,7 @@ __target_version(std::meta::token_sequence __decl) {
       __head = ^^{ \(__head) \(__decl.subseq(__from, __i - __from)) };
       __from = __i + 1;
     }
-    __depth += __token_ops<std::meta::token_sequence>::bracket_step(__decl[__i]);
+    __depth += __ops::bracket_step(__decl[__i]);
     if (__depth < 0)
       __depth = 0;
   }
@@ -233,16 +247,6 @@ __target_version(std::meta::token_sequence __decl) {
       .with_next(std::meta::then(^^__native_call<_Export>));
 }
 
-} // namespace __native_eval_detail
-
-/// The options of @gtl::native_eval(options).
-struct native_eval_options {
-  /// Whether the target version exports the function (the native version
-  /// always does).
-  bool export_from_target = true;
-};
-
-namespace __native_eval_detail {
 /// The decorator native_eval(options) makes.
 struct __decorator {
   native_eval_options __options;
@@ -261,15 +265,16 @@ struct __decorator {
                                : ^^__target_version<false>);
   }
 };
-} // namespace __native_eval_detail
+
+} // namespace __native
 
 /// The decorator @gtl::native_only: the declaration is kept where
 /// std::meta::is_native_module() is true (the native version of a module,
-/// native code), and dropped elsewhere. It takes the tokens of the declaration
-///, so a dropped declaration is never parsed: lookup does not find it,
-/// and its body, initializer and members may use names the other version
-/// lacks. Any declaration, in a module or not; a written export goes with the
-/// kept declaration.
+/// native code), and dropped elsewhere. It takes the tokens of the
+/// declaration, so a dropped declaration is never parsed: lookup does not
+/// find it, and its body, initializer and members may use names the other
+/// version lacks. Any declaration, in a module or not; a written export goes
+/// with the kept declaration.
 consteval std::meta::decorator_result
 native_only(std::meta::token_sequence) {
   return std::meta::is_native_module() ? std::meta::keep()
@@ -289,12 +294,12 @@ target_only(std::meta::token_sequence) {
 /// namespace scope, in a module with both versions. A declaration without a
 /// body is defined in a native implementation unit of the module.
 consteval std::meta::decorator_result native_eval(std::meta::info __f) {
-  return __native_eval_detail::__decorator{}(__f);
+  return __native::__decorator{}(__f);
 }
 
 /// @gtl::native_eval(options), e.g. @gtl::native_eval({.export_from_target =
 /// false}): the decorator with these options.
-consteval __native_eval_detail::__decorator
+consteval __native::__decorator
 native_eval(native_eval_options __options) {
   return {__options};
 }

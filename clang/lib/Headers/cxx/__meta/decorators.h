@@ -10,8 +10,7 @@
  * extension; clang/docs/TokenInjection.rst, clang/lib/Sema/SemaDecorator.cpp):
  * one operation and the next result of the chain. The declarations, and the
  * values of decorator_action, which the compiler reads as an integer, are
- * the protocol with the compiler (1 is not used, 9 is the internal kind of a
- * metafunction's queue_injection).
+ * the protocol with the compiler (1 is not used).
  */
 
 #ifndef __CLANG_META_DECORATORS_H
@@ -44,9 +43,6 @@ consteval decorator_result define_outside(token_sequence __ts,
   return __define_outside(__ts, __ns);
 }
 
-
-
-
 /// For a class being defined: the tokens are parsed at once as member
 /// declarations at the end of its member-specification, so the next
 /// decorator sees the new members.
@@ -54,7 +50,6 @@ consteval decorator_result add_members(token_sequence __ts) {
   return decorator_result{decorator_action::add_members, __ts.__info(), {},
                           {}};
 }
-
 
 /// The metafunction runs on the entity once it is final: after the
 /// declaration (for a member: when the outermost enclosing class is
@@ -144,9 +139,10 @@ consteval token_sequence declaration_tokens_of(info __r) {
 }
 #endif // defined(__cpp_impl_metaclass)
 
-/// add_base (project extension, -ftoken-injection): bases added to an open
-/// class. Evaluated by clang/lib/AST/Meta/MetaTokens.cpp
-/// (__builtin_ti_edit).
+// Bases added to an open class (add_base; project extension), on
+// __builtin_ti_edit (clang/lib/AST/Meta/MetaTokens.cpp).
+
+/// The access of a member or a base.
 enum class access_kind { public_, protected_, private_ };
 
 /// The access in effect where the consteval block being evaluated stands in
@@ -160,9 +156,7 @@ consteval access_kind current_access() {
 }
 
 /// The tokens 'public:', 'protected:' or 'private:'.
-// A template, so that in native code std::meta::native::access_specifier
-// (found along with this one by argument-dependent lookup on the
-// enumeration) is chosen.
+// A template for the reason symbol_of is (<__meta/names.h>).
 template <class = void>
 consteval token_sequence access_specifier(access_kind __k) {
   switch (__k) {
@@ -175,6 +169,7 @@ consteval token_sequence access_specifier(access_kind __k) {
   }
 }
 
+/// How define_base makes a base: its access and whether it is virtual.
 struct base_options {
   access_kind access = access_kind::public_;
   bool is_virtual = false;
@@ -197,7 +192,6 @@ consteval info define_base(info __type, base_options __options = {}) {
 consteval info add_base(info __cls, info __base, token_sequence __init = {}) {
   return __builtin_ti_edit(2, __cls, __base, __init.__info());
 }
-
 
 } // namespace meta
 } // namespace std

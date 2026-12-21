@@ -19,6 +19,7 @@
 #include <string>
 
 namespace gtl {
+namespace __wire {
 
 /// The name written as the tokens __a, as one string.
 consteval std::string __name_of(std::meta::token_sequence __a) {
@@ -28,17 +29,23 @@ consteval std::string __name_of(std::meta::token_sequence __a) {
   return __s;
 }
 
+/// implement_wire<T>!(name): a consteval block that defines
+/// std::meta::wire<T> under the qualified name written (empty: T's own).
 template <class _Tp>
 consteval std::meta::token_sequence
 __implement_wire_macro(std::meta::token_sequence,
                        std::meta::token_sequence __a) {
   return ^^{ consteval {
     (void)::std::meta::wire_as(
-        ^^\(^^_Tp), \(std::meta::str_lit(::gtl::__name_of(__a))));
+        ^^\(^^_Tp), \(std::meta::str_lit(::gtl::__wire::__name_of(__a))));
   } };
 }
+
+} // namespace __wire
+
+/// implement_wire<T>!() or implement_wire<T>!(name): see the header comment.
 template <class _Tp>
-consteval implement_wire!(...) = __implement_wire_macro<_Tp>;
+consteval implement_wire!(...) = __wire::__implement_wire_macro<_Tp>;
 
 } // namespace gtl
 

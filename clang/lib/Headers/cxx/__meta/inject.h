@@ -7,8 +7,11 @@
  *===-----------------------------------------------------------------------===
  *
  * Injection of token sequences (P4380R1 plus extensions,
- * clang/docs/TokenInjection.rst), with -ftoken-injection: queue_injection and
- * at_runtime, on the builtin __builtin_ti_inject, whose first argument is the operation (clang/include/clang/Basic/
+ * clang/docs/TokenInjection.rst), with -ftoken-injection: at_runtime,
+ * queue_meta_function, is_well_formed, try_queue_injection, the input
+ * places and queue_resume_at (queue_injection itself is built in:
+ * <__meta/token_sequence.h>). On the __builtin_ti_* builtins, whose first
+ * argument is the operation (clang/include/clang/Basic/
  * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/MetaTokens.cpp).
  */
 
@@ -22,7 +25,6 @@
 
 namespace std {
 namespace meta {
-
 
 /// Queues the statements __stmts to run during the dynamic initialization of
 /// this translation unit, after the variables declared before the end of the
@@ -43,15 +45,17 @@ consteval void queue_meta_function(info __r, info __fn) {
 }
 
 /// Whether queue_injection(tokens), called here instead, would leave the
-/// program well-formed up to the last of the tokens. Nothing of the check stays, except the template
-/// instantiations it causes.
+/// program well-formed up to the last of the tokens. Nothing of the check
+/// stays, except the template instantiations it causes.
 consteval bool is_well_formed(token_sequence __tokens) {
   return __builtin_ti_token_query(9, __tokens.__info()) != 0;
 }
 
-/// The tokens after the consteval block or macro call being evaluated. A
-/// place is an info, usable only while the block or call is evaluated; places
-/// only go forward.
+//===--------------------------------------------------------------------===//
+// Input places: the tokens after the consteval block or macro call being
+// evaluated. A place is an info, usable only while the block or call is
+// evaluated; places only go forward.
+//===--------------------------------------------------------------------===//
 
 /// The place right after the consteval block being evaluated, or, in a
 /// macro's implementation, right after the macro call.
@@ -67,13 +71,14 @@ consteval info next_input(info __p) { return __builtin_ti_token_seq(17, __p); }
 consteval info skip_group(info __p) { return __builtin_ti_token_seq(18, __p); }
 /// The tokens of [__from, __to).
 consteval token_sequence tokens_between(info __from, info __to) {
-  return token_sequence(__token_tag(), __builtin_ti_token_seq(19, __from, __to));
+  return token_sequence(__token_tag(),
+                        __builtin_ti_token_seq(19, __from, __to));
 }
 /// The tokens that begin a declaration of the kind of __r, up to and
-/// including its name: a class's class-key, an
-/// alias's 'using', a variable's specifiers and type, a function's
-/// specifiers, return type, parameters, qualifiers and noexcept. A
-/// specialization's name is an entity token for it.
+/// including its name: a class's class-key, an alias's 'using', a
+/// variable's specifiers and type, a function's specifiers, return type,
+/// parameters, qualifiers and noexcept. A specialization's name is an
+/// entity token for it.
 consteval token_sequence decl_of(info __r) {
   return token_sequence(__token_tag(), __builtin_ti_token_seq(20, __r));
 }
@@ -99,6 +104,9 @@ namespace meta {
 consteval vector<bool> try_queue_injection(vector<token_sequence> __items) {
   vector<bool> __queued;
   __queued.reserve(__items.size());
+  // 10 starts the trial and 12 ends it (neither reads its sequence: an empty
+  // one is passed); 11 checks one item after those accepted so far and
+  // queues it if it is well-formed.
   token_sequence __none;
   __builtin_ti_token_query(10, __none.__info());
   for (const token_sequence &__item : __items)

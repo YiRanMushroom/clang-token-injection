@@ -1,4 +1,4 @@
-/*===---- __meta/predicates.h - <meta>: predicates on reflections ---===
+/*===---- __meta/predicates.h - <meta>: predicates on reflections ----------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
@@ -408,13 +408,12 @@ consteval bool has_definition(info __r) {
 /// template by its pattern; \c false otherwise.
 consteval bool is_inline(info __r) { return __builtin_meta_is_inline(__r); }
 
-/// \return \c true if \p __r represents a macro declaration
-/// (members_of gives them); \c false otherwise.
+/// \return \c true if \p __r represents a macro declaration (members_of
+/// gives them); \c false otherwise.
 consteval bool is_macro(info __r) { return __builtin_meta_is_macro(__r); }
 
-/// \return \c true if \p __r represents a using-declaration
-/// (members_of of a namespace gives them);
-/// \c false otherwise.
+/// \return \c true if \p __r represents a using-declaration (members_of of
+/// a namespace gives them); \c false otherwise.
 consteval bool is_using_declaration(info __r) {
   return __builtin_meta_is_using_declaration(__r);
 }

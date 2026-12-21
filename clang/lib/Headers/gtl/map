@@ -9,25 +9,33 @@
 // gtl/map: gtl::map, a sorted map for consteval code, on the same primitives
 // as gtl::vector.
 //
-//   gtl::map<K, V, Compare = std::less<K>>    a sorted array of pairs, binary search (flat_map style);
-//                                            iteration in key order
+//   gtl::map<K, V, Compare = std::less<K>>    a sorted array of pairs, binary
+//                                             search (flat_map style);
+//                                             iteration in key order
 //
-// The pairs are a gtl::vector of objects (gtl::vector<value_type, false>, on the evaluator's memory, with
-// references): an insertion or erase in the middle moves the tail with one relocate_range. Inserting a range
-// or an initializer_list sorts it once and merges it in. Like gtl::vector it exists only during constant
-// evaluation.
+// The pairs are a gtl::vector of objects (gtl::vector<value_type, false>, on
+// the evaluator's memory, with references): an insertion or erase in the
+// middle moves the tail with one relocate_range. Inserting a range or an
+// initializer_list sorts it once and merges it in. Like gtl::vector it exists
+// only during constant evaluation.
 //
-// value_type is std::pair<K, V> (the key is not const): do not change a key through an iterator.
-// Iterators (value_type pointers) and references are invalidated by every insertion and erase.
-// at() on a missing key throws std::out_of_range; in constant evaluation without constexpr exceptions that throw
-// makes the evaluation ill-formed (not a constant expression), which is the intended error.
+// value_type is std::pair<K, V> (the key is not const): do not change a key
+// through an iterator. Iterators (value_type pointers) and references are
+// invalidated by every insertion and erase. at() on a missing key throws
+// std::out_of_range; in constant evaluation without constexpr exceptions that
+// throw makes the evaluation ill-formed (not a constant expression), which is
+// the intended error.
 //
-// API, the std::map operations without node handles, allocators and heterogeneous lookup: begin/end/cbegin/cend,
-// size, empty, clear, find, contains, count, equal_range, lower_bound, upper_bound, operator[], at, insert (value,
-// range, initializer_list), insert_or_assign, emplace, try_emplace, erase (key, iterator, range), swap, ==.
-// Keys are compared with Compare. Of equal keys in one inserted range, the first is inserted, as std::map does.
+// API, the std::map operations without node handles, allocators and
+// heterogeneous lookup: begin/end/cbegin/cend, size, empty, clear, find,
+// contains, count, equal_range, lower_bound, upper_bound, operator[], at,
+// insert (value, range, initializer_list), insert_or_assign, emplace,
+// try_emplace, erase (key, iterator, range), swap, ==. Keys are compared with
+// Compare. Of equal keys in one inserted range, the first is inserted, as
+// std::map does.
 
-#pragma once
+#ifndef GTL_MAP
+#define GTL_MAP
 
 #include <cstddef>
 #include <functional>
@@ -40,164 +48,206 @@
 
 namespace gtl {
 
-    // ---------------------------------------------------------------------------------------------------------
-    template<class _Key, class _Tp, class _Compare = std::less<_Key>>
-    class map {
-    public:
-        using key_type = _Key;
-        using mapped_type = _Tp;
-        using value_type = std::pair<_Key, _Tp>;
-        using size_type = std::size_t;
-        using key_compare = _Compare;
-        using iterator = value_type *;
-        using const_iterator = value_type const *;
+/// A sorted map on a sorted array: see the header comment.
+template <class _Key, class _Tp, class _Compare = std::less<_Key>> class map {
+public:
+  using key_type = _Key;
+  using mapped_type = _Tp;
+  using value_type = std::pair<_Key, _Tp>;
+  using size_type = std::size_t;
+  using key_compare = _Compare;
+  using iterator = value_type *;
+  using const_iterator = const value_type *;
 
-        consteval map() = default;
-        consteval map(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
+private:
+  using __entry_vector = vector<value_type, false>;
 
-        consteval size_type size() const { return __entries_.size(); }
-        consteval bool empty() const { return __entries_.empty(); }
-        consteval void clear() { __entries_.clear(); }
+public:
+  consteval map() = default;
+  consteval map(std::initializer_list<value_type> __init) {
+    insert(__init.begin(), __init.end());
+  }
 
-        consteval iterator begin() { return __entries_.begin(); }
-        consteval iterator end() { return __entries_.end(); }
-        consteval const_iterator begin() const { return __entries_.begin(); }
-        consteval const_iterator end() const { return __entries_.end(); }
+  consteval size_type size() const { return __entries_.size(); }
+  consteval bool empty() const { return __entries_.empty(); }
+  consteval void clear() { __entries_.clear(); }
 
-        // first element whose key is not less than k / greater than k
-        consteval iterator lower_bound(_Key const &__k) { return begin() + __partition_point(__k, false); }
-        consteval const_iterator lower_bound(_Key const &__k) const { return begin() + __partition_point(__k, false); }
-        consteval iterator upper_bound(_Key const &__k) { return begin() + __partition_point(__k, true); }
-        consteval const_iterator upper_bound(_Key const &__k) const { return begin() + __partition_point(__k, true); }
+  consteval iterator begin() { return __entries_.begin(); }
+  consteval iterator end() { return __entries_.end(); }
+  consteval const_iterator begin() const { return __entries_.begin(); }
+  consteval const_iterator end() const { return __entries_.end(); }
+  consteval const_iterator cbegin() const { return __entries_.begin(); }
+  consteval const_iterator cend() const { return __entries_.end(); }
 
-        consteval iterator find(_Key const &__k) {
-            auto __it = lower_bound(__k);
-            return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
-        }
-        consteval const_iterator find(_Key const &__k) const {
-            auto __it = lower_bound(__k);
-            return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
-        }
-        consteval bool contains(_Key const &__k) const { return find(__k) != end(); }
-        consteval size_type count(_Key const &__k) const { return contains(__k) ? 1 : 0; }
+  /// The first element whose key is not less than __k.
+  consteval iterator lower_bound(const _Key &__k) {
+    return begin() + __partition_point(__k, false);
+  }
+  consteval const_iterator lower_bound(const _Key &__k) const {
+    return begin() + __partition_point(__k, false);
+  }
+  /// The first element whose key is greater than __k.
+  consteval iterator upper_bound(const _Key &__k) {
+    return begin() + __partition_point(__k, true);
+  }
+  consteval const_iterator upper_bound(const _Key &__k) const {
+    return begin() + __partition_point(__k, true);
+  }
 
-        consteval _Tp &at(_Key const &__k) {
-            auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("no such key");
-            return __it->second;
-        }
-        consteval _Tp const &at(_Key const &__k) const {
-            auto __it = find(__k);
-            if (__it == end()) throw std::out_of_range("no such key");
-            return __it->second;
-        }
+  consteval iterator find(const _Key &__k) {
+    auto __it = lower_bound(__k);
+    return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
+  }
+  consteval const_iterator find(const _Key &__k) const {
+    auto __it = lower_bound(__k);
+    return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
+  }
+  consteval bool contains(const _Key &__k) const {
+    return find(__k) != end();
+  }
+  consteval size_type count(const _Key &__k) const {
+    return contains(__k) ? 1 : 0;
+  }
 
-        consteval _Tp &operator[](_Key const &__k) { return try_emplace(__k).first->second; }
+  consteval _Tp &at(const _Key &__k) {
+    auto __it = find(__k);
+    if (__it == end())
+      throw std::out_of_range("no such key");
+    return __it->second;
+  }
+  consteval const _Tp &at(const _Key &__k) const {
+    auto __it = find(__k);
+    if (__it == end())
+      throw std::out_of_range("no such key");
+    return __it->second;
+  }
 
-        template<class... _Args>
-        consteval std::pair<iterator, bool> try_emplace(_Key __k, _Args &&...__args) {
-            auto __it = lower_bound(__k);
-            if (__it != end() && !_Compare{}(__k, __it->first)) return {__it, false};
-            return {__entries_.emplace(__it, std::piecewise_construct, std::forward_as_tuple(std::move(__k)),
-                                       std::forward_as_tuple(std::forward<_Args>(__args)...)),
-                    true};
-        }
-        consteval std::pair<iterator, bool> insert(value_type const &__v) { return try_emplace(__v.first, __v.second); }
-        template<class _Mp>
-        consteval std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
-            auto __it = lower_bound(__k);
-            if (__it == end() || _Compare{}(__k, __it->first)) return try_emplace(std::move(__k), std::forward<_Mp>(__m));
-            __it->second = std::forward<_Mp>(__m);
-            return {__it, false};
-        }
+  consteval _Tp &operator[](const _Key &__k) {
+    return try_emplace(__k).first->second;
+  }
 
-        consteval size_type erase(_Key const &__k) {
-            auto __it = find(__k);
-            if (__it == end()) return 0;
-            __entries_.erase(__it);
-            return 1;
-        }
-        consteval iterator erase(const_iterator __pos) { return __entries_.erase(__pos); }
-        consteval iterator erase(iterator __pos) { return __entries_.erase(__pos); }
-        consteval iterator erase(const_iterator __first, const_iterator __last) { return __entries_.erase(__first, __last); }
+  template <class... _Args>
+  consteval std::pair<iterator, bool> try_emplace(_Key __k,
+                                                  _Args &&...__args) {
+    auto __it = lower_bound(__k);
+    if (__it != end() && !_Compare{}(__k, __it->first))
+      return {__it, false};
+    return {__entries_.emplace(__it, std::piecewise_construct,
+                               std::forward_as_tuple(std::move(__k)),
+                               std::forward_as_tuple(
+                                   std::forward<_Args>(__args)...)),
+            true};
+  }
+  consteval std::pair<iterator, bool> insert(const value_type &__v) {
+    return try_emplace(__v.first, __v.second);
+  }
+  template <class _Mp>
+  consteval std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
+    auto __it = lower_bound(__k);
+    if (__it == end() || _Compare{}(__k, __it->first))
+      return try_emplace(std::move(__k), std::forward<_Mp>(__m));
+    __it->second = std::forward<_Mp>(__m);
+    return {__it, false};
+  }
 
-        consteval const_iterator cbegin() const { return __entries_.begin(); }
-        consteval const_iterator cend() const { return __entries_.end(); }
+  consteval size_type erase(const _Key &__k) {
+    auto __it = find(__k);
+    if (__it == end())
+      return 0;
+    __entries_.erase(__it);
+    return 1;
+  }
+  consteval iterator erase(const_iterator __pos) {
+    return __entries_.erase(__pos);
+  }
+  consteval iterator erase(iterator __pos) { return __entries_.erase(__pos); }
+  consteval iterator erase(const_iterator __first, const_iterator __last) {
+    return __entries_.erase(__first, __last);
+  }
 
-        template<class _It>
-        consteval void insert(_It __first, _It __last) {
-            __entry_vector __add;
-            for (; __first != __last; ++__first) __add.emplace_back(*__first);
-            __merge(__add);
-        }
-        consteval void insert(std::initializer_list<value_type> __init) { insert(__init.begin(), __init.end()); }
-        template<class... _Args>
-        consteval std::pair<iterator, bool> emplace(_Args &&...__args) {
-            value_type __v(std::forward<_Args>(__args)...);
-            return try_emplace(std::move(__v.first), std::move(__v.second));
-        }
-        consteval void swap(map &__o) { __entries_.swap(__o.__entries_); }
-        friend consteval void swap(map &__a, map &__b) { __a.swap(__b); }
+  template <class _It> consteval void insert(_It __first, _It __last) {
+    __entry_vector __add;
+    for (; __first != __last; ++__first)
+      __add.emplace_back(*__first);
+    __merge(__add);
+  }
+  consteval void insert(std::initializer_list<value_type> __init) {
+    insert(__init.begin(), __init.end());
+  }
+  template <class... _Args>
+  consteval std::pair<iterator, bool> emplace(_Args &&...__args) {
+    value_type __v(std::forward<_Args>(__args)...);
+    return try_emplace(std::move(__v.first), std::move(__v.second));
+  }
+  consteval void swap(map &__o) { __entries_.swap(__o.__entries_); }
+  friend consteval void swap(map &__a, map &__b) { __a.swap(__b); }
 
-        consteval std::pair<iterator, iterator> equal_range(_Key const &__k) { return {lower_bound(__k), upper_bound(__k)}; }
-        consteval std::pair<const_iterator, const_iterator> equal_range(_Key const &__k) const {
-            return {lower_bound(__k), upper_bound(__k)};
-        }
-        friend consteval bool operator==(map const &__a, map const &__b) { return __a.__entries_ == __b.__entries_; }
+  consteval std::pair<iterator, iterator> equal_range(const _Key &__k) {
+    return {lower_bound(__k), upper_bound(__k)};
+  }
+  consteval std::pair<const_iterator, const_iterator>
+  equal_range(const _Key &__k) const {
+    return {lower_bound(__k), upper_bound(__k)};
+  }
+  friend consteval bool operator==(const map &__a, const map &__b) {
+    return __a.__entries_ == __b.__entries_;
+  }
 
-    private:
-        using __entry_vector = vector<value_type, false>;
+private:
+  /// Binary search: the number of elements with key < __k (with __upper:
+  /// key <= __k).
+  consteval size_type __partition_point(const _Key &__k, bool __upper) const {
+    size_type __lo = 0, __hi = __entries_.size();
+    while (__lo < __hi) {
+      size_type __mid = __lo + (__hi - __lo) / 2;
+      const _Key &__m = __entries_[__mid].first;
+      bool __right = __upper ? !_Compare{}(__k, __m) : _Compare{}(__m, __k);
+      if (__right)
+        __lo = __mid + 1;
+      else
+        __hi = __mid;
+    }
+    return __lo;
+  }
 
-        // binary search: number of elements with key < k (upper: key <= k)
-        consteval size_type __partition_point(_Key const &__k, bool __upper) const {
-            size_type __lo = 0, __hi = __entries_.size();
-            while (__lo < __hi) {
-                size_type __mid = __lo + (__hi - __lo) / 2;
-                bool __right = __upper ? !_Compare{}(__k, __entries_[__mid].first) : _Compare{}(__entries_[__mid].first, __k);
-                if (__right) __lo = __mid + 1;
-                else __hi = __mid;
-            }
-            return __lo;
-        }
+  /// Merges __add into the entries: the positions of __add are sorted once
+  /// by key, stably (of equal keys the first comes first), then both sorted
+  /// sequences are walked together. A key already in the map is not
+  /// inserted; of a key repeated in __add, only the first.
+  consteval void __merge(__entry_vector &__add) {
+    size_type __k = __add.size();
+    if (__k == 0)
+      return;
+    // Objects, not raw memory: the positions are sorted as plain size_t.
+    vector<size_type, false> __ord(__k);
+    for (size_type __j = 0; __j < __k; ++__j)
+      __ord[__j] = __j;
+    gtl::sort(__ord.data(), __ord.data() + __k,
+              [&](size_type __a, size_type __b) {
+                return _Compare{}(__add[__a].first, __add[__b].first);
+              });
+    __entry_vector __merged;
+    __merged.reserve(__entries_.size() + __k);
+    size_type __i = 0, __j = 0, __n = __entries_.size();
+    while (__j < __k) {
+      value_type &__v = __add[__ord[__j]];
+      size_type __next = __j + 1; // past the later ones with __v's key
+      while (__next < __k && !_Compare{}(__v.first, __add[__ord[__next]].first))
+        ++__next;
+      while (__i < __n && _Compare{}(__entries_[__i].first, __v.first))
+        __merged.emplace_back(std::move(__entries_[__i++]));
+      if (__i == __n || _Compare{}(__v.first, __entries_[__i].first))
+        __merged.emplace_back(std::move(__v)); // not already in the map
+      __j = __next;
+    }
+    while (__i < __n)
+      __merged.emplace_back(std::move(__entries_[__i++]));
+    __entries_.swap(__merged);
+  }
 
-        // Merges add into the entries: the positions of add are sorted once by key (a stable bottom-up merge
-        // sort, so of equal keys the first comes first; not std::sort: <algorithm> does not survive the
-        // Windows <sal.h> macros), then both sorted sequences are walked together. A key already in the map is
-        // not inserted; of a key repeated in add, only the first.
-        consteval void __merge(__entry_vector &__add) {
-            size_type __k = __add.size();
-            if (__k == 0) return;
-            vector<size_type, false> __ord(__k), __tmp(__k);
-            for (size_type __j = 0; __j < __k; ++__j) __ord[__j] = __j;
-            for (size_type __w = 1; __w < __k; __w *= 2) {
-                for (size_type __lo = 0; __lo < __k; __lo += 2 * __w) {
-                    size_type __mid = __lo + __w < __k ? __lo + __w : __k;
-                    size_type __hi = __lo + 2 * __w < __k ? __lo + 2 * __w : __k;
-                    size_type __a = __lo, __b = __mid, __o = __lo;
-                    while (__a < __mid && __b < __hi)
-                        __tmp[__o++] = _Compare{}(__add[__ord[__b]].first, __add[__ord[__a]].first) ? __ord[__b++] : __ord[__a++];
-                    while (__a < __mid) __tmp[__o++] = __ord[__a++];
-                    while (__b < __hi) __tmp[__o++] = __ord[__b++];
-                }
-                __ord.swap(__tmp);
-            }
-            __entry_vector __merged;
-            __merged.reserve(__entries_.size() + __k);
-            size_type __i = 0, __j = 0, __n = __entries_.size();
-            while (__j < __k) {
-                value_type &__v = __add[__ord[__j]];
-                size_type __next = __j + 1; // past the later ones with v's key
-                while (__next < __k && !_Compare{}(__v.first, __add[__ord[__next]].first)) ++__next;
-                while (__i < __n && _Compare{}(__entries_[__i].first, __v.first)) __merged.emplace_back(std::move(__entries_[__i++]));
-                if (__i == __n || _Compare{}(__v.first, __entries_[__i].first)) // not already in the map
-                    __merged.emplace_back(std::move(__v));
-                __j = __next;
-            }
-            while (__i < __n) __merged.emplace_back(std::move(__entries_[__i++]));
-            __entries_.swap(__merged);
-        }
-
-        __entry_vector __entries_; // sorted by key
-    };
+  __entry_vector __entries_; // sorted by key
+};
 
 } // namespace gtl
+
+#endif // GTL_MAP

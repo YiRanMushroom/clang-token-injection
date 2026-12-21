@@ -1,4 +1,4 @@
-/*===---- __meta/types.h - <meta>: types, traits and layout ---===
+/*===---- __meta/types.h - <meta>: types, traits and layout ----------------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
@@ -209,10 +209,12 @@ consteval bool is_decltype_auto(info __r) {
 
 // [meta.reflection.layout], reflection layout queries.
 
+/// An offset in a class object: whole bytes and the bits after them.
 struct member_offset {
   __PTRDIFF_TYPE__ bytes;
   __PTRDIFF_TYPE__ bits;
 
+  /// The offset in bits.
   constexpr __PTRDIFF_TYPE__ total_bits() const {
     return bytes * __CHAR_BIT__ + bits;
   }
@@ -231,14 +233,20 @@ consteval member_offset offset_of(info __r) {
   return {__builtin_meta_offset_of(__r), __builtin_meta_bit_offset_of(__r)};
 }
 
+/// The size in bytes of the type \p __r, or of the type of the object,
+/// variable, data member or base it reflects (sizeof).
 consteval __SIZE_TYPE__ size_of(info __r) {
   return __builtin_meta_size_of(__r);
 }
 
+/// The alignment of the type, object, variable, data member or base
+/// \p __r (alignof; for a data member, its alignment in its class).
 consteval __SIZE_TYPE__ alignment_of(info __r) {
   return __builtin_meta_alignment_of(__r);
 }
 
+/// The size in bits of what size_of(\p __r) measures; the width of a
+/// bit-field.
 consteval __SIZE_TYPE__ bit_size_of(info __r) {
   return __builtin_meta_bit_size_of(__r);
 }
@@ -253,7 +261,8 @@ consteval bool is_void_type(info __t) {
 }
 
 consteval bool is_null_pointer_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_null_pointer_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_null_pointer_type, __t);
 }
 
 consteval bool is_integral_type(info __t) {
@@ -261,7 +270,8 @@ consteval bool is_integral_type(info __t) {
 }
 
 consteval bool is_floating_point_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_floating_point_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_floating_point_type, __t);
 }
 
 consteval bool is_array_type(info __t) {
@@ -273,19 +283,23 @@ consteval bool is_pointer_type(info __t) {
 }
 
 consteval bool is_lvalue_reference_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_lvalue_reference_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_lvalue_reference_type, __t);
 }
 
 consteval bool is_rvalue_reference_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_rvalue_reference_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_rvalue_reference_type, __t);
 }
 
 consteval bool is_member_object_pointer_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_member_object_pointer_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_member_object_pointer_type, __t);
 }
 
 consteval bool is_member_function_pointer_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_member_function_pointer_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_member_function_pointer_type, __t);
 }
 
 consteval bool is_enum_type(info __t) {
@@ -317,7 +331,8 @@ consteval bool is_arithmetic_type(info __t) {
 }
 
 consteval bool is_fundamental_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_fundamental_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_fundamental_type, __t);
 }
 
 consteval bool is_object_type(info __t) {
@@ -333,7 +348,8 @@ consteval bool is_compound_type(info __t) {
 }
 
 consteval bool is_member_pointer_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_member_pointer_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_member_pointer_type, __t);
 }
 
 consteval bool is_const_type(info __t) {
@@ -345,11 +361,13 @@ consteval bool is_volatile_type(info __t) {
 }
 
 consteval bool is_trivially_copyable_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_trivially_copyable_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_trivially_copyable_type, __t);
 }
 
 consteval bool is_standard_layout_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_standard_layout_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_standard_layout_type, __t);
 }
 
 consteval bool is_empty_type(info __t) {
@@ -357,7 +375,8 @@ consteval bool is_empty_type(info __t) {
 }
 
 consteval bool is_polymorphic_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_polymorphic_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_polymorphic_type, __t);
 }
 
 consteval bool is_abstract_type(info __t) {
@@ -385,80 +404,94 @@ consteval bool is_unsigned_type(info __t) {
 }
 
 consteval bool is_bounded_array_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_bounded_array_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_bounded_array_type, __t);
 }
 
 consteval bool is_unbounded_array_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_unbounded_array_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_unbounded_array_type, __t);
 }
 
 consteval bool is_scoped_enum_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_scoped_enum_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_scoped_enum_type, __t);
 }
 
 #if defined(__CLANG_META_HAS_INITIALIZER_LIST)
 template <class _Rg = initializer_list<info>>
 consteval bool is_constructible_type(info __t, _Rg &&__args) {
-  return __detail::__trait_with(__detail::__type_trait::__k_is_constructible_type, __t, __args);
+  return __detail::__trait_with(
+      __detail::__type_trait::__k_is_constructible_type, __t, __args);
 }
-#endif
 
-#if defined(__CLANG_META_HAS_INITIALIZER_LIST)
 template <class _Rg = initializer_list<info>>
 consteval bool is_trivially_constructible_type(info __t, _Rg &&__args) {
-  return __detail::__trait_with(__detail::__type_trait::__k_is_trivially_constructible_type, __t, __args);
+  return __detail::__trait_with(
+      __detail::__type_trait::__k_is_trivially_constructible_type, __t, __args);
 }
-#endif
 
-#if defined(__CLANG_META_HAS_INITIALIZER_LIST)
 template <class _Rg = initializer_list<info>>
 consteval bool is_nothrow_constructible_type(info __t, _Rg &&__args) {
-  return __detail::__trait_with(__detail::__type_trait::__k_is_nothrow_constructible_type, __t, __args);
+  return __detail::__trait_with(
+      __detail::__type_trait::__k_is_nothrow_constructible_type, __t, __args);
 }
 #endif
 
 consteval bool is_assignable_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_assignable_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_assignable_type, __t, __u);
 }
 
 consteval bool is_trivially_assignable_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_trivially_assignable_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_trivially_assignable_type, __t, __u);
 }
 
 consteval bool is_nothrow_assignable_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_nothrow_assignable_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_nothrow_assignable_type, __t, __u);
 }
 
 consteval bool is_destructible_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_destructible_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_destructible_type, __t);
 }
 
 consteval bool is_trivially_destructible_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_trivially_destructible_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_trivially_destructible_type, __t);
 }
 
 consteval bool is_nothrow_destructible_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_nothrow_destructible_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_nothrow_destructible_type, __t);
 }
 
 consteval bool is_implicit_lifetime_type(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_is_implicit_lifetime_type, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_implicit_lifetime_type, __t);
 }
 
 consteval bool has_virtual_destructor(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_has_virtual_destructor, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_has_virtual_destructor, __t);
 }
 
 consteval bool has_unique_object_representations(info __t) {
-  return __detail::__trait(__detail::__type_trait::__k_has_unique_object_representations, __t);
+  return __detail::__trait(
+      __detail::__type_trait::__k_has_unique_object_representations, __t);
 }
 
 consteval bool reference_constructs_from_temporary(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_reference_constructs_from_temporary, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_reference_constructs_from_temporary,
+      __t, __u);
 }
 
 consteval bool reference_converts_from_temporary(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_reference_converts_from_temporary, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_reference_converts_from_temporary, __t, __u);
 }
 
 consteval bool is_same_type(info __t, info __u) {
@@ -466,38 +499,47 @@ consteval bool is_same_type(info __t, info __u) {
 }
 
 consteval bool is_base_of_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_base_of_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_base_of_type, __t, __u);
 }
 
 consteval bool is_virtual_base_of_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_virtual_base_of_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_virtual_base_of_type, __t, __u);
 }
 
 consteval bool is_convertible_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_convertible_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_convertible_type, __t, __u);
 }
 
 consteval bool is_nothrow_convertible_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_nothrow_convertible_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_nothrow_convertible_type, __t, __u);
 }
 
 consteval bool is_layout_compatible_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_layout_compatible_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_layout_compatible_type, __t, __u);
 }
 
 consteval bool is_pointer_interconvertible_base_of_type(info __t, info __u) {
-  return __detail::__trait(__detail::__type_trait::__k_is_pointer_interconvertible_base_of_type, __t, __u);
+  return __detail::__trait(
+      __detail::__type_trait::__k_is_pointer_interconvertible_base_of_type,
+      __t, __u);
 }
 
 // Type transformations ([meta.trans.cv] ... [meta.trans.other]): the
 // reflection of the resulting type, not of an alias of it.
 
 consteval info remove_const(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_const, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_const, __t);
 }
 
 consteval info remove_volatile(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_volatile, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_volatile, __t);
 }
 
 consteval info remove_cv(info __t) {
@@ -509,7 +551,8 @@ consteval info add_const(info __t) {
 }
 
 consteval info add_volatile(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_add_volatile, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_add_volatile, __t);
 }
 
 consteval info add_cv(info __t) {
@@ -517,43 +560,53 @@ consteval info add_cv(info __t) {
 }
 
 consteval info remove_reference(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_reference, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_reference, __t);
 }
 
 consteval info add_lvalue_reference(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_add_lvalue_reference, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_add_lvalue_reference, __t);
 }
 
 consteval info add_rvalue_reference(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_add_rvalue_reference, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_add_rvalue_reference, __t);
 }
 
 consteval info make_signed(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_make_signed, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_make_signed, __t);
 }
 
 consteval info make_unsigned(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_make_unsigned, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_make_unsigned, __t);
 }
 
 consteval info remove_extent(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_extent, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_extent, __t);
 }
 
 consteval info remove_all_extents(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_all_extents, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_all_extents, __t);
 }
 
 consteval info remove_pointer(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_pointer, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_pointer, __t);
 }
 
 consteval info add_pointer(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_add_pointer, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_add_pointer, __t);
 }
 
 consteval info remove_cvref(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_remove_cvref, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_remove_cvref, __t);
 }
 
 consteval info decay(info __t) {
@@ -561,7 +614,8 @@ consteval info decay(info __t) {
 }
 
 consteval info underlying_type(info __t) {
-  return __detail::__transform(__detail::__type_transform::__k_underlying_type, __t);
+  return __detail::__transform(
+      __detail::__type_transform::__k_underlying_type, __t);
 }
 
 // The traits defined through others ([meta.unary.prop]).
@@ -582,7 +636,8 @@ consteval bool is_trivially_default_constructible_type(info __t) {
   return is_trivially_constructible_type(__t, initializer_list<info>{});
 }
 consteval bool is_trivially_copy_constructible_type(info __t) {
-  return is_trivially_constructible_type(__t, {add_lvalue_reference(add_const(__t))});
+  return is_trivially_constructible_type(
+      __t, {add_lvalue_reference(add_const(__t))});
 }
 consteval bool is_trivially_move_constructible_type(info __t) {
   return is_trivially_constructible_type(__t, {add_rvalue_reference(__t)});
@@ -592,7 +647,8 @@ consteval bool is_nothrow_default_constructible_type(info __t) {
   return is_nothrow_constructible_type(__t, initializer_list<info>{});
 }
 consteval bool is_nothrow_copy_constructible_type(info __t) {
-  return is_nothrow_constructible_type(__t, {add_lvalue_reference(add_const(__t))});
+  return is_nothrow_constructible_type(
+      __t, {add_lvalue_reference(add_const(__t))});
 }
 consteval bool is_nothrow_move_constructible_type(info __t) {
   return is_nothrow_constructible_type(__t, {add_rvalue_reference(__t)});
@@ -611,26 +667,29 @@ consteval bool is_move_assignable_type(info __t) {
 
 consteval bool is_trivially_copy_assignable_type(info __t) {
   return is_trivially_assignable_type(add_lvalue_reference(__t),
-                             add_lvalue_reference(add_const(__t)));
+                                      add_lvalue_reference(add_const(__t)));
 }
 consteval bool is_trivially_move_assignable_type(info __t) {
   return is_trivially_assignable_type(add_lvalue_reference(__t),
-                             add_rvalue_reference(__t));
+                                      add_rvalue_reference(__t));
 }
 
 consteval bool is_nothrow_copy_assignable_type(info __t) {
   return is_nothrow_assignable_type(add_lvalue_reference(__t),
-                             add_lvalue_reference(add_const(__t)));
+                                    add_lvalue_reference(add_const(__t)));
 }
 consteval bool is_nothrow_move_assignable_type(info __t) {
   return is_nothrow_assignable_type(add_lvalue_reference(__t),
-                             add_rvalue_reference(__t));
+                                    add_rvalue_reference(__t));
 }
 
 // [meta.unary.prop.query], type property queries.
 
+/// The number of array dimensions of the type \p __t (0 for a non-array).
 consteval __SIZE_TYPE__ rank(info __t) { return __builtin_meta_rank(__t); }
 
+/// The bound of dimension \p __i of the array type \p __t; 0 if it has no
+/// such dimension or the bound is unknown.
 consteval __SIZE_TYPE__ extent(info __t, unsigned __i = 0) {
   return __builtin_meta_extent(__t, __i);
 }
@@ -656,20 +715,20 @@ consteval strong_ordering type_order(info __t, info __u) {
 
 namespace __detail {
 
-// __templ substituted with the reflections __leading[0..__npre) followed by those
-// of the range __rg.
+// __templ substituted with __leading[0, __nleading) followed by the
+// reflections of the range __rg.
 template <class _Rg>
 consteval info __substitute_after(info __templ, const info *__leading,
-                                  __SIZE_TYPE__ __npre, _Rg &&__rg) {
-  __SIZE_TYPE__ __n = __npre;
+                                  __SIZE_TYPE__ __nleading, _Rg &&__rg) {
+  __SIZE_TYPE__ __n = __nleading;
   for (info __r : __rg) {
     (void)__r;
     ++__n;
   }
   __info_buffer __b{new info[__n]};
-  for (__SIZE_TYPE__ __i = 0; __i != __npre; ++__i)
+  for (__SIZE_TYPE__ __i = 0; __i != __nleading; ++__i)
     __b.__p[__i] = __leading[__i];
-  __SIZE_TYPE__ __i = __npre;
+  __SIZE_TYPE__ __i = __nleading;
   for (info __r : __rg)
     __b.__p[__i++] = __r;
   return __builtin_meta_substitute(__templ, __b.__p, __n);

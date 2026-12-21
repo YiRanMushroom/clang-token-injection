@@ -53,6 +53,7 @@ consteval info function_body_of(info __r) {
   return __builtin_ti_token_reflection(2, __r);
 }
 
+/// Whether \p __r is a reflection of a function-body (function_body_of).
 consteval bool is_function_body(info __r) {
   return __builtin_ti_token_reflection_query(0, __r);
 }
@@ -69,6 +70,8 @@ consteval info class_definition_of(info __r) {
   return __builtin_ti_token_reflection(6, __r);
 }
 
+/// Whether \p __r is a reflection of a class definition
+/// (class_definition_of).
 consteval bool is_class_definition(info __r) {
   return __builtin_ti_token_reflection_query(1, __r);
 }
@@ -84,6 +87,7 @@ consteval token_sequence base_clause_tokens_of(info __d) {
   return token_sequence(__token_tag(), __builtin_ti_token_reflection(8, __d));
 }
 
+/// The keyword a class definition is written with: class, struct or union.
 enum class class_key { class_, struct_, union_ };
 
 /// The class-key the class definition \p __d was written with.
@@ -108,9 +112,10 @@ consteval vector<pair<info, token_sequence>> member_initializers_of(info __b) {
   long __n = __builtin_ti_token_reflection_query(3, __b);
   vector<pair<info, token_sequence>> __v;
   for (long __i = 0; __i != __n; ++__i)
-    __v.emplace_back(__builtin_ti_token_reflection(4, __b, __i),
-                     token_sequence(__token_tag(),
-                                    __builtin_ti_token_reflection(5, __b, __i)));
+    __v.emplace_back(
+        __builtin_ti_token_reflection(4, __b, __i),
+        token_sequence(__token_tag(),
+                       __builtin_ti_token_reflection(5, __b, __i)));
   return __v;
 }
 

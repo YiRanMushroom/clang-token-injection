@@ -35,7 +35,7 @@
 // std::meta's types they are immediate functions, with native ones ordinary
 // functions whose operations the compiler answers. The operations on one
 // token are the public ones of each (spelling_of, token_kind_of,
-// punctuator_of, symbol_of; 17).
+// punctuator_of, symbol_of).
 
 #ifndef GTL_TOKENS
 #define GTL_TOKENS
@@ -146,8 +146,8 @@ template <> struct __token_ops<std::meta::native::token_sequence> {
   }
 };
 
-/// The spelling of the token __t as written (17): std::meta's, and in
-/// native code std::meta::native's.
+/// The spelling of the token __t as written: std::meta's, and in native code
+/// std::meta::native's.
 using std::meta::spelling_of;
 using std::meta::native::spelling_of;
 
@@ -159,14 +159,19 @@ struct __pattern_piece {
   std::string __text;
 };
 
-/// Whether __spelling is one piece as written (A19: is, accept and the
+/// What a spelling is as written: several pieces, or one piece that is a
+/// word or punctuator characters.
+enum class __piece_kind { __several, __word, __punct };
+
+/// What __spelling is as written (the common case first: is, accept and the
 /// finds take a spelling at each call, and most are one word or one
-/// punctuator): a word of letters, digits and _ not beginning with a digit;
-/// or punctuator characters only, written together, without a digraph (whose
-/// characters are its punctuator's).
-constexpr int __single_piece(std::string_view __spelling) {
+/// punctuator, which need no tokenize): a word of letters, digits and _ not
+/// beginning with a digit; punctuator characters only, written together,
+/// without a digraph (whose characters are its punctuator's); or several
+/// pieces.
+constexpr __piece_kind __single_piece(std::string_view __spelling) {
   if (__spelling.empty())
-    return 0;
+    return __piece_kind::__several;
   auto __word = [](char __c) {
     return (__c >= 'a' && __c <= 'z') || (__c >= 'A' && __c <= 'Z') ||
            (__c >= '0' && __c <= '9') || __c == '_';
@@ -175,22 +180,24 @@ constexpr int __single_piece(std::string_view __spelling) {
   for (char __c : __spelling)
     __all_word = __all_word && __word(__c);
   if (__all_word)
-    return 1;
+    return __piece_kind::__word;
   for (char __c : __spelling)
     if (std::string_view("!%&*+,-./:;<=>?^|~()[]{}").find(__c) ==
         std::string_view::npos)
-      return 0;
+      return __piece_kind::__several;
   for (std::string_view __d : {"<:", ":>", "<%", "%>", "%:"})
     if (__spelling.find(__d) != std::string_view::npos)
-      return 0;
-  return 2;
+      return __piece_kind::__several;
+  return __piece_kind::__punct;
 }
 
-/// The pieces of __spelling.
+/// The pieces of __spelling: one per token that is not a punctuator, and one
+/// for each run of joint punctuator tokens.
 template <class _Ops>
 constexpr std::vector<__pattern_piece> __pattern(std::string_view __spelling) {
-  if (int __k = __single_piece(__spelling))
-    return {{__k == 2, std::string(__spelling)}};
+  if (__piece_kind __k = __single_piece(__spelling);
+      __k != __piece_kind::__several)
+    return {{__k == __piece_kind::__punct, std::string(__spelling)}};
   std::vector<__pattern_piece> __r;
   bool __joined = false;
   for (auto __t : _Ops::tokenize(__spelling)) {
@@ -213,6 +220,45 @@ struct __token_place {
   std::size_t __off = 0;
 };
 
+/// Matches the punctuator characters __text in __s from __at, moving __at
+/// past them: through the punctuator tokens from there on, to the next only
+/// from a joint one. They may end inside a token only if this is the last
+/// piece (__last). Returns whether they matched; __at is then where they end.
+template <class _Ops>
+constexpr bool __match_punct(const typename _Ops::sequence &__s,
+                             __token_place &__at, std::string_view __text,
+                             bool __last) {
+  std::size_t __n = __s.size();
+  std::size_t __done = 0;
+  while (__done != __text.size()) {
+    if (__at.__i >= __n)
+      return false;
+    std::string __chars = _Ops::punct_chars(__s[__at.__i]);
+    if (__chars.size() <= __at.__off)
+      return false;
+    std::string_view __rest = std::string_view(__chars).substr(__at.__off);
+    std::string_view __want = __text.substr(__done);
+    std::size_t __m = __rest.size() < __want.size() ? __rest.size()
+                                                    : __want.size();
+    if (__rest.substr(0, __m) != __want.substr(0, __m))
+      return false;
+    __done += __m;
+    if (__m < __rest.size()) {
+      // The match ends inside this token.
+      if (!__last)
+        return false;
+      __at.__off += __m;
+      return true;
+    }
+    bool __joint = _Ops::is_joint(__s[__at.__i]);
+    ++__at.__i;
+    __at.__off = 0;
+    if (__done != __text.size() && !__joint)
+      return false;
+  }
+  return true;
+}
+
 /// Where a match of __pat in __s that starts at __at ends; __ok is false if
 /// there is none there.
 template <class _Ops>
@@ -233,37 +279,9 @@ constexpr __token_place __match_at(const typename _Ops::sequence &__s,
       ++__at.__i;
       continue;
     }
-    // Punctuator characters: through the punctuator tokens from here on,
-    // to the next only from a joint one; they may end inside a token, if
-    // that ends the match.
-    std::size_t __done = 0;
-    while (__done != __piece.__text.size()) {
-      if (__at.__i >= __n)
-        return __at;
-      std::string __chars = _Ops::punct_chars(__s[__at.__i]);
-      if (__chars.size() <= __at.__off)
-        return __at;
-      std::string_view __rest = std::string_view(__chars).substr(__at.__off);
-      std::string_view __want =
-          std::string_view(__piece.__text).substr(__done);
-      std::size_t __m = __rest.size() < __want.size() ? __rest.size()
-                                                      : __want.size();
-      if (__rest.substr(0, __m) != __want.substr(0, __m))
-        return __at;
-      __done += __m;
-      if (__m < __rest.size()) {
-        // The match ends inside this token.
-        if (__k + 1 != __pat.size())
-          return __at;
-        __at.__off += __m;
-        break;
-      }
-      bool __joint = _Ops::is_joint(__s[__at.__i]);
-      ++__at.__i;
-      __at.__off = 0;
-      if (__done != __piece.__text.size() && !__joint)
-        return __at;
-    }
+    if (!__match_punct<_Ops>(__s, __at, __piece.__text,
+                             __k + 1 == __pat.size()))
+      return __at;
   }
   __ok = true;
   return __at;
@@ -275,8 +293,8 @@ constexpr __token_place __match_at(const typename _Ops::sequence &__s,
 template <class _Ops>
 constexpr __token_place
 __find_top_level(const typename _Ops::sequence &__s,
-                 const std::vector<__pattern_piece> &__pat, __token_place __from,
-                 __token_place &__end) {
+                 const std::vector<__pattern_piece> &__pat,
+                 __token_place __from, __token_place &__end) {
   int __depth = 0;
   __token_place __at = __from;
   for (std::size_t __n = __s.size(); __at.__i < __n;) {
@@ -313,7 +331,8 @@ __tokens_between(const typename _Ops::sequence &__s, __token_place __from,
   typename _Ops::sequence __r;
   std::size_t __first = __from.__i;
   if (__from.__off != 0) {
-    __r += _Ops::tokenize(_Ops::punct_chars(__s[__from.__i]).substr(__from.__off));
+    __r += _Ops::tokenize(
+        _Ops::punct_chars(__s[__from.__i]).substr(__from.__off));
     ++__first;
   }
   __r += __s.subseq(__first, __to.__i - __first);
@@ -464,10 +483,6 @@ public:
   constexpr operator _Seq() const { return __seq_; }
 };
 
-/// The value of the literal token __t: _Tp integral, floating, bool, char
-/// (or another character type) or std::string (a string literal,
-/// unescaped). A token that is not such a literal, or a value that does not
-/// fit _Tp, is an error (an exception; native::exception in native code).
 namespace __lit {
 
 /// The value __v (of the literal's type _Up) as a _Tp, if it fits.
@@ -475,7 +490,8 @@ template <class _Tp, class _Up> consteval _Tp __as(std::meta::info __v) {
   _Up __u = std::meta::extract<_Up>(__v);
   if constexpr (__is_floating_point(_Tp)) {
     if constexpr (__is_floating_point(_Up)) {
-      // A value out of the range of _Tp does not fit; rounding does.
+      // A value out of the range of _Tp does not fit; rounding does. The
+      // first two tests: __u is finite (not NaN, not infinite).
       if (__u == __u && __u - __u == __u - __u &&
           !__detail::__in_range_of<_Tp>(__u))
         std::meta::library_error(
@@ -502,6 +518,10 @@ template <class _Tp, class _Up> consteval _Tp __as(std::meta::info __v) {
 
 } // namespace __lit
 
+/// The value of the literal token __t: _Tp integral, floating, bool, char
+/// (or another character type) or std::string (a string literal,
+/// unescaped). A token that is not such a literal, or a value that does not
+/// fit _Tp, is an error (an exception; native::exception in native code).
 template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
   // Throws if __t is not a literal.
   std::meta::info __v = std::meta::literal_of(__t);
@@ -536,8 +556,8 @@ template <class _Tp> consteval _Tp literal_value(std::meta::token __t) {
         std::meta::substitute(^^__lit::__as, {^^_Tp, __ty}))(__v);
   }
 }
-// In native code: the literal's value as the compiler reads it
-// (literal_of), converted to _Tp there by the rules above.
+/// In native code: the literal's value as the compiler reads it
+/// (literal_of), converted to _Tp there by the rules above.
 template <class _Tp> _Tp literal_value(std::meta::native::token __t) {
   if constexpr (std::is_same_v<_Tp, std::string>) {
     return std::meta::native::__literal_text(__t);
@@ -648,7 +668,8 @@ template <class _Seq = std::meta::token_sequence> struct token_cursor {
       _Ops::error_at(__s_, __msg);
   }
 };
-token_cursor(std::meta::token_sequence) -> token_cursor<std::meta::token_sequence>;
+token_cursor(std::meta::token_sequence)
+    -> token_cursor<std::meta::token_sequence>;
 token_cursor(std::meta::native::token_sequence)
     -> token_cursor<std::meta::native::token_sequence>;
 
@@ -672,7 +693,8 @@ consteval taken_block take_block() {
   token_sequence __contents = tokens_between(next_input(__p), __end);
   queue_resume_at(__end);
   // Without the closing brace.
-  return {__contents.subseq(0, __contents.size() ? __contents.size() - 1 : 0), true};
+  std::size_t __n = __contents.size();
+  return {__contents.subseq(0, __n ? __n - 1 : 0), true};
 }
 
 } // namespace gtl

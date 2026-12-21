@@ -32,7 +32,8 @@
 
 #include <__meta/core.h>
 #include <__meta/substitute.h>
-#include <__meta/types.h> // is_array_type, extent (define_static_array); std::extent_v
+// is_array_type, extent (define_static_array); std::extent_v.
+#include <__meta/types.h>
 
 #if __has_include(<version>)
 #include <version>
@@ -44,6 +45,7 @@
 namespace std {
 
 // [meta.string.literal]
+/// Whether \p __p points into a string literal object.
 template <class _CharT>
   requires(__is_same(_CharT, char) || __is_same(_CharT, wchar_t) ||
            __is_same(_CharT, char8_t) || __is_same(_CharT, char16_t) ||
@@ -54,8 +56,9 @@ consteval bool is_string_literal(const _CharT *__p) {
 
 namespace meta {
 
-// The standard library's optional and vector, if it has them; otherwise just
-// what designated initializers of data_member_options need.
+// The types of the members of data_member_options (__dmo_*): the standard
+// library's optional and vector, if it has them; otherwise just what
+// designated initializers of data_member_options need.
 #if __has_include(<optional>) && __has_include(<string>) &&                    \
     __has_include(<vector>)
 } // namespace meta
@@ -95,6 +98,8 @@ struct __dmo_infos {
 };
 #endif
 
+/// The options of a data member that data_member_spec describes; a name
+/// may be given as a string or a UTF-8 string.
 struct data_member_options {
   struct __name_type {
 #if __CLANG_META_DEFINE_STD
@@ -122,19 +127,18 @@ struct data_member_options {
     const char *__s_ = nullptr;
 
     constexpr __name_type() = default;
-    consteval __name_type(const char8_t *__input) : __is_u8_(true), __u8_(__input) {}
+    consteval __name_type(const char8_t *__input)
+        : __is_u8_(true), __u8_(__input) {}
     consteval __name_type(const char *__input) : __s_(__input) {}
 
     consteval const char8_t *__u8_data() const { return __u8_; }
     consteval const char *__data() const { return __s_; }
     consteval __SIZE_TYPE__ __size() const {
+      if (!__is_u8_)
+        return __builtin_strlen(__s_);
       __SIZE_TYPE__ __n = 0;
-      if (__is_u8_)
-        while (__u8_[__n])
-          ++__n;
-      else
-        while (__s_[__n])
-          ++__n;
+      while (__u8_[__n])
+        ++__n;
       return __n;
     }
 #endif
@@ -147,8 +151,12 @@ struct data_member_options {
   __dmo_infos annotations = {};
 };
 
+/// A description of a data member of type \p __type with the name,
+/// alignment, bit width, [[no_unique_address]] and annotations of
+/// \p __options, for define_aggregate.
 // The checks of the options are the builtin's (std::meta::exception).
-consteval info data_member_spec(info __type, data_member_options __options = {}) {
+consteval info data_member_spec(info __type,
+                                data_member_options __options = {}) {
   bool __has_align = __options.alignment.has_value();
   int __align = __has_align ? *__options.alignment : 0;
   bool __has_width = __options.bit_width.has_value();
@@ -171,6 +179,9 @@ consteval info data_member_spec(info __type, data_member_options __options = {})
 
 #if __has_include(<ranges>) && __has_include(<vector>) &&                      \
     __has_include(<initializer_list>)
+/// Completes the incomplete class \p __class_type with the non-static data
+/// members that the data member descriptions \p __mdescrs describe, in
+/// order; returns \p __class_type.
 template <reflection_range _Rp = initializer_list<info>>
 consteval info define_aggregate(info __class_type, _Rp &&__mdescrs) {
   if constexpr (ranges::contiguous_range<_Rp> && ranges::sized_range<_Rp>) {
@@ -186,7 +197,8 @@ consteval info define_aggregate(info __class_type, _Rp &&__mdescrs) {
 }
 #else
 template <__SIZE_TYPE__ _Np>
-consteval info define_aggregate(info __class_type, const info (&__mdescrs)[_Np]) {
+consteval info define_aggregate(info __class_type,
+                                const info (&__mdescrs)[_Np]) {
   return __builtin_meta_define_aggregate(__class_type, __mdescrs, _Np);
 }
 template <class _Rp>
@@ -223,17 +235,20 @@ namespace meta {
 
 // The reflections of the elements of a range whose size is known go into
 // an array of that size: a vector's checks on each push_back are steps of
-// constant evaluation.
-template <class _Tp, bool __term, class _Rp>
+// constant evaluation. _Terminate: append _Tp() (a string's terminating
+// null).
+template <class _Tp, bool _Terminate, class _Rp>
 consteval info __reflect_constant_sized(_Rp &&__r, __SIZE_TYPE__ __n) {
   // Numbers in contiguous memory: read in one go.
   if constexpr (ranges::contiguous_range<_Rp> &&
                 is_same_v<remove_cv_t<ranges::range_value_t<_Rp>>, _Tp> &&
                 (is_arithmetic_v<_Tp> || is_enum_v<_Tp>))
     return __builtin_meta_reflect_constant_array_of(^^_Tp, ranges::data(__r),
-                                                    __n, __term);
-  info *__v = new info[__n + __term];
+                                                    __n, _Terminate);
+  info *__v = new info[__n + _Terminate];
   __SIZE_TYPE__ __i = 0;
+  // An array is read up to __n, which leaves out a string literal's
+  // terminating null; any other range is read to its end.
   if constexpr (is_array_v<remove_reference_t<_Rp>>) {
     for (; __i != __n; ++__i)
       __v[__i] = meta::reflect_constant(static_cast<_Tp>(__r[__i]));
@@ -241,13 +256,16 @@ consteval info __reflect_constant_sized(_Rp &&__r, __SIZE_TYPE__ __n) {
     for (auto &&__e : __r)
       __v[__i++] = meta::reflect_constant(_Tp(static_cast<decltype(__e)>(__e)));
   }
-  if constexpr (__term)
+  if constexpr (_Terminate)
     __v[__i++] = meta::reflect_constant(_Tp());
   info __res = meta::__reflect_constant_array_of<_Tp>(__v, __i);
   delete[] __v;
   return __res;
 }
 
+/// A reflection of a constant array (a template parameter object) holding
+/// the characters of \p __r followed by a terminating null; a string
+/// literal's own null is not repeated.
 template <ranges::input_range _Rp>
 consteval info reflect_constant_string(_Rp &&__r) {
   using _CharT = remove_cvref_t<ranges::range_value_t<_Rp>>;
@@ -269,6 +287,8 @@ consteval info reflect_constant_string(_Rp &&__r) {
   }
 }
 
+/// A reflection of a constant array (a template parameter object) holding
+/// the elements of \p __r; for an empty range, of an empty std::array.
 template <ranges::input_range _Rp>
 consteval info reflect_constant_array(_Rp &&__r) {
   using _Tp = ranges::range_value_t<_Rp>;
@@ -290,14 +310,19 @@ consteval info reflect_constant_array(_Rp &&__r) {
 
 } // namespace meta
 
+/// A pointer to the first character of a static, NUL-terminated copy of
+/// the string \p __r (reflect_constant_string).
 template <ranges::input_range _Rp>
 consteval const ranges::range_value_t<_Rp> *define_static_string(_Rp &&__r) {
   using _CharT = ranges::range_value_t<_Rp>;
   return meta::extract<const _CharT *>(meta::reflect_constant_string(__r));
 }
 
+/// A span over a static copy of the elements of \p __r
+/// (reflect_constant_array); empty for an empty range.
 template <ranges::input_range _Rp>
-consteval span<const ranges::range_value_t<_Rp>> define_static_array(_Rp &&__r) {
+consteval span<const ranges::range_value_t<_Rp>>
+define_static_array(_Rp &&__r) {
   using _Tp = ranges::range_value_t<_Rp>;
   meta::info __array = meta::reflect_constant_array(__r);
   if (meta::is_array_type(meta::type_of(__array)))
@@ -306,6 +331,8 @@ consteval span<const ranges::range_value_t<_Rp>> define_static_array(_Rp &&__r) 
   return span<const _Tp>();
 }
 
+/// A pointer to a static constant copy of \p __t (for a class: a template
+/// parameter object).
 template <class _Tp>
 consteval const remove_cvref_t<_Tp> *define_static_object(_Tp &&__t) {
   using _Up = remove_cvref_t<_Tp>;
@@ -317,7 +344,8 @@ consteval const remove_cvref_t<_Tp> *define_static_object(_Tp &&__t) {
 }
 
 #else
-// Without the standard library's ranges: arrays.
+// Without the standard library's ranges: arrays; each function is the one
+// of the same name above, for an array.
 template <class _CharT, __SIZE_TYPE__ _Np>
 consteval info reflect_constant_string(const _CharT (&__r)[_Np]) {
   info __v[_Np + 1];

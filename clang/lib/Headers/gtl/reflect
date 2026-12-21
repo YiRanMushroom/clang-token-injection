@@ -1,4 +1,4 @@
-//===--- gtl/reflect - reflection helpers for library authors -*- C++ -*-===//
+//===--- gtl/reflect - reflection helpers for library authors ---*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -15,7 +15,9 @@
 //   gtl::is_specialization_of(t, tmpl)  t (aliases, cv, references removed)
 //                                       is a specialization of tmpl
 //   gtl::annotation_of<Tag>(r)          the last annotation of type Tag on r
-//   gtl::decl_name(r)                   the name that redeclares r in tokens
+//   gtl::decl_name(r)                   the identifier to write when
+//                                       redeclaring r in tokens (the
+//                                       template's for a specialization)
 
 #ifndef GTL_REFLECT
 #define GTL_REFLECT
@@ -27,19 +29,25 @@
 
 namespace gtl {
 
+/// The non-static data members of the class __cls, any access, in
+/// declaration order, in static storage.
 consteval std::span<const std::meta::info> fields_of(std::meta::info __cls) {
   return std::define_static_array(std::meta::nonstatic_data_members_of(
       __cls, std::meta::access_context::unchecked()));
 }
 
+/// Whether __t (a type: aliases, cv and references removed) is a
+/// specialization of the template __tmpl.
 consteval bool is_specialization_of(std::meta::info __t,
                                     std::meta::info __tmpl) {
+  // An alias of a cv-qualified alias: dealias, strip, dealias again.
   if (std::meta::is_type(__t))
     __t = std::meta::dealias(std::meta::remove_cvref(std::meta::dealias(__t)));
   return std::meta::has_template_arguments(__t) &&
          std::meta::template_of(__t) == std::meta::dealias(__tmpl);
 }
 
+/// The last annotation of type _Tag on __r, or nullopt.
 template <class _Tag>
 consteval std::optional<_Tag> annotation_of(std::meta::info __r) {
   auto __all = std::meta::annotations_of_with_type(__r, ^^_Tag);
@@ -48,6 +56,8 @@ consteval std::optional<_Tag> annotation_of(std::meta::info __r) {
   return std::meta::extract<_Tag>(__all.back());
 }
 
+/// The identifier to write when redeclaring __r in tokens: the template's
+/// for a specialization.
 consteval std::string_view decl_name(std::meta::info __r) {
   if (std::meta::has_template_arguments(__r))
     __r = std::meta::template_of(__r);
