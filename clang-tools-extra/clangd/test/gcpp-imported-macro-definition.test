@@ -1,0 +1,38 @@
+# gcpp: go-to-definition on the call of a macro that gtl::import_c_macros
+# declared for a C macro goes to the consteval block that imported it, not to
+# the implementation in <gtl/macros> (spec 17.4, 18).
+# REQUIRES: cxx-stdlib
+# RUN: rm -rf %t.dir && mkdir -p %t.dir
+# RUN: echo '[{"directory": "%/t.dir", "command": "clang++ -std=c++26 -freflection -ftoken-injection -fdecorators %{cxx-stdlib} main.cpp", "file": "main.cpp"}]' > %t.dir/compile_commands.json
+# RUN: sed -e "s|INPUT_DIR|%/t.dir|g" %s > %t.test.1
+# RUN: clangd -lit-test -enable-config=0 --compile-commands-dir=%t.dir < %t.test.1 | FileCheck -strict-whitespace %t.test.1
+
+{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"processId":123,"rootPath":"clangd","capabilities":{},"trace":"off"}}
+---
+{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp","languageId":"cpp","version":1,"text":"#include <gtl/macros>\n#define TWICE(x) ((x) * 2)\nconstexpr auto defs = std::meta::macro_definitions_of(std::meta::current_preprocessor_context());\nnamespace lib {\nconsteval { gtl::import_c_macros(defs, [](std::string_view n, std::string_view) { return n == \"TWICE\"; }); }\n}\n#undef TWICE\nint t = lib::TWICE(3);\n"}}}
+#      CHECK:  "method": "textDocument/publishDiagnostics",
+# CHECK-NEXT:  "params": {
+# CHECK-NEXT:    "diagnostics": [],
+---
+{"jsonrpc":"2.0","id":1,"method":"textDocument/definition","params":{"textDocument":{"uri":"file://INPUT_DIR/main.cpp"},"position":{"line":7,"character":14}}}
+#      CHECK:  "id": 1,
+# CHECK-NEXT:  "jsonrpc": "2.0",
+# CHECK-NEXT:  "result": [
+# CHECK-NEXT:    {
+# CHECK-NEXT:      "range": {
+# CHECK-NEXT:        "end": {
+# CHECK-NEXT:          "character": 9,
+# CHECK-NEXT:          "line": 4
+# CHECK-NEXT:        },
+# CHECK-NEXT:        "start": {
+# CHECK-NEXT:          "character": 0,
+# CHECK-NEXT:          "line": 4
+# CHECK-NEXT:        }
+# CHECK-NEXT:      },
+# CHECK-NEXT:      "uri": "file://{{.*}}/main.cpp"
+# CHECK-NEXT:    }
+# CHECK-NEXT:  ]
+---
+{"jsonrpc":"2.0","id":9,"method":"shutdown"}
+---
+{"jsonrpc":"2.0","method":"exit"}

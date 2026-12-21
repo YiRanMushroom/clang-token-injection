@@ -1104,13 +1104,17 @@ std::vector<LocatedSymbol> locateSymbolAt(ParsedAST &AST, Position Pos,
     if (const NamedDecl *Called = calledTokenInjectionMacro(
             AST, TouchedIdentifier->location())) {
       const NamedDecl *Macro = tokenInjectionMacroTarget(AST, Called);
+      SourceLocation Site = tokenInjectionMacroLocation(AST, Called);
       LocatedSymbol Sym;
       Sym.Name = printName(AST.getASTContext(), *Macro);
       Sym.ID = getSymbolID(Macro);
-      if (auto Loc = makeLocation(AST.getASTContext(),
-                                  nameLocation(*Macro, SM), MainFilePath)) {
+      if (auto Loc = makeLocation(AST.getASTContext(), Site, MainFilePath)) {
         Sym.PreferredDeclaration = *Loc;
-        if (const NamedDecl *Def = getDefinition(Macro))
+        // Declared by library code: the user's code that declared it is
+        // the one place to go.
+        if (Site != nameLocation(*Macro, SM))
+          Sym.Definition = *Loc;
+        else if (const NamedDecl *Def = getDefinition(Macro))
           Sym.Definition = makeLocation(AST.getASTContext(),
                                         nameLocation(*Def, SM), MainFilePath);
         return {std::move(Sym)};
