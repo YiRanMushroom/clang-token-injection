@@ -278,8 +278,11 @@ TokenInjectionParser::ParameterRewrite
 TokenInjectionParser::parameterRewriteMode(const Declarator &Function) {
   if (declaresTemplate(Function))
     return ParameterRewrite::OfTemplate;
-  if (P.TemplateParameterDepth != 0 ||
-      P.Actions.CurContext->isDependentContext())
+  // Template code read with the arguments known (a kept body, a
+  // specialization's parameters) is rewritten as it is read.
+  if ((P.TemplateParameterDepth != 0 ||
+       P.Actions.CurContext->isDependentContext()) &&
+      !P.Actions.TokenInjection().isParsingTemplateCode())
     return ParameterRewrite::PerSpecialization;
   return ParameterRewrite::Now;
 }
@@ -292,8 +295,10 @@ bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
     return !ByMacro;
   switch (CurParameter->Mode) {
   case ParameterRewrite::Now:
-    if (CurParameter->Rewrites.At.isInvalid())
-      CurParameter->Rewrites = {At, ByMacro};
+    if (CurParameter->Rewrites.At.isInvalid()) {
+      CurParameter->Rewrites.At = At;
+      CurParameter->Rewrites.ByMacro = ByMacro;
+    }
     return true;
   case ParameterRewrite::PerSpecialization:
     // A member function of a class template, declared in the class or
@@ -1426,6 +1431,19 @@ void TokenInjectionParser::parseDeferredDefaultArguments(
 void TokenInjectionParser::deferParameterDefaultArgument(
     Decl *Param, std::unique_ptr<CachedTokens> Toks) {
   ParameterDefaultArgs.emplace_back(Param, std::move(Toks));
+}
+
+void TokenInjectionParser::moveParameterDefaultArgument(
+    const ParmVarDecl *From, ArrayRef<ParmVarDecl *> To) {
+  auto It = llvm::find_if(ParameterDefaultArgs,
+                          [&](const auto &W) { return W.first == From; });
+  if (It == ParameterDefaultArgs.end())
+    return;
+  std::unique_ptr<CachedTokens> Toks = std::move(It->second);
+  ParameterDefaultArgs.erase(It);
+  for (ParmVarDecl *Param : To)
+    ParameterDefaultArgs.emplace_back(
+        Param, Toks ? std::make_unique<CachedTokens>(*Toks) : nullptr);
 }
 
 void TokenInjectionParser::parseParameterDefaultArguments(FunctionDecl *FD) {

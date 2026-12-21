@@ -90,9 +90,11 @@ static_assert(std::is_same_v<decltype(&MP<long>::f), int (MP<long>::*)(int, long
 static_assert(MP<int>().f(1, 2) == 3);
 static_assert(MP<int>().g(1) == 6);
 template <class... Ts> struct MK {
-  void f(@lead! Ts... v); // expected-error {{a macro on a parameter of a function in a template is not supported yet}}
+  void f(@lead! Ts... v);
 };
-MK<int> mk; // expected-note {{in instantiation of template class 'MK<int>' requested here}}
+static_assert(std::is_same_v<decltype(&MK<long, char>::f),
+                             void (MK<long, char>::*)(int, long, char)>);
+static_assert(std::is_same_v<decltype(&MK<>::f), void (MK<>::*)(int)>);
 
 // A block-scope function declaration in a function template: rewritten for
 // each instantiation of the code around it, before the code after it.
@@ -114,11 +116,17 @@ template <class... Ts> struct K {
 static_assert(K<int, long>().g(1, 2, 3) == 3);
 static_assert(std::is_same_v<decltype(&K<int, long>::h), int (K<int, long>::*)(int)>);
 static_assert(K<int, long>().h(4) == 4);
-// Not yet: other tokens for a pack, which is not bound where they are read.
+// Other tokens for a pack: read in a variadic pattern as template code, and
+// instantiated: a pack of two, of one, and an empty pack.
 template <class... Ts> struct KR {
-  void f(@with_tag Ts... v); // expected-error {{a decorator that takes tokens on a parameter of a function in a template is not supported yet}}
+  void f(@with_tag Ts... v);
+  void g(int a, @with_tag Ts... v);
 };
-KR<int> kr; // expected-note {{in instantiation of template class 'KR<int>' requested here}}
+static_assert(std::is_same_v<decltype(&KR<int, long>::f),
+                             void (KR<int, long>::*)(int, long, tag_t)>);
+static_assert(std::is_same_v<decltype(&KR<char>::f), void (KR<char>::*)(char, tag_t)>);
+static_assert(std::is_same_v<decltype(&KR<>::f), void (KR<>::*)(tag_t)>);
+static_assert(std::is_same_v<decltype(&KR<>::g), void (KR<>::*)(int, tag_t)>);
 
 // A member defined outside its class writes the rewritten parameter with the
 // tokens of the declaration, the decorator included: it is rewritten for each
@@ -141,3 +149,21 @@ template <class T> struct WP { // expected-note {{defined here}}
 };
 template <class T> void WP<T>::f(T v, tag_t) {} // expected-error {{out-of-line definition of 'f' does not match any declaration in 'WP<T>'}}
 template <class T> void WP<T>::g(T v) {} // expected-error {{the definition of 'g' outside its class does not write the rewritten parameters with the tokens of its declaration}}
+
+// In a variadic template: the decorators written on the parameters a rewrite
+// gives run on them, a member defined outside its class reads its body with
+// them, and the body sees the pack.
+consteval decorator_result noop(info) { return keep(); }
+consteval decorator_result kept_dflt(seq) { return replace(^^{ @noop int c = 3 }); }
+template <class... Ts> struct DV {
+  constexpr int f(@two_dflt int) { return a + b + sizeof...(Ts); }
+  constexpr int g(@count_too Ts... v);
+  constexpr int h(@kept_dflt int) { return c; }
+};
+template <class... Ts>
+constexpr int DV<Ts...>::g(@count_too Ts... v) { return n + (0 + ... + v); }
+static_assert(DV<>().f() == 10);
+static_assert(DV<int, int>().f() == 12);
+static_assert(DV<int, int>().g(1, 2, 5) == 8);
+static_assert(DV<>().g(5) == 5);
+static_assert(DV<int>().h() == 3);

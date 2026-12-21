@@ -304,6 +304,11 @@ public:
   /// that waited for the decorators of its parameters: those written, or
   /// those std::meta::set_initializer gave.
   virtual void parseParameterDefaultArguments(FunctionDecl *FD) = 0;
+  /// The default argument of the parameter \p From that waits for its
+  /// decorators waits for those of each of \p To, its instantiations,
+  /// instead.
+  virtual void moveParameterDefaultArgument(const ParmVarDecl *From,
+                                            ArrayRef<ParmVarDecl *> To) = 0;
 
   /// Parses the fixed tokens \p Seq of an InjectedTokensExpr,
   /// written at \p Site, as one expression where the template that contains

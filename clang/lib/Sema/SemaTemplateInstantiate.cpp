@@ -4627,7 +4627,7 @@ bool Sema::InstantiateInClassInitializer(
   // of the specialization's member gave it replaces the template's.
   if (getLangOpts().Decorators &&
       TokenInjection().decorators().initializeFieldSpecialization(
-          Instantiation, Pattern, TemplateArgs))
+          PointOfInstantiation, Instantiation, Pattern, TemplateArgs))
     return Instantiation->isInvalidDecl();
 
   // If there is no initializer, we don't need to do anything.

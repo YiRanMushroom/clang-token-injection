@@ -4776,8 +4776,10 @@ void TokenInjectionParser::parseInitializer(InjectedParseScope &IPS,
   }
   IPS.finishUnit(diag::err_ti_unexpected_injected_token);
   // (A local variable is emitted with its function: of a specialization,
-  // whose body is being instantiated.)
-  if (!ReachConsumerWithEnclosing && !Var->isLocalVarDecl())
+  // whose body is being instantiated; a variable of a template, whose
+  // initializer is read as template code, with its specializations.)
+  if (!ReachConsumerWithEnclosing && !Var->isLocalVarDecl() &&
+      !Var->isTemplated())
     Actions.getASTConsumer().HandleTopLevelDecl(DeclGroupRef(Var));
 }
 
