@@ -380,12 +380,15 @@ public:
 
   /// The macros declared without '!' that ordinary lookup of \p Name
   /// (qualified by \p SS) finds from \p Sc: the first of them, or null when
-  /// lookup finds anything else. \p Choose, if given: whether a call chooses
-  /// among them by its arguments (spec 3.4), as name!(...) does; a single
-  /// declaration that takes '(...)' takes any call.
+  /// lookup finds anything else, or (unless \p ReceiverOnly) only receiver
+  /// forms, whose name is a call only after '.' or '->' (spec 3.10).
+  /// \p Choose, if given: whether a call chooses among them by its arguments
+  /// (spec 3.4), as name!(...) does; a single declaration that takes '(...)'
+  /// takes any call.
   FunctionDecl *findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
                                IdentifierInfo *Name, SourceLocation NameLoc,
-                               bool *Choose = nullptr);
+                               bool *Choose = nullptr,
+                               bool ReceiverOnly = false);
   /// Whether obj.name(...), \p Object being obj, has candidates among the
   /// macros declared without '!' with a 'this' parameter: those ordinary
   /// lookup of \p Name finds from \p Sc and those found through the
