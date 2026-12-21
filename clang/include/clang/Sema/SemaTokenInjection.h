@@ -1048,6 +1048,14 @@ public:
   bool isStaticBlockRunner(SourceLocation NameLoc) const {
     return StaticBlockRunners.contains(NameLoc.getRawEncoding());
   }
+  /// Whether the decision if the runner \p Var of a static block joins the
+  /// initializers of the module \p M waits for the end of the translation
+  /// unit: its class is unnamed and may get a typedef name for linkage after
+  /// it, and the decision depends on its linkage. Then it is noted.
+  bool deferStaticBlockRunnerInit(VarDecl *Var, Module *M);
+  /// At the end of the translation unit: decides for the runners
+  /// deferStaticBlockRunnerInit noted.
+  void addDeferredStaticBlockRunnerInits();
   /// Whether \p FD is the function or lambda call operator that the block of
   /// a static block is parsed as: a return or a coroutine keyword in it
   /// would leave the block or act on the enclosing function.
@@ -1446,6 +1454,8 @@ private:
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
   /// See noteStaticBlockRunner.
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlockRunners;
+  /// See deferStaticBlockRunnerInit.
+  SmallVector<std::pair<VarDecl *, Module *>, 0> DeferredRunnerInits;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
