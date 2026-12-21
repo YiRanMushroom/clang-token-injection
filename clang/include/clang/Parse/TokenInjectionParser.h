@@ -1243,6 +1243,10 @@ private:
 
   /// trySpliceReceiverCall() after its quick test.
   bool spliceReceiverCall(ExprResult &LHS);
+  /// In obj.name(...) whose obj depends on a template parameter, where name
+  /// has macros declared without '!': an argument that is a type, which
+  /// cannot wait for the instantiation as an expression. True if reported.
+  bool diagnoseTypeArgument(const Token &Name, unsigned NameIdx);
   /// obj.name(...), the current token being the '.' or '->' and the name at
   /// lookahead \p NameIdx a macro declared without '!' (spec 3.10): tried as
   /// obj.name!(...) among those macros before the member. If one accepts the
