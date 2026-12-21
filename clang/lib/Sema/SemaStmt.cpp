@@ -4131,8 +4131,9 @@ Sema::ActOnReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
   if (RetVal.isInvalid())
     return StmtError();
 
-  // A return in a static block would leave the block.
-  if (getLangOpts().TokenInjection &&
+  // With -fexperimental-macro-support a return in a static block would leave
+  // the block; in the default mode it ends the block (BuildReturnStmt).
+  if (getLangOpts().TokenInjection && getLangOpts().ExperimentalMacroSupport &&
       TokenInjection().isStaticBlockFunction(
           getCurFunctionDecl(/*AllowLambda=*/true)))
     return StmtError(Diag(ReturnLoc, diag::err_ti_static_block_jump)
@@ -4210,6 +4211,16 @@ StmtResult Sema::BuildReturnStmt(SourceLocation ReturnLoc, Expr *RetValExp,
   // Check for unexpanded parameter packs.
   if (RetValExp && DiagnoseUnexpandedParameterPack(RetValExp))
     return StmtError();
+
+  // gcpp: 'return;' ends a static block, as in a function returning void;
+  // a value is refused (spec 16d).
+  if (RetValExp && getLangOpts().TokenInjection &&
+      !RetValExp->isTypeDependent() && !RetValExp->getType()->isVoidType() &&
+      TokenInjection().isStaticBlockFunction(
+          getCurFunctionDecl(/*AllowLambda=*/true)))
+    return StmtError(
+        Diag(RetValExp->getBeginLoc(), diag::err_ti_static_block_return_value)
+        << RetValExp->getSourceRange());
 
   // HACK: We suppress simpler implicit move here in msvc compatibility mode
   // just as a temporary work around, as the MSVC STL has issues with

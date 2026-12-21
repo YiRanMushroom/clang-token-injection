@@ -1,7 +1,7 @@
 // REQUIRES: cxx-stdlib-run
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -Wall -Wextra -Werror %s -o %t
 // RUN: %t | FileCheck %s
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -DERRORS %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify=expected,strict -DERRORS %s
 
 // Spec 16d: static { ... } runs once: in a class, once in the program at
 // dynamic initialization; at namespace scope, once in the translation unit;
@@ -26,7 +26,7 @@ struct Outer2 { struct { struct In { static { } }; } m; };
 // function, is ill-formed; in a function or lambda nested in the block it is
 // that function's (review A8).
 int ret() {
-  static { return 1; }                  // expected-error {{'return' cannot be used in a static block}}
+  static { return 1; }                  // strict-error {{a static block cannot return a value}} permissive-error {{'return' cannot be used in a static block}}
   static { auto l = [] { return 1; }; (void)l(); }
   for (;;) {
     static { break; }                   // expected-error {{'break' statement not in loop or switch statement}}
@@ -34,8 +34,8 @@ int ret() {
   static { for (int i = 0; i < 2; ++i) { if (i) break; continue; } }
   return 0;
 }
-struct Ret { static { return; } };      // expected-error {{'return' cannot be used in a static block}}
-static { return; }                      // expected-error {{'return' cannot be used in a static block}}
+struct Ret { static { return; } };      // permissive-error {{'return' cannot be used in a static block}}
+static { return; }                      // permissive-error {{'return' cannot be used in a static block}}
 void co() {
   static { co_return; }                 // expected-error {{'co_return' cannot be used in a static block}}
 }
@@ -137,4 +137,4 @@ int main() {
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -Wall -Wextra -Werror %s -o %t
 // RUN: %t | FileCheck %s
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -DERRORS %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=expected,permissive -DERRORS %s
