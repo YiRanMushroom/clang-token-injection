@@ -750,6 +750,16 @@ private:
                                    SourceLocation PointOfInstantiation,
                                    FieldDecl *Field, FieldDecl *Pattern,
                                    const MultiLevelTemplateArgumentList &Args);
+  /// The type-id \p Toks a replacement gives a specialization of \p Pattern
+  /// (null: an explicit specialization), the entity \p Entity, whose
+  /// arguments are \p Args: read in \p IC, which binds them, or for a
+  /// variadic pattern as template code, and instantiated. Null after an
+  /// error.
+  TypeSourceInfo *
+  parseSpecializationType(ArrayRef<Token> Toks, const InjectionContext &IC,
+                          const Decl *Pattern, Decl *Entity,
+                          const MultiLevelTemplateArgumentList &Args,
+                          SourceLocation Site);
   /// The body \p G given to the specialization \p FD of a variadic
   /// \p Pattern: read as the pattern's body (template code, its packs as
   /// written) and instantiated as Clang instantiates a definition.
