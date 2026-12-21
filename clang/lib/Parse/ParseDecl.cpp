@@ -8128,6 +8128,8 @@ void Parser::ParseParameterDeclarationClause(
       bool AfterParamDecorators = !ParamDecorators.empty() &&
                                   DeclaratorCtx != DeclaratorContext::Member &&
                                   !DeferDefaultArgs;
+      if (getLangOpts().Decorators)
+        TokenInjection->skipRewrittenDefaultArgument(Rewrites);
       // Parse the default argument, if any. We parse the default
       // arguments in all dialects; the semantic analysis in
       // ActOnParamDefaultArgument will reject the default argument in

@@ -142,6 +142,10 @@ static_assert(O<int>().f(1, 2) == 3);
 O<long> early;
 template <class T> constexpr int O<T>::g(@count_too T v) { return n; }
 static_assert(O<long>().g(1, 4) == 4);
+// A default argument the rewriting writes is the declaration's.
+template <class T> struct OT { constexpr int g(@with_tag T v); };
+template <class T> constexpr int OT<T>::g(@with_tag T v) { return 5; }
+static_assert(OT<int>().g(1) == 5);
 // Anything else is an error.
 template <class T> struct WP { // expected-note {{defined here}}
   void f(@with_tag T v);
