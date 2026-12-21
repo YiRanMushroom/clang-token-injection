@@ -1039,6 +1039,15 @@ public:
   void noteStaticBlock(SourceLocation StaticLoc) {
     StaticBlocks.insert(StaticLoc.getRawEncoding());
   }
+  /// The static data member that runs a static block of a class is named at
+  /// \p NameLoc. It may be a member of an unnamed class, which a block may be
+  /// in, though a declared static data member may not.
+  void noteStaticBlockRunner(SourceLocation NameLoc) {
+    StaticBlockRunners.insert(NameLoc.getRawEncoding());
+  }
+  bool isStaticBlockRunner(SourceLocation NameLoc) const {
+    return StaticBlockRunners.contains(NameLoc.getRawEncoding());
+  }
   /// Whether \p FD is the function or lambda call operator that the block of
   /// a static block is parsed as: a return or a coroutine keyword in it
   /// would leave the block or act on the enclosing function.
@@ -1435,6 +1444,8 @@ private:
   unsigned MacroKinds = 0;
   /// See noteStaticBlock.
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
+  /// See noteStaticBlockRunner.
+  llvm::DenseSet<SourceLocation::UIntTy> StaticBlockRunners;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
