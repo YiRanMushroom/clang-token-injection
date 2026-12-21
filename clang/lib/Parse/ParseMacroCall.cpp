@@ -2628,6 +2628,12 @@ bool TokenInjectionParser::parsePlainCallArguments(SmallVectorImpl<Token> &Args,
   return true;
 }
 
+bool TokenInjectionParser::trySpliceReflectOperandCall() {
+  if (P.getLangOpts().ProcMacro && qualifiedPlainMacroAhead())
+    return false;
+  return trySpliceMacroCall(MacroCallSite::DeclSpecifier);
+}
+
 bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   if (!qualifiedPlainMacroAhead())
     return false;
