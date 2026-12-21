@@ -24,6 +24,7 @@
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeVisitor.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/LangOptions.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Sema/DeclSpec.h"
@@ -1006,13 +1007,19 @@ void Sema::PrintInstantiationStack(InstantiationContextDiagFuncRef DiagFunc) {
         DiagFunc(Active->PointOfInstantiation,
                  PDiag(DiagID) << Record << Active->InstantiationRange);
       } else if (FunctionDecl *Function = dyn_cast<FunctionDecl>(D)) {
-        unsigned DiagID;
-        if (Function->getPrimaryTemplate())
-          DiagID = diag::note_function_template_spec_here;
+        // A static block is named by its class, not by its lowering.
+        if (TokenInjectionPtr &&
+            TokenInjectionPtr->isStaticBlockFunction(Function))
+          DiagFunc(Active->PointOfInstantiation,
+                   PDiag(diag::note_ti_static_block_instantiation_here)
+                       << cast<NamedDecl>(Function->getDeclContext())
+                       << Active->InstantiationRange);
         else
-          DiagID = diag::note_template_member_function_here;
-        DiagFunc(Active->PointOfInstantiation,
-                 PDiag(DiagID) << Function << Active->InstantiationRange);
+          DiagFunc(Active->PointOfInstantiation,
+                   PDiag(Function->getPrimaryTemplate()
+                             ? diag::note_function_template_spec_here
+                             : diag::note_template_member_function_here)
+                       << Function << Active->InstantiationRange);
       } else if (VarDecl *VD = dyn_cast<VarDecl>(D)) {
         DiagFunc(Active->PointOfInstantiation,
                  PDiag(VD->isStaticDataMember()

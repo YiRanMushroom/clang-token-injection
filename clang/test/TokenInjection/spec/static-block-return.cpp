@@ -11,7 +11,7 @@
 #ifdef ERRORS
 struct V { static { return 1; } };          // expected-error {{a static block cannot return a value}}
 template <class T> struct W {
-  static { return T(); }                    // expected-error {{a static block cannot return a value}} expected-note {{in instantiation of member function}}
+  static { return T(); }                    // expected-error {{a static block cannot return a value}} expected-note {{in instantiation of a static block of 'W<int>' requested here}}
 };
 W<int> w;                                   // expected-note {{in instantiation of}}
 static { return std::puts(""); }            // expected-error {{a static block cannot return a value}}
