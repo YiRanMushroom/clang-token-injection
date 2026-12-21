@@ -1,5 +1,5 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify=expected -Xclang -verify-ignore-unexpected=note %s
 
 // Spec chapter 10: operations called directly.
 #include <meta>
@@ -27,7 +27,7 @@ consteval decorator_result untag(info e) {
 @untag [[=1]] int u();
 static_assert(annotations_of(^^u).size() == 0);
 struct [[=2]] Other { };
-consteval { remove(annotations_of(^^Other)[0]); }    // expected-error {{}}
+consteval { remove(annotations_of(^^Other)[0]); }    // permissive-error {{}}
 consteval decorator_result rm(info c) {
   remove(members_of(c, access_context::unchecked())[0]);
   return keep();
@@ -153,4 +153,4 @@ template void local_define_outside_t<int>();
 template void local_define_outside_t<char>();
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=expected,permissive -Xclang -verify-ignore-unexpected=note %s
