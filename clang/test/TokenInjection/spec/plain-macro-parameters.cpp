@@ -57,9 +57,12 @@ struct S { int n; constexpr int size() const { return n; } constexpr int cap() c
 consteval width(this const S &self) = size_impl;
 }
 using lib::S;
-struct T { constexpr int size() const { return 1; } };
 consteval size(this const S &self) = size_impl;
 consteval size(this const S &self, int extra) = clear2_impl;
+// A name whose declarations are all receiver forms is a call only after '.'
+// or '->': elsewhere it is an ordinary identifier.
+struct T { constexpr int size() const { return 1; } };
+int size = 0;                           // expected-error {{redefinition of 'size' as different kind of symbol}} expected-note@-4 {{previous definition is here}}
 
 constexpr S s{3};
 constexpr T t;
@@ -69,7 +72,7 @@ static_assert((&s)->size() == 3);      // the receiver is &s, a pointer: the mem
 static_assert(s.cap() == 7);            // no macro cap: the member
 static_assert(t.size() == 1);           // no size accepts a T: the member
 static_assert(s.width() == 502);        // through lib::S
-int e = size(1);                        // expected-error {{'size'}}
+int e = size(s);                        // expected-error {{'size' is declared only for calls with a receiver}}
 
 // In a template, a receiver whose type depends on a template parameter makes
 // the call wait for the instantiation, which is not implemented yet.

@@ -391,6 +391,12 @@ bool SemaTokenInjection::diagnoseMacroUse(const NamedDecl *D,
   // An expression that finds a macro declared without '!' is a
   // dependent name that finds it only at the instantiation, or the name of
   // the macro in an expansion of itself, where it is not a call.
+  // A name whose declarations are all receiver forms is no call there.
+  if (isPlainReceiverMacro(FD)) {
+    Diag(Loc, diag::err_ti_macro_expr_other_form)
+        << FD->getNameAsString() << /*without a receiver=*/0;
+    return true;
+  }
   if (isPlainMacro(FD)) {
     Diag(Loc, diag::err_ti_plain_macro_late)
         << FD << !SemaRef.inTemplateInstantiation();
@@ -821,10 +827,12 @@ SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
 FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
                                                  IdentifierInfo *Name,
                                                  SourceLocation NameLoc,
-                                                 bool *Choose) {
+                                                 bool *Choose,
+                                                 bool ReceiverOnly) {
   LookupResult R(SemaRef, DeclarationNameInfo(Name, NameLoc),
                  Sema::LookupOrdinaryName);
-  if (!lookupPlainMacros(Sc, SS, Name, NameLoc, R))
+  if (!lookupPlainMacros(Sc, SS, Name, NameLoc, R) ||
+      (!ReceiverOnly && llvm::all_of(R, isPlainReceiverMacro)))
     return nullptr;
   auto *FD = R.getRepresentativeDecl()->getUnderlyingDecl()->getAsFunction();
   if (Choose)
@@ -1313,7 +1321,8 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
   bool PlainCall = OrMember;
   if (R.empty() && !Receiver && !TemplateArgs) {
     bool Choose = false;
-    FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc, &Choose);
+    FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc, &Choose,
+                                         /*ReceiverOnly=*/true);
     if (Plain && !Choose)
       return expandPlainMacroCall(Sc, Plain, NameLoc, Args, Bracketless, Site);
     if (Plain) {
