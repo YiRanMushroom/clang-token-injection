@@ -568,6 +568,8 @@ struct DriverAnswer {
   std::string Triple, File;
   /// The C++ standard library is libc++ (else libstdc++ or MSVC's).
   bool Libcxx = false;
+  /// The C++ standard library is MSVC's (an MSVC target without -stdlib=).
+  bool MsvcStl = false;
   /// The system include directories of the compile (-internal-isystem).
   std::vector<std::string> SystemIncludes;
 };
@@ -609,7 +611,9 @@ std::optional<DriverAnswer> askDriver(StringRef Compiler,
   A.Triple = TC.ComputeEffectiveClangTriple(C->getArgs());
   if (!FileName.empty())
     A.File = D.GetFilePath(FileName, TC);
-  A.Libcxx = TC.GetCXXStdlibType(C->getArgs()) == driver::ToolChain::CST_Libcxx;
+  A.MsvcStl = TC.GetCXXStdlibName(C->getArgs()) == "msvcstl";
+  A.Libcxx = !A.MsvcStl &&
+             TC.GetCXXStdlibType(C->getArgs()) == driver::ToolChain::CST_Libcxx;
   for (const driver::Command &J : C->getJobs()) {
     const llvm::opt::ArgStringList &JA = J.getArguments();
     for (size_t I = 0; I + 1 < JA.size(); ++I)
@@ -660,18 +664,20 @@ std::string stdModuleSource(StringRef Compiler,
                             std::vector<std::string> &Flags) {
   std::optional<DriverAnswer> A =
       askDriver(Compiler, Args, "libc++.modules.json");
+  // The MSVC STL's own manifest; a libc++ or libstdc++ one the search paths
+  // find (the package's MinGW libc++) is another library's.
+  if (A && A->MsvcStl) {
+    std::string Source = msvcStdModuleSource(*A, Name);
+    if (Source.empty()) {
+      Why = "the MSVC STL has no module manifest (modules/modules.json)";
+      return "";
+    }
+    Flags = {"-Wno-reserved-module-identifier",
+             "-Wno-include-angled-in-module-purview"};
+    return Source;
+  }
   if (A && !A->Libcxx)
     A = askDriver(Compiler, Args, "libstdc++.modules.json");
-  // No manifest of libc++ or libstdc++ (the driver says libc++ for an MSVC
-  // target too, when that is its default): the MSVC STL's.
-  if (A && !llvm::sys::path::is_absolute(A->File)) {
-    std::string Source = msvcStdModuleSource(*A, Name);
-    if (!Source.empty()) {
-      Flags = {"-Wno-reserved-module-identifier",
-               "-Wno-include-angled-in-module-purview"};
-      return Source;
-    }
-  }
   if (!A || !llvm::sys::path::is_absolute(A->File)) {
     Why = "the standard library has no module manifest";
     return "";
