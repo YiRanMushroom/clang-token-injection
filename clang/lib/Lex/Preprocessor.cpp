@@ -221,8 +221,9 @@ void Preprocessor::Initialize(const TargetInfo &Target,
 
   // The keywords that may name a macro, those after which '!' '('
   // never begins standard code: not return, throw, co_return, co_yield,
-  // co_await, sizeof, alignof, new, delete, do, else, case, requires,
-  // operator, this (an operand may follow them).
+  // co_await, sizeof, alignof, delete, do, else, case, requires,
+  // operator, this (an operand may follow them). 'new !(x)' is no
+  // new-expression, so new may.
   if (LangOpts.TokenInjection)
     for (tok::TokenKind K :
          {tok::kw_alignas, tok::kw_asm, tok::kw_auto, tok::kw_bool,
@@ -235,7 +236,7 @@ void Preprocessor::Initialize(const TargetInfo &Target,
           tok::kw_extern,
           tok::kw_false, tok::kw_float, tok::kw_for, tok::kw_friend,
           tok::kw_goto, tok::kw_if, tok::kw_inline, tok::kw_int, tok::kw_long,
-          tok::kw_mutable, tok::kw_namespace, tok::kw_noexcept,
+          tok::kw_mutable, tok::kw_namespace, tok::kw_new, tok::kw_noexcept,
           tok::kw_nullptr, tok::kw_private, tok::kw_protected,
           tok::kw_public, tok::kw_register, tok::kw_reinterpret_cast,
           tok::kw_short, tok::kw_signed, tok::kw_static,

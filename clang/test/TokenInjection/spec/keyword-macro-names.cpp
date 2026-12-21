@@ -52,6 +52,14 @@ constexpr int u = for!(1); // expected-error {{no macro named 'for!'}}
 consteval export!(...) = try_impl;
 static_assert(export!(1) == 101);
 
+// 'new !(x)' is no new-expression, so new! may name a macro; new-expressions
+// are unchanged.
+consteval new!(...) = try_impl;
+static_assert(new!(1) == 101);
+constexpr int fresh() { int *p = new int(5); int v = *p; delete p; return v; }
+static_assert(fresh() == 5);
+
 consteval seq r_impl(seq, seq) { return {}; }
 consteval return!(...) = r_impl; // expected-error {{a macro cannot be named 'return!'}} expected-note {{'return' may be followed by an operand}}
 consteval sizeof!(...) = r_impl; // expected-error {{a macro cannot be named 'sizeof!'}} expected-note {{'sizeof' may be followed by an operand}}
+consteval delete!(...) = r_impl; // expected-error {{a macro cannot be named 'delete!'}} expected-note {{'delete' may be followed by an operand}}
