@@ -1537,7 +1537,17 @@ ExprResult SemaTokenInjection::ParseTemplateCodeAtInstantiation(
         SR.getCurFunction()->SwitchStack.push_back(Own);
       }
     SourceRange Range(S->getBeginLoc(), S->getEndLoc());
+    // The immediate invocations in the pattern's code are evaluated as the
+    // substitution rebuilds them, each once, not as they are parsed.
+    EnterExpressionEvaluationContext PatternCode(
+        SR, SR.currentEvaluationContext().Context,
+        Sema::ReuseLambdaContextDecl);
     Result = H->InjectExpressionAtInstantiation(S->getTokens(), Range, Site);
+    Sema::ExpressionEvaluationContextRecord &Rec =
+        SR.currentEvaluationContext();
+    Rec.ImmediateInvocationCandidates.clear();
+    Rec.ReferenceToConsteval.clear();
+    Rec.ConstevalOnlyLeaves.clear();
     if (InFunction)
       SR.PopFunctionScopeInfo();
   }
