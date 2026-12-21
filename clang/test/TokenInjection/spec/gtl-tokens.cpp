@@ -61,13 +61,13 @@ static_assert(gtl::literal_value<float>(^^{ 0.5f }[0]) == 0.5f);
 static_assert(gtl::literal_value<double>(^^{ 2 }[0]) == 2.0);
 static_assert(gtl::literal_value<int>(^^{ \(reflect_constant(k)) }[0]) == 3);
 
-constexpr int e1 = gtl::literal_value<int>(^^{ x }[0]);         // expected-error {{constant expression}} expected-note@*:* {{not an integer, floating, character or boolean literal}}
-constexpr char e2 = gtl::literal_value<char>(^^{ 300 }[0]);     // expected-error {{constant expression}} expected-note@*:* {{does not fit}}
-constexpr int e3 = gtl::literal_value<int>(^^{ 3.5 }[0]);       // expected-error {{constant expression}} expected-note@*:* {{does not fit}}
+constexpr int e1 = gtl::literal_value<int>(^^{ x }[0]);         // expected-error {{the token is not an integer, floating, character or boolean literal}}
+constexpr char e2 = gtl::literal_value<char>(^^{ 300 }[0]);     // expected-error {{cannot convert the literal to 'char': its value does not fit}}
+constexpr int e3 = gtl::literal_value<int>(^^{ 3.5 }[0]);       // expected-error {{cannot convert a floating literal to integral type 'int'}}
 constexpr unsigned e4 = gtl::literal_value<unsigned>(^^{ -1 }[1]);   // OK: 1
 static_assert(e4 == 1);
-constexpr int e5 = gtl::literal_value<std::string>(^^{ 1 }[0]).size();  // expected-error {{constant expression}} expected-note@*:* {{not an ordinary or UTF-8 string literal}}
-constexpr float e6 = gtl::literal_value<float>(^^{ 1e300 }[0]); // expected-error {{constant expression}} expected-note@*:* {{does not fit}}
+constexpr int e5 = gtl::literal_value<std::string>(^^{ 1 }[0]).size();  // expected-error {{cannot read the token as a string: it is not an ordinary or UTF-8 string literal}}
+constexpr float e6 = gtl::literal_value<float>(^^{ 1e300 }[0]); // expected-error {{cannot convert the literal to 'float': its value does not fit}}
 
 // token_cursor.
 consteval token_sequence pair_impl(token_sequence args) {

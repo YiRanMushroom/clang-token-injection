@@ -15,7 +15,7 @@ consteval seq impl_g(seq, seq) { return ^^{ 'g' }; }
 consteval mix!(int, ...) = impl_f;
 consteval mix!(int, int) = impl_g;
 void use() {   // added: a function around the statements
-mix!(1, 2);                  // expected-error {{argument 2 of the call of macro mix! is '...' in a declaration found for the call and has a written type in another}}
+mix!(1, 2);                  // expected-error {{argument 2 of the call of macro 'mix!' is '...' in a declaration found for the call and has a written type in another}}
 mix!(1);                     // OK: impl_f; the call has no position 2
 }
 static_assert(mix!(1) == 'f');   // added

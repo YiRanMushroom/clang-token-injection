@@ -28,7 +28,7 @@ template <class T> pick!(T{}) h(T);                // expected-error {{pick!}}
 consteval raw!(...) = raw_impl;
 template <class T> raw!(T{}) k(T);                 // OK: raw!(...) takes the tokens as written and runs here
 consteval pick!(...) = pick_any;                   // with pick!(int) and pick!(long): a later call of pick! is ill-formed (3.4)
-int later = pick!(1);                              // expected-error {{argument 1 of the call of macro pick! is '...' in a declaration found for the call and has a written type in another}} (added)
+int later = pick!(1);                              // expected-error {{argument 1 of the call of macro 'pick!' is '...' in a declaration found for the call and has a written type in another}} (added)
 
 static_assert(__is_same(decltype(f(1)), Wrap<int>) && __is_same(A<long>, Wrap<long>));
 static_assert(__is_same(decltype(k(1)), short) && __is_same(decltype(k(1L)), short));
