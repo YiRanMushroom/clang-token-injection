@@ -199,6 +199,13 @@ const NamedDecl *calledTokenInjectionMacro(ParsedAST &AST,
 /// written (a macro declared by '@std::meta::macro').
 const NamedDecl *tokenInjectionMacroTarget(ParsedAST &AST,
                                            const NamedDecl *Macro);
+/// Where go-to-definition takes the name of a call of \p Macro: the name of
+/// tokenInjectionMacroTarget, unless that is library code and the macro was
+/// declared from the user's code (gtl::import_c_macros declares a macro for
+/// each C macro, implemented in <gtl/macros>): then the place in the user's
+/// code that declared it.
+SourceLocation tokenInjectionMacroLocation(ParsedAST &AST,
+                                           const NamedDecl *Macro);
 /// The declaration of \p Macro as written (also for one declared by
 /// '@std::meta::macro'), such as `consteval twice!(...) = twice_impl`.
 std::string tokenInjectionMacroDefinition(ParsedAST &AST,
