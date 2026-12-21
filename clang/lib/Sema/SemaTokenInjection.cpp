@@ -230,6 +230,30 @@ void SemaTokenInjection::finishHidingDeclaration(Decl *D) {
   SemaRef.PushOnScopeChains(ND, S, /*AddToContext=*/false);
 }
 
+bool SemaTokenInjection::deferStaticBlockRunnerInit(VarDecl *Var, Module *M) {
+  if (!isStaticBlockRunner(Var->getLocation()))
+    return false;
+  for (const DeclContext *DC = Var->getDeclContext(); DC; DC = DC->getParent())
+    if (const auto *RD = dyn_cast<RecordDecl>(DC); RD && !RD->getDeclName()) {
+      DeferredRunnerInits.push_back({Var, M});
+      return true;
+    }
+  return false;
+}
+
+void SemaTokenInjection::addDeferredStaticBlockRunnerInits() {
+  // As Sema::CheckCompleteVariableDeclaration decides for any variable.
+  ASTContext &C = getASTContext();
+  for (auto [Var, M] : std::exchange(DeferredRunnerInits, {})) {
+    if (!C.DeclMustBeEmitted(Var))
+      continue;
+    GVALinkage Linkage = C.GetGVALinkageForVariable(Var);
+    if (M->isHeaderLikeModule() || !isDiscardableGVALinkage(Linkage) ||
+        (Linkage == GVA_Internal && !Var->isInline()))
+      C.addModuleInitializer(M, Var);
+  }
+}
+
 bool SemaTokenInjection::isStaticBlockFunction(const FunctionDecl *FD) const {
   if (!FD || StaticBlocks.empty())
     return false;

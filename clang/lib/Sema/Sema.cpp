@@ -1318,8 +1318,10 @@ void Sema::ActOnEndOfTranslationUnit() {
     return;
   }
 
-  if (getLangOpts().TokenInjection)
+  if (getLangOpts().TokenInjection) {
     TokenInjection().diagnoseNativeCallsNotRun();
+    TokenInjection().addDeferredStaticBlockRunnerInits();
+  }
   // Native code is not held past the translation unit (a long-lived
   // process, clangd, keeps the AST).
   llvm::scope_exit ReleaseNative([&] {

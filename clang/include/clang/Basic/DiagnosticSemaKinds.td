@@ -8752,6 +8752,8 @@ def err_splice_intervening_lambda : Error<
   "%select{lambda expression|consteval block}1">;
 def err_member_splice_not_member : Error<
   "splice in a member access must designate a member of a class, not %0">;
+def err_splice_removed_member : Error<
+  "%0 is not a member of %1; it was removed from the class">;
 def err_member_splice_not_derived : Error<
   "%0 is not a member of %1 or of one of its base classes">;
 // X5 constructor and destructor splices (-fsplice-ctor-dtor).

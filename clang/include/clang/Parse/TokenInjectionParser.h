@@ -709,9 +709,9 @@ public:
   /// Makes \p Toks, then the current token, the next tokens, and goes to the
   /// first.
   void enterTokensBeforeCurrent(SmallVectorImpl<Token> &Toks);
-  /// Where a static block may not be a member: 0 in a local class, 1 in an
-  /// unnamed class (or in a class nested in one); none elsewhere.
-  std::optional<unsigned> staticBlockForbiddenScope() const;
+  /// Whether a static block here is a member of a local class (or of a class
+  /// nested in one), which has no static data member to run it.
+  bool inLocalClass() const;
   /// A name for the next static block here, in \p Name and as an
   /// identifier, that names nothing yet.
   IdentifierInfo *nextStaticBlockName(std::string &Name);
@@ -1012,6 +1012,10 @@ public:
     BinaryOperator,    ///< ParseRHSOfBinaryExpression
     Name,              ///< spliceMacroCallsAtName()
   };
+  /// A macro call where the operand of '^^' starts, expanded as where a type
+  /// starts (trySpliceMacroCall): not a macro declared without '!', which is
+  /// no call there, qualified or not ('^^gl::X' reflects the macro).
+  bool trySpliceReflectOperandCall();
 
   /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
   /// at every place where it chooses a production from the kind of the current
@@ -1239,6 +1243,17 @@ private:
 
   /// trySpliceReceiverCall() after its quick test.
   bool spliceReceiverCall(ExprResult &LHS);
+  /// In obj.name(...) whose obj depends on a template parameter, where name
+  /// has macros declared without '!': an argument that is a type, which
+  /// cannot wait for the instantiation as an expression. True if reported.
+  bool diagnoseTypeArgument(const Token &Name, unsigned NameIdx);
+  /// obj.name(...), the current token being the '.' or '->' and the name at
+  /// lookahead \p NameIdx a macro declared without '!' (spec 3.10): tried as
+  /// obj.name!(...) among those macros before the member. If one accepts the
+  /// receiver and the arguments, as spliceReceiverCall(); otherwise the tokens
+  /// are put back as written, the name no call again, and the result is false.
+  bool splicePlainReceiverCall(ExprResult &LHS, PostfixStartScope &Scope,
+                               unsigned NameIdx);
 
   /// Saves and restores the parser state around a nested parse of injected
   /// tokens, rebuilds the Scope chain of the site and enters the tokens

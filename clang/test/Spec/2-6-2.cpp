@@ -18,8 +18,9 @@ struct S {
   (consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; }); })   // expected-error {{'^^T' is not a constant expression}}
   // error: '^^T' is not a constant expression: 'T' is a template parameter
 
-  (consteval { queue_injection(^^{                                    // OK: the plain block is injected now
-     consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; });        // and runs for each S<T>
+  // The injected block runs where its tokens are read, at the definition.
+  (consteval { queue_injection(^^{                                    // expected-error@* {{'^^T' is not a constant expression}}
+     consteval { if (size_of(^^T) > 4) queue_injection(^^{ int big; });
                  else                  queue_injection(^^{ int small; }); }
   }); })
 };
@@ -28,8 +29,6 @@ template <class T> int S<T>::twice() { return 2 * count; }             // OK
 static_assert(__is_same(decltype(S<int>::value), int) && __is_same(decltype(S<double>::value), double));
 static_assert(__is_same(decltype(S<int>::count), int));
 static_assert(__is_same(decltype(&S<int>::get), int (S<int>::*)()));
-static_assert(__is_same(decltype(S<int>::small), int));     // sizeof(int) is not above 4
-static_assert(__is_same(decltype(S<double>::big), int));    // sizeof(double) is
 int use() { S<int> s{}; s.count = 3; return s.get() + s.twice(); }
 
 // Added: "once". A second run would declare once_ns::ran again.

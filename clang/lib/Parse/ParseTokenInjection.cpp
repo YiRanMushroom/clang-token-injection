@@ -180,7 +180,8 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   // Template code parsed at an instantiation is in the context of the
   // pattern, but its names are bound: the block has run.
   if (DC->isDependentContext() &&
-      !(Paren && P.Actions.TokenInjection().isParsingTemplateCode())) {
+      !(Paren && P.Actions.TokenInjection().isParsingTemplateCode()) &&
+      !P.Actions.TokenInjection().ranAtDefinition(Block)) {
     waitForInstantiation(Block, Paren);
     return;
   }
@@ -433,15 +434,11 @@ void TokenInjectionParser::enterTokensBeforeCurrent(
   P.ConsumeAnyToken(/*ConsumeCodeCompletionTok=*/true);
 }
 
-std::optional<unsigned>
-TokenInjectionParser::staticBlockForbiddenScope() const {
-  for (const DeclContext *DC = P.Actions.CurContext; DC; DC = DC->getParent()) {
+bool TokenInjectionParser::inLocalClass() const {
+  for (const DeclContext *DC = P.Actions.CurContext; DC; DC = DC->getParent())
     if (DC->isFunctionOrMethod())
-      return 0;
-    if (const auto *RD = dyn_cast<CXXRecordDecl>(DC); RD && !RD->getDeclName())
-      return 1;
-  }
-  return std::nullopt;
+      return true;
+  return false;
 }
 
 IdentifierInfo *TokenInjectionParser::nextStaticBlockName(std::string &Name) {
@@ -529,15 +526,14 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
   if (P.NextToken().isNot(tok::l_brace))
     return StaticBlock::None;
   SourceLocation StaticLoc = P.ConsumeToken();
-  // Not in a local class or an unnamed class, nor in a class nested in one,
-  // where standard C++ has no static data member.
-  if (Site == StaticBlockSite::Member)
-    if (std::optional<unsigned> Kind = staticBlockForbiddenScope()) {
-      P.Diag(StaticLoc, diag::err_ti_static_block_local_class) << *Kind;
-      P.ConsumeBrace();
-      P.SkipUntil(tok::r_brace);
-      return StaticBlock::Dropped;
-    }
+  // Not in a local class, nor in a class nested in one, where standard C++
+  // has no static data member. An unnamed class runs its block as any other.
+  if (Site == StaticBlockSite::Member && inLocalClass()) {
+    P.Diag(StaticLoc, diag::err_ti_static_block_local_class) << 0;
+    P.ConsumeBrace();
+    P.SkipUntil(tok::r_brace);
+    return StaticBlock::Dropped;
+  }
   P.Actions.TokenInjection().noteStaticBlock(StaticLoc);
   CachedTokens Block;
   Block.push_back(P.Tok);
@@ -554,6 +550,7 @@ TokenInjectionParser::enterStaticBlock(StaticBlockSite Site) {
   SmallVector<Token, 80> Toks;
   if (Site == StaticBlockSite::Member) {
     StaticBlockFunction = Var;
+    P.Actions.TokenInjection().noteStaticBlockRunner(End);
     appendMemberStaticBlock(P.PP, Toks, Block, Var, Name, StaticLoc, End);
   } else {
     appendVariableStaticBlock(P.PP, Toks, Block, Var,

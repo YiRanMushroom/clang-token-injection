@@ -221,8 +221,9 @@ void Preprocessor::Initialize(const TargetInfo &Target,
 
   // The keywords that may name a macro, those after which '!' '('
   // never begins standard code: not return, throw, co_return, co_yield,
-  // co_await, sizeof, alignof, new, delete, do, else, case, requires,
-  // operator, this (an operand may follow them).
+  // co_await, sizeof, alignof, delete, do, else, case, requires,
+  // operator, this (an operand may follow them). 'new !(x)' is no
+  // new-expression, so new may.
   if (LangOpts.TokenInjection)
     for (tok::TokenKind K :
          {tok::kw_alignas, tok::kw_asm, tok::kw_auto, tok::kw_bool,
@@ -235,7 +236,7 @@ void Preprocessor::Initialize(const TargetInfo &Target,
           tok::kw_extern,
           tok::kw_false, tok::kw_float, tok::kw_for, tok::kw_friend,
           tok::kw_goto, tok::kw_if, tok::kw_inline, tok::kw_int, tok::kw_long,
-          tok::kw_mutable, tok::kw_namespace, tok::kw_noexcept,
+          tok::kw_mutable, tok::kw_namespace, tok::kw_new, tok::kw_noexcept,
           tok::kw_nullptr, tok::kw_private, tok::kw_protected,
           tok::kw_public, tok::kw_register, tok::kw_reinterpret_cast,
           tok::kw_short, tok::kw_signed, tok::kw_static,
@@ -1128,20 +1129,30 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
       isNextPPTokenOneOf(tok::exclaim))
     return false;
-  // The name a macro declaration declares, consteval X(...) =
+  // The name a macro declaration declares, consteval X(parameters) =
   // impl;, is not a use of a visible macro X, as #define X does not expand X
-  // (the tokens after it are read to see the form, then put back).
+  // (the tokens after it are read to see the form, macros without '!' in
+  // them not called, then put back).
   if (LastLexedKind == tok::kw_consteval && isNextPPTokenOneOf(tok::l_paren)) {
-    SmallVector<Token, 4> Ahead;
-    for (tok::TokenKind K :
-         {tok::l_paren, tok::ellipsis, tok::r_paren, tok::equal}) {
+    SmallVector<Token, 8> Ahead;
+    bool Was = std::exchange(SuspendTIPlainMacros, true);
+    unsigned Depth = 0;
+    do {
       Token T;
       Lex(T);
       Ahead.push_back(T);
-      if (T.isNot(K))
-        break;
+      if (T.is(tok::l_paren))
+        ++Depth;
+      else if (T.is(tok::r_paren))
+        --Depth;
+    } while (Depth && Ahead.back().isNot(tok::eof));
+    if (Ahead.back().isNot(tok::eof)) {
+      Token T;
+      Lex(T);
+      Ahead.push_back(T);
     }
-    bool Declared = Ahead.size() == 4 && Ahead.back().is(tok::equal);
+    SuspendTIPlainMacros = Was;
+    bool Declared = Ahead.back().is(tok::equal);
     auto Copy = std::make_unique<Token[]>(Ahead.size());
     std::copy(Ahead.begin(), Ahead.end(), Copy.get());
     EnterTokenStream(std::move(Copy), Ahead.size(),

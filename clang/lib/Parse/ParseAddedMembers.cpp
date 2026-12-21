@@ -15,6 +15,7 @@
 
 #include "clang/AST/DeclCXX.h"
 #include "clang/AST/DeclGroup.h"
+#include "clang/AST/DeclTemplate.h"
 #include "clang/AST/TokenInjectionDump.h"
 #include "clang/Parse/TokenInjectionParser.h"
 #include "clang/Sema/SemaTokenInjection.h"
@@ -24,6 +25,9 @@ using namespace clang;
 TokenInjectionParser::MemberDeclarationScope::MemberDeclarationScope(
     TokenInjectionParser &TIP, Decl *TagDecl)
     : TIP(TIP), Outer(TIP.InnermostMemberDeclaration) {
+  // A class template's members are those of its pattern.
+  if (auto *CTD = dyn_cast_or_null<ClassTemplateDecl>(TagDecl))
+    TagDecl = CTD->getTemplatedDecl();
   auto *RD = dyn_cast_or_null<CXXRecordDecl>(TagDecl);
   if (!RD || !TIP.P.getLangOpts().TokenInjection || !TIP.LogInjected)
     return;

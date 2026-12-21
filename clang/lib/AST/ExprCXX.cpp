@@ -2018,8 +2018,9 @@ CXXReflectExpr::CXXReflectExpr(ASTContext &C, SourceLocation CaretCaretLoc,
       CaretCaretLoc(CaretCaretLoc), OperandRange(OperandRange),
       Kind(R.getKind()), OpKind(OperandKind::Entity),
       Operand(R.getOpaqueOperand()) {
-  assert((R.isDeclaration() || R.isNamespace() || R.isTemplate()) &&
-         "not an entity operand");
+  assert(
+      (R.isDeclaration() || R.isNamespace() || R.isTemplate() || R.isMacro()) &&
+      "not an entity operand");
   setDependence(computeDependence(this));
 }
 

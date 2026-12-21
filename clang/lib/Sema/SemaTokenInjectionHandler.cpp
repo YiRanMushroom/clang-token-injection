@@ -510,6 +510,9 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
   SmallVector<Stmt *, 8> Parsed;
   if (CodeArgs && !Target)
     TI.injectStatementsAsTemplateCode(Seq, At, CodeSite, *CodeArgs, Parsed);
+  else if (!Stmts && !Target && Pattern &&
+           TI.diagnosePackInSpecializationMembers(Pattern, Seq))
+    return;
   else
     H->InjectAtInstantiation(
         Target, Seq, At, S, Access,
@@ -797,6 +800,12 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
   if (!Spec)
     return;
   DeclContextLookupResult Own = Spec->lookup(Name);
+  // A using-declaration of the bound member adds no other member.
+  if (llvm::any_of(Own, [&](const NamedDecl *A) {
+        return A->getUnderlyingDecl()->getCanonicalDecl() ==
+               Bound->getCanonicalDecl();
+      }))
+    return;
   const NamedDecl *Added = Own.front();
   // A virtual function the added member overrides: the call dispatches to it.
   if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);
@@ -1391,6 +1400,40 @@ public:
   }
 };
 } // namespace
+
+bool SemaTokenInjection::diagnosePackInSpecializationMembers(
+    const Decl *Pattern, const TokenSequence *Seq) {
+  SmallVector<TemplateParameterList *, 4> Lists;
+  collectTemplateParameterLists(Pattern, Lists);
+  llvm::SmallPtrSet<const IdentifierInfo *, 4> Packs;
+  for (TemplateParameterList *L : Lists)
+    for (NamedDecl *P : *L)
+      if (P->isTemplateParameterPack() && P->getIdentifier())
+        Packs.insert(P->getIdentifier());
+  if (Packs.empty())
+    return false;
+  // A template parameter cannot be redeclared in its scope, so the name
+  // means the pack unless it names a member (x.Ts, p->Ts, N::Ts).
+  ArrayRef<Token> Toks = Seq->tokens();
+  for (size_t I = 0, N = Toks.size(); I != N; ++I) {
+    const Token &T = Toks[I];
+    if (T.isNot(tok::identifier) || !Packs.contains(T.getIdentifierInfo()))
+      continue;
+    if (I && Toks[I - 1].isOneOf(tok::period, tok::arrow, tok::coloncolon))
+      continue;
+    Diag(T.getLocation(), diag::err_ti_pack_in_specialization_members)
+        << T.getIdentifierInfo();
+    return true;
+  }
+  return false;
+}
+
+bool SemaTokenInjection::ranAtDefinition(
+    const ConstevalBlockDecl *Block) const {
+  return !getLangOpts().ExperimentalMacroSupport &&
+         Block->getDeclContext()->isDependentContext() &&
+         !Block->getCallExpr()->isInstantiationDependent();
+}
 
 bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
   // The call of the block: its lambda is the object of the call, or the

@@ -24,6 +24,7 @@
 #include "clang/AST/Type.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/AST/TypeVisitor.h"
+#include "clang/Basic/DiagnosticTokenInjection.h"
 #include "clang/Basic/LangOptions.h"
 #include "clang/Basic/TargetInfo.h"
 #include "clang/Sema/DeclSpec.h"
@@ -1006,13 +1007,19 @@ void Sema::PrintInstantiationStack(InstantiationContextDiagFuncRef DiagFunc) {
         DiagFunc(Active->PointOfInstantiation,
                  PDiag(DiagID) << Record << Active->InstantiationRange);
       } else if (FunctionDecl *Function = dyn_cast<FunctionDecl>(D)) {
-        unsigned DiagID;
-        if (Function->getPrimaryTemplate())
-          DiagID = diag::note_function_template_spec_here;
+        // A static block is named by its class, not by its lowering.
+        if (TokenInjectionPtr &&
+            TokenInjectionPtr->isStaticBlockFunction(Function))
+          DiagFunc(Active->PointOfInstantiation,
+                   PDiag(diag::note_ti_static_block_instantiation_here)
+                       << cast<NamedDecl>(Function->getDeclContext())
+                       << Active->InstantiationRange);
         else
-          DiagID = diag::note_template_member_function_here;
-        DiagFunc(Active->PointOfInstantiation,
-                 PDiag(DiagID) << Function << Active->InstantiationRange);
+          DiagFunc(Active->PointOfInstantiation,
+                   PDiag(Function->getPrimaryTemplate()
+                             ? diag::note_function_template_spec_here
+                             : diag::note_template_member_function_here)
+                       << Function << Active->InstantiationRange);
       } else if (VarDecl *VD = dyn_cast<VarDecl>(D)) {
         DiagFunc(Active->PointOfInstantiation,
                  PDiag(VD->isStaticDataMember()
@@ -1628,7 +1635,7 @@ namespace {
     TI_OPERATOR_OF_TEMPLATE(BinaryOperator)
     TI_OPERATOR_OF_TEMPLATE(UnaryOperator)
     TI_OPERATOR_OF_TEMPLATE(ArraySubscriptExpr)
-    TI_OPERATOR_OF_TEMPLATE(CallExpr)
+    // CallExpr: TransformCallExpr below.
     TI_OPERATOR_OF_TEMPLATE(CXXOperatorCallExpr)
     TI_OPERATOR_OF_TEMPLATE(CXXFoldExpr)
 #undef TI_OPERATOR_OF_TEMPLATE
@@ -1800,6 +1807,64 @@ namespace {
     ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
                                              bool IsAddressOfOperand);
     ExprResult TransformUnresolvedMemberExpr(UnresolvedMemberExpr *E);
+    ExprResult
+    TransformCXXDependentScopeMemberExpr(CXXDependentScopeMemberExpr *E);
+
+    /// \name obj.name(...) of macros declared without '!' (spec 3.10, 3a.5)
+    ///
+    /// A member access, unqualified, of a name that macros declared without
+    /// '!' have, whose object depended on a template parameter: the macros
+    /// are tried before the member now that the object's type is known
+    /// (SemaTokenInjection::substitutePlainReceiverCall). As the callee of
+    /// a call it waits for the call's arguments (TransformCallExpr);
+    /// elsewhere it is a call with no arguments.
+    ///@{
+    struct PendingPlainReceiver {
+      Expr *Object;
+      bool IsArrow;
+      DeclarationNameInfo Name;
+      /// The member access, built when no macro accepts the call.
+      std::function<ExprResult()> Member;
+    };
+    /// The member accesses of the pattern that wait, by pattern.
+    llvm::DenseMap<const Expr *, PendingPlainReceiver> PendingPlainReceivers;
+    /// The member access whose rebuild may wait: the one being transformed.
+    const Expr *PlainReceiverMember = nullptr;
+    /// The callee of the call being transformed.
+    const Expr *PlainReceiverCallee = nullptr;
+
+    /// Whether the member access \p E of the pattern is such an access.
+    bool mayBePlainReceiverCall(const Expr *Base, DeclarationName Name,
+                                bool Qualified, bool HasTemplateArgs) const {
+      const IdentifierInfo *II = Name.getAsIdentifierInfo();
+      return SemaRef.getLangOpts().TokenInjection && Base && !Qualified &&
+             !HasTemplateArgs && II && II->isTIPlainMacro() &&
+             Base->isTypeDependent();
+    }
+    /// The object written before '.' or '->': \p Base without the calls of
+    /// operator-> that '->' applied to an object of class type.
+    static Expr *writtenObject(Expr *Base) {
+      while (auto *Op = dyn_cast<CXXOperatorCallExpr>(Base->IgnoreImplicit()))
+        if (Op->getOperator() == OO_Arrow)
+          Base = Op->getArg(0);
+        else
+          break;
+      return Base->IgnoreImplicit();
+    }
+    /// After the member access \p Result of the pattern \p E was built
+    /// (\p Member rebuilds it): \p E waits if macros may accept the call.
+    ExprResult waitForPlainReceiverCall(const Expr *E, ExprResult Result,
+                                        Expr *Base, bool IsArrow,
+                                        const DeclarationNameInfo &Name,
+                                        std::function<ExprResult()> Member);
+    ExprResult TransformCallExpr(CallExpr *E);
+    ExprResult RebuildCXXDependentScopeMemberExpr(
+        Expr *BaseE, QualType BaseType, bool IsArrow,
+        SourceLocation OperatorLoc, NestedNameSpecifierLoc QualifierLoc,
+        SourceLocation TemplateKWLoc, NamedDecl *FirstQualifierInScope,
+        const DeclarationNameInfo &MemberNameInfo,
+        const TemplateArgumentListInfo *TemplateArgs);
+    ///@}
     ExprResult TransformCXXDefaultArgExpr(CXXDefaultArgExpr *E);
 
     ExprResult TransformTemplateParmRefExpr(DeclRefExpr *E,
@@ -2991,7 +3056,17 @@ ExprResult TemplateInstantiator::TransformMemberExpr(MemberExpr *E) {
       E->isImplicitAccess())
     SemaRef.TokenInjection().warnIfHiddenByAddedMember(E->getMemberDecl(),
                                                        E->getMemberLoc());
-  return inherited::TransformMemberExpr(E);
+  if (E->isImplicitAccess() ||
+      !mayBePlainReceiverCall(E->getBase(), E->getMemberDecl()->getDeclName(),
+                              E->hasQualifier(), E->hasExplicitTemplateArgs()))
+    return inherited::TransformMemberExpr(E);
+  ExprResult Result = inherited::TransformMemberExpr(E);
+  auto *ME = Result.isUsable() ? dyn_cast<MemberExpr>(Result.get()) : nullptr;
+  if (!ME)
+    return Result;
+  return waitForPlainReceiverCall(E, Result, ME->getBase(), ME->isArrow(),
+                                  ME->getMemberNameInfo(),
+                                  [Result] { return Result; });
 }
 
 // Token injection: as TransformDeclRefExpr, for an overload set
@@ -3011,13 +3086,163 @@ TemplateInstantiator::TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
   return inherited::TransformUnresolvedLookupExpr(E, IsAddressOfOperand);
 }
 
+ExprResult TemplateInstantiator::TransformCXXDependentScopeMemberExpr(
+    CXXDependentScopeMemberExpr *E) {
+  bool May = !E->isImplicitAccess() &&
+             mayBePlainReceiverCall(E->getBase(), E->getMember(),
+                                    bool(E->getQualifier()),
+                                    E->hasExplicitTemplateArgs());
+  // Its rebuild, and only its, may wait.
+  llvm::SaveAndRestore<const Expr *> Member(PlainReceiverMember,
+                                            May ? E : nullptr);
+  return inherited::TransformCXXDependentScopeMemberExpr(E);
+}
+
+ExprResult TemplateInstantiator::RebuildCXXDependentScopeMemberExpr(
+    Expr *BaseE, QualType BaseType, bool IsArrow, SourceLocation OperatorLoc,
+    NestedNameSpecifierLoc QualifierLoc, SourceLocation TemplateKWLoc,
+    NamedDecl *FirstQualifierInScope, const DeclarationNameInfo &MemberNameInfo,
+    const TemplateArgumentListInfo *TemplateArgs) {
+  auto Rebuild = [=, this] {
+    return inherited::RebuildCXXDependentScopeMemberExpr(
+        BaseE, BaseType, IsArrow, OperatorLoc, QualifierLoc, TemplateKWLoc,
+        FirstQualifierInScope, MemberNameInfo, TemplateArgs);
+  };
+  const Expr *E = std::exchange(PlainReceiverMember, nullptr);
+  // The member may not exist: it is built only if no macro accepts.
+  if (!E ||
+      cast<CXXDependentScopeMemberExpr>(E)->getMemberLoc() !=
+          MemberNameInfo.getLoc() ||
+      TemplateArgs ||
+      !SemaRef.TokenInjection().hasPlainReceiverMacrosAtInstantiation(
+          writtenObject(BaseE), MemberNameInfo))
+    return Rebuild();
+  return waitForPlainReceiverCall(E, ExprResult(const_cast<Expr *>(E)), BaseE,
+                                  IsArrow, MemberNameInfo, Rebuild);
+}
+
+ExprResult TemplateInstantiator::waitForPlainReceiverCall(
+    const Expr *E, ExprResult Result, Expr *Base, bool IsArrow,
+    const DeclarationNameInfo &Name, std::function<ExprResult()> Member) {
+  Expr *Object = writtenObject(Base);
+  // A member found at the definition (MemberExpr, UnresolvedMemberExpr):
+  // only now is it known whether macros are candidates.
+  if (Result.get() != E &&
+      !SemaRef.TokenInjection().hasPlainReceiverMacrosAtInstantiation(Object,
+                                                                      Name))
+    return Result;
+  if (E == PlainReceiverCallee) {
+    PendingPlainReceivers[E] = {Object, IsArrow, Name, std::move(Member)};
+    return ExprResult(const_cast<Expr *>(E));
+  }
+  // Not called: a call with no arguments.
+  if (std::optional<ExprResult> Call =
+          SemaRef.TokenInjection().substitutePlainReceiverCall(
+              Object, IsArrow, Name, /*Args=*/{}, /*Bracketless=*/true,
+              SourceRange(Object->getBeginLoc(), Name.getEndLoc())))
+    return *Call;
+  return Member();
+}
+
+ExprResult TemplateInstantiator::TransformCallExpr(CallExpr *E) {
+  // The operator of the template that is substituted (TI_OPERATOR_OF_TEMPLATE).
+  SemaTokenInjection::OperatorDefinitionScope AtDefinition(
+      SemaRef.TokenInjection(), E);
+  Expr *Callee = E->getCallee();
+  const Expr *Base = nullptr;
+  DeclarationName Name;
+  bool Qualified = false, HasTemplateArgs = false;
+  if (auto *ME = dyn_cast<MemberExpr>(Callee); ME && !ME->isImplicitAccess()) {
+    Base = ME->getBase();
+    Name = ME->getMemberDecl()->getDeclName();
+    Qualified = ME->hasQualifier();
+    HasTemplateArgs = ME->hasExplicitTemplateArgs();
+  } else if (auto *UME = dyn_cast<UnresolvedMemberExpr>(Callee);
+             UME && !UME->isImplicitAccess()) {
+    Base = UME->getBase();
+    Name = UME->getMemberName();
+    Qualified = bool(UME->getQualifier());
+    HasTemplateArgs = UME->hasExplicitTemplateArgs();
+  } else if (auto *DME = dyn_cast<CXXDependentScopeMemberExpr>(Callee);
+             DME && !DME->isImplicitAccess()) {
+    Base = DME->getBase();
+    Name = DME->getMember();
+    Qualified = bool(DME->getQualifier());
+    HasTemplateArgs = DME->hasExplicitTemplateArgs();
+  }
+  if (!mayBePlainReceiverCall(Base, Name, Qualified, HasTemplateArgs))
+    return inherited::TransformCallExpr(E);
+  // As TreeTransform::TransformCallExpr, but the callee may wait for the
+  // arguments.
+  ExprResult NewCallee;
+  {
+    llvm::SaveAndRestore<const Expr *> Called(PlainReceiverCallee, Callee);
+    NewCallee = getDerived().TransformExpr(Callee);
+  }
+  if (NewCallee.isInvalid())
+    return ExprError();
+  std::optional<PendingPlainReceiver> Pending;
+  if (auto It = PendingPlainReceivers.find(Callee);
+      It != PendingPlainReceivers.end()) {
+    Pending = std::move(It->second);
+    PendingPlainReceivers.erase(It);
+  }
+  SmallVector<Expr *, 8> Args;
+  bool ArgChanged = false;
+  if (getDerived().TransformExprs(E->getArgs(), E->getNumArgs(), true, Args,
+                                  &ArgChanged))
+    return ExprError();
+  if (Pending) {
+    if (std::optional<ExprResult> Call =
+            SemaRef.TokenInjection().substitutePlainReceiverCall(
+                Pending->Object, Pending->IsArrow, Pending->Name, Args,
+                /*Bracketless=*/false,
+                SourceRange(Pending->Object->getBeginLoc(), E->getRParenLoc())))
+      return *Call;
+    NewCallee = Pending->Member();
+    if (NewCallee.isInvalid())
+      return ExprError();
+  } else if (!getDerived().AlwaysRebuild() && NewCallee.get() == Callee &&
+             !ArgChanged) {
+    return SemaRef.MaybeBindToTemporary(E);
+  }
+  Sema::FPFeaturesStateRAII FPFeaturesState(getSema());
+  if (E->hasStoredFPFeatures()) {
+    FPOptionsOverride NewOverrides = E->getFPFeatures();
+    getSema().CurFPFeatures =
+        NewOverrides.applyOverrides(getSema().getLangOpts());
+    getSema().FpPragmaStack.CurrentValue = NewOverrides;
+  }
+  return getDerived().RebuildCallExpr(
+      NewCallee.get(), NewCallee.get()->getSourceRange().getBegin(), Args,
+      E->getRParenLoc());
+}
+
 ExprResult
 TemplateInstantiator::TransformUnresolvedMemberExpr(UnresolvedMemberExpr *E) {
   if (SemaRef.getLangOpts().TokenInjection && !E->getQualifier() &&
       E->isImplicitAccess() && E->getNumDecls() != 0)
     SemaRef.TokenInjection().warnIfHiddenByAddedMember(*E->decls_begin(),
                                                        E->getMemberLoc());
-  return inherited::TransformUnresolvedMemberExpr(E);
+  if (E->isImplicitAccess() ||
+      !mayBePlainReceiverCall(E->getBase(), E->getMemberName(),
+                              bool(E->getQualifier()),
+                              E->hasExplicitTemplateArgs()))
+    return inherited::TransformUnresolvedMemberExpr(E);
+  ExprResult Result = inherited::TransformUnresolvedMemberExpr(E);
+  Expr *Base = nullptr;
+  bool IsArrow = E->isArrow();
+  if (Result.isUsable()) {
+    if (auto *ME = dyn_cast<MemberExpr>(Result.get()))
+      Base = ME->getBase(), IsArrow = ME->isArrow();
+    else if (auto *UME = dyn_cast<UnresolvedMemberExpr>(Result.get()))
+      Base = UME->isImplicitAccess() ? nullptr : UME->getBase();
+  }
+  if (!Base)
+    return Result;
+  return waitForPlainReceiverCall(E, Result, Base, IsArrow,
+                                  E->getMemberNameInfo(),
+                                  [Result] { return Result; });
 }
 
 ExprResult TemplateInstantiator::TransformCXXDefaultArgExpr(
@@ -5002,6 +5227,50 @@ bool Sema::InstantiateClassTemplateSpecialization(
   return Err;
 }
 
+/// A member that a decorator or a block added to the specialization (a
+/// member function, a static data member, a nested class and its members):
+/// an explicit instantiation definition of the class defines it, as it
+/// defines the members of the template, and reads the body of a member
+/// function, so its errors are reported.
+static void defineAddedMember(Sema &S, SourceLocation PointOfInstantiation,
+                              Decl *D) {
+  if (D->isImplicit() || D->isInvalidDecl())
+    return;
+  auto Emit = [&](Decl *Def) {
+    // Emitted whether or not this translation unit uses it, as an
+    // explicitly instantiated member is.
+    if (!Def->hasAttr<UsedAttr>())
+      Def->addAttr(UsedAttr::CreateImplicit(S.Context));
+    S.Consumer.HandleTopLevelDecl(DeclGroupRef(Def));
+  };
+  if (auto *Function = dyn_cast<FunctionDecl>(D)) {
+    if (Function->getDescribedFunctionTemplate() || Function->isDeleted() ||
+        Function->isConsteval() ||
+        Function->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return;
+    S.TokenInjection().readInjectedBody(Function);
+    if (Function->isDefaulted())
+      S.MarkFunctionReferenced(PointOfInstantiation, Function);
+    if (Function->isDefined())
+      Emit(Function);
+    return;
+  }
+  if (auto *Var = dyn_cast<VarDecl>(D)) {
+    if (!Var->isStaticDataMember() || Var->getDescribedVarTemplate())
+      return;
+    if (VarDecl *Def = Var->getDefinition())
+      Emit(Def);
+    return;
+  }
+  if (auto *Record = dyn_cast<CXXRecordDecl>(D)) {
+    if (Record->isInjectedClassName() || Record->isLambda() ||
+        Record->getDescribedClassTemplate() || !Record->hasDefinition())
+      return;
+    for (Decl *Member : Record->getDefinition()->decls())
+      defineAddedMember(S, PointOfInstantiation, Member);
+  }
+}
+
 void
 Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
                               CXXRecordDecl *Instantiation,
@@ -5064,6 +5333,9 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
           PendingLocalImplicitInstantiations.push_back(
               std::make_pair(Function, PointOfInstantiation));
         }
+      } else if (getLangOpts().TokenInjection &&
+                 TSK == TSK_ExplicitInstantiationDefinition) {
+        defineAddedMember(*this, PointOfInstantiation, Function);
       }
     } else if (auto *Var = dyn_cast<VarDecl>(D)) {
       if (isa<VarTemplateSpecializationDecl>(Var))
@@ -5074,11 +5346,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
           continue;
 
         MemberSpecializationInfo *MSInfo = Var->getMemberSpecializationInfo();
-        // A member injected while the specialization was instantiated is not
-        // an instantiation of a member of the template: an explicit
-        // instantiation does not name it.
-        if (!MSInfo && getLangOpts().TokenInjection)
+        // Added to the specialization: no member of the template.
+        if (!MSInfo && getLangOpts().TokenInjection) {
+          if (TSK == TSK_ExplicitInstantiationDefinition)
+            defineAddedMember(*this, PointOfInstantiation, Var);
           continue;
+        }
         assert(MSInfo && "No member specialization information?");
         if (MSInfo->getTemplateSpecializationKind()
                                                  == TSK_ExplicitSpecialization)
@@ -5122,9 +5395,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         continue;
 
       MemberSpecializationInfo *MSInfo = Record->getMemberSpecializationInfo();
-      // Injected while the specialization was instantiated (above).
-      if (!MSInfo && getLangOpts().TokenInjection)
+      // Added to the specialization: no member of the template.
+      if (!MSInfo && getLangOpts().TokenInjection) {
+        if (TSK == TSK_ExplicitInstantiationDefinition)
+          defineAddedMember(*this, PointOfInstantiation, Record);
         continue;
+      }
       assert(MSInfo && "No member specialization information?");
 
       if (MSInfo->getTemplateSpecializationKind()

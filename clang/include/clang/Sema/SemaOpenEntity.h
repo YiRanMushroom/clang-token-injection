@@ -293,6 +293,10 @@ public:
   /// namespace's lookup. The parser does not parse their late-parsed parts.
   /// Then recomputes the class's definition data.
   void removeMembers(sema::OpenClass &OC, ArrayRef<Decl *> Members);
+  /// The declarations an anonymous struct or union \p Anon makes in its
+  /// scope: its object and the names of its members.
+  static void declaredByAnonymousRecord(RecordDecl *Anon,
+                                        SmallVectorImpl<Decl *> &Out);
 
   /// std::meta::replace and std::meta::discard: the entity
   /// \p D (a template, not its pattern) of a decorated declaration leaves

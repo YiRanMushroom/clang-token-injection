@@ -400,6 +400,12 @@ public:
   void runWorkQueue(CXXRecordDecl *RD, RunContext &Ctx);
   ///@}
 
+  /// After the work queue of \p RD: the members of \p RD that discard()
+  /// takes away and that are part of its layout (non-static data members,
+  /// anonymous unions, virtual functions) are removed from it. The other
+  /// discarded members are hidden after their processing (runFinal).
+  void removeDiscardedMembers(CXXRecordDecl *RD);
+
   /// \name What waits for the final entity
   /// define_outside (also queue_injection(ts), queue_injection(ns, ts) in a
   /// decorator) and on_finalize run after the decorated declaration (for a
@@ -438,9 +444,6 @@ public:
     Substitution,
     /// Entity: the pattern of the class template (canonical); Metafn.
     Instantiation,
-    /// The same, attached by a metafunction applied later: it
-    /// runs on the complete specialization.
-    LimitedInstantiation,
     /// Entity: the class (canonical; a class template's pattern); Metafn.
     Derived,
     /// Entity: the class template (canonical); Op.
@@ -798,6 +801,12 @@ private:
   /// The specializations (keys of specializationFormed) each metafunction
   /// ran for.
   llvm::DenseSet<std::pair<const Decl *, SpecializationKey>> SubstitutionsRun;
+  /// The results of on_substitution functions, applied when the
+  /// specialization (canonical) is instantiated, as the result of an
+  /// on_instantiation function is.
+  llvm::DenseMap<const Decl *, SmallVector<Operation, 2>> SubstitutionResults;
+  /// Takes the results of on_substitution functions waiting for \p Spec.
+  SmallVector<Operation, 2> takeSubstitutionResults(const Decl *Spec);
   /// The entries of SubstitutionsRun read from AST files.
   llvm::DenseSet<std::pair<const Decl *, SpecializationKey>> ReadSubstitutionsRun;
   /// The hooks read from AST files.
@@ -922,10 +931,6 @@ public:
   SmallVector<CXXRecordDecl *, 8> ClassesWithBases;
   /// Those of AST files, not read yet (addImportedClassWithBases).
   SmallVector<GlobalDeclID, 0> ImportedClassesWithBases;
-  /// The on_instantiation metafunctions attached then: they run on the
-  /// complete specialization.
-  llvm::DenseSet<std::pair<const Decl *, const Decl *>>
-      LimitedInstantiationHooks;
   /// The on_instantiation metafunctions of the template whose pattern is
   /// \p Pattern, named for a run on \p D (as hooks).
   void instantiationHookCallees(const Decl *Pattern, Decl *D,
@@ -1144,10 +1149,13 @@ private:
   /// of its result and of what it queued into \p Ops. False after a
   /// diagnostic. With \p EntityType, the argument is a reflection of that
   /// type instead. \p AppliedAt: for Mode::Substitution, the
-  /// on_substitution that applied the metafunction.
+  /// on_substitution that applied the metafunction. With \p Returned, the
+  /// operations of the result go there and \p Ops gets only what was queued.
   bool call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
-            SmallVectorImpl<Operation> &Ops, const QualType *EntityType = nullptr,
-            SourceLocation AppliedAt = SourceLocation());
+            SmallVectorImpl<Operation> &Ops,
+            const QualType *EntityType = nullptr,
+            SourceLocation AppliedAt = SourceLocation(),
+            SmallVectorImpl<Operation> *Returned = nullptr);
   /// What a run of \p Callable in mode \p M is called in the injection
   /// dump.
   std::string runKind(Mode M, const Expr *Callable) const;
@@ -1230,6 +1238,10 @@ private:
   /// Whether discard() may take the entity \p Entity of \p D away;
   /// an error at \p Site otherwise.
   bool checkDiscard(Decl *D, Decl *Entity, SourceLocation Site);
+  /// The members that discard() takes away from each class being defined
+  /// (removeDiscardedMembers).
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<Decl *, 2>>
+      DiscardedMembers;
   /// Runs what waits for the final entity of \p F.D.
   void runFinal(const Final &F);
   /// The metafunctions still to run on a final entity, with where each was

@@ -435,6 +435,9 @@ def err_ti_operator_macro_arrow : Error<
 def err_ti_macro_expr_use : Error<
   "%select{expression macro %0 is used without '!'|operator macro %0 cannot "
   "be used by name}2">;
+def err_ti_plain_receiver_dependent_type : Error<
+  "a type as an argument of a call of the macro %0 declared without '!' "
+  "whose receiver depends on a template parameter is not implemented yet">;
 def err_ti_macro_expr_other_form : Error<
   "'%0' is declared only for calls %select{with|without}1 a receiver">;
 def err_ti_macro_expr_no_match : Error<
@@ -535,7 +538,12 @@ def err_ti_decorator_no_entity : Error<
 def err_ti_on_substitution_misplaced : Error<
   "'on_substitution' applies to a template">;
 def err_ti_on_substitution_bad_return : Error<
-  "an 'on_substitution' function must return 'void', not %0">;
+  "an 'on_substitution' function must return 'void' or 'decorator_result', "
+  "not %0">;
+def err_ti_on_substitution_result_unsupported : Error<
+  "the result of an 'on_substitution' function %select{for an alias template "
+  "that does not name a class template specialization|waiting in an AST file "
+  "for its specialization's instantiation}0 is not implemented yet">;
 def note_ti_on_substitution_applied : Note<
   "the function is applied by 'on_substitution' here">;
 def err_ti_alias_specialization_result : Error<
@@ -584,9 +592,16 @@ def err_ti_add_members_complete : Error<
   "cannot add members to the complete class %0 with 'add_members'">;
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
+def err_ti_pack_in_specialization_members : Error<
+  "naming the template parameter pack %0 in members added to a specialization "
+  "is not implemented yet">;
 def err_ti_static_block_jump : Error<
   "'%0' cannot be used in a static block outside a function or lambda nested "
   "in it">;
+def note_ti_static_block_instantiation_here : Note<
+  "in instantiation of a static block of %q0 requested here">;
+def err_ti_static_block_return_value : Error<
+  "a static block cannot return a value">;
 def err_ti_static_block_local_class : Error<
   "a static block is not allowed in %select{a local|an unnamed}0 class">;
 def err_ti_replace_function_specialization : Error<
@@ -601,8 +616,7 @@ def note_ti_replace_earlier : Note<"earlier declaration of %0">;
 def err_ti_replace_recursion : Error<
   "'replace' replaced %0 more than %1 times in a row">;
 def err_ti_discard_not_allowed : Error<
-  "'discard' cannot take away %select{a non-static data member|a virtual "
-  "function|an anonymous union|a namespace|a specialization|a function "
+  "'discard' cannot take away %select{a namespace|a specialization|a function "
   "parameter}0">;
 def err_ti_replace_parameter : Error<
   "'replace' cannot replace a function parameter">;

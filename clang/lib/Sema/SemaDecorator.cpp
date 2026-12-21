@@ -270,25 +270,11 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_instantiation_misplaced) << 0;
     return false;
   }
+  // Also when a metafunction applied later attaches it: it runs on each
+  // specialization instantiated from now on, while it is open; for one
+  // instantiated before, its instantiation is over.
   const Decl *Pattern = TD->getTemplatedDecl()->getCanonicalDecl();
   InstantiationHooks[Pattern].push_back({Metafn, Loc});
-  // Attached by a metafunction applied later, it may not change
-  // the layout of a specialization: it runs on the complete one. Those
-  // instantiated before run when this step has finished.
-  if (auto *CT = dyn_cast<ClassTemplateDecl>(TD); CT && MetaFunctionDepth) {
-    LimitedInstantiationHooks.insert({Pattern, Metafn});
-    Operation Op;
-    Op.Kind = OnFinalize;
-    Op.Metafn = Metafn;
-    Op.Site = Loc;
-    SmallVector<ClassTemplateSpecializationDecl *, 4> Specs(
-        CT->specializations().begin(), CT->specializations().end());
-    for (ClassTemplateSpecializationDecl *Spec : Specs)
-      if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
-          Spec->isCompleteDefinition() && !Spec->isInvalidDecl() &&
-          !madeFromPartial(Spec))
-        PassedHooks.push_back({Spec, Op});
-  }
   return true;
 }
 
@@ -2277,33 +2263,15 @@ void SemaDecorator::runTemplateHooks(ClassTemplateSpecializationDecl *CTS,
   while (ClassTemplateDecl *From = CT->getInstantiatedFromMemberTemplate())
     CT = From;
   const CXXRecordDecl *Key = CT->getTemplatedDecl()->getCanonicalDecl();
-  if (auto It = InstantiationHooks.find(Key); It != InstantiationHooks.end()) {
-    auto Hooks = It->second;
-    SmallVector<Expr *, 4> Items;
-    SmallVector<Operation, 2> Limited;
-    for (auto [Metafn, Loc] : Hooks) {
-      // Attached by a metafunction applied later: on the complete
-      // specialization.
-      if (LimitedInstantiationHooks.count({It->first, Metafn})) {
-        Operation Op;
-        Op.Kind = OnFinalize;
-        Op.Metafn = Metafn;
-        Op.Site = Loc;
-        Limited.push_back(Op);
-        continue;
-      }
-      if (Expr *Callee = nameMetafunction(CTS, Metafn, Loc)) {
-        // A function run by a result may return void.
-        HookCallees.try_emplace(Callee, OnInstantiation);
-        Items.push_back(Callee);
-      }
-    }
-    if (!Items.empty() && !CTS->isInvalidDecl() && !isReplaced(CTS)) {
-      llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
-      runDecorators(CTS, CTS, Items, Ctx);
-    }
-    if (!Limited.empty() && !CTS->isInvalidDecl() && !isReplaced(CTS))
-      queueFinal(CTS, Limited, /*AtEnd=*/false, /*Specialization=*/true);
+  // The results of its on_substitution functions, then its on_instantiation
+  // functions.
+  SmallVector<Operation, 2> Substituted = takeSubstitutionResults(CTS);
+  SmallVector<Expr *, 4> Items;
+  instantiationHookCallees(Key, CTS, Items);
+  if ((!Items.empty() || !Substituted.empty()) && !CTS->isInvalidDecl() &&
+      !isReplaced(CTS)) {
+    llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
+    runDecorators(CTS, CTS, Items, Ctx, Substituted);
   }
   // Template code added by queue_meta_function: on the complete
   // specialization.
@@ -2380,6 +2348,7 @@ void SemaDecorator::runAtClassInstantiation(
   // Then its work queue (also the on_derived metafunctions of its bases),
   // before its completion.
   runWorkQueue(Inst, Ctx);
+  removeDiscardedMembers(Inst);
   // A default member initializer given or removed: the class properties are
   // computed from the new state at its completion; the initializer is parsed
   // where it is needed (initializeFieldSpecialization).
@@ -2689,7 +2658,8 @@ void SemaDecorator::specializationUsed(Decl *D) {
       VT = From;
     HookKey = VT->getTemplatedDecl()->getCanonicalDecl();
   }
-  bool Hooked = InstantiationHooks.count(HookKey);
+  bool Hooked = InstantiationHooks.count(HookKey) ||
+                SubstitutionResults.count(D->getCanonicalDecl());
   auto *FD = dyn_cast<FunctionDecl>(D);
   bool ParametersDecorated =
       FD && withDecoratedParameters(cast<FunctionDecl>(Pattern));
@@ -2710,12 +2680,13 @@ void SemaDecorator::specializationUsed(Decl *D) {
   if (A && !substitute(A, D, Args, Decorators))
     return;
   instantiationHookCallees(HookKey, D, Decorators);
-  if (Decorators.empty())
+  SmallVector<Operation, 2> Substituted = takeSubstitutionResults(D);
+  if (Decorators.empty() && Substituted.empty())
     return;
   // A variable's initializer is instantiated after its decorators.
   Ctx.InitializerPending = isa<VarDecl>(D);
   Ctx.Specialization = true;
-  runDecorators(D, D, Decorators, Ctx);
+  runDecorators(D, D, Decorators, Ctx, Substituted);
   flushFinal();
 }
 
@@ -3124,9 +3095,10 @@ Expr *SemaDecorator::entityReflection(Decl *Entity, const QualType *EntityType,
 bool SemaDecorator::checkResultType(Mode M, const Expr *Callable,
                                     QualType ResultTy, SourceLocation Loc,
                                     SourceLocation AppliedAt) {
-  // The function of on_substitution only injects declarations; it returns
-  // nothing.
-  if (M == Mode::Substitution && !ResultTy->isVoidType()) {
+  // The function of on_substitution returns nothing or a result for the
+  // instantiation.
+  if (M == Mode::Substitution && !ResultTy->isVoidType() &&
+      !isDecoratorResult(ResultTy->getAsCXXRecordDecl())) {
     S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << ResultTy;
     S.Diag(AppliedAt, diag::note_ti_on_substitution_applied);
     return false;
@@ -3157,8 +3129,8 @@ void SemaDecorator::diagnoseNotConstant(const sema::MandatedEvaluation &Result,
 
 bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                          SmallVectorImpl<Operation> &Ops,
-                         const QualType *EntityType,
-                         SourceLocation AppliedAt) {
+                         const QualType *EntityType, SourceLocation AppliedAt,
+                         SmallVectorImpl<Operation> *Returned) {
   SourceLocation Loc = Callable->getBeginLoc();
   InjectionSource Source;
   Source.Decorated = D;
@@ -3207,11 +3179,14 @@ bool SemaDecorator::call(Decl *D, Decl *Entity, Expr *Callable, Mode M,
                         Entity ? Entity->getLocation() : D->getLocation(), Loc);
     return false;
   }
-  size_t Start = Ops.size();
+  SmallVectorImpl<Operation> &Into = Returned ? *Returned : Ops;
+  size_t Start = Into.size();
   if (!ResultTy->isVoidType() &&
-      !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Ops))
+      !readResult(Result.Val, ResultTy->getAsCXXRecordDecl(), Loc, Into))
     return false;
-  Dumped.operations(ArrayRef(Ops).drop_front(Start));
+  Dumped.operations(ArrayRef(Into).drop_front(Start));
+  if (Returned)
+    return queuedOperations(D, Queued, M, Loc, Ops);
   return queuedFirst(Ops, Start,
                      [&] { return queuedOperations(D, Queued, M, Loc, Ops); });
 }
@@ -3597,6 +3572,9 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     // first, then hidden (runFinal).
     if (M != Mode::Decorator || !checkDiscard(D, Entity, Op.Site))
       return false;
+    if (auto *Cls = dyn_cast<CXXRecordDecl>(Entity->getDeclContext());
+        Cls && Cls->isBeingDefined())
+      DiscardedMembers[Cls].push_back(Entity);
     Later.push_back(Op);
     return true;
   default:
@@ -4026,21 +4004,50 @@ void SemaDecorator::defineOutside(Decl *D, const Operation &Op) {
 }
 
 void SemaDecorator::discardAfterFinal(Decl *Entity, SourceLocation Site) {
-  if (Entity->isInvalidDecl())
+  // A member that is part of the layout was removed when the member list of
+  // its class ended (removeDiscardedMembers).
+  if (Entity->isInvalidDecl() || S.OpenEntity().isRemovedMember(Entity))
     return;
-  // A class is known to be an anonymous union only after its declaration,
-  // when its decorators have run (checkDiscard did not see it).
-  if (const auto *RD = dyn_cast<RecordDecl>(Entity);
-      RD && RD->isAnonymousStructOrUnion())
-    S.Diag(Site, diag::err_ti_discard_not_allowed) << 2;
-  else {
-    // It and an entity that takes its name later are two entities of the
-    // program.
-    SmallVector<Token, 32> Toks;
-    declarationTokens(Entity, Toks);
-    S.TokenInjection().tagDiscardedEntity(Entity, Toks);
-    S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+  // It and an entity that takes its name later are two entities of the
+  // program.
+  SmallVector<Token, 32> Toks;
+  declarationTokens(Entity, Toks);
+  S.TokenInjection().tagDiscardedEntity(Entity, Toks);
+  S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+}
+
+/// Whether the member \p D is part of the layout of its class: removing it
+/// changes the class's size, members or vtable.
+static bool isLayoutMember(const Decl *D) {
+  if (isa<FieldDecl>(D))
+    return true;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(D))
+    return MD->isVirtual();
+  const auto *RD = dyn_cast<RecordDecl>(D);
+  return RD && RD->isAnonymousStructOrUnion();
+}
+
+void SemaDecorator::removeDiscardedMembers(CXXRecordDecl *RD) {
+  auto It = DiscardedMembers.find(RD);
+  if (It == DiscardedMembers.end())
+    return;
+  SmallVector<Decl *, 2> Discarded = std::move(It->second);
+  DiscardedMembers.erase(It);
+  // A class template being defined has no layout; its specializations have.
+  sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+  if (!OC || RD->isDependentContext())
+    return;
+  SmallVector<Decl *, 4> Layout;
+  for (Decl *D : Discarded) {
+    if (D->isInvalidDecl() || !isLayoutMember(D))
+      continue;
+    // An anonymous union goes with its object and the names of its members.
+    if (auto *Anon = dyn_cast<RecordDecl>(D))
+      SemaOpenEntity::declaredByAnonymousRecord(Anon, Layout);
+    Layout.push_back(D);
   }
+  if (!Layout.empty())
+    S.OpenEntity().removeMembers(*OC, Layout);
 }
 
 void SemaDecorator::runFinal(const Final &F) {
@@ -4090,8 +4097,22 @@ const void *SemaDecorator::awaitingId(const Operation &Op) {
   return Op.Tokens ? static_cast<const void *>(Op.Tokens) : Op.Metafn;
 }
 
+SmallVector<SemaDecorator::Operation, 2>
+SemaDecorator::takeSubstitutionResults(const Decl *Spec) {
+  auto It = SubstitutionResults.find(Spec->getCanonicalDecl());
+  if (It == SubstitutionResults.end())
+    return {};
+  SmallVector<Operation, 2> Ops = std::move(It->second);
+  SubstitutionResults.erase(It);
+  return Ops;
+}
+
 void SemaDecorator::forEachSaved(
     llvm::function_ref<void(const Saved &)> F) const {
+  for (const auto &Waiting : SubstitutionResults)
+    S.Diag(Waiting.second.front().Site,
+           diag::err_ti_on_substitution_result_unsupported)
+        << 1;
   auto Hooks = [&](SavedKind Kind, const Decl *Entity, const auto &V) {
     for (const auto &[Metafn, Loc] : V)
       if (!ReadHooks.count({Entity, Metafn})) {
@@ -4105,10 +4126,7 @@ void SemaDecorator::forEachSaved(
   for (const auto &[Pattern, V] : InstantiationHooks)
     for (const auto &[Metafn, Loc] : V)
       if (!ReadHooks.count({Pattern, Metafn})) {
-        Saved E{LimitedInstantiationHooks.count({Pattern, Metafn})
-                    ? SavedKind::LimitedInstantiation
-                    : SavedKind::Instantiation,
-                Pattern, Metafn};
+        Saved E{SavedKind::Instantiation, Pattern, Metafn};
         E.Loc = Loc;
         F(E);
       }
@@ -4173,10 +4191,6 @@ void SemaDecorator::addSaved(const Saved &E) {
   case SavedKind::Substitution:
     Hook(SubstitutionHooks[E.Entity->getCanonicalDecl()]);
     return;
-  case SavedKind::LimitedInstantiation:
-    LimitedInstantiationHooks.insert(
-        {E.Entity->getCanonicalDecl(), E.Metafn});
-    [[fallthrough]];
   case SavedKind::Instantiation:
     Hook(InstantiationHooks[E.Entity->getCanonicalDecl()]);
     return;
@@ -4233,12 +4247,13 @@ bool SemaDecorator::attachOnSubstitution(Decl *Entity, const Decl *Metafn,
     S.Diag(Loc, diag::err_ti_on_substitution_misplaced);
     return false;
   }
-  // The function returns nothing; known at once for a function whose
-  // return type is not deduced later (a template's is known at a
-  // specialization: call).
+  // The function returns nothing or a decorator_result; known at once for a
+  // function whose return type is not deduced later (a template's is known
+  // at a specialization: call).
   if (const auto *FD = dyn_cast<FunctionDecl>(Metafn)) {
     QualType R = FD->getReturnType();
-    if (!R->isDependentType() && !R->isUndeducedType() && !R->isVoidType()) {
+    if (!R->isDependentType() && !R->isUndeducedType() && !R->isVoidType() &&
+        !isDecoratorResult(R->getAsCXXRecordDecl())) {
       S.Diag(Loc, diag::err_ti_on_substitution_bad_return) << R;
       return false;
     }
@@ -4311,18 +4326,26 @@ void SemaDecorator::specializationFormed(TemplateDecl *TD, Decl *Spec,
     if (!SubstitutionsRun.insert({Metafn, Key}).second)
       continue;
     Expr *Callee = nameMetafunction(TD, Metafn, Loc);
-    SmallVector<Operation, 4> Ops;
+    SmallVector<Operation, 4> Ops, Result;
     if (!Callee || !call(TD, Spec, Callee, Mode::Substitution, Ops,
-                         Spec ? nullptr : &T, HookLoc))
+                         Spec ? nullptr : &T, HookLoc, &Result))
       continue;
-    // What it injects takes effect at once, in the namespace of the
-    // template unless it names one. It returns void, so it has
-    // no other operations.
+    // Its result is applied when the specialization is instantiated.
+    if (llvm::any_of(Result,
+                     [](const Operation &Op) { return Op.Kind != Keep; })) {
+      if (Spec)
+        llvm::append_range(SubstitutionResults[Spec->getCanonicalDecl()],
+                           Result);
+      else
+        S.Diag(Callee->getBeginLoc(),
+               diag::err_ti_on_substitution_result_unsupported)
+            << 0;
+    }
+    // What it queues takes effect at once, in the namespace of the template
+    // unless it names one.
     for (const Operation &Op : Ops) {
-      if (Op.Kind == Keep)
-        continue;
       assert(Op.Kind == DefineOutside &&
-             "an on_substitution metafunction returns void");
+             "an on_substitution metafunction queues declarations");
       DeclContext *NS = Op.Namespace;
       if (!NS)
         NS = TD->getDeclContext()->getEnclosingNamespaceContext();
@@ -4481,22 +4504,15 @@ void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
 }
 
 bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
-  // What taking away would change the class or leave a hole.
+  // The entities discard() is not available for.
   int Why = -1;
   const Decl *Pattern = Entity;
   if (const auto *TD = dyn_cast<TemplateDecl>(Entity))
     Pattern = TD->getTemplatedDecl();
-  if (isa<FieldDecl>(Pattern))
+  if (isa<NamespaceDecl>(Pattern))
     Why = 0;
   else if (isa<ParmVarDecl>(Pattern))
-    Why = 5;
-  else if (const auto *MD = dyn_cast<CXXMethodDecl>(Pattern); MD && MD->isVirtual())
-    Why = 1;
-  else if (const auto *RD = dyn_cast<RecordDecl>(Pattern);
-           RD && RD->isAnonymousStructOrUnion())
     Why = 2;
-  else if (isa<NamespaceDecl>(Pattern))
-    Why = 3;
   else if (isa<ClassTemplateSpecializationDecl>(Pattern) ||
            (isa<FunctionDecl>(Pattern) &&
             cast<FunctionDecl>(Pattern)->getTemplateSpecializationKind() !=
@@ -4504,7 +4520,7 @@ bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
            (isa<VarDecl>(Pattern) &&
             cast<VarDecl>(Pattern)->getTemplateSpecializationKind() !=
                 TSK_Undeclared))
-    Why = 4;
+    Why = 1;
   if (Why >= 0) {
     S.Diag(Site, diag::err_ti_discard_not_allowed) << Why;
     return false;
@@ -4638,7 +4654,8 @@ void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
   if (!generatedDepthOk(Op.Tokens, Op.Site))
     return;
   const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
-  if (!Pattern)
+  if (!Pattern || S.TokenInjection().diagnosePackInSpecializationMembers(
+                      Pattern, Op.Tokens))
     return;
   llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
   MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);

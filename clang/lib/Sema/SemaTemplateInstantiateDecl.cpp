@@ -2516,6 +2516,10 @@ Decl *TemplateDeclInstantiator::VisitConstevalBlockDecl(ConstevalBlockDecl *D) {
   // run again.
   if (D->getDeclContext() == Owner)
     return D;
+  // A block that ran where the template is defined does not run again either.
+  if (SemaRef.getLangOpts().TokenInjection &&
+      SemaRef.TokenInjection().ranAtDefinition(D))
+    return D;
   EnterExpressionEvaluationContext Unevaluated(
       SemaRef, Sema::ExpressionEvaluationContext::ConstantEvaluated);
 

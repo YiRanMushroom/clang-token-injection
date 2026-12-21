@@ -294,12 +294,20 @@ public:
     /// waits if it is type-dependent and not known).
     Expr *Object = nullptr;
     bool IsArrow = false;
+    /// obj.name(...) of macros declared without '!' (spec 3.10): the
+    /// candidates are those, and if none accepts the receiver and the
+    /// arguments, the expression is the member access
+    /// (MacroExpansion::NoneAccepted), not an error.
+    bool OrMember = false;
   };
 
   /// The expansion of a macro call.
   struct MacroExpansion {
     /// The tokens; null after a diagnostic.
     const TokenSequence *Tokens = nullptr;
+    /// No macro accepts a MacroReceiver::OrMember call: it is the member
+    /// access. Not diagnosed.
+    bool NoneAccepted = false;
     /// The consteval block the implementation ran in: what it queued
     /// comes before the tokens.
     const ConstevalBlockDecl *Block = nullptr;
@@ -370,10 +378,44 @@ public:
   /// declared (no other lookup finds them).
   IdentifierInfo *getMacroIdentifier(IdentifierInfo *Name);
 
-  /// The macro declared without '!' that ordinary lookup of
-  /// \p Name (qualified by \p SS) finds from \p Sc, or null.
+  /// The macros declared without '!' that ordinary lookup of \p Name
+  /// (qualified by \p SS) finds from \p Sc: the first of them, or null when
+  /// lookup finds anything else, or (unless \p ReceiverOnly) only receiver
+  /// forms, whose name is a call only after '.' or '->' (spec 3.10).
+  /// \p Choose, if given: whether a call chooses among them by its arguments
+  /// (spec 3.4), as name!(...) does; a single declaration that takes '(...)'
+  /// takes any call.
   FunctionDecl *findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
-                               IdentifierInfo *Name, SourceLocation NameLoc);
+                               IdentifierInfo *Name, SourceLocation NameLoc,
+                               bool *Choose = nullptr,
+                               bool ReceiverOnly = false);
+  /// Whether obj.name(...), \p Object being obj, has candidates among the
+  /// macros declared without '!' with a 'this' parameter: those ordinary
+  /// lookup of \p Name finds from \p Sc and those found through the
+  /// receiver's type (spec 3.10).
+  bool hasPlainReceiverMacros(Scope *Sc, IdentifierInfo *Name,
+                              SourceLocation NameLoc, Expr *Object);
+  /// \name obj.name(...) at an instantiation (spec 3.10, 3a.5)
+  /// A member access of the name \p Name whose object depended on a
+  /// template parameter is \p Object now: the macros declared without '!'
+  /// that ordinary lookup finds where the template is defined and those
+  /// found through \p Object's type are tried before the member.
+  ///@{
+  /// Whether there are such macros with a 'this' parameter.
+  bool hasPlainReceiverMacrosAtInstantiation(Expr *Object,
+                                             const DeclarationNameInfo &Name);
+  /// The call with the arguments \p Args (none and no brackets with
+  /// \p Bracketless): the expansion of the macro that accepts \p Object and
+  /// them, an error, or none if no macro accepts them (the member access).
+  /// The implementation gets element tokens of \p Object and of \p Args.
+  std::optional<ExprResult> substitutePlainReceiverCall(
+      Expr *Object, bool IsArrow, const DeclarationNameInfo &Name,
+      ArrayRef<Expr *> Args, bool Bracketless, SourceRange Site);
+  ///@}
+  /// The lookup of findPlainMacro into \p R: whether it found macros declared
+  /// without '!' and nothing else.
+  bool lookupPlainMacros(Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name,
+                         SourceLocation NameLoc, LookupResult &R);
   /// Calls \p Macro, declared without '!', with the arguments
   /// \p Args (the brackets included, or none) and an empty receiver.
   const TokenSequence *expandPlainMacro(Scope *Sc, FunctionDecl *Macro,
@@ -1039,6 +1081,23 @@ public:
   void noteStaticBlock(SourceLocation StaticLoc) {
     StaticBlocks.insert(StaticLoc.getRawEncoding());
   }
+  /// The static data member that runs a static block of a class is named at
+  /// \p NameLoc. It may be a member of an unnamed class, which a block may be
+  /// in, though a declared static data member may not.
+  void noteStaticBlockRunner(SourceLocation NameLoc) {
+    StaticBlockRunners.insert(NameLoc.getRawEncoding());
+  }
+  bool isStaticBlockRunner(SourceLocation NameLoc) const {
+    return StaticBlockRunners.contains(NameLoc.getRawEncoding());
+  }
+  /// Whether the decision if the runner \p Var of a static block joins the
+  /// initializers of the module \p M waits for the end of the translation
+  /// unit: its class is unnamed and may get a typedef name for linkage after
+  /// it, and the decision depends on its linkage. Then it is noted.
+  bool deferStaticBlockRunnerInit(VarDecl *Var, Module *M);
+  /// At the end of the translation unit: decides for the runners
+  /// deferStaticBlockRunnerInit noted.
+  void addDeferredStaticBlockRunnerInits();
   /// Whether \p FD is the function or lambda call operator that the block of
   /// a static block is parsed as: a return or a coroutine keyword in it
   /// would leave the block or act on the enclosing function.
@@ -1159,21 +1218,35 @@ public:
   /// instantiation: its lambda (and the lambdas in it) is not dependent,
   /// though template parameters are in scope, and the block's declaration
   /// stands outside of the template, so that no instantiation runs it again.
+  /// With \p InPlace (a plain 'consteval { }' block) the declaration stays
+  /// in the template, which keeps its class and access; an instantiation
+  /// does not run it again (ranAtDefinition).
   class DefinitionBlockScope {
   public:
-    DefinitionBlockScope(SemaTokenInjection &TI, bool Active)
-        : TI(TI), Saved(TI.DefinitionBlock) {
+    DefinitionBlockScope(SemaTokenInjection &TI, bool Active,
+                         bool InPlace = false)
+        : TI(TI), Saved(TI.DefinitionBlock),
+          SavedInPlace(TI.DefinitionBlockInPlace) {
       TI.DefinitionBlock = Active;
+      TI.DefinitionBlockInPlace = InPlace;
     }
-    ~DefinitionBlockScope() { TI.DefinitionBlock = Saved; }
+    ~DefinitionBlockScope() {
+      TI.DefinitionBlock = Saved;
+      TI.DefinitionBlockInPlace = SavedInPlace;
+    }
     DefinitionBlockScope(const DefinitionBlockScope &) = delete;
     DefinitionBlockScope &operator=(const DefinitionBlockScope &) = delete;
 
   private:
     SemaTokenInjection &TI;
-    bool Saved;
+    bool Saved, SavedInPlace;
   };
   bool isParsingDefinitionBlock() const { return DefinitionBlock; }
+  /// Whether the block of the DefinitionBlockScope stays in the template.
+  bool definitionBlockStaysInPlace() const { return DefinitionBlockInPlace; }
+  /// Whether \p Block, a plain block of a template, ran where the template is
+  /// defined: by default, when its call depends on no template parameter.
+  bool ranAtDefinition(const ConstevalBlockDecl *Block) const;
   /// The block of a DefinitionBlockScope has been parsed and is about to
   /// run: what its evaluation parses is not part of it. Returns whether the
   /// scope was active.
@@ -1183,6 +1256,12 @@ public:
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
+  /// Members added to a specialization of \p Pattern are parsed with the
+  /// names of its template parameters bound to the arguments, which a pack
+  /// cannot be. If the tokens \p Seq name a template parameter pack of
+  /// \p Pattern, reports that this is not implemented yet and returns true.
+  bool diagnosePackInSpecializationMembers(const Decl *Pattern,
+                                           const TokenSequence *Seq);
   /// Reports at the first expression, variable or type in \p S that depends
   /// on a template parameter that the parameter is not known there, and
   /// returns true; false if there is none.
@@ -1435,6 +1514,10 @@ private:
   unsigned MacroKinds = 0;
   /// See noteStaticBlock.
   llvm::DenseSet<SourceLocation::UIntTy> StaticBlocks;
+  /// See noteStaticBlockRunner.
+  llvm::DenseSet<SourceLocation::UIntTy> StaticBlockRunners;
+  /// See deferStaticBlockRunnerInit.
+  SmallVector<std::pair<VarDecl *, Module *>, 0> DeferredRunnerInits;
   /// For each macro call being evaluated, innermost last: whether it is
   /// written with '->'.
   SmallVector<bool, 4> MacroCallArrows;
@@ -1456,6 +1539,7 @@ private:
   uint64_t LookupMarkStart = 0;
   /// DefinitionBlockScope.
   bool DefinitionBlock = false;
+  bool DefinitionBlockInPlace = false;
   /// OperatorDefinitionScope: the mark (0: none) and the level of
   /// instantiation it applies at.
   uint64_t OperatorDefinitionMark = 0;
@@ -1479,6 +1563,9 @@ private:
   /// The mark of the end of the definition of \p Pattern: of the outermost
   /// templated class that encloses it, else markAfter.
   uint64_t definitionMark(const Decl *Pattern) const;
+  /// The mark of the definition of the template that Sema's context
+  /// instantiates (the active lookup mark in template code read there).
+  uint64_t instantiatedDefinitionMark() const;
   bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in

@@ -333,7 +333,7 @@ ExprDependence clang::computeDependence(CXXReflectExpr *E) {
       D |= turnTypeToValueDependence(
           toExprDependence(R.castAsTemplate().getDependence()));
     // An entity declared in a template is replaced by its instantiation.
-    if (const Decl *Decl = R.getDecl();
+    if (const Decl *Decl = R.isMacro() ? R.castAsMacro() : R.getDecl();
         Decl && Decl->getDeclContext() &&
         Decl->getDeclContext()->isDependentContext())
       D |= ExprDependence::ValueInstantiation;

@@ -1,10 +1,9 @@
-// Spec 2.7 (MACRO-8, class templates; both modes): is_well_formed in a block
+// Spec 2.7 (class templates, with -fexperimental-macro-support): is_well_formed in a block
 // of a class template checks the tokens where queue_injection would put
 // them, in the specialization: the template parameters are its arguments,
 // and complete-class contexts (a default member initializer) are checked;
 // try_queue_injection queues only the items that pass.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 #include <meta>

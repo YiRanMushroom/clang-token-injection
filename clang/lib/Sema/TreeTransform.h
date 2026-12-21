@@ -13985,6 +13985,19 @@ TreeTransform<Derived>::TransformCXXReflectEntity(CXXReflectExpr *E) {
     return SemaRef.Reflection().BuildCXXReflectExpr(E->getOperatorLoc(), Range,
                                                     Name);
   }
+  // gcpp: a macro declaration ('^^X'), replaced by its instantiation when it
+  // was declared in a template.
+  if (R.isMacro()) {
+    auto *FD = const_cast<FunctionDecl *>(R.castAsMacro());
+    auto *NewFD = cast_or_null<FunctionDecl>(
+        getDerived().TransformDecl(Range.getBegin(), FD));
+    if (!NewFD)
+      return ExprError();
+    if (!getDerived().AlwaysRebuild() && NewFD == FD)
+      return E;
+    return CXXReflectExpr::Create(SemaRef.Context, E->getOperatorLoc(), Range,
+                                  ReflectionValue::makeMacro(NewFD));
+  }
   auto *D = const_cast<ValueDecl *>(R.castAsDeclaration());
   auto *NewD =
       cast_or_null<NamedDecl>(getDerived().TransformDecl(Range.getBegin(), D));

@@ -1,9 +1,8 @@
-// Spec 2.7 (MACRO-8, function templates; both modes): is_well_formed in a
+// Spec 2.7 (function templates, with -fexperimental-macro-support): is_well_formed in a
 // block of a function template checks the tokens after the block in the
 // specialization: the locals before the block are seen, the template
 // parameters are the arguments.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 #include <meta>

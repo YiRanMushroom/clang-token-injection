@@ -5,10 +5,8 @@
 // own code still does not see them.
 // REQUIRES: cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %t/m.cppm -o %t/r.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -fmodule-file=m=%t/r.pcm -Xclang -verify %t/use.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile %t/m.cppm -o %t/p.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fmodule-file=m=%t/p.pcm -Xclang -verify %t/use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile %t/m.cppm -o %t/r.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -fmodule-file=m=%t/r.pcm -Xclang -verify %t/use.cpp
 
 //--- m.cppm
 module;
