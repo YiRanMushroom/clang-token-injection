@@ -22,6 +22,13 @@
 # the project's flags, so a library only those flags find (--gcc-toolchain=, --sysroot=) has none, and
 # import std fails. When CMake's question finds nothing and the same question with the project's flags
 # finds the manifest, this file sets CMAKE_CXX_STDLIB_MODULES_JSON to it.
+#
+# For the MSVC ABI, CMake 4.5 imports the MSVC STL's modules itself. Older CMake imports only libc++ or
+# libstdc++ for Clang, and before 4.5 it tells which library a compile uses without the target: for the
+# MSVC ABI it saw the compiler's own default library (the package's MinGW libc++) and compiled that
+# library's std with the MSVC STL's headers. So with those versions this file puts the target into the
+# flags CMake detects the library with (CMAKE_CXX_FLAGS_INIT): CMake sees the MSVC STL and says that its
+# import std does not support it.
 if(CMAKE_CXX_COMPILER_LOADED)
   # The end of project().
   get_property(_gcpp_try GLOBAL PROPERTY IN_TRY_COMPILE)
@@ -102,6 +109,10 @@ endif()
 unset(_gcpp_try)
 
 if(CMAKE_VERSION VERSION_LESS 4.5)
+  if(CMAKE_CXX_COMPILER_TARGET MATCHES "msvc" AND
+     NOT CMAKE_CXX_FLAGS_INIT MATCHES "--target=")
+    string(APPEND CMAKE_CXX_FLAGS_INIT " --target=${CMAKE_CXX_COMPILER_TARGET}")
+  endif()
   # A project's own CMAKE_PROJECT_INCLUDE is still included, after the options.
   if(CMAKE_PROJECT_INCLUDE AND NOT CMAKE_PROJECT_INCLUDE STREQUAL CMAKE_CURRENT_LIST_FILE)
     set(_gcpp_project_include "${CMAKE_PROJECT_INCLUDE}")

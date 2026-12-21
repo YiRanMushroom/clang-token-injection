@@ -23,7 +23,9 @@
 # for all targets, and GCPP_OLD_CMAKE_ARGS (its
 # -DCMAKE_EXPERIMENTAL_CXX_IMPORT_STD=<uuid> after 3.31);
 # toolchain-msvc-configure: that CMake and toolchain file configure a project
-# for x86_64-pc-windows-msvc (not built). import-std-manifest: import std
+# for x86_64-pc-windows-msvc (not built; the checks compile without linking, as
+# this machine has no MSVC linker), and CMake tells the standard library with
+# the target (not this machine's library). import-std-manifest: import std
 # through the toolchain file with this CMake, GCPP_STD_CXXFLAGS and no
 # CMAKE_CXX_STDLIB_MODULES_JSON: the file finds the manifest with the flags
 # (skipped without GCPP_STD_CXXFLAGS). cross-import-std: the
@@ -190,14 +192,18 @@ if [ -n "${GCPP_OLD_CMAKE:-}" ]; then
   RUN_CXXFLAGS= RUN_CMAKE= RUN_GCPP_DIR=
   # toolchain-msvc-configure: the same CMake and toolchain file configure a
   # project for x86_64-pc-windows-msvc, where CMake finds the compiler's
-  # features by compiling with each older standard (configured, not built).
+  # features by compiling with each older standard (configured, not built; the
+  # checks are not linked), and tells the standard library with the target:
+  # not this machine's libstdc++.
   T="$W/toolchain-msvc-configure"
   rm -rf "$T" && mkdir -p "$T/src"
-  printf 'cmake_minimum_required(VERSION 3.28)\nproject(p LANGUAGES CXX)\nadd_executable(app main.cpp)\n' > "$T/src/CMakeLists.txt"
+  printf 'cmake_minimum_required(VERSION 3.28)\nproject(p LANGUAGES CXX)\nmessage(STATUS "library: [${CMAKE_CXX_STANDARD_LIBRARY}]")\nadd_executable(app main.cpp)\n' > "$T/src/CMakeLists.txt"
   echo 'int main() {}' > "$T/src/main.cpp"
   if "$GCPP_OLD_CMAKE" -G Ninja -S "$T/src" -B "$T/b" -DCMAKE_CXX_COMPILER_TARGET=x86_64-pc-windows-msvc \
+       -DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY \
        -DCMAKE_TOOLCHAIN_FILE="$W/pkg/lib/cmake/gcpp/gcpp-toolchain.cmake" > "$T.log" 2>&1 &&
      grep -q "Detecting CXX compile features - done" "$T.log" &&
+     ! grep -q "library: \[libstdc++\]" "$T.log" &&
      grep -q -- "-freflection" "$T/b/build.ninja"; then
     echo "PASS toolchain-msvc-configure"
   else
