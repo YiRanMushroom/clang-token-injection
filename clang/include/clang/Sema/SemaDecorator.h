@@ -653,29 +653,44 @@ private:
   void runInstantiatedParameterDecorators(
       const FunctionDecl *Pattern, FunctionDecl *FD,
       const MultiLevelTemplateArgumentList &Args, RunContext &Ctx);
+  /// The parameters of a specialization of a function that stand for one
+  /// parameter of the function's pattern: \p Count from the \p First; the
+  /// expansion of a pack if \p Expansion.
+  struct ParameterPlace {
+    unsigned First = 0;
+    unsigned Count = 0;
+    bool Expansion = false;
+  };
+  /// The places of the parameters of \p FD, the instantiation of \p Pattern
+  /// with \p Args, one for each parameter of \p Pattern; false if a pack's
+  /// expansion is not known.
+  bool placeInstantiatedParameters(const FunctionDecl *Pattern,
+                                   const FunctionDecl *FD,
+                                   const MultiLevelTemplateArgumentList &Args,
+                                   SmallVectorImpl<ParameterPlace> &Places);
   /// The parameters of \p Pattern that decorators taking tokens rewrite
   /// for each specialization (TIParameterRewrite): runs them for \p FD, its
-  /// instantiation with \p Args. If one changes its parameter-declaration,
-  /// \p FD gets the parameters read from the new tokens, the type they make
-  /// and its body as written in the class, read again with them; \p Places
-  /// then holds, for each parameter of \p Pattern, the index of the
-  /// parameter of \p FD in its place (none: taken away), and the result is
-  /// true. Decorators that take a reflection brought in by then() run on
-  /// the first parameter in its place.
-  bool rewriteInstantiatedParameters(
-      const FunctionDecl *Pattern, FunctionDecl *FD,
-      const MultiLevelTemplateArgumentList &Args, RunContext &Ctx,
-      SmallVectorImpl<std::optional<unsigned>> &Places);
-  /// The parameters of \p FD that the \p I-th parameter of \p Pattern
-  /// gives, into \p New (none: taken away); \p Changed if a rewrite made
-  /// them other than its instantiation. Decorators that take a reflection,
-  /// brought in by then(), go to \p Info.
+  /// instantiation with \p Args, whose parameters are at \p Places. If one
+  /// changes its parameter-declaration, \p FD gets the parameters read from
+  /// the new tokens, the type they make and its body as written, read again
+  /// with them; \p Places then holds the places of the new parameters.
+  /// Decorators that take a reflection brought in by then() run on the first
+  /// parameter in its place. False after an error.
+  bool rewriteInstantiatedParameters(const FunctionDecl *Pattern,
+                                     FunctionDecl *FD,
+                                     const MultiLevelTemplateArgumentList &Args,
+                                     RunContext &Ctx,
+                                     SmallVectorImpl<ParameterPlace> &Places);
+  /// The parameters of \p FD that the \p I-th parameter of \p Pattern, at
+  /// \p Place, gives, into \p New (none: taken away); \p Kept if they are its
+  /// instantiation. Decorators that take a reflection, brought in by then(),
+  /// go to \p Info.
   bool rewriteInstantiatedParameter(const FunctionDecl *Pattern,
                                     FunctionDecl *FD, unsigned I,
+                                    const ParameterPlace &Place,
                                     const MultiLevelTemplateArgumentList &Args,
                                     SmallVectorImpl<ParmVarDecl *> &New,
-                                    SmallVectorImpl<Expr *> &Info,
-                                    bool &Changed);
+                                    SmallVectorImpl<Expr *> &Info, bool &Kept);
   /// The parameters \p Toks give the member function \p FD of a
   /// specialization of the class of \p Pattern, read there with \p Args;
   /// false after an error.

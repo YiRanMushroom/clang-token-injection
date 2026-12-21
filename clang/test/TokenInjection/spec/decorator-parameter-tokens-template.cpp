@@ -78,6 +78,21 @@ template <class T> struct D {
 };
 static_assert(D<int>().f() == 10);
 
+// A pack: the decorator receives the parameter-declaration's tokens once; kept,
+// it stands for the parameters of its expansion, discarded, for none.
+template <class... Ts> struct K {
+  constexpr int g(@same Ts... v, int b) { return b; }
+  constexpr int h(@drop Ts... v, int b) { return b; }
+};
+static_assert(K<int, long>().g(1, 2, 3) == 3);
+static_assert(std::is_same_v<decltype(&K<int, long>::h), int (K<int, long>::*)(int)>);
+static_assert(K<int, long>().h(4) == 4);
+// Not yet: other tokens for a pack, which is not bound where they are read.
+template <class... Ts> struct KR {
+  void f(@with_tag Ts... v); // expected-error {{a decorator that takes tokens on a parameter of a function in a template is not supported yet}}
+};
+KR<int> kr; // expected-note {{in instantiation of template class 'KR<int>' requested here}}
+
 // A member defined outside its class writes the rewritten parameter with the
 // tokens of the declaration, the decorator included: it is rewritten for each
 // specialization as the declaration is, and its body is read with the
