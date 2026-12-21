@@ -497,17 +497,17 @@ consteval void __wire_define(info __cls, string_view __name, bool __alias) {
       __to = ^^{ \(__to), };
       __from = ^^{ \(__from), };
     }
-    __to = ^^{ \(__to) ::std::meta::wire<\(remove_cv(__t))>::to(__v.\(__m)) };
-    __from = ^^{ \(__from) ::std::meta::wire<\(remove_cv(__t))>::from(
+    __to = ^^{ \(__to) \(^^::std::meta::wire)<\(remove_cv(__t))>::to(__v.\(__m)) };
+    __from = ^^{ \(__from) \(^^::std::meta::wire)<\(remove_cv(__t))>::from(
         __d[\(reflect_constant(__i))]) };
     ++__i;
   }
   token_sequence __decl = ^^{
-    template <> struct ::std::meta::wire<\(__cls)> {
-      static constexpr ::std::meta::wire_data to(const \(__cls) &__v) {
-        return ::std::meta::wire_data::list({\(__to)});
+    template <> struct \(^^::std::meta::wire)<\(__cls)> {
+      static constexpr \(^^::std::meta::wire_data) to(const \(__cls) &__v) {
+        return \(^^::std::meta::wire_data)::list({\(__to)});
       }
-      static constexpr \(__cls) from(const ::std::meta::wire_data &__d) {
+      static constexpr \(__cls) from(const \(^^::std::meta::wire_data) &__d) {
         return \(__cls){\(__wire_init<_Dp>(__cls, __with, __from))};
       }
     };
