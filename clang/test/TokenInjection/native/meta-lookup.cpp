@@ -64,6 +64,14 @@ consteval {
 }
 // expected-error@schema.db:3 {{unknown type 'strng'}}
 
+// A name looked up in a class is in its definition: a specialization not
+// instantiated yet is instantiated; a class with no definition has no members.
+template <class T, int N> struct Sized { static constexpr int n = N; };
+static_assert(std::meta::lookup(^^Sized<int, 3>, "T") == ^^int);
+static_assert(std::meta::lookup(^^Sized<int, 4>, "n") != std::meta::info{});
+struct Later;
+static_assert(std::meta::lookup(^^Later, "Later") == ^^Later);
+
 struct Bad {}; // expected-error {{Bad is bad}}
 consteval { std::meta::error_at(^^Bad, "Bad is bad"); }
 struct Why {}; // expected-note {{Bad is declared without members}}

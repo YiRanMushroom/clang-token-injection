@@ -2622,6 +2622,16 @@ static APValue templateParameterArgument(ASTContext &C, DeclContext *Ctx,
   return APValue();
 }
 
+/// Whether the scope \p DC has members to look up in: a name written in a
+/// class is in its definition, complete or being defined, so a
+/// specialization is instantiated, as a qualified name in it would be; a
+/// class with no definition has none.
+static bool hasMembersToFind(Sema &S, DeclContext *DC, SourceLocation Loc) {
+  auto *RD = dyn_cast<CXXRecordDecl>(DC);
+  return !RD || RD->hasDefinition() ||
+         S.isCompleteType(Loc, S.Context.getCanonicalTagType(RD));
+}
+
 /// The unqualified lookup of \p R's name as if written at \p DC: the scope,
 /// then the enclosing ones; in a function, its own declarations (a local
 /// class) declared before \p Loc, the last one; after a specialization's
@@ -2636,7 +2646,8 @@ static APValue lookUpAsWritten(Sema &S, DeclContext *DC, SourceLocation Loc,
     if (isa<LinkageSpecDecl, ExportDecl>(Ctx))
       continue;
     if (!Ctx->isFunctionOrMethod()) {
-      S.LookupQualifiedName(R, Ctx);
+      if (hasMembersToFind(S, Ctx, Loc))
+        S.LookupQualifiedName(R, Ctx);
     } else {
       NamedDecl *Last = nullptr;
       for (Decl *D : Ctx->decls())
