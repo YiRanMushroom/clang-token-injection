@@ -760,6 +760,23 @@ public:
   makeSpecializationSite(const Decl *Pattern, DeclContext *Context,
                          const MultiLevelTemplateArgumentList &Args,
                          SourceLocation Loc);
+  /// Whether code given to a specialization of \p Pattern is read as
+  /// template code (parseAsTemplateCode) and then instantiated: a template
+  /// parameter of \p Pattern or of a template enclosing it is a pack, which
+  /// a specialization site cannot bind.
+  bool readsAsTemplateCode(const Decl *Pattern) const;
+  /// Parses \p Toks, code given to a specialization of \p Pattern, at
+  /// position \p P as template code: in \p Context, a context of the
+  /// pattern, with the template parameters of \p Pattern and of the templates
+  /// enclosing it in scope, and macro calls and blocks that need one decided
+  /// with the specialization's arguments \p Args (as template code parsed at
+  /// an instantiation). What it declares is dependent; the caller
+  /// instantiates it with \p Args.
+  bool parseAsTemplateCode(const Decl *Pattern, DeclContext *Context,
+                           InjectedPosition P, ArrayRef<Token> Toks,
+                           Decl *Owner,
+                           const MultiLevelTemplateArgumentList &Args,
+                           SourceLocation Loc, InjectedResult &Result);
   /// Adds to \p Site a frame naming what is visible at the local variable
   /// \p Inst, instantiated from \p Pattern, as the instantiations of the
   /// names visible at \p Pattern in the body of its function: the
@@ -915,6 +932,13 @@ public:
   /// made). Returns the body, null if there is none (an error).
   Stmt *readTemplateBodyAt(FunctionDecl *FD,
                            const MultiLevelTemplateArgumentList &Args);
+  /// Reads \p Toks, a body given to a specialization of the function
+  /// template pattern \p FD at \p Loc, as the body of \p FD until
+  /// endTemplateBodyRead: template code, with \p Args known. False if it
+  /// cannot be read.
+  bool readGivenBodyAt(FunctionDecl *FD, ArrayRef<Token> Toks,
+                       SourceLocation Loc,
+                       const MultiLevelTemplateArgumentList &Args);
   void endTemplateBodyRead(FunctionDecl *FD);
   /// The names visible to the kept code \p S, read as template code with the
   /// arguments \p Args known (defined with the template instantiator).
@@ -929,6 +953,13 @@ public:
   ParseTemplateCodeAtInstantiation(const InjectedTokensExpr *E,
                                    const InjectionSite &Site,
                                    const MultiLevelTemplateArgumentList &Args);
+
+  /// In template code read for a specialization of a function template (a
+  /// body given to it), the parameter \p P of the specialization: the
+  /// pattern's parameter that gives it, an element of a pack indexed in it.
+  /// Empty if \p P is not one.
+  ExprResult parameterOfSpecialization(const ParmVarDecl *P,
+                                       SourceLocation Loc);
 
   /// Whether template code is being parsed at an instantiation, in Sema's
   /// current context (no other parse or instantiation has intervened).
@@ -1488,6 +1519,8 @@ private:
     bool RelaxedNames = true;
   };
   TemplateCodeParse *InnermostTemplateCode = nullptr;
+  /// While it lives, template code is parsed with the arguments known.
+  class TemplateCodeReadScope;
   FunctionDecl *CompletionBody = nullptr;
   InjectionSite CompletionSite;
   /// The reads of kept bodies going on (innermost last): the function, its
@@ -1499,6 +1532,13 @@ private:
     SmallVector<Decl *, 8> Decls;
   };
   SmallVector<TemplateBodyRead, 2> TemplateBodyReads;
+  /// Reads \p Toks at \p Site as the body of the pattern \p FD, kept as
+  /// \p Kept (null for a body given to a specialization), with \p Args
+  /// known (readTemplateBodyAt, readGivenBodyAt).
+  bool readBodyAt(FunctionDecl *FD, InjectedTokensStmt *Kept,
+                  ArrayRef<Token> Toks, const InjectionSite &Site,
+                  const MultiLevelTemplateArgumentList &Args,
+                  bool RelaxedNames);
   /// The reads of kept member lists going on: the copy, its pattern, and the
   /// expansions of the calls that ran once (by the location of the name).
   struct ClassMemberRead {

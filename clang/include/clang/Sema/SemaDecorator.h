@@ -358,8 +358,10 @@ public:
   /// \p Field of a class template specialization gave it a default member
   /// initializer, parses it as \p Field's (instantiated from \p Pattern with
   /// \p Args) and returns true.
-  bool initializeFieldSpecialization(FieldDecl *Field, const FieldDecl *Pattern,
-                                     const MultiLevelTemplateArgumentList &Args);
+  bool
+  initializeFieldSpecialization(SourceLocation PointOfInstantiation,
+                                FieldDecl *Field, const FieldDecl *Pattern,
+                                const MultiLevelTemplateArgumentList &Args);
   ///@}
 
   /// \name Specializations of decorated templates
@@ -682,6 +684,13 @@ private:
                                      const MultiLevelTemplateArgumentList &Args,
                                      RunContext &Ctx,
                                      SmallVectorImpl<ParameterPlace> &Places);
+  /// The parameters a rewrite gives a specialization's member function: as
+  /// instantiated, and for a variadic pattern also as read (template code,
+  /// the pattern's own where kept), which a body given to it is read with.
+  struct RewrittenParameters {
+    SmallVector<ParmVarDecl *, 2> Instantiated;
+    SmallVector<ParmVarDecl *, 2> AsRead;
+  };
   /// The parameters of \p FD that the \p I-th parameter of \p Pattern, at
   /// \p Place, gives, into \p New (none: taken away); \p Kept if they are its
   /// instantiation. Decorators that take a reflection, brought in by then(),
@@ -690,15 +699,26 @@ private:
                                     FunctionDecl *FD, unsigned I,
                                     const ParameterPlace &Place,
                                     const MultiLevelTemplateArgumentList &Args,
-                                    SmallVectorImpl<ParmVarDecl *> &New,
+                                    RewrittenParameters &New,
                                     SmallVectorImpl<Expr *> &Info, bool &Kept);
   /// The parameter-declaration of \p Pattern with a macro on it, as written
-  /// (\p A), read for its instantiation \p FD at \p Place, into \p New.
+  /// (\p A), read for its instantiation \p FD, into \p New.
   bool readWrittenParameter(const TIParameterRewriteAttr *A,
                             const FunctionDecl *Pattern, FunctionDecl *FD,
-                            const ParameterPlace &Place,
                             const MultiLevelTemplateArgumentList &Args,
-                            SmallVectorImpl<ParmVarDecl *> &New);
+                            RewrittenParameters &New);
+  /// Gives \p New the decorators of \p A, substituted with \p Args, to run
+  /// on each specialization made from \p New or once on \p New.
+  void giveDecorators(const TIDecoratorsAttr *A, Decl *New,
+                      const MultiLevelTemplateArgumentList &Args,
+                      bool PerSpecialization);
+  /// The instantiations with \p Args of the parameters \p Params read as
+  /// template code, a pack expanded into its elements, into \p Out, with
+  /// the decorators written on them.
+  bool instantiateParameters(ArrayRef<ParmVarDecl *> Params,
+                             const MultiLevelTemplateArgumentList &Args,
+                             SourceLocation Loc,
+                             SmallVectorImpl<ParmVarDecl *> &Out);
   /// The parameters \p Toks give the member function \p FD of a
   /// specialization of the class of \p Pattern, read there with \p Args;
   /// false after an error.
@@ -707,13 +727,45 @@ private:
                                      FunctionDecl *FD,
                                      const MultiLevelTemplateArgumentList &Args,
                                      SourceLocation Site,
-                                     SmallVectorImpl<ParmVarDecl *> &Out);
+                                     RewrittenParameters &Out);
   /// Makes \p Params the parameters of \p FD, and its type the one they
   /// give.
   void setParameters(FunctionDecl *FD, ArrayRef<ParmVarDecl *> Params);
   /// The specializations' member functions whose parameters a rewrite
   /// changed with no body written in the class to read again (canonical).
   llvm::SmallPtrSet<const FunctionDecl *, 4> RewrittenWithoutBody;
+  /// Reads the initializer \p G given to a specialization of a variadic
+  /// \p Pattern as the initializer of \p Pattern (template code, with
+  /// \p Args known).
+  bool readGivenInitializer(const GivenCode &G, DeclaratorDecl *Pattern,
+                            const MultiLevelTemplateArgumentList &Args);
+  /// The initializer \p G given to the specialization \p Var, or the member
+  /// \p Field of one, of a variadic \p Pattern: read as the pattern's
+  /// (readGivenInitializer) and instantiated as Clang instantiates an
+  /// initializer.
+  void instantiateGivenInitializer(const GivenCode &G, VarDecl *Var,
+                                   VarDecl *Pattern,
+                                   const MultiLevelTemplateArgumentList &Args);
+  void instantiateGivenInitializer(const GivenCode &G,
+                                   SourceLocation PointOfInstantiation,
+                                   FieldDecl *Field, FieldDecl *Pattern,
+                                   const MultiLevelTemplateArgumentList &Args);
+  /// The body \p G given to the specialization \p FD of a variadic
+  /// \p Pattern: read as the pattern's body (template code, its packs as
+  /// written) and instantiated as Clang instantiates a definition.
+  void instantiateGivenBody(const GivenCode &G, FunctionDecl *FD,
+                            FunctionDecl *Pattern,
+                            const MultiLevelTemplateArgumentList &Args);
+  /// The specialization whose given body, read as its pattern's, is being
+  /// instantiated (instantiateGivenBody).
+  const FunctionDecl *GivenBodyInstantiation = nullptr;
+  /// The variable or member whose given initializer, read as its pattern's,
+  /// is being instantiated (instantiateGivenInitializer).
+  const Decl *GivenInitializerInstantiation = nullptr;
+  /// The parameters of the specializations of variadic patterns that a
+  /// rewrite changed, as read (RewrittenParameters::AsRead).
+  llvm::DenseMap<const FunctionDecl *, SmallVector<ParmVarDecl *, 4>>
+      RewrittenAsRead;
   /// Gives the specialization \p FD, whose parameters were rewritten, the
   /// body as written of the definition of \p Pattern (TIWrittenBody); false
   /// if \p Pattern has no such definition yet.

@@ -57,6 +57,8 @@ public:
   size_t replacementDeclarationEnd(ArrayRef<Token> Toks, size_t &Begin,
                                    bool InStatement = false) override;
   void parseParameterDefaultArguments(FunctionDecl *FD) override;
+  void moveParameterDefaultArgument(const ParmVarDecl *From,
+                                    ArrayRef<ParmVarDecl *> To) override;
   void defineInBlock(const TokenSequence *Seq, SourceLocation Site) override;
   ExprResult InjectExpressionAtInstantiation(
       const TokenSequence *Seq, SourceRange Site, const InjectionSite &At,
