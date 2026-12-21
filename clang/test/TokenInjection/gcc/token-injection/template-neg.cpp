@@ -15,8 +15,9 @@ int a1 = Acc<int>().pub();
 // clang: Clang's wording of the access error.
 int a2 = Acc<int>().priv();	// expected-error {{is a private member of}}
 
-// Template parameter packs and function parameter packs are not visible by
-// name in injected tokens.
+// In a class template, a template parameter pack is not visible by name in
+// injected tokens. In a variadic function template, code a block injects may
+// name the template's packs (fp).
 template <class... Ts> struct Pk {
   // clang: Clang's wording; the initializer is then not a constant expression.
   consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }	// expected-error {{'Ts' does not refer to the name of a parameter pack}} expected-error {{constexpr variable 'n' must be initialized by a constant expression}}
@@ -25,8 +26,7 @@ template <class... Ts> struct Pk {
 int pk = Pk<int, char>::n;	// expected-note {{in instantiation of template class 'Pk<int, char>' requested here}}
 
 template <class... Ts> int fp(Ts... ts) {
-  consteval { queue_injection(^^{ return (ts + ...); }); }	// expected-error {{}}
-  // expected-note@-1 {{in token sequence injected here}}
+  consteval { queue_injection(^^{ return (ts + ...); }); }
 }
 int fpv = fp(1, 2);
 
