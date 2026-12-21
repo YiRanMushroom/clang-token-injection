@@ -6355,6 +6355,11 @@ std::string Driver::GetStdModuleManifestPath(const Compilation &C,
   if (C.getArgs().hasArg(options::OPT_nostdlib))
     return error;
 
+  // The MSVC STL (an MSVC target without -stdlib=): no libc++ or libstdc++
+  // manifest describes its modules, though one may be on the search paths.
+  if (TC.GetCXXStdlibName(C.getArgs()) == "msvcstl")
+    return error;
+
   switch (TC.GetCXXStdlibType(C.getArgs())) {
   case ToolChain::CST_Libcxx: {
     auto evaluate = [&](const char *library) -> std::optional<std::string> {

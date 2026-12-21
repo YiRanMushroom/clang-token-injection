@@ -275,6 +275,13 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
   // instantiated before, its instantiation is over.
   const Decl *Pattern = TD->getTemplatedDecl()->getCanonicalDecl();
   InstantiationHooks[Pattern].push_back({Metafn, Loc});
+  // A class template's members read after this (its member function
+  // bodies) name what each specialization gets as members of a class that
+  // gains members when it is instantiated
+  // (CXXRecordDecl::hasAnyDependentBases): this->name is looked up there.
+  if (auto *RD = dyn_cast<CXXRecordDecl>(TD->getTemplatedDecl());
+      RD && !RD->hasAttr<TIGainsMembersAttr>())
+    RD->addAttr(TIGainsMembersAttr::CreateImplicit(S.Context));
   return true;
 }
 
@@ -4109,10 +4116,13 @@ SemaDecorator::takeSubstitutionResults(const Decl *Spec) {
 
 void SemaDecorator::forEachSaved(
     llvm::function_ref<void(const Saved &)> F) const {
-  for (const auto &Waiting : SubstitutionResults)
-    S.Diag(Waiting.second.front().Site,
-           diag::err_ti_on_substitution_result_unsupported)
-        << 1;
+  if (!std::exchange(DiagnosedWaitingResults, true))
+    for (const auto &Waiting : SubstitutionResults)
+      S.Diag(Waiting.second.front().Site,
+             diag::err_ti_on_substitution_result_unsupported)
+          << 1;
+  for (const auto &[Field, Pattern] : S.TokenInjection().givenFieldPatterns())
+    F(Saved{SavedKind::GivenFieldPattern, Field, Pattern});
   auto Hooks = [&](SavedKind Kind, const Decl *Entity, const auto &V) {
     for (const auto &[Metafn, Loc] : V)
       if (!ReadHooks.count({Entity, Metafn})) {
@@ -4237,6 +4247,11 @@ void SemaDecorator::addSaved(const Saved &E) {
   }
   case SavedKind::ClassWithBases:
     llvm_unreachable("read by its ID (addImportedClassWithBases)");
+  case SavedKind::GivenFieldPattern:
+    S.TokenInjection().noteGivenFieldPattern(
+        cast<FieldDecl>(E.Entity),
+        cast<FieldDecl>(const_cast<Decl *>(E.Metafn)));
+    return;
   }
 }
 

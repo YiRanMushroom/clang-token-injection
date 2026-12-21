@@ -588,6 +588,10 @@ public:
     /// Of a member function: the rewritten parameter-declarations as written
     /// (TIWrittenParameters).
     SmallVector<Token, 16> Written;
+    /// In a definition outside the class, while the parameters a rewrite
+    /// produced are parsed: the token that follows them, the one after the
+    /// decorated parameter as written.
+    SourceLocation RewrittenUntil;
   };
   /// Parses the decorators at the current token, if any, of a parameter of
   /// the function or lambda \p Function (null: of a function type, where
@@ -601,6 +605,10 @@ public:
   /// made \p Function a template.
   void checkParameterRewrites(Declarator &Function,
                               const ParameterRewrites &Rewrites);
+  /// At a parameter's default argument in a definition outside the class:
+  /// the parameters a rewrite produced repeat the declaration's, whose
+  /// default arguments stay the function's, so theirs is skipped.
+  void skipRewrittenDefaultArgument(ParameterRewrites &Rewrites);
   /// Gives the parameter \p Param its decorators \p D; they run once its
   /// function is declared (SemaDecorator::runParameterDecorators), or on
   /// each specialization of its class.

@@ -685,6 +685,12 @@ public:
     /// pattern up to its next access-specifier.
     void noteInstantiatedMember(Decl *Member, Decl *NewMember);
 
+    /// The member walk instantiates the members of a copy of the pattern
+    /// with \p F (members read as template code: readMembersAsTemplateCode).
+    void setCopyInstantiation(llvm::function_ref<void(CXXRecordDecl *)> F) {
+      InstantiateCopy = F;
+    }
+
   private:
     friend class SemaTokenInjection;
     const InjectionSite &getSite();
@@ -706,6 +712,8 @@ public:
     /// and the access injected tokens left in effect (AS_none: none).
     AccessSpecifier PatternAccess = AS_none;
     AccessSpecifier InjectedAccess = AS_none;
+    /// The class: instantiates the members of a copy of the pattern.
+    llvm::function_ref<void(CXXRecordDecl *)> InstantiateCopy;
     /// InstantiateConstevalBlock waits for its block / the block.
     bool AwaitingBlock = false;
     const ConstevalBlockDecl *Block = nullptr;
@@ -1103,6 +1111,17 @@ public:
   /// would leave the block or act on the enclosing function.
   bool isStaticBlockFunction(const FunctionDecl *FD) const;
 
+  /// The specialization whose member the declarator being matched with its
+  /// template headers declares, if token injection added that member to the
+  /// specialization, an implicit instantiation: the member is its alone, and
+  /// is defined as a member of an explicitly specialized class is, without
+  /// 'template<>' (Sema::MatchTemplateParametersToScopeSpecifier).
+  const ClassTemplateSpecializationDecl *AddedMemberOwner = nullptr;
+  /// The specialization \p SS names if \p Name is a member token injection
+  /// added to it and it is an implicit instantiation; else null.
+  const ClassTemplateSpecializationDecl *
+  addedMemberOwner(const CXXScopeSpec &SS, DeclarationName Name);
+
   /// Whether \p RD may have members that are not known yet: it has a
   /// dependent base.
   bool hasUnknownMembers(const CXXRecordDecl *RD) const {
@@ -1256,12 +1275,51 @@ public:
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
-  /// Members added to a specialization of \p Pattern are parsed with the
-  /// names of its template parameters bound to the arguments, which a pack
-  /// cannot be. If the tokens \p Seq name a template parameter pack of
-  /// \p Pattern, reports that this is not implemented yet and returns true.
+  /// The first token of \p Seq that names a template parameter pack of
+  /// \p Pattern (or of a template enclosing it), or null.
+  const Token *findPackName(const Decl *Pattern, const TokenSequence *Seq);
+  /// Members added to a complete specialization of \p Pattern are parsed
+  /// with the names of its template parameters bound to the arguments, which
+  /// a pack cannot be. If the tokens \p Seq name a template parameter pack
+  /// of \p Pattern, reports that this is not implemented yet and returns
+  /// true.
   bool diagnosePackInSpecializationMembers(const Decl *Pattern,
                                            const TokenSequence *Seq);
+  /// Reads the members \p Seq, added at \p At to the open specialization
+  /// \p Instantiation of \p Pattern with \p Args, as template code of the
+  /// class with the arguments known (with \p Access in effect), into a
+  /// dependent copy of the pattern, which it returns: the specialization's
+  /// new members are instantiated from it.
+  CXXRecordDecl *readMembersAsTemplateCode(
+      CXXRecordDecl *Instantiation, const CXXRecordDecl *Pattern,
+      const TokenSequence *Seq, AccessSpecifier Access,
+      const MultiLevelTemplateArgumentList &Args, SourceRange At);
+  /// If \p RD is a copy that readMembersAsTemplateCode read members into,
+  /// the specialization they are given to: a name not declared in the copy
+  /// is looked up there, as in members parsed into the specialization; else
+  /// null.
+  CXXRecordDecl *givenMembersClass(const CXXRecordDecl *RD) const {
+    return GivenMemberCopies.lookup(RD);
+  }
+  /// The field of a copy (readMembersAsTemplateCode) that the field \p F of
+  /// a specialization was instantiated from (the pattern of its default
+  /// member initializer), or null. Kept in AST files.
+  FieldDecl *givenFieldPattern(const FieldDecl *F) const {
+    return GivenFieldPatterns.lookup(F);
+  }
+  void noteGivenFieldPattern(const FieldDecl *F, FieldDecl *Pattern) {
+    GivenFieldPatterns[F] = Pattern;
+  }
+  const llvm::DenseMap<const FieldDecl *, FieldDecl *> &
+  givenFieldPatterns() const {
+    return GivenFieldPatterns;
+  }
+
+private:
+  llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> GivenMemberCopies;
+  llvm::DenseMap<const FieldDecl *, FieldDecl *> GivenFieldPatterns;
+
+public:
   /// Reports at the first expression, variable or type in \p S that depends
   /// on a template parameter that the parameter is not known there, and
   /// returns true; false if there is none.

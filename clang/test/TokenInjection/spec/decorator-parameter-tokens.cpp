@@ -117,3 +117,17 @@ int OC::g(int v, int n) { return n; } // expected-error {{the definition of 'g' 
 int OC::k(int v) { return v; } // expected-error {{out-of-line definition of 'k' does not match any declaration in 'OC'}}
 int OC::m(@with_n int w) { return w; } // expected-error {{the definition of 'm' outside its class does not write the rewritten parameters with the tokens of its declaration}}
 int OC::h(@same int v) { return v; } // expected-error {{the definition of 'h' outside its class does not write the rewritten parameters with the tokens of its declaration}}
+
+// A default argument the rewriting writes is the declaration's: the
+// definition's rewritten parameters take none of their own. One written
+// outside the decorated parameter is still a second one.
+struct DA {
+  int g(@with_tag int v);
+  int h(@with_tag int v = 2);
+  int k(@with_tag int v, int w = 3); // expected-note {{previous definition is here}}
+};
+int DA::g(@with_tag int v) { return v; }
+int DA::h(@with_tag int v = 2) { return v; }
+int DA::k(@with_tag int v, int w = 3) { return w; } // expected-error {{redefinition of default argument}}
+static_assert(std::is_same_v<decltype(&DA::g), int (DA::*)(int, tag_t)>);
+int da = DA().g(1) + DA().h();

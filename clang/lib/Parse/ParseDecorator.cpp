@@ -341,6 +341,19 @@ void TokenInjectionParser::checkParameterRewrites(
         Function, TokenSequence::create(P.Actions.Context, Rewrites.Written));
 }
 
+void TokenInjectionParser::skipRewrittenDefaultArgument(
+    ParameterRewrites &Rewrites) {
+  if (Rewrites.RewrittenUntil.isInvalid())
+    return;
+  if (P.Tok.is(tok::equal)) {
+    CachedTokens Skipped;
+    P.ConsumeToken();
+    P.ConsumeAndStoreInitializer(Skipped, CachedInitKind::DefaultArgument);
+  }
+  if (P.Tok.getLocation() == Rewrites.RewrittenUntil)
+    Rewrites.RewrittenUntil = SourceLocation();
+}
+
 void TokenInjectionParser::appendWrittenParameter(ParameterRewrites &Rewrites,
                                                   ArrayRef<Token> Written) {
   if (Written.empty())
@@ -386,6 +399,9 @@ void TokenInjectionParser::rewriteParameter(SmallVectorImpl<Expr *> &Work,
   bool Replaced = false, Discarded = false;
   P.Actions.TokenInjection().decorators().runOnParameterTokens(
       Work, Toks, P.Actions.CurContext, Replaced, Discarded, Out.Callables);
+  if (CurParameter->Function.getContext() == DeclaratorContext::File &&
+      keepsWrittenParameters(CurParameter->Function))
+    CurParameter->Rewrites.RewrittenUntil = P.Tok.getLocation();
   if (Discarded) {
     Toks.clear();
     Out.Callables.clear();

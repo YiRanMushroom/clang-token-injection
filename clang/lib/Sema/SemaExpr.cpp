@@ -6121,8 +6121,11 @@ static FieldDecl *FindFieldDeclInstantiationPattern(Sema &S,
       ClassPattern->lookup(Field->getDeclName());
   auto Rng = llvm::make_filter_range(
       Lookup, [](auto &&L) { return isa<FieldDecl>(*L); });
+  // Token injection: a field given to the specialization as template code.
   if (Rng.empty())
-    return nullptr;
+    return S.getLangOpts().TokenInjection
+               ? S.TokenInjection().givenFieldPattern(Field)
+               : nullptr;
   // FIXME: this breaks clang/test/Modules/pr28812.cpp
   // assert(std::distance(Rng.begin(), Rng.end()) <= 1
   //       && "Duplicated instantiation pattern for field decl");

@@ -463,6 +463,10 @@ public:
     AliasSpecialization,
     /// Entity: a class with bases (for on_derived attached later).
     ClassWithBases,
+    /// Entity: a field of a specialization instantiated from the field
+    /// Metafn of members given to it as template code
+    /// (SemaTokenInjection::givenFieldPattern).
+    GivenFieldPattern,
   };
   struct Saved {
     SavedKind Kind;
@@ -805,6 +809,9 @@ private:
   /// specialization (canonical) is instantiated, as the result of an
   /// on_instantiation function is.
   llvm::DenseMap<const Decl *, SmallVector<Operation, 2>> SubstitutionResults;
+  /// Whether the results still waiting when an AST file is written were
+  /// diagnosed (the file is written once, its state walked more than once).
+  mutable bool DiagnosedWaitingResults = false;
   /// Takes the results of on_substitution functions waiting for \p Spec.
   SmallVector<Operation, 2> takeSubstitutionResults(const Decl *Spec);
   /// The entries of SubstitutionsRun read from AST files.
