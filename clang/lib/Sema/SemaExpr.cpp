@@ -19594,6 +19594,20 @@ HandleImmediateInvocations(Sema &SemaRef,
   resolveConstevalOnlyLeaves(SemaRef, Rec, Evaluated);
 }
 
+bool sema::evaluateInitializerInvocations(Sema &S, VarDecl *Var) {
+  Sema::ExpressionEvaluationContextRecord &Rec = S.ExprEvalContexts.back();
+  if (Rec.ExprContext !=
+          Sema::ExpressionEvaluationContextRecord::EK_VariableInit ||
+      Rec.ManglingContextDecl != Var ||
+      Rec.ImmediateInvocationCandidates.empty())
+    return false;
+  HandleImmediateInvocations(S, Rec);
+  Rec.ImmediateInvocationCandidates.clear();
+  Rec.ReferenceToConsteval.clear();
+  Rec.ConstevalOnlyLeaves.clear();
+  return true;
+}
+
 void Sema::PopExpressionEvaluationContext() {
   ExpressionEvaluationContextRecord& Rec = ExprEvalContexts.back();
   if (!Rec.Lambdas.empty()) {

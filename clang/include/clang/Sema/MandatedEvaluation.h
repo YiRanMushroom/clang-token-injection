@@ -99,6 +99,12 @@ evaluateMandated(Sema &S, const Expr *E,
                  ConstantExprKind Kind = ConstantExprKind::Normal,
                  const MandatedEvaluationOptions &Opts = {});
 
+/// Evaluates now, as the end of the context would, the immediate invocations
+/// of \p Var's initializer, if its initializer context is the current one and
+/// has any: the context's immediate invocations are then done. Returns
+/// whether there were any.
+bool evaluateInitializerInvocations(Sema &S, VarDecl *Var);
+
 } // namespace sema
 } // namespace clang
 
