@@ -153,6 +153,9 @@ collectTemplateParameterLists(const Decl *D,
     } else if (const auto *VD = dyn_cast<VarDecl>(D)) {
       if (VarTemplateDecl *VTD = VD->getDescribedVarTemplate())
         Lists.push_back(VTD->getTemplateParameters());
+    } else if (const auto *AD = dyn_cast<TypeAliasDecl>(D)) {
+      if (TypeAliasTemplateDecl *ATD = AD->getDescribedAliasTemplate())
+        Lists.push_back(ATD->getTemplateParameters());
     }
     if (const auto *TD = dyn_cast<TagDecl>(D))
       llvm::append_range(Lists, TD->getTemplateParameterLists());

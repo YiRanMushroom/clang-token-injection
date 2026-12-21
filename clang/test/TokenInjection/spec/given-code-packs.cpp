@@ -6,6 +6,7 @@
 // set_initializer) names its packs as written: folds, sizeof... and pack
 // expansions, for a pack of two, a pack of one and an empty pack.
 #include <meta>
+#include <type_traits>
 using namespace std::meta;
 
 consteval decorator_result sum(info f) {
@@ -91,3 +92,22 @@ static_assert(tf(21, 1, 2) == 42);
 static_assert(tf(4) == 8);
 template <class... Ts> @second constexpr int sec(int a, Ts... v);
 static_assert(sec(1, 7, 9) == 7);
+
+// The type a replacement gives a specialization of an alias or variable
+// template names the template's parameters, a pack as written.
+consteval decorator_result ptr(info a) { return replace(^^{ using \(a) = T *; }); }
+template <class T> @ptr using P = T;
+static_assert(std::is_same_v<P<int>, int *>);
+consteval decorator_result fn(info a) {
+  return replace(^^{ using \(a) = void (*)(Ts...); });
+}
+template <class... Ts> @fn using F = int;
+static_assert(std::is_same_v<F<int, char>, void (*)(int, char)>);
+static_assert(std::is_same_v<F<long>, void (*)(long)>);
+static_assert(std::is_same_v<F<>, void (*)()>);
+consteval decorator_result arr(info v) {
+  return replace(^^{ constexpr int \(v)[sizeof...(Ts) + 1] = {}; });
+}
+template <class... Ts> @arr constexpr int V = 0;
+static_assert(sizeof(V<int, int>) == 3 * sizeof(int));
+static_assert(sizeof(V<>) == sizeof(int));

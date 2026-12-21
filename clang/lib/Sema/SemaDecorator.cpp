@@ -961,6 +961,37 @@ bool SemaDecorator::specializationTypeContext(VarTemplateSpecializationDecl *VS,
   return true;
 }
 
+TypeSourceInfo *SemaDecorator::parseSpecializationType(
+    ArrayRef<Token> Toks, const InjectionContext &IC, const Decl *Pattern,
+    Decl *Entity, const MultiLevelTemplateArgumentList &Args,
+    SourceLocation Site) {
+  sema::TokenInjectionHandler *H =
+      S.TokenInjection().requireTokenInjectionHandler(Site);
+  if (!H)
+    return nullptr;
+  SmallVector<Token, 16> Type(Toks);
+  S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Site),
+                                             SrcMgr::ExpansionKind::Injection);
+  InjectedResult R;
+  llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
+  // A variadic pattern: the type is read as template code in its context,
+  // and instantiated.
+  if (Pattern && S.TokenInjection().readsAsTemplateCode(Pattern)) {
+    if (!S.TokenInjection().parseAsTemplateCode(
+            Pattern, const_cast<DeclContext *>(Pattern->getDeclContext()),
+            InjectedPosition::TypeId, Type, /*Owner=*/nullptr, Args, Site, R) ||
+        !R.Type)
+      return nullptr;
+    Sema::InstantiatingTemplate Inst(S, Site, Entity);
+    if (Inst.isInvalid())
+      return nullptr;
+    return S.SubstType(R.Type, Args, Site, DeclarationName());
+  }
+  if (!H->ParseInjected(InjectedPosition::TypeId, Type, IC, R))
+    return nullptr;
+  return R.Type;
+}
+
 void SemaDecorator::redeclareVarSpecialization(
     VarTemplateSpecializationDecl *VS, TypeSourceInfo *TSI, bool Constexpr,
     bool Inline, SourceLocation Site) {
@@ -1014,15 +1045,20 @@ bool SemaDecorator::replaceVarSpecialization(
   InjectionContext IC;
   if (!specializationTypeContext(VS, Op.Site, IC))
     return false;
-  S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Op.Site),
-                                             SrcMgr::ExpansionKind::Injection);
-  InjectedResult R;
-  {
-    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-    if (!H->ParseInjected(InjectedPosition::TypeId, Type, IC, R) || !R.Type)
-      return false;
-  }
-  redeclareVarSpecialization(VS, R.Type, Constexpr, Inline, Op.Site);
+  // An explicit specialization's type is its own; one made from the template
+  // is given with its arguments.
+  const VarDecl *Pattern =
+      VS->getSpecializationKind() == TSK_ExplicitSpecialization
+          ? nullptr
+          : VS->getTemplateInstantiationPattern();
+  TypeSourceInfo *TSI =
+      parseSpecializationType(Type, IC, Pattern, VS,
+                              Pattern ? S.getTemplateInstantiationArgs(VS)
+                                      : MultiLevelTemplateArgumentList(),
+                              Op.Site);
+  if (!TSI)
+    return false;
+  redeclareVarSpecialization(VS, TSI, Constexpr, Inline, Op.Site);
   // The initializer of the tokens (none: none), parsed in place of the
   // template's (initializeSpecialization).
   GivenCode Old;
@@ -4413,19 +4449,15 @@ QualType SemaDecorator::replaceAliasSpecialization(
   SmallVector<Token, 16> Type(T.begin() + 3, T.begin() + End);
   InjectionContext IC(S.TokenInjection().makeSpecializationSite(
       TD->getTemplatedDecl(), TD->getDeclContext(), Args, Op.Site));
-  S.getPreprocessor().relocateInjectedTokens(Type, SourceRange(Op.Site),
-                                             SrcMgr::ExpansionKind::Injection);
-  InjectedResult R;
-  {
-    llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
-    if (!H->ParseInjected(InjectedPosition::TypeId, Type, IC, R) || !R.Type)
-      return QualType();
-  }
+  TypeSourceInfo *TSI = parseSpecializationType(
+      Type, IC, TD->getTemplatedDecl(), TD, Args, Op.Site);
+  if (!TSI)
+    return QualType();
   if (End + 1 < T.size())
     parseOutside(TokenSequence::create(S.Context, T.drop_front(End + 1)),
                  TD->getDeclContext()->getEnclosingNamespaceContext(),
                  Op.Site);
-  return R.Type->getType();
+  return TSI->getType();
 }
 
 void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
