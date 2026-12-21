@@ -5032,6 +5032,29 @@ bool Sema::InstantiateClassTemplateSpecialization(
   return Err;
 }
 
+/// A member function that a decorator or a block added to the
+/// specialization: an explicit instantiation definition of the class defines
+/// it, as it defines a member of the template, and reads its body, so its
+/// errors are reported.
+static void defineAddedMemberFunction(Sema &S,
+                                      SourceLocation PointOfInstantiation,
+                                      FunctionDecl *Function) {
+  if (Function->isImplicit() || Function->getDescribedFunctionTemplate() ||
+      Function->isDeleted() || Function->isConsteval() ||
+      Function->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+    return;
+  S.TokenInjection().readInjectedBody(Function);
+  if (Function->isDefaulted())
+    S.MarkFunctionReferenced(PointOfInstantiation, Function);
+  if (!Function->isDefined())
+    return;
+  // Emitted whether or not this translation unit uses it, as an explicitly
+  // instantiated member is.
+  if (!Function->hasAttr<UsedAttr>())
+    Function->addAttr(UsedAttr::CreateImplicit(S.Context));
+  S.Consumer.HandleTopLevelDecl(DeclGroupRef(Function));
+}
+
 void
 Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
                               CXXRecordDecl *Instantiation,
@@ -5094,6 +5117,9 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
           PendingLocalImplicitInstantiations.push_back(
               std::make_pair(Function, PointOfInstantiation));
         }
+      } else if (getLangOpts().TokenInjection &&
+                 TSK == TSK_ExplicitInstantiationDefinition) {
+        defineAddedMemberFunction(*this, PointOfInstantiation, Function);
       }
     } else if (auto *Var = dyn_cast<VarDecl>(D)) {
       if (isa<VarTemplateSpecializationDecl>(Var))
