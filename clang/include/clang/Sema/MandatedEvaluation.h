@@ -102,7 +102,8 @@ evaluateMandated(Sema &S, const Expr *E,
 /// Evaluates now, as the end of the context would, the immediate invocations
 /// of \p Var's initializer, if its initializer context is the current one and
 /// has any: the context's immediate invocations are then done. Returns
-/// whether there were any.
+/// whether there were any and all of them have values (a failed one has been
+/// diagnosed).
 bool evaluateInitializerInvocations(Sema &S, VarDecl *Var);
 
 } // namespace sema
