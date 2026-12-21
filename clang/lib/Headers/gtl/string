@@ -476,22 +476,49 @@ public:
         std::meta::raw::rfind(__p_, __k, static_cast<unsigned char>(__c));
     return __j == __k ? npos : __j;
   }
-  consteval bool starts_with(std::string_view __s) const {
+  // starts_with, ends_with and contains take a gtl::string (compared in raw
+  // memory, so that no view is made), a string view, a character pointer or
+  // a character, as find does.
+  consteval bool starts_with(const string &__s) const {
+    return __s.__n_ <= __n_ &&
+           std::meta::raw::compare(__p_, __s.__p_, __s.__n_) == 0;
+  }
+  template <__str::__view _Tp>
+  consteval bool starts_with(const _Tp &__t) const {
+    std::string_view __s(__t);
     return __s.size() <= __n_ && std::meta::raw::compare(__p_, __s) == 0;
+  }
+  consteval bool starts_with(const char *__s) const {
+    return starts_with(std::string_view(__s));
   }
   consteval bool starts_with(char __c) const {
     return __n_ != 0 && (*this)[0] == __c;
   }
-  consteval bool ends_with(std::string_view __s) const {
+  consteval bool ends_with(const string &__s) const {
+    return __s.__n_ <= __n_ &&
+           std::meta::raw::compare(__p_ + (__n_ - __s.__n_), __s.__p_,
+                                   __s.__n_) == 0;
+  }
+  template <__str::__view _Tp>
+  consteval bool ends_with(const _Tp &__t) const {
+    std::string_view __s(__t);
     return __s.size() <= __n_ &&
            std::meta::raw::compare(__p_ + (__n_ - __s.size()), __s) == 0;
+  }
+  consteval bool ends_with(const char *__s) const {
+    return ends_with(std::string_view(__s));
   }
   consteval bool ends_with(char __c) const {
     return __n_ != 0 && (*this)[__n_ - 1] == __c;
   }
-  consteval bool contains(std::string_view __s) const {
+  consteval bool contains(const string &__s) const {
     return find(__s) != npos;
   }
+  template <__str::__view _Tp>
+  consteval bool contains(const _Tp &__t) const {
+    return find(__t) != npos;
+  }
+  consteval bool contains(const char *__s) const { return find(__s) != npos; }
   consteval bool contains(char __c) const { return find(__c) != npos; }
   consteval int compare(const string &__s) const {
     std::size_t __m = __n_ < __s.__n_ ? __n_ : __s.__n_;

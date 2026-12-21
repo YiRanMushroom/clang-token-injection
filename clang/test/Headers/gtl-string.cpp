@@ -139,3 +139,16 @@ consteval bool from_std_string() {
          s.compare(std::string("[a1b2c")) == 0 && s.find(gtl::string("1b")) == 2;
 }
 static_assert(from_std_string());
+
+// starts_with, ends_with and contains take a gtl::string, a string view, a
+// character pointer or a character.
+consteval bool affixes() {
+  gtl::string s = "hello world", h = "hello", w = "world";
+  std::string ss = "lo w";
+  return s.starts_with(h) && s.ends_with(w) && s.contains(gtl::string("o w")) &&
+         s.starts_with("he") && s.ends_with(std::string_view("ld")) &&
+         s.contains(ss) && s.contains('w') && !s.starts_with(w) &&
+         !s.ends_with(h) && !s.contains(gtl::string("xyz")) &&
+         s.starts_with(gtl::string()) && !gtl::string("a").ends_with(h);
+}
+static_assert(affixes());

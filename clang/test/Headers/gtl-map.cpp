@@ -22,3 +22,27 @@ f ()
   return sum + m.lower_bound (2)->second;
 }
 static_assert (f () == 80);
+
+// Heterogeneous lookup with a transparent Compare (std::less<>); without one
+// a std::string_view finds nothing to call.
+template <class M>
+concept finds_view = requires (M m, std::string_view v) { m.find (v); };
+static_assert (!finds_view<gtl::map<std::string, int>>
+	       && finds_view<gtl::map<std::string, int, std::less<>>>);
+consteval bool
+heterogeneous ()
+{
+  gtl::map<std::string, int, std::less<>> m { { "b", 2 }, { "a", 1 } };
+  std::string_view a = "a";
+  bool ok = m.find (a)->second == 1 && m.contains ("b") && m.at ("b") == 2
+	    && m.lower_bound ("aa")->first == "b"
+	    && m.upper_bound (a)->first == "b" && m.count ("c") == 0
+	    && m.equal_range (a).first->second == 1;
+  ok = ok && m.erase (a) == 1 && m.size () == 1;
+  std::string z = "z";
+  m[z] = 3;
+  m[std::string ("y")] = 4;
+  auto r = m.insert_or_assign (z, 5);
+  return ok && !r.second && m.at ("z") == 5 && m.begin ()->first == "b";
+}
+static_assert (heterogeneous ());

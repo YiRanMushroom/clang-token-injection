@@ -36,15 +36,21 @@
 // Hash: gtl::hash<K> (see <gtl/detail/hash>), or a type with
 // constexpr std::size_t operator()(const K &) const.
 //
-// API, the std::unordered_map operations without buckets, node handles,
-// allocators and heterogeneous lookup: begin/end/cbegin/cend, size, empty,
-// clear, find, contains, count, equal_range, operator[], at, insert (value,
-// range, initializer_list), insert_or_assign, emplace, try_emplace, erase
-// (key, iterator, range), swap, ==. Keys are compared with ==.
+// API, the std::unordered_map operations without buckets, node handles and
+// allocators: begin/end/cbegin/cend, size, empty, clear, find, contains,
+// count, equal_range, operator[], at, insert (value, range, initializer_list),
+// insert_or_assign, emplace, try_emplace, erase (key, iterator, range), swap,
+// ==. Keys are compared with ==.
+// Heterogeneous lookup, as std::unordered_map's: when Hash::is_transparent
+// is a type, find, contains, count, equal_range, at and erase also take any
+// value k that == compares with a key, Hash(k) being the hash of the keys
+// equal to it. gtl::hash of a text key is transparent, so
+// gtl::hash_map<std::string, V>::find("x") makes no std::string.
 
 #ifndef GTL_HASH_MAP
 #define GTL_HASH_MAP
 
+#include <concepts>
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
@@ -64,6 +70,15 @@ namespace gtl {
 /// A hash map in insertion order: see the header comment.
 template <class _Key, class _Tp, class _Hash = hash<_Key>> class hash_map {
   template <bool _Const> class __iter;
+
+  /// A value that the heterogeneous lookup takes in place of a key.
+  template <class _Kx>
+  static constexpr bool __lookup_key =
+      requires { typename _Hash::is_transparent; } &&
+      requires(const _Kx &__k, const _Key &__key) {
+        { __key == __k } -> std::convertible_to<bool>;
+        _Hash{}(__k);
+      };
 
 public:
   using key_type = _Key;
@@ -105,64 +120,83 @@ public:
   consteval size_type count(const _Key &__k) const {
     return contains(__k) ? 1 : 0;
   }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval iterator find(const _Kx &__k) {
+    return {this, __index_of(__k)};
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const_iterator find(const _Kx &__k) const {
+    return {this, __index_of(__k)};
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval bool contains(const _Kx &__k) const {
+    return __index_of(__k) != __entries_.size();
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval size_type count(const _Kx &__k) const {
+    return contains(__k) ? 1 : 0;
+  }
 
   consteval _Tp &at(const _Key &__k) {
-    size_type __i = __index_of(__k);
-    if (__i == __entries_.size())
-      throw std::out_of_range("no such key");
-    return __entries_[__i].second;
+    return __entries_[__index_or_throw(__k)].second;
   }
   consteval const _Tp &at(const _Key &__k) const {
-    size_type __i = __index_of(__k);
-    if (__i == __entries_.size())
-      throw std::out_of_range("no such key");
-    return __entries_[__i].second;
+    return __entries_[__index_or_throw(__k)].second;
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval _Tp &at(const _Kx &__k) {
+    return __entries_[__index_or_throw(__k)].second;
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const _Tp &at(const _Kx &__k) const {
+    return __entries_[__index_or_throw(__k)].second;
   }
 
   consteval _Tp &operator[](const _Key &__k) {
-    return try_emplace(__k).first->second;
+    return __try_emplace(__k).first->second;
+  }
+  consteval _Tp &operator[](_Key &&__k) {
+    return __try_emplace(std::move(__k)).first->second;
   }
 
-  /// The key is hashed once: the probe after a growth starts from the same
-  /// hash.
   template <class... _Args>
-  consteval std::pair<iterator, bool> try_emplace(_Key __k,
+  consteval std::pair<iterator, bool> try_emplace(const _Key &__k,
                                                   _Args &&...__args) {
-    size_type __h = _Hash{}(__k);
-    if (!__slots_.empty()) {
-      size_type __s = __slots_[__probe(__h, __k)];
-      if (__s != 0)
-        return {{this, __s - 1}, false};
-    }
-    if (2 * (size() + 1) > __slots_.size()) // load factor at most 1/2
-      __rehash(__slots_.empty() ? 16 : 2 * __slots_.size());
-    __slots_[__probe(__h, __k)] = __entries_.size() + 1;
-    __entries_.emplace_back(std::piecewise_construct,
-                            std::forward_as_tuple(std::move(__k)),
-                            std::forward_as_tuple(
-                                std::forward<_Args>(__args)...));
-    __is_dead_.push_back(false);
-    return {{this, __entries_.size() - 1}, true};
+    return __try_emplace(__k, std::forward<_Args>(__args)...);
+  }
+  template <class... _Args>
+  consteval std::pair<iterator, bool> try_emplace(_Key &&__k,
+                                                  _Args &&...__args) {
+    return __try_emplace(std::move(__k), std::forward<_Args>(__args)...);
   }
   consteval std::pair<iterator, bool> insert(const value_type &__v) {
     return try_emplace(__v.first, __v.second);
   }
   template <class _Mp>
-  consteval std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
-    auto __it = find(__k);
-    if (__it == end())
-      return try_emplace(std::move(__k), std::forward<_Mp>(__m));
-    __it->second = std::forward<_Mp>(__m);
-    return {__it, false};
+  consteval std::pair<iterator, bool> insert_or_assign(const _Key &__k,
+                                                       _Mp &&__m) {
+    return __insert_or_assign(__k, std::forward<_Mp>(__m));
+  }
+  template <class _Mp>
+  consteval std::pair<iterator, bool> insert_or_assign(_Key &&__k,
+                                                       _Mp &&__m) {
+    return __insert_or_assign(std::move(__k), std::forward<_Mp>(__m));
   }
 
-  consteval size_type erase(const _Key &__k) {
-    size_type __i = __index_of(__k);
-    if (__i == __entries_.size())
-      return 0;
-    __kill(__i);
-    __compact_if_half(__i);
-    return 1;
+  consteval size_type erase(const _Key &__k) { return __erase_key(__k); }
+  /// Not for an iterator, which erases the element it points to.
+  template <class _Kx>
+    requires __lookup_key<_Kx> &&
+             (!std::is_convertible_v<const _Kx &, iterator>) &&
+             (!std::is_convertible_v<const _Kx &, const_iterator>)
+  consteval size_type erase(const _Kx &__k) {
+    return __erase_key(__k);
   }
 
   template <class _It> consteval void insert(_It __first, _It __last) {
@@ -204,6 +238,19 @@ public:
   }
   consteval std::pair<const_iterator, const_iterator>
   equal_range(const _Key &__k) const {
+    auto __it = find(__k);
+    return {__it, __it == end() ? __it : std::next(__it)};
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval std::pair<iterator, iterator> equal_range(const _Kx &__k) {
+    auto __it = find(__k);
+    return {__it, __it == end() ? __it : std::next(__it)};
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval std::pair<const_iterator, const_iterator>
+  equal_range(const _Kx &__k) const {
     auto __it = find(__k);
     return {__it, __it == end() ? __it : std::next(__it)};
   }
@@ -270,8 +317,57 @@ private:
     }
   };
 
+  /// The index of __k's entry, for at(): std::out_of_range if there is none.
+  template <class _Kx>
+  consteval size_type __index_or_throw(const _Kx &__k) const {
+    size_type __i = __index_of(__k);
+    if (__i == __entries_.size())
+      throw std::out_of_range("no such key");
+    return __i;
+  }
+  /// try_emplace with the key __k (a _Key, copied or moved in). The key is
+  /// hashed once: the probe after a growth starts from the same hash.
+  template <class _Kp, class... _Args>
+  consteval std::pair<iterator, bool> __try_emplace(_Kp &&__k,
+                                                    _Args &&...__args) {
+    size_type __h = _Hash{}(__k);
+    if (!__slots_.empty()) {
+      size_type __s = __slots_[__probe(__h, __k)];
+      if (__s != 0)
+        return {{this, __s - 1}, false};
+    }
+    if (2 * (size() + 1) > __slots_.size()) // load factor at most 1/2
+      __rehash(__slots_.empty() ? 16 : 2 * __slots_.size());
+    __slots_[__probe(__h, __k)] = __entries_.size() + 1;
+    __entries_.emplace_back(std::piecewise_construct,
+                            std::forward_as_tuple(std::forward<_Kp>(__k)),
+                            std::forward_as_tuple(
+                                std::forward<_Args>(__args)...));
+    __is_dead_.push_back(false);
+    return {{this, __entries_.size() - 1}, true};
+  }
+  /// insert_or_assign in one lookup: __try_emplace uses __m only when it
+  /// inserts.
+  template <class _Kp, class _Mp>
+  consteval std::pair<iterator, bool> __insert_or_assign(_Kp &&__k,
+                                                         _Mp &&__m) {
+    auto __r = __try_emplace(std::forward<_Kp>(__k), std::forward<_Mp>(__m));
+    if (!__r.second)
+      __r.first->second = std::forward<_Mp>(__m);
+    return __r;
+  }
+  /// erase(__k): the number of entries erased, 0 or 1.
+  template <class _Kx> consteval size_type __erase_key(const _Kx &__k) {
+    size_type __i = __index_of(__k);
+    if (__i == __entries_.size())
+      return 0;
+    __kill(__i);
+    __compact_if_half(__i);
+    return 1;
+  }
+
   /// The index of __k's entry, or __entries_.size() if there is none.
-  consteval size_type __index_of(const _Key &__k) const {
+  template <class _Kx> consteval size_type __index_of(const _Kx &__k) const {
     if (__slots_.empty())
       return __entries_.size();
     size_type __s = __slots_[__probe(_Hash{}(__k), __k)];
@@ -279,7 +375,8 @@ private:
   }
   /// The slot holding __k (whose hash is __h), or the empty slot where __k
   /// would go; __slots_ is not empty.
-  consteval size_type __probe(size_type __h, const _Key &__k) const {
+  template <class _Kx>
+  consteval size_type __probe(size_type __h, const _Kx &__k) const {
     size_type __mask = __slots_.size() - 1, __i = __h & __mask;
     size_type __s;
     while ((__s = __slots_[__i]) != 0 && !(__entries_[__s - 1].first == __k))

@@ -116,7 +116,7 @@ struct wire<_Tp> {
     return __lazy_t<_Tp, wire_data>(__r.__handle());
   }
   static constexpr native::info from(const __lazy_t<_Tp, wire_data> &__d) {
-    return native::info(__d.template as<unsigned long long>(), 0);
+    return native::__handles::__info(__d.template as<unsigned long long>());
   }
 };
 
@@ -194,12 +194,14 @@ namespace native {
 /// scope and a designating class. current() and unprivileged() are
 /// answered by the compiler.
 class access_context {
+  friend struct __handles;
   info __scope_, __designating_class_;
+
+  constexpr access_context(info __s, info __d, int) noexcept
+      : __scope_(__s), __designating_class_(__d) {}
 
 public:
   access_context() = delete;
-  constexpr access_context(info __s, info __d, int) noexcept
-      : __scope_(__s), __designating_class_(__d) {}
   info scope() const noexcept { return __scope_; }
   info designating_class() const noexcept { return __designating_class_; }
   /// The place of the native call.
@@ -404,7 +406,7 @@ wire_data __arg(const _Rg &__r) {
 
 /// The answer's value as the result kind of the table.
 template <class _W> info __result_info(const _W &__v) {
-  return info(__v[1].template as<unsigned long long>(), 0);
+  return __handles::__info(__v[1].template as<unsigned long long>());
 }
 template <class _W> bool __result_bool(const _W &__v) {
   return __v[1].template as<unsigned long long>() != 0;
@@ -419,12 +421,13 @@ template <class _W> ::std::vector<info> __result_infos(const _W &__v) {
   auto __l = __v[1];
   __lazy_t<_W, ::std::vector<info>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
-    __r.push_back(info(__l[__i].template as<unsigned long long>(), 0));
+    __r.push_back(
+        __handles::__info(__l[__i].template as<unsigned long long>()));
   return __r;
 }
 template <class _W> access_context __result_access(const _W &__v) {
-  return access_context(info(__v[1].template as<unsigned long long>(), 0),
-                        info(__v[2].template as<unsigned long long>(), 0), 0);
+  return __handles::__access(__v[1].template as<unsigned long long>(),
+                             __v[2].template as<unsigned long long>());
 }
 template <class _W> member_offset __result_offset(const _W &__v) {
   return member_offset{__v[1].template as<__PTRDIFF_TYPE__>(),
@@ -586,9 +589,9 @@ void __structural_assign(_Tp &__x, const __lazy_t<_Tp, wire_data> &__d) {
   } else if constexpr (is_enum_v<_Tp>) {
     __x = static_cast<_Tp>(__d.template as<underlying_type_t<_Tp>>());
   } else if constexpr (is_same_v<_Tp, info>) {
-    __x = info(__d.template as<unsigned long long>(), 0);
+    __x = __handles::__info(__d.template as<unsigned long long>());
   } else if constexpr (is_same_v<_Tp, token_sequence>) {
-    __x = _Tp(info(__d.template as<unsigned long long>(), 0), 0);
+    __x = __handles::__sequence(__d.template as<unsigned long long>());
   } else if constexpr (is_array_v<_Tp>) {
     __wire_check_size<_Tp>(__d, extent_v<_Tp>);
     for (::std::size_t __i = 0; __i != extent_v<_Tp>; ++__i)
@@ -694,10 +697,14 @@ template <class _Dp = void> wire_data __arg(const token_sequence &__s);
 /// A token in native code, valid only during the native call that
 /// obtained it: a handle of the program's token.
 class token {
+  friend struct __handles;
   info __r_;
 
-public:
   constexpr explicit token(info __r, int) noexcept : __r_(__r) {}
+
+public:
+  /// The null token, as std::meta::token{}: the end of an empty sequence.
+  constexpr token() noexcept = default;
   constexpr info __info() const noexcept { return __r_; }
 };
 
@@ -705,7 +712,10 @@ public:
 /// that obtained it; token_sequence{} is the empty sequence. The operations
 /// are those of std::meta::token_sequence, answered by the compiler.
 class token_sequence {
+  friend struct __handles;
   info __r_;
+
+  constexpr explicit token_sequence(info __r, int) noexcept : __r_(__r) {}
 
 public:
   using value_type = token;
@@ -785,7 +795,6 @@ public:
   using const_iterator = iterator;
 
   constexpr token_sequence() noexcept = default;
-  constexpr explicit token_sequence(info __r, int) noexcept : __r_(__r) {}
   template <class _Dp = void> explicit token_sequence(const token &__t);
   constexpr info __info() const noexcept { return __r_; }
 
@@ -828,11 +837,27 @@ template <class _Dp> wire_data __arg(const token_sequence &__s) {
   return wire_data::list(
       {wire_data(::std::string_view("q")), wire_data(__s.__info().__handle())});
 }
+constexpr info __handles::__info(unsigned long long __h) noexcept {
+  return info(__h, 0);
+}
+constexpr token __handles::__token(unsigned long long __h) noexcept {
+  return token(__info(__h), 0);
+}
+constexpr token_sequence
+__handles::__sequence(unsigned long long __h) noexcept {
+  return token_sequence(__info(__h), 0);
+}
+constexpr access_context
+__handles::__access(unsigned long long __scope,
+                    unsigned long long __cls) noexcept {
+  return access_context(__info(__scope), __info(__cls), 0);
+}
+
 template <class _W> token __result_token(const _W &__v) {
-  return token(info(__v[1].template as<unsigned long long>(), 0), 0);
+  return __handles::__token(__v[1].template as<unsigned long long>());
 }
 template <class _W> token_sequence __result_tokens(const _W &__v) {
-  return token_sequence(info(__v[1].template as<unsigned long long>(), 0), 0);
+  return __handles::__sequence(__v[1].template as<unsigned long long>());
 }
 
 template <class _Dp = void>
@@ -1106,9 +1131,8 @@ member_initializers_of(info __b) {
   __lazy_t<_Dp, ::std::vector<::std::pair<info, token_sequence>>> __r;
   for (::std::size_t __i = 0, __n = __l.size(); __i != __n; ++__i)
     __r.emplace_back(
-        info(__l[__i][0].template as<unsigned long long>(), 0),
-        token_sequence(info(__l[__i][1].template as<unsigned long long>(), 0),
-                       0));
+        __handles::__info(__l[__i][0].template as<unsigned long long>()),
+        __handles::__sequence(__l[__i][1].template as<unsigned long long>()));
   return __r;
 }
 #endif
@@ -1416,8 +1440,8 @@ struct wire<_Tp> {
   }
   static constexpr native::token_sequence
   from(const __lazy_t<_Tp, wire_data> &__d) {
-    return native::token_sequence(
-        native::info(__d.template as<unsigned long long>(), 0), 0);
+    return native::__handles::__sequence(
+        __d.template as<unsigned long long>());
   }
 };
 } // namespace meta
