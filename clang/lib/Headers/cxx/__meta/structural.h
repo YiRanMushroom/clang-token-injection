@@ -17,10 +17,11 @@
 #include <__meta/substitute.h>
 #include <__meta/types.h>
 
-// Template arguments of types that are not structural. The primary template std::meta::structural_interface is
-// declared in <__meta/core.h>. The library's specializations: basic_string_view
-// and span<const T> by their contents (in static storage, where equal contents
-// are the same object), tuple by its elements, access_context.
+// Template arguments of types that are not structural. The primary template
+// std::meta::structural_interface is declared in <__meta/core.h>. The
+// library's specializations: basic_string_view and span<const T> by their
+// contents (in static storage, where equal contents are the same object),
+// tuple by its elements, access_context.
 
 #if __has_include(<ranges>) && __has_include(<vector>) &&                      \
     __has_include(<array>) && __has_include(<span>) &&                         \
@@ -37,16 +38,21 @@ namespace meta {
 
 namespace __structural {
 
+// The structural representation of a basic_string_view: its characters, in
+// static storage, and their number.
 template <class _CharT> struct __string_rep {
   const _CharT *__data;
   __SIZE_TYPE__ __size;
 };
 
+// The structural representation of a span<const T>: its elements, in static
+// storage, and their number.
 template <class _Tp> struct __array_rep {
   const _Tp *__data;
   __SIZE_TYPE__ __size;
 };
 
+// The structural representation of a tuple: its elements, head first.
 template <class... _Ts> struct __tuple_rep;
 template <> struct __tuple_rep<> {};
 template <class _T0, class... _Ts> struct __tuple_rep<_T0, _Ts...> {
@@ -54,6 +60,7 @@ template <class _T0, class... _Ts> struct __tuple_rep<_T0, _Ts...> {
   __tuple_rep<_Ts...> __tail;
 };
 
+// The __tuple_rep of the elements, and element _Ip of one.
 constexpr __tuple_rep<> __make_tuple_rep() { return {}; }
 template <class _T0, class... _Ts>
 constexpr __tuple_rep<_T0, _Ts...> __make_tuple_rep(const _T0 &__h,
@@ -69,6 +76,7 @@ constexpr const auto &__tuple_rep_get(const __tuple_rep<_T0, _Ts...> &__r) {
     return __structural::__tuple_rep_get<_Ip - 1>(__r.__tail);
 }
 
+// The structural representation of an access_context.
 struct __access_rep {
   info __scope;
   info __designating_class;

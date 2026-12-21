@@ -1,4 +1,4 @@
-/*===---- __meta/substitute.h - <meta>: substitute, extract and reflect_constant ---===
+/*===---- __meta/substitute.h - <meta>: substitute and extract -------------===
  *
  * Copyright 2024 Bloomberg Finance L.P.
  *
@@ -28,6 +28,9 @@
 namespace std {
 namespace meta {
 
+/// The value, object, function or member \p __r reflects, as a _Tp: a value
+/// for a non-reference _Tp, a reference to the object or function for a
+/// reference _Tp, a pointer (to member) for a pointer _Tp.
 template <class _Tp>
   requires(!__is_rvalue_reference(_Tp))
 consteval _Tp extract(info __r) {
@@ -35,27 +38,37 @@ consteval _Tp extract(info __r) {
   return __builtin_meta_extract(static_cast<_Tp (*)()>(nullptr), __r);
 }
 
+/// A reflection of the value \p __value as a template argument would hold
+/// it: a value, or for a class type a template parameter object.
 template <class _Tp>
-consteval info reflect_constant(_Tp __expr) {
-  return __builtin_meta_reflect_constant(__expr);
+consteval info reflect_constant(_Tp __value) {
+  return __builtin_meta_reflect_constant(__value);
 }
 
+/// A reflection of the object \p __obj (one that a reference template
+/// argument could refer to).
 template <class _Tp>
   requires(!__is_function(_Tp))
-consteval info reflect_object(_Tp &__expr) {
-  return __builtin_meta_reflect_object(__expr);
+consteval info reflect_object(_Tp &__obj) {
+  return __builtin_meta_reflect_object(__obj);
 }
 
+/// A reflection of the function \p __fn.
 template <class _Tp>
   requires(__is_function(_Tp))
 consteval info reflect_function(_Tp &__fn) {
   return __builtin_meta_reflect_function(__fn);
 }
 
+/// A reflection of the value of the constant \p __r reflects (a variable
+/// usable in constant expressions, an enumerator, a template parameter
+/// object...): what reflect_constant gives for that value.
 consteval info constant_of(info __r) {
   return __builtin_meta_constant_of(__r);
 }
 
+/// A reflection of the object the variable \p __r reflects (for a
+/// reference: the object it refers to).
 consteval info object_of(info __r) { return __builtin_meta_object_of(__r); }
 
 } // namespace meta
@@ -72,11 +85,14 @@ consteval info object_of(info __r) { return __builtin_meta_object_of(__r); }
 namespace std {
 namespace meta {
 
+/// An input range whose elements are info.
 template <class _Rp>
 concept reflection_range =
     ranges::input_range<_Rp> && same_as<ranges::range_value_t<_Rp>, info> &&
     same_as<remove_cvref_t<ranges::range_reference_t<_Rp>>, info>;
 
+/// Whether the template \p __templ can be substituted with the template
+/// arguments \p __args (reflections), as substitute would.
 template <reflection_range _Rp = initializer_list<info>>
 consteval bool can_substitute(info __templ, _Rp &&__args) {
   if constexpr (ranges::contiguous_range<_Rp> && ranges::sized_range<_Rp>) {
@@ -90,6 +106,8 @@ consteval bool can_substitute(info __templ, _Rp &&__args) {
   }
 }
 
+/// A reflection of the template \p __templ specialized with the template
+/// arguments \p __args (reflections).
 template <reflection_range _Rp = initializer_list<info>>
 consteval info substitute(info __templ, _Rp &&__args) {
   if constexpr (ranges::contiguous_range<_Rp> && ranges::sized_range<_Rp>) {

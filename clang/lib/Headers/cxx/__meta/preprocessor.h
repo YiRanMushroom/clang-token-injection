@@ -6,12 +6,11 @@
  *
  *===-----------------------------------------------------------------------===
  *
- * Preprocessor macros from code: preprocessor
- * contexts and their parts, preprocessor_definitions and preprocess, on
- * __builtin_ti_preprocessor, __builtin_ti_preprocessor_query and
- * __builtin_ti_preprocessor_text (clang/include/clang/Basic/
- * BuiltinsTokenInjection.td; evaluated in clang/lib/AST/Meta/
- * MetaPreprocessor.cpp).
+ * Preprocessor macros from code: preprocessor contexts and their parts,
+ * preprocessor_definitions and preprocess, on __builtin_ti_preprocessor,
+ * __builtin_ti_preprocessor_query and __builtin_ti_preprocessor_text
+ * (clang/include/clang/Basic/BuiltinsTokenInjection.td; evaluated in
+ * clang/lib/AST/Meta/MetaPreprocessor.cpp).
  */
 
 #ifndef __CLANG_META_PREPROCESSOR_H

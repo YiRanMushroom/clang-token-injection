@@ -1,4 +1,4 @@
-//===--- gtl/detail/raw - What gtl::string and gtl::vector share -*- C++ -*-===//
+//===--- gtl/detail/raw - What gtl::string and gtl::vector share *- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -6,9 +6,9 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/detail/raw: the parts of <gtl/string> and <gtl/vector> that are the same:
-// the error of a misuse, and the growth of a
-// block of std::meta::raw memory.
+// gtl/detail/raw: the parts of <gtl/string> and <gtl/vector> that are the
+// same: the error of a misuse, and the growth of a block of std::meta::raw
+// memory.
 
 #ifndef GTL_DETAIL_RAW
 #define GTL_DETAIL_RAW
@@ -25,10 +25,10 @@ namespace gtl::__detail {
   std::meta::library_error(__what);
 }
 
-/// Room for \p __need elements of \p __size bytes in the raw block \p __p of
-/// \p __cap elements, \p __n of them in use: when it is too small, a new block
-/// of twice the capacity (at least \p __need and \p __least), the elements
-/// copied, the old block freed.
+/// Room for __need elements of __size bytes in the raw block __p of __cap
+/// elements, __n of them in use: when it is too small, a new block of twice
+/// the capacity (at least __need and __least), the elements copied, the old
+/// block freed.
 consteval void __raw_grow(std::meta::raw::address &__p, std::size_t &__cap,
                           std::size_t __n, std::size_t __need,
                           std::size_t __size, std::size_t __least) {
@@ -48,4 +48,4 @@ consteval void __raw_grow(std::meta::raw::address &__p, std::size_t &__cap,
 
 } // namespace gtl::__detail
 
-#endif
+#endif // GTL_DETAIL_RAW

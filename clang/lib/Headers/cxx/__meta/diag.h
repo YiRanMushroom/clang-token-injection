@@ -1,4 +1,4 @@
-/*===---- __meta/diag.h - <meta>: compile-time diagnostics (__builtin_constexpr_diag) ---===
+/*===---- __meta/diag.h - <meta>: compile-time diagnostics -----------------===
  *
  * Copyright 2026 Jump Trading LLC
  *
@@ -44,9 +44,8 @@ struct __tag_string {
     __check();
   }
 #else
-  consteval __tag_string(const char *__s) : __s_(__s), __n_(0) {
-    while (__s[__n_])
-      ++__n_;
+  consteval __tag_string(const char *__s)
+      : __s_(__s), __n_(__builtin_strlen(__s)) {
     __check();
   }
 #endif
@@ -84,6 +83,9 @@ constexpr __SIZE_TYPE__ __meta_diag_length(const _CharT *__s) {
                            ::std::__meta_diag_length(_Msg))
 #endif
 
+// constexpr_print_str prints the message __msg, tagged __tag, when a
+// constant evaluation calls it; at run time it does nothing.
+// constexpr_warning_str does the same as a warning, which the tag names.
 #if defined(__cpp_lib_string_view)
 constexpr void constexpr_print_str(string_view __msg) noexcept {
   __CLANG_META_DIAG(0, __tag_string(""), __msg);

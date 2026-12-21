@@ -1,4 +1,4 @@
-//===--- gtl/text - constexpr text helpers for library authors -*- C++ -*-===//
+//===--- gtl/text - constexpr text helpers for library authors --*- C++ -*-===//
 //
 // Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
 // See https://llvm.org/LICENSE.txt for license information.
@@ -44,10 +44,12 @@ struct __big {
       __v >>= 32;
     }
   }
+  /// Drops the most significant limbs that are zero.
   constexpr void __trim() {
     while (!__l.empty() && __l.back() == 0)
       __l.pop_back();
   }
+  /// *this *= __m.
   constexpr void __mul(std::uint32_t __m) {
     std::uint64_t __c = 0;
     for (std::uint32_t &__x : __l) {
@@ -58,6 +60,7 @@ struct __big {
     if (__c)
       __l.push_back(std::uint32_t(__c));
   }
+  /// *this <<= __n bits.
   constexpr void __shl(unsigned __n) {
     if (__l.empty())
       return;
@@ -74,6 +77,7 @@ struct __big {
     if (__c)
       __l.push_back(__c);
   }
+  /// *this += __o.
   constexpr void __add(const __big &__o) {
     if (__l.size() < __o.__l.size())
       __l.resize(__o.__l.size(), 0u);
@@ -109,6 +113,7 @@ struct __big {
     }
     __trim();
   }
+  /// -1, 0 or 1 as __a <, == or > __b.
   friend constexpr int __cmp(const __big &__a, const __big &__b) {
     if (__a.__l.size() != __b.__l.size())
       return __a.__l.size() < __b.__l.size() ? -1 : 1;
@@ -117,6 +122,7 @@ struct __big {
         return __a.__l[__i] < __b.__l[__i] ? -1 : 1;
     return 0;
   }
+  /// __a + __b.
   friend constexpr __big __sum(__big __a, const __big &__b) {
     __a.__add(__b);
     return __a;
@@ -132,6 +138,7 @@ struct __binary {
   bool __lower_closer;
 };
 
+/// The positive finite value __v as a __binary.
 template <class _Tp> constexpr __binary __to_binary(_Tp __v) {
   constexpr int __p = __detail::__digits<_Tp>;
   // The least exponent of the significand as an integer: subnormals have it.
@@ -279,7 +286,44 @@ constexpr void __shortest(_Tp __v, std::string &__digits, int &__k) {
   }
 }
 
-template <class _Tp> constexpr std::string __floating(_Tp __v) {
+/// The fixed form of the positive finite value __v, whose shortest digits
+/// are __d with the decimal point at __k (__shortest).
+template <class _Tp>
+constexpr std::string __fixed_form(_Tp __v, const std::string &__d, int __k) {
+  int __n = int(__d.size());
+  if (__k <= 0)
+    return "0." + std::string(std::size_t(-__k), '0') + __d;
+  if (__k < __n)
+    return __d.substr(0, std::size_t(__k)) + "." +
+           __d.substr(std::size_t(__k));
+  if (__k == __n)
+    return __d;
+  // A whole number beyond its shortest digits: all of them.
+  return __whole_digits(__to_binary(__v));
+}
+
+/// The scientific form (d.ddde+XX, at least two exponent digits) of the
+/// shortest digits __d with the decimal point at __k (__shortest).
+constexpr std::string __scientific_form(const std::string &__d, int __k) {
+  int __x = __k - 1;
+  std::string __sci = __d.substr(0, 1);
+  if (__d.size() > 1)
+    __sci += "." + __d.substr(1);
+  __sci += __x < 0 ? "e-" : "e+";
+  int __ax = __x < 0 ? -__x : __x;
+  std::string __xd;
+  do {
+    __xd.insert(__xd.begin(), char('0' + __ax % 10));
+    __ax /= 10;
+  } while (__ax);
+  if (__xd.size() < 2)
+    __xd.insert(__xd.begin(), '0');
+  return __sci + __xd;
+}
+
+/// The floating value __v as std::to_chars writes it without a format: the
+/// shorter of the fixed and the scientific form, fixed on a tie.
+template <class _Tp> constexpr std::string __floating_to_string(_Tp __v) {
   // The sign bit, also of -0.0 and of a NaN.
   bool __neg = __builtin_signbit(__v);
   if (__v != __v)
@@ -294,34 +338,13 @@ template <class _Tp> constexpr std::string __floating(_Tp __v) {
   std::string __d;
   int __k = 0;
   __shortest(__v, __d, __k);
-  int __n = int(__d.size());
-  std::string __fixed;
-  if (__k <= 0)
-    __fixed = "0." + std::string(std::size_t(-__k), '0') + __d;
-  else if (__k < __n)
-    __fixed = __d.substr(0, std::size_t(__k)) + "." + __d.substr(std::size_t(__k));
-  else if (__k == __n)
-    __fixed = __d;
-  else // a whole number beyond its shortest digits: all of them
-    __fixed = __whole_digits(__to_binary(__v));
-  int __x = __k - 1;
-  std::string __sci = __d.substr(0, 1);
-  if (__n > 1)
-    __sci += "." + __d.substr(1);
-  __sci += __x < 0 ? "e-" : "e+";
-  int __ax = __x < 0 ? -__x : __x;
-  std::string __xd;
-  do {
-    __xd.insert(__xd.begin(), char('0' + __ax % 10));
-    __ax /= 10;
-  } while (__ax);
-  if (__xd.size() < 2)
-    __xd.insert(__xd.begin(), '0');
-  __sci += __xd;
+  std::string __fixed = __fixed_form(__v, __d, __k);
+  std::string __sci = __scientific_form(__d, __k);
   return __sign + (__sci.size() < __fixed.size() ? __sci : __fixed);
 }
 
-template <class _Tp> constexpr std::string __integer(_Tp __v) {
+/// The integer __v in decimal.
+template <class _Tp> constexpr std::string __integer_to_string(_Tp __v) {
   // The digits from the value itself (a negative one's remainders are not
   // positive), so that no unsigned counterpart is needed: the library has
   // none for some types (__int128 in a strict mode, _BitInt).
@@ -339,17 +362,19 @@ template <class _Tp> constexpr std::string __integer(_Tp __v) {
 
 } // namespace __text
 
+/// __v in decimal: see the header comment.
 template <__detail::__arithmetic _Tp>
 constexpr std::string to_string(_Tp __v) {
   if constexpr (__is_floating_point(_Tp))
-    return __text::__floating(__v);
+    return __text::__floating_to_string(__v);
   else if constexpr (std::is_same_v<_Tp, bool>)
     return __v ? "1" : "0"; // as std::to_string
   else
-    return __text::__integer(__v);
+    return __text::__integer_to_string(__v);
 }
 
 namespace __text {
+/// Appends the piece __a of gtl::cat to __s.
 template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
   using _Dp = std::remove_cvref_t<_Tp>;
   if constexpr (std::is_same_v<_Dp, char>)
@@ -359,12 +384,12 @@ template <class _Tp> constexpr void __append(std::string &__s, const _Tp &__a) {
   else if constexpr (__is_arithmetic(_Dp))
     __s += gtl::to_string(__a);
   else
-    static_assert(__is_arithmetic(_Dp),
-                  "a string, string view, character pointer, "
-                  "character or arithmetic value");
+    static_assert(false, "gtl::cat takes strings, string views, character "
+                         "pointers, characters and arithmetic values");
 }
 } // namespace __text
 
+/// The pieces __args joined into one std::string.
 template <class... _Args> constexpr std::string cat(const _Args &...__args) {
   std::string __s;
   (__text::__append(__s, __args), ...);

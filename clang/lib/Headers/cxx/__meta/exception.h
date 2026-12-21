@@ -19,10 +19,10 @@
 //   u8string_view / string_view and a source_location, as specified.
 // - With a library whose std::exception is constexpr (P3378R2:
 //   __cpp_lib_constexpr_exceptions >= 202502L), it derives from
-//   std::exception, so `catch (const std::exception &)` catches it. Today
-//   neither libstdc++ (only with __cpp_constexpr_exceptions, which Clang does
-//   not define yet) nor libc++ provides that; the class is then standalone
-//   with the same members, and switches to the base when the library does.
+//   std::exception, so `catch (const std::exception &)` catches it.
+//   Otherwise (libstdc++ provides it only with __cpp_constexpr_exceptions,
+//   which Clang does not define; libc++ does not) the class is standalone
+//   with the same members.
 // - Without a library (-nostdinc++), its constructors take NUL-terminated
 //   strings and it has no where().
 // The text is held in storage allocated during constant evaluation (the class
@@ -299,10 +299,7 @@ consteval void __throw_meta_exception(const char8_t *__what,
 // with from() the metafunction the program called and where() that call, or,
 // without exceptions, a note), through __builtin_meta_library_error.
 [[noreturn]] consteval void __library_error(const char *__what) {
-  __SIZE_TYPE__ __n = 0;
-  while (__what[__n])
-    ++__n;
-  (void)__builtin_meta_library_error(__what, __n);
+  (void)__builtin_meta_library_error(__what, __builtin_strlen(__what));
   __builtin_unreachable();
 }
 
@@ -317,7 +314,7 @@ consteval void __throw_meta_exception(const char8_t *__what,
 }
 #endif
 
-/// A hash of the reflection __r: equal reflections give equal values (17).
+/// A hash of the reflection __r: equal reflections give equal values.
 consteval __SIZE_TYPE__ hash_of(info __r) { return __builtin_meta_hash(__r); }
 
 } // namespace meta

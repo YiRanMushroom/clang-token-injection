@@ -1,4 +1,4 @@
-/*===---- __meta/token_sequence.h - the built-in token sequence type -----===
+/*===---- __meta/token_sequence.h - the built-in token sequence type -------===
  *
  * Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
  * See https://llvm.org/LICENSE.txt for license information.
@@ -7,20 +7,18 @@
  *===-----------------------------------------------------------------------===
  *
  * std::meta::token_sequence is a built-in type, like std::meta::info. The
- * compiler includes this header in every
- * translation unit with -ftoken-injection (clang/lib/Frontend/
- * InitPreprocessor.cpp), so a literal ^^{ ... }, an interpolation, a macro
- * call and the type with its own operations need no #include <meta>; nor do
- * queue_injection and std::meta::macro, which are implicitly declared. It
- * declares no other name a program may use: what else it needs has a
- * reserved name here and its public name in <meta> (punctuator,
- * operators, decorator_result, decorator_action, keep, define_outside).
- * Only
- * what they need is here, on builtins: the classes token and token_sequence,
- * the enumerations punctuator and operators (tokens to interpolate), and
- * what the compiler calls (__tokens_literal, __interp and friends,
- * __queue_injection). <meta> names the same types and adds the rest
- * (<__meta/tokens.h>).
+ * compiler includes this header in every translation unit with
+ * -ftoken-injection (clang/lib/Frontend/InitPreprocessor.cpp), so a literal
+ * ^^{ ... }, an interpolation, a macro call and the type with its own
+ * operations need no #include <meta>; nor do queue_injection and
+ * std::meta::macro, which are implicitly declared. It declares no other
+ * name a program may use: what else it needs has a reserved name here and
+ * its public name in <meta> (punctuator, operators, decorator_result,
+ * decorator_action, keep, define_outside). Only what they need is here, on
+ * builtins: the classes token and token_sequence, the enumerations
+ * punctuator and operators (tokens to interpolate), and what the compiler
+ * calls (__tokens_literal, __interp and friends, __queue_injection). <meta>
+ * names the same types and adds the rest (<__meta/tokens.h>).
  */
 
 #ifndef __CLANG_META_TOKEN_SEQUENCE_H
@@ -63,10 +61,7 @@ struct __token_tag {};
 // A precondition of a token function is violated: std::meta::exception
 // where <meta> declares it, else the evaluation fails with the message.
 [[noreturn]] consteval void __token_error(const char *__what) {
-  __SIZE_TYPE__ __n = 0;
-  while (__what[__n])
-    ++__n;
-  (void)__builtin_meta_library_error(__what, __n);
+  (void)__builtin_meta_library_error(__what, __builtin_strlen(__what));
   __builtin_unreachable();
 }
 
@@ -76,7 +71,7 @@ class token {
 
 public:
   /// The empty token (is_empty() true, is() false), as token_at gives at the
-  /// end of the input (17).
+  /// end of the input.
   consteval token() : __r_(__builtin_ti_token_seq(1)) {}
   consteval token(__token_tag, __ti_info __r) : __r_(__r) {}
 
@@ -229,13 +224,13 @@ public:
   /// from a token, which would need this conversion as a second
   /// user-defined one, does not (no conversion from token).
   struct __one_token {
-    token __t;
-    consteval __one_token(token __t) : __t(__t) {}
+    token __t_;
+    consteval __one_token(token __t) : __t_(__t) {}
   };
   /// token_sequence(t), token_sequence{t}, = {t}; {t1, t2, ...} below (the
   /// header has no initializer_list).
   consteval token_sequence(__one_token __o) : token_sequence() {
-    *this += __o.__t;
+    *this += __o.__t_;
   }
   template <class... _Ts>
     requires(__is_same(_Ts, token) && ...)
@@ -348,26 +343,36 @@ consteval token_sequence __tokens_literal(__ti_info __r) {
 // in a token sequence literal.
 //===--------------------------------------------------------------------===//
 
+/// Whether the member \p __m is a conversion function to info that is not
+/// explicit.
+consteval bool __is_info_conversion(__ti_info __m) {
+  if (!__builtin_meta_is_conversion_function(__m) ||
+      __builtin_meta_is_explicit(__m))
+    return false;
+  // 15: remove_cvref (__type_transform in <__meta/types.h>).
+  __ti_info __ret = __builtin_meta_type_transform(
+      15, __builtin_meta_return_type_of(__m));
+  return __builtin_meta_dealias(__ret) == __builtin_meta_dealias(^^__ti_info);
+}
+
 /// Whether the class \p __c or a base of it declares a conversion function
 /// to info that is not explicit, whatever its access.
 consteval bool __has_info_conversion(__ti_info __c) {
   // Query 0: the members, 1: the direct bases (clang::meta::MemberQuery);
   // null scopes: unchecked access.
   for (unsigned __query = 0; __query != 2; ++__query) {
-    __SIZE_TYPE__ __n =
-        __builtin_meta_members_gather(nullptr, 0, __c, __query, __ti_info(), __ti_info());
+    __SIZE_TYPE__ __n = __builtin_meta_members_gather(
+        nullptr, 0, __c, __query, __ti_info(), __ti_info());
     if (__n == 0)
       continue;
     __ti_info *__v = new __ti_info[__n];
-    (void)__builtin_meta_members_gather(__v, __n, __c, __query, __ti_info(), __ti_info());
+    (void)__builtin_meta_members_gather(__v, __n, __c, __query, __ti_info(),
+                                        __ti_info());
     bool __found = false;
     for (__SIZE_TYPE__ __i = 0; __i != __n && !__found; ++__i)
-      __found = __query == 0 ? __builtin_meta_is_conversion_function(__v[__i]) &&
-                                   !__builtin_meta_is_explicit(__v[__i]) &&
-                                   __builtin_meta_dealias(__builtin_meta_type_transform(
-                                   15 /* remove_cvref, <__meta/types.h> */,
-                                   __builtin_meta_return_type_of(__v[__i]))) == __builtin_meta_dealias(^^__ti_info)
-                             : __has_info_conversion(__builtin_meta_type_of(__v[__i]));
+      __found = __query == 0
+                    ? __is_info_conversion(__v[__i])
+                    : __has_info_conversion(__builtin_meta_type_of(__v[__i]));
     delete[] __v;
     if (__found)
       return true;
@@ -402,18 +407,6 @@ concept __interpolable =
     __is_same(__remove_cvref(_Tp), __punctuator) ||
     __interpolable_class<__remove_cvref(_Tp)>();
 
-/// The tokens of one interpolated operand, passed as written (an lvalue
-/// stays non-const), so a class operand converts to token_sequence or info
-/// as static_cast would. In this order: a token sequence gives its tokens; a
-/// token itself; an operators or punctuator value its token(s); a reflection
-/// (also through a conversion function that is ambiguous or not accessible:
-/// the usual error of the conversion) one
-/// entity token, which is parsed as the splice [: r :] where it is injected.
-/// The compiler rejects every other operand at the call of an interpolator
-/// (see __interpolable), so the last branch is not reached. The functions
-/// below call this one, not each other: their parameters are the checked
-/// ones (__ti_constant_value), and the operands are checked once, where the
-/// program interpolates them, not again inside <meta>.
 /// A class operand converted to a reflection, as `info r = v;` would: the
 /// type is a template parameter so that a diagnostic names it
 /// std::meta::info.
@@ -423,6 +416,21 @@ consteval _Info __interp_reflection(_Tp &__v) {
   return __r;
 }
 
+/// The tokens of one interpolated operand, passed as written (an lvalue
+/// stays non-const), so a class operand converts to token_sequence or info
+/// as static_cast would. In this order: a token sequence gives its tokens; a
+/// token itself; an operators or punctuator value its token(s); a reflection
+/// (also through a conversion function that is ambiguous or not accessible:
+/// the usual error of the conversion) one entity token, which is parsed as
+/// the splice [: r :] where it is injected. The compiler checks every
+/// operand at the call of an interpolator against __interpolable, with the
+/// type the operand has as written; the last branch is reached only by an
+/// operand of \(vs...) or \(vs...; sep) that passes that check but not as
+/// the const lvalue those pass on (a class whose conversion function to
+/// token_sequence is not const). The functions below call this one, not
+/// each other: their parameters are the checked ones (__ti_constant_value),
+/// and the operands are checked once, where the program interpolates them,
+/// not again inside <meta>.
 template <class _Tp> consteval token_sequence __interp_piece(_Tp &&__v) {
   using _Up = __remove_cvref(_Tp);
   if constexpr (__is_convertible(_Tp, token_sequence)) {
@@ -552,16 +560,15 @@ consteval __decorator_result __keep() { return __decorator_result{}; }
 /// or, if it is null, into the namespace that encloses the declaration (the
 /// outermost class).
 consteval __decorator_result __define_outside(token_sequence __ts,
-                                          __ti_info __ns = {}) {
+                                              __ti_info __ns = {}) {
   return __decorator_result{__decorator_action::define_outside, __ts.__info(),
-                          {}, {}, __ns};
+                            {}, {}, __ns};
 }
 
-/// std::meta::macro: a macro used after '@' on a consteval
-/// function that takes two token sequences and returns one; it declares the
-/// macro of the same name implemented by that function. Its argument says
-/// the call forms: none both, 'true' the receiver form, 'false' the plain
-/// one. Each expands to the decorator below that declares those forms.
+/// Declares the macro implemented by the consteval function __f (two token
+/// sequences in, one out), with the call forms __form: 0 both, 1 the
+/// receiver form, 2 the plain form. The macro of a static member function
+/// is a member of its class.
 consteval __decorator_result __declare_macro(__ti_info __f, int __form) {
   token_sequence __decl(__token_tag(),
                         __builtin_ti_token_reflection(11, __f, __form));
@@ -581,6 +588,12 @@ consteval __decorator_result __macro_receiver(__ti_info __f) {
 consteval __decorator_result __macro_plain(__ti_info __f) {
   return __declare_macro(__f, 2);
 }
+
+/// std::meta::macro: a macro used after '@' on a consteval function that
+/// takes two token sequences and returns one; it declares the macro of the
+/// same name implemented by that function. Its argument says the call
+/// forms: none both, 'true' the receiver form, 'false' the plain one. Each
+/// expands to the decorator above that declares those forms.
 consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
   if (__a.empty())
     return ^^{ @::std::meta::__macro_both };
@@ -592,8 +605,9 @@ consteval token_sequence __macro_select(token_sequence, token_sequence __a) {
 }
 consteval macro!(...) = __macro_select;
 
-/// What the compiler calls for code waiting for an instantiation (a macro
-/// call where declarations stand); std::meta::queue_injection in <meta>.
+/// The same as queue_injection(__seq) under a reserved name: what the
+/// compiler calls for code waiting for an instantiation (a macro call
+/// where declarations stand).
 consteval void __queue_injection(token_sequence __seq) {
   __builtin_ti_inject(0, __seq.__info());
 }

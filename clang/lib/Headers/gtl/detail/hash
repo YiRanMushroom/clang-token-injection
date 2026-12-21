@@ -6,17 +6,23 @@
 //
 //===----------------------------------------------------------------------===//
 
-// gtl/detail/hash: gtl::hash, gtl::hash_code, gtl::hash_combine (used by <gtl/hash_map>).
+// gtl/detail/hash: gtl::hash, gtl::hash_code and gtl::hash_combine (used by
+// <gtl/hash_map>).
 //
 // gtl::hash<K>, the default Hash of gtl::hash_map, tries in order:
-//   1. k.hash_code(), when the key has that member (give a class key a constexpr hash_code() const);
-//   2. hash_code(k) found by argument-dependent lookup (a constexpr free function next to the key's class);
-//   3. the built-in gtl::hash_code(k) overloads, for keys that cannot have members; deterministic, never hashing an
-//      address: integral types, enums, std::string / std::string_view (the characters), and (with reflection)
-//      std::meta::info (consteval: the compiler's hash of the reflection). gtl::hash_combine(seed, h) combines
-//      hashes for a user's hash_code().
+//   1. k.hash_code(), when the key has that member (give a class key a
+//      constexpr hash_code() const);
+//   2. hash_code(k) found by argument-dependent lookup (a constexpr free
+//      function next to the key's class);
+//   3. the built-in gtl::hash_code(k) overloads, for keys that cannot have
+//      members; deterministic, never hashing an address: integral types,
+//      enums, std::string / std::string_view (the characters), and (with
+//      reflection) std::meta::info (consteval: the compiler's hash of the
+//      reflection).
+// gtl::hash_combine(seed, h) combines hashes for a user's hash_code().
 
-#pragma once
+#ifndef GTL_DETAIL_HASH
+#define GTL_DETAIL_HASH
 
 #include <concepts>
 #include <cstddef>
@@ -30,85 +36,103 @@
 
 namespace gtl {
 
-    namespace __detail {
-        // FNV-1a, 64 bit
-        constexpr std::size_t __hash_bytes(std::string_view __s) {
-            std::uint64_t __h = 14695981039346656037ull;
-            for (char __c: __s) {
-                __h ^= static_cast<unsigned char>(__c);
-                __h *= 1099511628211ull;
-            }
-            return static_cast<std::size_t>(__h);
-        }
+namespace __detail {
+/// FNV-1a, 64 bit, of the characters of __s.
+constexpr std::size_t __hash_bytes(std::string_view __s) {
+  std::uint64_t __h = 14695981039346656037ull;
+  for (char __c : __s) {
+    __h ^= static_cast<unsigned char>(__c);
+    __h *= 1099511628211ull;
+  }
+  return static_cast<std::size_t>(__h);
+}
 
-        // splitmix64 finalizer: spreads consecutive integers over the table
-        constexpr std::size_t __mix(std::uint64_t __x) {
-            __x ^= __x >> 30;
-            __x *= 0xbf58476d1ce4e5b9ull;
-            __x ^= __x >> 27;
-            __x *= 0x94d049bb133111ebull;
-            __x ^= __x >> 31;
-            return static_cast<std::size_t>(__x);
-        }
-    }
+/// The splitmix64 finalizer: spreads consecutive integers over the table.
+constexpr std::size_t __mix(std::uint64_t __x) {
+  __x ^= __x >> 30;
+  __x *= 0xbf58476d1ce4e5b9ull;
+  __x ^= __x >> 27;
+  __x *= 0x94d049bb133111ebull;
+  __x ^= __x >> 31;
+  return static_cast<std::size_t>(__x);
+}
+} // namespace __detail
 
-    // The built-in hashes, deterministic and never hashing an address. Callable directly, e.g. to combine member
-    // hashes in a class's own hash_code(): return gtl::hash_combine(gtl::hash_code(name), gtl::hash_code(id));
-    template<class _Tp>
-        requires(std::is_integral_v<_Tp> || std::is_enum_v<_Tp>)
-    constexpr std::size_t hash_code(_Tp __v) {
-        if constexpr (std::is_enum_v<_Tp>)
-            return __detail::__mix(static_cast<std::uint64_t>(static_cast<std::underlying_type_t<_Tp>>(__v)));
-        else
-            return __detail::__mix(static_cast<std::uint64_t>(__v));
-    }
+/// The built-in hashes, deterministic and never hashing an address.
+/// Callable directly, e.g. to combine member hashes in a class's own
+/// hash_code():
+///   return gtl::hash_combine(gtl::hash_code(name), gtl::hash_code(id));
+template <class _Tp>
+  requires(std::is_integral_v<_Tp> || std::is_enum_v<_Tp>)
+constexpr std::size_t hash_code(_Tp __v) {
+  if constexpr (std::is_enum_v<_Tp>)
+    return __detail::__mix(static_cast<std::uint64_t>(
+        static_cast<std::underlying_type_t<_Tp>>(__v)));
+  else
+    return __detail::__mix(static_cast<std::uint64_t>(__v));
+}
 
-    // std::string and std::string_view (and string literals: the characters, not the address)
-    constexpr std::size_t hash_code(std::string_view __s) { return __detail::__hash_bytes(__s); }
+/// std::string and std::string_view (and string literals: the characters,
+/// not the address).
+constexpr std::size_t hash_code(std::string_view __s) {
+  return __detail::__hash_bytes(__s);
+}
 
 #if defined(__cpp_impl_reflection)
-    consteval std::size_t hash_code(std::meta::info __r) {
-        return std::meta::hash_of(__r);
-    }
+/// The compiler's hash of the reflection __r.
+consteval std::size_t hash_code(std::meta::info __r) {
+  return std::meta::hash_of(__r);
+}
 #endif
 
-    // the hash of a pair of values from the hash of the first (seed) and of the second (h); not symmetric
-    constexpr std::size_t hash_combine(std::size_t __seed, std::size_t __h) {
-        return __detail::__mix(__seed ^ (__h + 0x9e3779b97f4a7c15ull + (__seed << 6) + (__seed >> 2)));
-    }
+/// The hash of a pair of values from the hash of the first (__seed) and of
+/// the second (__h); not symmetric.
+constexpr std::size_t hash_combine(std::size_t __seed, std::size_t __h) {
+  return __detail::__mix(__seed ^
+                         (__h + 0x9e3779b97f4a7c15ull + (__seed << 6) +
+                          (__seed >> 2)));
+}
 
-    namespace __hash_lookup {
-        void hash_code() = delete; // so that the unqualified hash_code(k) below finds only ADL candidates
+namespace __hash_lookup {
+// So that the unqualified hash_code(k) below finds only ADL candidates.
+void hash_code() = delete;
 
-        template<class _Key>
-        concept __member_hash = requires(_Key const &__k) {
-            { __k.hash_code() } -> std::convertible_to<std::size_t>;
-        };
-        template<class _Key>
-        concept __adl_hash = requires(_Key const &__k) {
-            { hash_code(__k) } -> std::convertible_to<std::size_t>;
-        };
-        template<class _Key>
-        concept __gtl_hash = requires(_Key const &__k) {
-            { gtl::hash_code(__k) } -> std::convertible_to<std::size_t>;
-        };
+template <class _Key>
+concept __member_hash = requires(const _Key &__k) {
+  { __k.hash_code() } -> std::convertible_to<std::size_t>;
+};
+template <class _Key>
+concept __adl_hash = requires(const _Key &__k) {
+  { hash_code(__k) } -> std::convertible_to<std::size_t>;
+};
+template <class _Key>
+concept __gtl_hash = requires(const _Key &__k) {
+  { gtl::hash_code(__k) } -> std::convertible_to<std::size_t>;
+};
 
-        template<class _Key>
-        constexpr std::size_t __call(_Key const &__k) {
-            if constexpr (__member_hash<_Key>) return static_cast<std::size_t>(__k.hash_code());
-            else if constexpr (__adl_hash<_Key>) return static_cast<std::size_t>(hash_code(__k));
-            else return gtl::hash_code(__k);
-        }
-    }
+/// The hash of __k by the first of the three ways that applies.
+template <class _Key> constexpr std::size_t __call(const _Key &__k) {
+  if constexpr (__member_hash<_Key>)
+    return static_cast<std::size_t>(__k.hash_code());
+  else if constexpr (__adl_hash<_Key>)
+    return static_cast<std::size_t>(hash_code(__k));
+  else
+    return gtl::hash_code(__k);
+}
+} // namespace __hash_lookup
 
-    // the default Hash: k.hash_code(), else hash_code(k) by ADL, else gtl::hash_code(k)
-    template<class _Key>
-    struct hash {
-        constexpr std::size_t operator()(_Key const &__k) const
-            requires __hash_lookup::__member_hash<_Key> || __hash_lookup::__adl_hash<_Key> || __hash_lookup::__gtl_hash<_Key>
-        {
-            return __hash_lookup::__call(__k);
-        }
-    };
+/// The default Hash: k.hash_code(), else hash_code(k) by ADL, else
+/// gtl::hash_code(k).
+template <class _Key> struct hash {
+  constexpr std::size_t operator()(const _Key &__k) const
+    requires __hash_lookup::__member_hash<_Key> ||
+             __hash_lookup::__adl_hash<_Key> ||
+             __hash_lookup::__gtl_hash<_Key>
+  {
+    return __hash_lookup::__call(__k);
+  }
+};
 
 } // namespace gtl
+
+#endif // GTL_DETAIL_HASH

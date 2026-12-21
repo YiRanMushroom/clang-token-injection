@@ -13,6 +13,7 @@
 namespace std {
 namespace meta {
 
+/// The type of a reflection, the value of ^^x; the type itself is built in.
 using info = decltype(^^int);
 
 // Not defined; specialized per type whose values can be template arguments

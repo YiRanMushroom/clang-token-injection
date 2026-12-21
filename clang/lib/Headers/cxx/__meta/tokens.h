@@ -8,10 +8,10 @@
  *
  * Token sequences of token injection (P4380R1 plus extensions,
  * clang/docs/TokenInjection.rst), with -ftoken-injection: token_sequence,
- * token, token_kind, punctuator, id, str_lit, tokenize, is_joint, display_string_of,
- * source_text_of, the token queries, and what the compiler
- * calls for a token sequence literal ^^{ ... } (__tokens_literal, __interp
- * and friends).
+ * token, token_kind, punctuator, id, str_lit, tokenize, is_joint,
+ * display_string_of, source_text_of, the token queries, and what the
+ * compiler calls for a token sequence literal ^^{ ... } (__tokens_literal,
+ * __interp and friends).
  *
  * The compiler knows a token sequence as a reflection of a kind of its own
  * (ReflectionKind::TokenSequence); token_sequence and token are classes
@@ -58,6 +58,7 @@ namespace meta {
 
 using punctuator = __punctuator;
 
+/// What kind of token a token is (token_kind_of).
 enum class token_kind {
   identifier,
   keyword,
@@ -67,8 +68,7 @@ enum class token_kind {
   unknown
 };
 
-
-
+// The length of the NUL-terminated string __s.
 template <class _CharT>
 constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
   // One step for char (the constant evaluator runs __builtin_strlen itself).
@@ -79,7 +79,6 @@ constexpr __SIZE_TYPE__ __token_strlen(const _CharT *__s) {
     ++__n;
   return __n;
 }
-
 
 #if defined(__cpp_lib_string_view)
 using __token_text = string_view;
@@ -112,13 +111,13 @@ public:
 };
 #endif
 
-
 //===--------------------------------------------------------------------===//
 // Pieces of id, str_lit and tokenize: strings and integers. A string is
 // passed to the builtin as a pointer to its first character and its length,
 // anything else as it is (the builtin rejects what is not an integer).
 //===--------------------------------------------------------------------===//
 
+// char or char8_t, cv ignored: the character types of id and tokenize.
 template <class _Tp>
 inline constexpr bool __token_char =
     __is_same(__remove_cv(_Tp), char) || __is_same(__remove_cv(_Tp), char8_t);
@@ -131,11 +130,14 @@ inline constexpr bool __token_any_char =
     __is_same(__remove_cv(_Tp), char16_t) ||
     __is_same(__remove_cv(_Tp), char32_t);
 
+// A pointer to (or an array of) such characters: a NUL-terminated string.
 template <class _Tp>
 inline constexpr bool __token_cstring =
     (__is_pointer(__decay(_Tp)) && !__is_class(_Tp) &&
      __token_any_char<__remove_pointer(__decay(_Tp))>);
 
+// A class with data() and size() over such characters (string,
+// string_view).
 template <class _Tp>
 inline constexpr bool __token_string_object =
     __is_class(_Tp) && requires(const _Tp &__s) {
@@ -207,6 +209,7 @@ template <class... _Ts> consteval token str_lit(const _Ts &...__pieces) {
   return token(__token_tag(), __token_from_pieces<9>(__pieces...));
 }
 
+// std::integer_sequence without <utility>.
 template <class _Tp, _Tp... _Is> struct __token_index_seq {};
 
 /// tokenize's text pieces [_Begin, _End): one text, lexed once.
@@ -215,12 +218,12 @@ consteval token_sequence __tokenize_text(const _Ts &...__pieces) {
   if constexpr (_Begin == _End)
     return token_sequence();
   else
-    return []<__SIZE_TYPE__... _Is>(
-               __token_index_seq<__SIZE_TYPE__, _Is...>, const _Ts &...__p) {
+    return []<__SIZE_TYPE__... _Is>(__token_index_seq<__SIZE_TYPE__, _Is...>,
+                                     const _Ts &...__p) {
       return token_sequence(__token_tag(),
                             __token_from_pieces<10>(__p...[_Begin + _Is]...));
     }(__make_integer_seq<__token_index_seq, __SIZE_TYPE__, _End - _Begin>(),
-           __pieces...);
+      __pieces...);
 }
 
 /// tokenize from piece _Index on; the text pieces since _Begin are not lexed
@@ -307,6 +310,12 @@ consteval __token_text source_text_of(const token_sequence &__s) {
 // Diagnostics at tokens
 //===--------------------------------------------------------------------===//
 
+// The diagnostic __kind (0 error, 1 warning, 2 note) with the text __msg at
+// the first token of the sequence (a reflection of one) __s.
+consteval void __diag_at(info __s, int __kind, __token_text __msg) {
+  (void)__builtin_ti_token_seq(14, __s, __kind, __msg.data(), __msg.size());
+}
+
 /// A diagnostic at the first token of the sequence or token, where it was
 /// written (a token of a ^^{ } literal or of a macro argument), otherwise at
 /// the evaluation. Reported only by a constant evaluation that reports its
@@ -314,28 +323,25 @@ consteval __token_text source_text_of(const token_sequence &__s) {
 /// on, so that several errors can be reported; warning_at is
 /// -Wmeta-diagnostics.
 consteval void error_at(const token_sequence &__t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 0, __msg);
 }
+/// A warning at the first token of \p __t, as error_at.
 consteval void warning_at(const token_sequence &__t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 1, __msg);
 }
+/// A note at the first token of \p __t, as error_at.
 consteval void note_at(const token_sequence &__t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 2, __msg);
 }
+/// error_at, warning_at and note_at at the token \p __t.
 consteval void error_at(token __t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 0, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 0, __msg);
 }
 consteval void warning_at(token __t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 1, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 1, __msg);
 }
 consteval void note_at(token __t, __token_text __msg) {
-  (void)__builtin_ti_token_seq(14, __t.__info(), 2, __msg.data(),
-                               __msg.size());
+  __diag_at(__t.__info(), 2, __msg);
 }
 /// A note at the first token of \p __t whose text is pretty_string_of(__t):
 /// shows a sequence a macro made and where its tokens come from.
@@ -347,6 +353,7 @@ consteval void note_at(const token_sequence &__t) {
 // Token queries
 //===--------------------------------------------------------------------===//
 
+/// The kind of the token \p __t.
 consteval token_kind token_kind_of(token __t) {
   return static_cast<token_kind>(__builtin_ti_token_query(1, __t.__info()));
 }
@@ -377,19 +384,18 @@ consteval __token_text identifier_of(token __t) {
 }
 
 /// The primary spelling of a punctuator.
-// A template, so that in native code std::meta::native::symbol_of (found
-// along with this one by argument-dependent lookup on the enumeration) is
-// chosen.
+// A template for the reason symbol_of(operators) is (<__meta/names.h>).
 template <class = void> consteval __token_text symbol_of(punctuator __p) {
   return __token_text(__builtin_ti_token_text(3, static_cast<int>(__p)));
 }
 
-/// Whether __t is an entity token (made by interpolating a reflection, \(r);
-/// interpolating a constant reflection, \(reflect_constant(42)), gives one
-/// too) or a value token.
+/// Whether __t is an entity token: one made by interpolating a reflection,
+/// \(r); interpolating a constant reflection, \(reflect_constant(42)),
+/// gives one too.
 consteval bool is_entity_token(token __t) {
   return __builtin_ti_token_query(4, __t.__info());
 }
+/// Whether __t is a value token (constant_of gives its value).
 consteval bool is_value_token(token __t) {
   return __builtin_ti_token_query(5, __t.__info());
 }
@@ -417,7 +423,7 @@ consteval info constant_of(token __t) {
   return __builtin_ti_token_seq(12, __t.__info());
 }
 
-/// The value of the literal token __t (17): what reflect_constant gives for
+/// The value of the literal token __t: what reflect_constant gives for
 /// a number, character or bool literal, what reflect_constant_string gives
 /// for a string literal (of its character type); a std::meta::exception for
 /// any other token.
@@ -449,10 +455,10 @@ consteval void __report_tokens_of(info __r) {
 } // namespace meta
 } // namespace std
 
-/// __report_tokens(s): kept for the tests;
-/// prints a token sequence, a token, or a reflection of a token sequence as a
-/// note at the call. P4380R1 spells it
-/// std::constexpr_print_str(display_string_of(s)).
+/// __report_tokens(s): a note at the call with the text of s (a token
+/// sequence, a token, or a reflection of a token sequence), for the
+/// compiler's tests. A program writes
+/// std::constexpr_print_str(display_string_of(s)) (P4380R1).
 consteval void __report_tokens(const std::meta::token_sequence &__s) {
   std::meta::__report_tokens_of(__s.__info());
 }
