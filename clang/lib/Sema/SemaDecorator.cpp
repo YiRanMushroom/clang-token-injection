@@ -275,6 +275,13 @@ bool SemaDecorator::attachOnInstantiation(Decl *Entity, const Decl *Metafn,
   // instantiated before, its instantiation is over.
   const Decl *Pattern = TD->getTemplatedDecl()->getCanonicalDecl();
   InstantiationHooks[Pattern].push_back({Metafn, Loc});
+  // A class template's members read after this (its member function
+  // bodies) name what each specialization gets as members of a class that
+  // gains members when it is instantiated
+  // (CXXRecordDecl::hasAnyDependentBases): this->name is looked up there.
+  if (auto *RD = dyn_cast<CXXRecordDecl>(TD->getTemplatedDecl());
+      RD && !RD->hasAttr<TIGainsMembersAttr>())
+    RD->addAttr(TIGainsMembersAttr::CreateImplicit(S.Context));
   return true;
 }
 

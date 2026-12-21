@@ -709,6 +709,23 @@ bool SemaTokenInjection::hasAddedMember(const CXXRecordDecl *RD,
   return llvm::is_contained(It->second, Name);
 }
 
+const ClassTemplateSpecializationDecl *
+SemaTokenInjection::addedMemberOwner(const CXXScopeSpec &SS,
+                                     DeclarationName Name) {
+  if (!SS.isSet() || !Name.getAsIdentifierInfo())
+    return nullptr;
+  const auto *Spec = dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+      SemaRef.computeDeclContext(SS, /*EnteringContext=*/true));
+  if (!Spec || !Spec->isCompleteDefinition() ||
+      Spec->getSpecializationKind() == TSK_ExplicitSpecialization)
+    return nullptr;
+  // (A member list read for the specialization: the members are the copy's.)
+  const CXXRecordDecl *Pattern = classMembersRead(Spec);
+  if (!Pattern)
+    Pattern = Spec->getTemplateInstantiationPattern();
+  return Pattern && hasAddedMember(Spec, Pattern, Name) ? Spec : nullptr;
+}
+
 /// Whether one of the members \p Own overrides \p Bound, directly or
 /// through others: a call of \p Bound then dispatches to it.
 static bool overridesMethod(DeclContextLookupResult Own,
