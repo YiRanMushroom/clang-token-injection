@@ -356,9 +356,12 @@ public:
   /// true. An invalid receiver makes the call erroneous without evaluating
   /// it: the call is consumed and the result is false (one diagnostic, the
   /// receiver's).
+  /// With \p OrMember, the call of obj.name(...) among the macros declared
+  /// without '!' (MacroReceiver::OrMember).
   bool parseReceiverCall(SourceLocation Start, ExprResult Object,
                          SemaTokenInjection::MacroExpansion &Exp,
-                         ArrayRef<Token> GivenReceiver = {});
+                         ArrayRef<Token> GivenReceiver = {},
+                         bool OrMember = false);
 
   /// Evaluates the parsed call through SemaTokenInjection::ActOnMacroCall;
   /// no tokens if it is erroneous.
@@ -1219,7 +1222,8 @@ void TokenInjectionParser::MacroCallParser::annotateReceiverCallQualifier() {
 
 bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
     SourceLocation Start, ExprResult Object,
-    SemaTokenInjection::MacroExpansion &Exp, ArrayRef<Token> GivenReceiver) {
+    SemaTokenInjection::MacroExpansion &Exp, ArrayRef<Token> GivenReceiver,
+    bool OrMember) {
   Exp = {};
   bool IsArrow = P.Tok.is(tok::arrow);
   // A receiver in tokens that are not parsed (expandCallsIn()) is given; its
@@ -1252,6 +1256,7 @@ bool TokenInjectionParser::MacroCallParser::parseReceiverCall(
   }
   SemaTokenInjection::MacroReceiver Receiver;
   Receiver.IsArrow = IsArrow;
+  Receiver.OrMember = OrMember;
   Operands.push_back(Object.get());
   // The calls in the receiver are replaced by their results first.
   if (!Given)
@@ -1637,10 +1642,16 @@ bool TokenInjectionParser::collectLayerTokens(
 }
 
 bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
-  // '.' or '->', template_opt, a macro call name.
+  // '.' or '->', template_opt, a macro call name, or the name of a macro
+  // declared without '!'.
   unsigned I = P.GetLookAheadToken(1).is(tok::kw_template) ? 2 : 1;
-  if (!macroCallName(P, I, /*Bracketless=*/true))
-    return false;
+  bool Bang = macroCallName(P, I, /*Bracketless=*/true).has_value();
+  if (!Bang) {
+    const Token &Name = P.GetLookAheadToken(I);
+    if (Name.isNot(tok::identifier) || Name.isExpandDisabled() ||
+        !Name.getIdentifierInfo()->isTIPlainMacro())
+      return false;
+  }
   // The postfix-expression must have started where it is registered; a
   // suffix loop of something else (an Objective-C message, the recovery of
   // a constraint expression) does not splice.
@@ -1648,6 +1659,8 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
   if (!Scope ||
       (LHS.isUsable() && !beginsAt(LHS.get()->getBeginLoc(), Scope->Start)))
     return false;
+  if (!Bang)
+    return splicePlainReceiverCall(LHS, *Scope, I);
 
   // The call that onExpressionStatement() has chosen: stop here.
   if (StatementCall *SC = InnermostStatementCall;
@@ -1667,6 +1680,74 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
   Call.splice(Scope->Mark, MacroCallSite::CastExpression, Exp);
   Scope->Restarted = true;
   LHS = Scope->Restart();
+  return true;
+}
+
+static void plainCallAsBangCall(Preprocessor &PP, const Token &Name,
+                                bool HasArgs, SmallVectorImpl<Token> &Out);
+
+bool TokenInjectionParser::splicePlainReceiverCall(ExprResult &LHS,
+                                                   PostfixStartScope &Scope,
+                                                   unsigned NameIdx) {
+  Token Name = P.GetLookAheadToken(NameIdx);
+  if (!LHS.isUsable() || LHS.get()->containsErrors() ||
+      !P.Actions.TokenInjection().hasPlainReceiverMacros(
+          P.getCurScope(), Name.getIdentifierInfo(), Name.getLocation(),
+          LHS.get()))
+    return false;
+  // A receiver whose type depends on a template parameter makes the call
+  // wait for the instantiation (spec 3a.5), which is not implemented yet;
+  // the expression is read as the member access.
+  if (LHS.get()->isTypeDependent()) {
+    P.Diag(Name, diag::err_ti_plain_receiver_dependent)
+        << Name.getIdentifierInfo();
+    return false;
+  }
+  // The tokens as written: '.' or '->', 'template', the name, and the
+  // bracketed group after it.
+  SmallVector<Token, 16> Written;
+  for (unsigned I = 0; I <= NameIdx; ++I) {
+    Written.push_back(P.Tok);
+    P.ConsumeAnyToken();
+  }
+  SmallVector<Token, 16> Group;
+  SourceLocation End;
+  bool Unterminated = false;
+  bool HasArgs = parsePlainCallArguments(Group, End, Unterminated);
+  if (Unterminated) {
+    // Read again as written, not as a call.
+    Written[NameIdx].setFlag(Token::DisableExpand);
+    Written.append(Group.begin(), Group.end());
+    enterTokensBeforeCurrent(Written);
+    return false;
+  }
+  if (HasArgs)
+    P.ConsumeAnyToken(); // ')'
+  // Read as obj.name!(...), among the macros declared without '!'.
+  SmallVector<Token, 16> Call(Written.begin(), Written.end());
+  plainCallAsBangCall(P.PP, Name, HasArgs, Call);
+  Call.erase(Call.begin() + NameIdx);
+  Call.insert(Call.end(), Group.begin(), Group.end());
+  enterTokensBeforeCurrent(Call);
+  MacroCallParser Parser(*this);
+  SemaTokenInjection::MacroExpansion Exp;
+  if (!Parser.parseReceiverCall(Scope.Start, LHS, Exp, /*GivenReceiver=*/{},
+                                /*OrMember=*/true)) {
+    LHS = ExprError();
+    return true;
+  }
+  if (Exp.NoneAccepted) {
+    // No macro accepts them: the member access as written, the name not a
+    // call again.
+    P.ConsumeAnyToken();
+    Written[NameIdx].setFlag(Token::DisableExpand);
+    Written.append(Group.begin(), Group.end());
+    enterTokensBeforeCurrent(Written);
+    return false;
+  }
+  Parser.splice(Scope.Mark, MacroCallSite::CastExpression, Exp);
+  Scope.Restarted = true;
+  LHS = Scope.Restart();
   return true;
 }
 
@@ -2956,9 +3037,11 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     TIP.spliceTokens(Begin, rewritten(Written));
     Expr *Impl =
         HasEq && !Erroneous && !Deleted ? parseImplementation() : nullptr;
+    // A macro without '!' with a 'this' parameter has the receiver form
+    // under its own name (isPlainMacro).
     unsigned Form = IsOperator ? TIMacroAttr::OperatorForm
-                    : NoBang   ? TIMacroAttr::NoBangForm
                     : Receiver ? TIMacroAttr::ReceiverForm
+                    : NoBang   ? TIMacroAttr::NoBangForm
                                : TIMacroAttr::PlainForm;
     DS.setTIMacro(Form, Impl, AnyReceiver);
   }
@@ -3146,16 +3229,13 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     AddSemi = peek(Last + 1).isNot(tok::semi);
   }
 
-  /// A macro without '!' takes the parameters of 3.4, but for the receiver
-  /// form, which is not implemented yet (with -fexperimental-macro-support:
-  /// '(...)' only); a keyword name must be one that may name a macro.
+  /// A macro without '!' takes the parameters of 3.4 (with
+  /// -fexperimental-macro-support: '(...)' only); a keyword name must be one
+  /// that may name a macro.
   void checkForm() {
     if (NoBang && P.getLangOpts().ExperimentalMacroSupport &&
         !(CloseIdx == OpenIdx + 2 && peek(OpenIdx + 1).is(tok::ellipsis))) {
       P.Diag(peek(OpenIdx), diag::err_ti_plain_macro_params);
-      Erroneous = true;
-    } else if (NoBang && peek(OpenIdx + 1).is(tok::kw_this)) {
-      P.Diag(peek(OpenIdx + 1), diag::err_ti_plain_macro_receiver);
       Erroneous = true;
     }
     if (BadKeywordName) {

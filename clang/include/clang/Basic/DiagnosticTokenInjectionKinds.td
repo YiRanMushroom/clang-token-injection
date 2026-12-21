@@ -425,9 +425,9 @@ def err_ti_macro_decl_bad_impl : Error<
   "(std::meta::token_sequence, std::meta::token_sequence)'">;
 def err_ti_plain_macro_params : Error<
   "a macro declared without '!' takes the parameter list '(...)'">;
-def err_ti_plain_macro_receiver : Error<
-  "a macro declared without '!' with a 'this' parameter is not implemented "
-  "yet">;
+def err_ti_plain_receiver_dependent : Error<
+  "a call of the macro %0 declared without '!' whose receiver depends on a "
+  "template parameter is not implemented yet">;
 def err_ti_plain_macro_late : Error<
   "%0 is a macro declared without '!'%select{ that is not visible where the "
   "template is defined|, and not a call in an expansion of itself}1">;

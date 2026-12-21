@@ -49,6 +49,36 @@ static_assert(f() == 403);
 int dupl;                                             // expected-note {{previous}}
 consteval dupl(int) = clear_impl;                     // expected-error {{redefinition of 'dupl'}}
 
-// The receiver form is not implemented yet.
-struct S { int n; };
-consteval size(this const S &self) = clear_impl;      // expected-error {{a macro declared without '!' with a 'this' parameter is not implemented yet}}
+// The receiver form: obj.name(...), tried before the members.
+consteval seq size_impl(seq self, seq a) { return ^^{ (500 + \(reflect_constant(a.size()))) }; }
+namespace lib {
+struct S { int n; constexpr int size() const { return n; } constexpr int cap() const { return 7; } constexpr int width() const { return 8; } };
+// Found through the receiver's type.
+consteval width(this const S &self) = size_impl;
+}
+using lib::S;
+struct T { constexpr int size() const { return 1; } };
+consteval size(this const S &self) = size_impl;
+consteval size(this const S &self, int extra) = clear2_impl;
+
+constexpr S s{3};
+constexpr T t;
+static_assert(s.size() == 502);         // the macro: it accepts an S; gets ( )
+static_assert(s.size(4) == 203);        // the overload with an int
+static_assert((&s)->size() == 3);      // the receiver is &s, a pointer: the member
+static_assert(s.cap() == 7);            // no macro cap: the member
+static_assert(t.size() == 1);           // no size accepts a T: the member
+static_assert(s.width() == 502);        // through lib::S
+int e = size(1);                        // expected-error {{'size'}}
+
+// In a template, a receiver whose type depends on a template parameter makes
+// the call wait for the instantiation, which is not implemented yet.
+template <class U> constexpr int g(const U &u) {
+  return u.size();                      // expected-error {{a call of the macro 'size' declared without '!' whose receiver depends on a template parameter is not implemented yet}}
+}
+template <class U> constexpr int h(const U &u) {
+  return u.width();                     // a macro only through lib::S: known at the instantiation
+}
+int hs = h(s);                          // expected-error@-2 {{a call of the macro 'width' declared without '!' whose receiver depends on a template parameter is not implemented yet}} expected-note {{in instantiation of}}
+template <class U> constexpr int k(const U &u) { return u.cap(); }
+static_assert(k(s) == 7);               // no macro cap
