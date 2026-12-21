@@ -137,7 +137,7 @@ template <> struct __token_ops<std::meta::native::token_sequence> {
   }
   /// The token past the end (the compiler makes it the end of an empty
   /// token_sequence).
-  static token past_end() { return token(std::meta::native::info(), 0); }
+  static token past_end() { return token(); }
   static void error_at(token __t, std::string_view __msg) {
     std::meta::native::error_at(__t, __msg);
   }

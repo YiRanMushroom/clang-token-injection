@@ -37,9 +37,9 @@ export constexpr auto legacy_ctx = std::meta::current_preprocessor_context();  /
 export constexpr auto legacy_macros_again = legacy_macros;
 
 // gtl::import_macro: function-like, object-like, variadic; exported.
-consteval { queue_injection(gtl::import_macro(legacy_macros, "DECLARE_HANDLE", "declare_handle2", true)); }
-consteval { queue_injection(gtl::import_macro(legacy_macros, "LEGACY_ONLY", "legacy_only", true)); }
-consteval { queue_injection(gtl::import_macro(legacy_macros, "SUM", "sum", true)); }
+consteval { queue_injection(gtl::import_macro(legacy_macros, "DECLARE_HANDLE", "declare_handle2", {.exported = true})); }
+consteval { queue_injection(gtl::import_macro(legacy_macros, "LEGACY_ONLY", "legacy_only", {.exported = true})); }
+consteval { queue_injection(gtl::import_macro(legacy_macros, "SUM", "sum", {.exported = true})); }
 consteval { queue_injection(gtl::import_macro(legacy_macros, "SUM", "local_sum")); }
 static_assert(local_sum!(1, 2) == 3);
 

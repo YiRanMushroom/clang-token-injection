@@ -26,6 +26,10 @@ void glBegin(unsigned mode);
 static_assert(std::same_as<decltype(gtl::imported_macro::macro), std::string>);   // the preprocessor macro's name
 static_assert(std::same_as<decltype(gtl::imported_macro::name), std::string>);    // the name declared for it
 static_assert(!gtl::import_options{}.exported && gtl::import_options{.exported = true}.exported);
+// The scope defaults to where the options are made: the calling block's scope.
+namespace in_ns {
+consteval { if (gtl::import_options{}.scope != ^^in_ns) throw 0; }
+}
 // imported_macro has the two members only.
 static_assert(std::meta::nonstatic_data_members_of(^^gtl::imported_macro, std::meta::access_context::unchecked()).size() == 2);
 

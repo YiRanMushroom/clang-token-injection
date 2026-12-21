@@ -520,6 +520,14 @@ public:
   }
   constexpr ~__wire_data() { __destroy(); }
 
+  /// What the value is: one arithmetic value, one string or a list (each of
+  /// a moved-from wire_data throws bad_wire).
+  constexpr bool is_number() const {
+    __kind __k = __get_kind();
+    return __k != __kind::__str && __k != __kind::__lst;
+  }
+  constexpr bool is_string() const { return __get_kind() == __kind::__str; }
+  constexpr bool is_list() const { return __get_kind() == __kind::__lst; }
   /// The value as _Tp (arithmetic, exactly representable; or std::string).
   template <class _Tp> constexpr _Tp as() const;
   /// The length of the list.

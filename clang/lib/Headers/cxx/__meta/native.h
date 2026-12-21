@@ -844,18 +844,36 @@ consteval _Rp __native_call_impl(const char *__fn,
 }
 
 namespace native {
+class info;
+class token;
+class token_sequence;
+class access_context;
+/// Makes the handles (info, token, token_sequence, access_context) from the
+/// compiler's raw values. Their constructors from raw values are private,
+/// so that a program cannot make a handle the compiler did not give it.
+/// Defined after the classes (native_query.h).
+struct __handles {
+  static constexpr info __info(unsigned long long __h) noexcept;
+  static constexpr token __token(unsigned long long __h) noexcept;
+  static constexpr token_sequence __sequence(unsigned long long __h) noexcept;
+  static constexpr access_context __access(unsigned long long __scope,
+                                           unsigned long long __cls) noexcept;
+};
+
 /// A reflection in native code, valid only during the native call in
 /// which it was obtained; info{} is the null reflection. The rest of
 /// std::meta::native: native_query.h.
 class info {
+  friend struct __handles;
   unsigned long long __h_ = 0;
   /// The low bits of a handle tell equal reflections apart (a type's
   /// spelling); comparisons and hashing leave them out.
   static constexpr int __value_bits = 21;
 
+  constexpr explicit info(unsigned long long __h, int) noexcept : __h_(__h) {}
+
 public:
   constexpr info() noexcept = default;
-  constexpr explicit info(unsigned long long __h, int) noexcept : __h_(__h) {}
   constexpr unsigned long long __handle() const noexcept { return __h_; }
   /// What equal reflections share.
   constexpr unsigned long long __identity() const noexcept {

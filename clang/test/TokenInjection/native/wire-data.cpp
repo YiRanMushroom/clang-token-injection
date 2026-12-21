@@ -69,6 +69,29 @@ static_assert(throws_bad_wire([] { return wire_data(1).size(); }));
 static_assert(throws_bad_wire([] { return wire_data(1)[0]; }));
 static_assert(throws_bad_wire([] { return wire_data::list({wire_data(1)})[1]; }));
 
+// What a wire_data holds.
+static_assert(wire_data(1).is_number() && wire_data(2.5).is_number() &&
+              wire_data((unsigned __int128)1 << 100).is_number());
+static_assert(!wire_data(1).is_string() && !wire_data(1).is_list());
+static_assert(wire_data("s").is_string() && !wire_data("s").is_number());
+static_assert(wire_data::list({}).is_list() &&
+              wire_data::list({wire_data(1)}).is_list());
+static_assert(throws_bad_wire([] {
+  wire_data d(1);
+  wire_data e(std::move(d));
+  return d.is_number();
+}));
+
+// The handles of native code are made only from what the compiler gives:
+// their constructors from raw values are not accessible.
+namespace nat = std::meta::native;
+template <class T, class... A> concept makes = requires(A... a) { T(a...); };
+static_assert(!makes<nat::info, unsigned long long, int> &&
+              !makes<nat::token, nat::info, int> &&
+              !makes<nat::token_sequence, nat::info, int> &&
+              !makes<nat::access_context, nat::info, nat::info, int>);
+static_assert(makes<nat::info> && makes<nat::token> && makes<nat::token_sequence>);
+
 // Lists; copying copies all of it.
 static_assert([] {
   wire_data d = wire_data::list({wire_data(1), wire_data("two"),

@@ -60,12 +60,6 @@ struct keep_name {
   }
 };
 
-/// Options of import_c_macros: exported, whether the declared macros are
-/// exported from the module.
-struct import_options {
-  bool exported = false;
-};
-
 namespace __macros {
 
 /// __s without its leading and trailing spaces.
@@ -481,15 +475,14 @@ __declare(std::meta::info __defs, const imported_macro &__im,
 ///     their results use that are declared in the global namespace and not
 ///     exported (export using ::name; where the block stands); the results
 ///     write them qualified (::N::name), so that they work for the importer.
-/// __scope: leave it; the default is the calling block's scope.
+///   - __options.scope: leave it; the default is the calling block's scope.
 template <class _Select = select_all, class _Rename = keep_name>
 consteval std::vector<imported_macro>
 import_c_macros(std::meta::info __defs, _Select __select = {},
-                _Rename __rename = {}, import_options __options = {},
-                std::meta::info __scope =
-                    std::meta::access_context::current().scope()) {
+                _Rename __rename = {}, import_options __options = {}) {
   auto __all = std::meta::preprocessor_definitions(__defs);
   bool __exported = __options.exported;
+  std::meta::info __scope = __options.scope;
   std::vector<imported_macro> __result;
   __result.reserve(__all.size());
   // By index in __result: how each macro is declared.

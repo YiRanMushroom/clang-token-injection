@@ -26,17 +26,21 @@
 // throw makes the evaluation ill-formed (not a constant expression), which is
 // the intended error.
 //
-// API, the std::map operations without node handles, allocators and
-// heterogeneous lookup: begin/end/cbegin/cend, size, empty, clear, find,
-// contains, count, equal_range, lower_bound, upper_bound, operator[], at,
-// insert (value, range, initializer_list), insert_or_assign, emplace,
-// try_emplace, erase (key, iterator, range), swap, ==. Keys are compared with
-// Compare. Of equal keys in one inserted range, the first is inserted, as
-// std::map does.
+// API, the std::map operations without node handles and allocators:
+// begin/end/cbegin/cend, size, empty, clear, find, contains, count,
+// equal_range, lower_bound, upper_bound, operator[], at, insert (value, range,
+// initializer_list), insert_or_assign, emplace, try_emplace, erase (key,
+// iterator, range), swap, ==. Keys are compared with Compare. Of equal keys
+// in one inserted range, the first is inserted, as std::map does.
+// Heterogeneous lookup, as std::map's: when Compare::is_transparent is a type
+// (std::less<> is), the lookups and erase also take any value that Compare
+// compares with a key: gtl::map<std::string, V, std::less<>>::find("x") makes
+// no std::string.
 
 #ifndef GTL_MAP
 #define GTL_MAP
 
+#include <concepts>
 #include <cstddef>
 #include <functional>
 #include <initializer_list>
@@ -61,6 +65,15 @@ public:
 
 private:
   using __entry_vector = vector<value_type, false>;
+
+  /// A value that the heterogeneous lookup takes in place of a key.
+  template <class _Kx>
+  static constexpr bool __lookup_key =
+      requires { typename _Compare::is_transparent; } &&
+      requires(const _Kx &__k, const _Key &__key) {
+        { _Compare{}(__k, __key) } -> std::convertible_to<bool>;
+        { _Compare{}(__key, __k) } -> std::convertible_to<bool>;
+      };
 
 public:
   consteval map() = default;
@@ -93,69 +106,114 @@ public:
   consteval const_iterator upper_bound(const _Key &__k) const {
     return begin() + __partition_point(__k, true);
   }
-
-  consteval iterator find(const _Key &__k) {
-    auto __it = lower_bound(__k);
-    return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval iterator lower_bound(const _Kx &__k) {
+    return begin() + __partition_point(__k, false);
   }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const_iterator lower_bound(const _Kx &__k) const {
+    return begin() + __partition_point(__k, false);
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval iterator upper_bound(const _Kx &__k) {
+    return begin() + __partition_point(__k, true);
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const_iterator upper_bound(const _Kx &__k) const {
+    return begin() + __partition_point(__k, true);
+  }
+
+  consteval iterator find(const _Key &__k) { return begin() + __index_of(__k); }
   consteval const_iterator find(const _Key &__k) const {
-    auto __it = lower_bound(__k);
-    return __it != end() && !_Compare{}(__k, __it->first) ? __it : end();
+    return begin() + __index_of(__k);
   }
   consteval bool contains(const _Key &__k) const {
-    return find(__k) != end();
+    return __index_of(__k) != size();
   }
   consteval size_type count(const _Key &__k) const {
     return contains(__k) ? 1 : 0;
   }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval iterator find(const _Kx &__k) {
+    return begin() + __index_of(__k);
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const_iterator find(const _Kx &__k) const {
+    return begin() + __index_of(__k);
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval bool contains(const _Kx &__k) const {
+    return __index_of(__k) != size();
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval size_type count(const _Kx &__k) const {
+    return contains(__k) ? 1 : 0;
+  }
 
   consteval _Tp &at(const _Key &__k) {
-    auto __it = find(__k);
-    if (__it == end())
-      throw std::out_of_range("no such key");
-    return __it->second;
+    return __entries_[__index_or_throw(__k)].second;
   }
   consteval const _Tp &at(const _Key &__k) const {
-    auto __it = find(__k);
-    if (__it == end())
-      throw std::out_of_range("no such key");
-    return __it->second;
+    return __entries_[__index_or_throw(__k)].second;
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval _Tp &at(const _Kx &__k) {
+    return __entries_[__index_or_throw(__k)].second;
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval const _Tp &at(const _Kx &__k) const {
+    return __entries_[__index_or_throw(__k)].second;
   }
 
   consteval _Tp &operator[](const _Key &__k) {
-    return try_emplace(__k).first->second;
+    return __try_emplace(__k).first->second;
+  }
+  consteval _Tp &operator[](_Key &&__k) {
+    return __try_emplace(std::move(__k)).first->second;
   }
 
   template <class... _Args>
-  consteval std::pair<iterator, bool> try_emplace(_Key __k,
+  consteval std::pair<iterator, bool> try_emplace(const _Key &__k,
                                                   _Args &&...__args) {
-    auto __it = lower_bound(__k);
-    if (__it != end() && !_Compare{}(__k, __it->first))
-      return {__it, false};
-    return {__entries_.emplace(__it, std::piecewise_construct,
-                               std::forward_as_tuple(std::move(__k)),
-                               std::forward_as_tuple(
-                                   std::forward<_Args>(__args)...)),
-            true};
+    return __try_emplace(__k, std::forward<_Args>(__args)...);
+  }
+  template <class... _Args>
+  consteval std::pair<iterator, bool> try_emplace(_Key &&__k,
+                                                  _Args &&...__args) {
+    return __try_emplace(std::move(__k), std::forward<_Args>(__args)...);
   }
   consteval std::pair<iterator, bool> insert(const value_type &__v) {
     return try_emplace(__v.first, __v.second);
   }
   template <class _Mp>
-  consteval std::pair<iterator, bool> insert_or_assign(_Key __k, _Mp &&__m) {
-    auto __it = lower_bound(__k);
-    if (__it == end() || _Compare{}(__k, __it->first))
-      return try_emplace(std::move(__k), std::forward<_Mp>(__m));
-    __it->second = std::forward<_Mp>(__m);
-    return {__it, false};
+  consteval std::pair<iterator, bool> insert_or_assign(const _Key &__k,
+                                                       _Mp &&__m) {
+    return __insert_or_assign(__k, std::forward<_Mp>(__m));
+  }
+  template <class _Mp>
+  consteval std::pair<iterator, bool> insert_or_assign(_Key &&__k,
+                                                       _Mp &&__m) {
+    return __insert_or_assign(std::move(__k), std::forward<_Mp>(__m));
   }
 
-  consteval size_type erase(const _Key &__k) {
-    auto __it = find(__k);
-    if (__it == end())
-      return 0;
-    __entries_.erase(__it);
-    return 1;
+  consteval size_type erase(const _Key &__k) { return __erase_key(__k); }
+  /// Not for an iterator, which erases the element it points to.
+  template <class _Kx>
+    requires __lookup_key<_Kx> &&
+             (!std::is_convertible_v<const _Kx &, iterator>) &&
+             (!std::is_convertible_v<const _Kx &, const_iterator>)
+  consteval size_type erase(const _Kx &__k) {
+    return __erase_key(__k);
   }
   consteval iterator erase(const_iterator __pos) {
     return __entries_.erase(__pos);
@@ -189,14 +247,73 @@ public:
   equal_range(const _Key &__k) const {
     return {lower_bound(__k), upper_bound(__k)};
   }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval std::pair<iterator, iterator> equal_range(const _Kx &__k) {
+    return {lower_bound(__k), upper_bound(__k)};
+  }
+  template <class _Kx>
+    requires __lookup_key<_Kx>
+  consteval std::pair<const_iterator, const_iterator>
+  equal_range(const _Kx &__k) const {
+    return {lower_bound(__k), upper_bound(__k)};
+  }
   friend consteval bool operator==(const map &__a, const map &__b) {
     return __a.__entries_ == __b.__entries_;
   }
 
 private:
+  /// The index of __k's element, or size() if there is none.
+  template <class _Kx> consteval size_type __index_of(const _Kx &__k) const {
+    size_type __i = __partition_point(__k, false);
+    return __i != size() && !_Compare{}(__k, __entries_[__i].first) ? __i
+                                                                   : size();
+  }
+  /// The index of __k's element, for at(): std::out_of_range if there is
+  /// none.
+  template <class _Kx>
+  consteval size_type __index_or_throw(const _Kx &__k) const {
+    size_type __i = __index_of(__k);
+    if (__i == size())
+      throw std::out_of_range("no such key");
+    return __i;
+  }
+  /// try_emplace with the key __k (a _Key, copied or moved in).
+  template <class _Kp, class... _Args>
+  consteval std::pair<iterator, bool> __try_emplace(_Kp &&__k,
+                                                    _Args &&...__args) {
+    auto __it = lower_bound(__k);
+    if (__it != end() && !_Compare{}(__k, __it->first))
+      return {__it, false};
+    return {__entries_.emplace(__it, std::piecewise_construct,
+                               std::forward_as_tuple(std::forward<_Kp>(__k)),
+                               std::forward_as_tuple(
+                                   std::forward<_Args>(__args)...)),
+            true};
+  }
+  /// insert_or_assign in one search: __try_emplace uses __m only when it
+  /// inserts.
+  template <class _Kp, class _Mp>
+  consteval std::pair<iterator, bool> __insert_or_assign(_Kp &&__k,
+                                                         _Mp &&__m) {
+    auto __r = __try_emplace(std::forward<_Kp>(__k), std::forward<_Mp>(__m));
+    if (!__r.second)
+      __r.first->second = std::forward<_Mp>(__m);
+    return __r;
+  }
+  /// erase(__k): the number of elements erased, 0 or 1.
+  template <class _Kx> consteval size_type __erase_key(const _Kx &__k) {
+    size_type __i = __index_of(__k);
+    if (__i == size())
+      return 0;
+    __entries_.erase(begin() + __i);
+    return 1;
+  }
+
   /// Binary search: the number of elements with key < __k (with __upper:
   /// key <= __k).
-  consteval size_type __partition_point(const _Key &__k, bool __upper) const {
+  template <class _Kx>
+  consteval size_type __partition_point(const _Kx &__k, bool __upper) const {
     size_type __lo = 0, __hi = __entries_.size();
     while (__lo < __hi) {
       size_type __mid = __lo + (__hi - __lo) / 2;

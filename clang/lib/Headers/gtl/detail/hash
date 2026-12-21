@@ -19,6 +19,11 @@
 //      enums, std::string / std::string_view (the characters), and (with
 //      reflection) std::meta::info (consteval: the compiler's hash of the
 //      reflection).
+// gtl::hash<K> of a key hashed as its text (std::string, std::string_view,
+// gtl::string: the third way, through std::string_view) is transparent: it
+// also hashes anything that converts to std::string_view, with the same
+// result for the same text, so that gtl::hash_map<std::string, V>::find("x")
+// makes no std::string.
 // gtl::hash_combine(seed, h) combines hashes for a user's hash_code().
 
 #ifndef GTL_DETAIL_HASH
@@ -110,6 +115,17 @@ concept __gtl_hash = requires(const _Key &__k) {
   { gtl::hash_code(__k) } -> std::convertible_to<std::size_t>;
 };
 
+/// A key hashed as its text: by the third way, through std::string_view.
+template <class _Key>
+concept __by_text = !__member_hash<_Key> && !__adl_hash<_Key> &&
+                    std::is_convertible_v<const _Key &, std::string_view>;
+
+/// is_transparent, for the hash of a key hashed as its text.
+template <bool _Text> struct __transparent {};
+template <> struct __transparent<true> {
+  using is_transparent = void;
+};
+
 /// The hash of __k by the first of the three ways that applies.
 template <class _Key> constexpr std::size_t __call(const _Key &__k) {
   if constexpr (__member_hash<_Key>)
@@ -122,14 +138,24 @@ template <class _Key> constexpr std::size_t __call(const _Key &__k) {
 } // namespace __hash_lookup
 
 /// The default Hash: k.hash_code(), else hash_code(k) by ADL, else
-/// gtl::hash_code(k).
-template <class _Key> struct hash {
+/// gtl::hash_code(k). For a key hashed as its text, also any text.
+template <class _Key>
+struct hash
+    : __hash_lookup::__transparent<__hash_lookup::__by_text<_Key>> {
   constexpr std::size_t operator()(const _Key &__k) const
     requires __hash_lookup::__member_hash<_Key> ||
              __hash_lookup::__adl_hash<_Key> ||
              __hash_lookup::__gtl_hash<_Key>
   {
     return __hash_lookup::__call(__k);
+  }
+  /// The hash of the text __t: the hash of a key with that text.
+  template <class _Text>
+    requires __hash_lookup::__by_text<_Key> &&
+             (!std::is_same_v<_Text, _Key>) &&
+             std::is_convertible_v<const _Text &, std::string_view>
+  constexpr std::size_t operator()(const _Text &__t) const {
+    return gtl::hash_code(std::string_view(__t));
   }
 };
 

@@ -30,7 +30,7 @@ export consteval seq declare_handle(seq, seq args) {
 }
 
 // the same macro under another name, written with the helper:
-consteval { queue_injection(gtl::import_macro(legacy_macros, "DECLARE_HANDLE", "declare_handle2", true)); }
+consteval { queue_injection(gtl::import_macro(legacy_macros, "DECLARE_HANDLE", "declare_handle2", {.exported = true})); }
 
 //--- use.cpp
 // expected-no-diagnostics
