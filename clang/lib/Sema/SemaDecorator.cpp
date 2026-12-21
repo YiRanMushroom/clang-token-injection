@@ -4109,10 +4109,13 @@ SemaDecorator::takeSubstitutionResults(const Decl *Spec) {
 
 void SemaDecorator::forEachSaved(
     llvm::function_ref<void(const Saved &)> F) const {
-  for (const auto &Waiting : SubstitutionResults)
-    S.Diag(Waiting.second.front().Site,
-           diag::err_ti_on_substitution_result_unsupported)
-        << 1;
+  if (!std::exchange(DiagnosedWaitingResults, true))
+    for (const auto &Waiting : SubstitutionResults)
+      S.Diag(Waiting.second.front().Site,
+             diag::err_ti_on_substitution_result_unsupported)
+          << 1;
+  for (const auto &[Field, Pattern] : S.TokenInjection().givenFieldPatterns())
+    F(Saved{SavedKind::GivenFieldPattern, Field, Pattern});
   auto Hooks = [&](SavedKind Kind, const Decl *Entity, const auto &V) {
     for (const auto &[Metafn, Loc] : V)
       if (!ReadHooks.count({Entity, Metafn})) {
@@ -4237,6 +4240,11 @@ void SemaDecorator::addSaved(const Saved &E) {
   }
   case SavedKind::ClassWithBases:
     llvm_unreachable("read by its ID (addImportedClassWithBases)");
+  case SavedKind::GivenFieldPattern:
+    S.TokenInjection().noteGivenFieldPattern(
+        cast<FieldDecl>(E.Entity),
+        cast<FieldDecl>(const_cast<Decl *>(E.Metafn)));
+    return;
   }
 }
 
