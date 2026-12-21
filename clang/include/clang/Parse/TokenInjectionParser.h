@@ -709,9 +709,9 @@ public:
   /// Makes \p Toks, then the current token, the next tokens, and goes to the
   /// first.
   void enterTokensBeforeCurrent(SmallVectorImpl<Token> &Toks);
-  /// Where a static block may not be a member: 0 in a local class, 1 in an
-  /// unnamed class (or in a class nested in one); none elsewhere.
-  std::optional<unsigned> staticBlockForbiddenScope() const;
+  /// Whether a static block here is a member of a local class (or of a class
+  /// nested in one), which has no static data member to run it.
+  bool inLocalClass() const;
   /// A name for the next static block here, in \p Name and as an
   /// identifier, that names nothing yet.
   IdentifierInfo *nextStaticBlockName(std::string &Name);

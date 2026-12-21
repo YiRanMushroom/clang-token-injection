@@ -2030,6 +2030,12 @@ bool Sema::ShouldWarnIfUnusedFileScopedDecl(const DeclaratorDecl *D) const {
     if (!isMainFileLoc(VD->getLocation()))
       return false;
 
+    // gcpp: the member that runs a static block is used, and its class may
+    // get a name for linkage only after it (spec 16d).
+    if (TokenInjectionPtr &&
+        TokenInjectionPtr->isStaticBlockRunner(VD->getLocation()))
+      return false;
+
     if (Context.DeclMustBeEmitted(VD))
       return false;
 
@@ -8105,7 +8111,11 @@ NamedDecl *Sema::ActOnVariableDeclarator(
               break;
             }
             const CXXRecordDecl *ParentDecl = dyn_cast<CXXRecordDecl>(Ctxt);
-            if (ParentDecl && !ParentDecl->getDeclName()) {
+            // gcpp: the member that runs a static block may be in an unnamed
+            // class (spec 16d).
+            if (ParentDecl && !ParentDecl->getDeclName() &&
+                !(getLangOpts().TokenInjection &&
+                  TokenInjection().isStaticBlockRunner(D.getIdentifierLoc()))) {
               AnonStruct = ParentDecl;
               break;
             }
@@ -15701,7 +15711,11 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
     return;
   }
 
-  DiagnoseUniqueObjectDuplication(var);
+  // gcpp: not for the member that runs a static block, which is implicit and
+  // whose class may get a name for linkage only after it (spec 16d).
+  if (!(TokenInjectionPtr &&
+        TokenInjectionPtr->isStaticBlockRunner(var->getLocation())))
+    DiagnoseUniqueObjectDuplication(var);
 
   // Require the destructor.
   if (!type->isDependentType())
@@ -15712,8 +15726,10 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   // module. For named modules, discardable inline variables may be deferred
   // until they are odr-used. Non-inline variables that must be emitted,
   // including those with side-effecting initialization, must still be emitted
-  // even if they have internal linkage.
-  if (Context.DeclMustBeEmitted(var) && !ModuleScopes.empty()) {
+  // even if they have internal linkage. gcpp: the module scope first, so that
+  // outside a module the linkage of the class of a static block's member is
+  // not computed before a typedef names it (spec 16d).
+  if (!ModuleScopes.empty() && Context.DeclMustBeEmitted(var)) {
     GVALinkage Linkage = Context.GetGVALinkageForVariable(var);
     if (ModuleScopes.back().Module->isHeaderLikeModule() ||
         !isDiscardableGVALinkage(Linkage) ||
