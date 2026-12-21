@@ -94,6 +94,17 @@ template <class... Ts> struct MK {
 };
 MK<int> mk; // expected-note {{in instantiation of template class 'MK<int>' requested here}}
 
+// A block-scope function declaration in a function template: rewritten for
+// each instantiation of the code around it, before the code after it.
+template <class T> constexpr bool local_rewrite() {
+  int local(@count_too T v);
+  int local_macro(@lead! T v);
+  return std::is_same_v<decltype(local), int(T, int)> &&
+         std::is_same_v<decltype(local_macro), int(int, T)>;
+}
+static_assert(local_rewrite<long>());
+static_assert(local_rewrite<char>());
+
 // A pack: the decorator receives the parameter-declaration's tokens once; kept,
 // it stands for the parameters of its expansion, discarded, for none.
 template <class... Ts> struct K {
