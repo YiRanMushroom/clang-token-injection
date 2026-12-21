@@ -75,13 +75,31 @@ static_assert(s.width() == 502);        // through lib::S
 int e = size(s);                        // expected-error {{'size' is declared only for calls with a receiver}}
 
 // In a template, a receiver whose type depends on a template parameter makes
-// the call wait for the instantiation, which is not implemented yet.
-template <class U> constexpr int g(const U &u) {
-  return u.size();                      // expected-error {{a call of the macro 'size' declared without '!' whose receiver depends on a template parameter is not implemented yet}}
-}
-template <class U> constexpr int h(const U &u) {
-  return u.width();                     // a macro only through lib::S: known at the instantiation
-}
-int hs = h(s);                          // expected-error@-2 {{a call of the macro 'width' declared without '!' whose receiver depends on a template parameter is not implemented yet}} expected-note {{in instantiation of}}
+// the call wait for the instantiation: the macros visible at the definition
+// and those found through the known type are tried before the member.
+template <class U> constexpr int g(const U &u) { return u.size(); }
+static_assert(g(s) == 502);             // size accepts an S
+static_assert(g(t) == 1);               // no size accepts a T: the member
+template <class U> constexpr int g2(const U &u) { return u.size(4); }
+static_assert(g2(s) == 203);            // the overload with an int; gets ( 4 )
+template <class U> constexpr int h(const U &u) { return u.width(); }
+static_assert(h(s) == 502);             // through lib::S, known at the instantiation
 template <class U> constexpr int k(const U &u) { return u.cap(); }
 static_assert(k(s) == 7);               // no macro cap
+template <class U> constexpr int bare(const U &u) { return u.size; }
+static_assert(bare(s) == 500);          // no '(' after the name: no arguments
+
+// A receiver of the class being defined waits too.
+consteval seq tag_impl(seq self, seq a) { return ^^{ 600 }; }
+consteval tag(this ...) = tag_impl;     // accepts any receiver
+template <class X> struct CI {
+  constexpr int tag() const { return 9; }
+  constexpr int viaThis() const { return this->tag(); }   // the macro: the receiver is this
+  constexpr int viaObj() const { return (*this).tag(); }
+};
+static_assert(CI<int>{}.viaThis() == 600 && CI<int>{}.viaObj() == 600);
+
+// The arguments of a waiting call are expressions, as an operator's operands.
+template <class U> constexpr int ty(const U &u) {
+  return u.size(int);   // expected-error {{a type as an argument of a call of the macro 'size' declared without '!' whose receiver depends on a template parameter is not implemented yet}}
+}

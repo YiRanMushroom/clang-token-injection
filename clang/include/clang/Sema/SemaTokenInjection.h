@@ -395,12 +395,23 @@ public:
   /// receiver's type (spec 3.10).
   bool hasPlainReceiverMacros(Scope *Sc, IdentifierInfo *Name,
                               SourceLocation NameLoc, Expr *Object);
-  /// At an instantiation, obj.name whose receiver depended on a template
-  /// parameter and has the type \p ObjectType now: whether a macro declared
-  /// without '!' with a 'this' parameter is found through that type, which
-  /// is diagnosed (the call does not wait yet).
-  bool diagnosePlainReceiverAtInstantiation(QualType ObjectType,
-                                            const DeclarationNameInfo &Name);
+  /// \name obj.name(...) at an instantiation (spec 3.10, 3a.5)
+  /// A member access of the name \p Name whose object depended on a
+  /// template parameter is \p Object now: the macros declared without '!'
+  /// that ordinary lookup finds where the template is defined and those
+  /// found through \p Object's type are tried before the member.
+  ///@{
+  /// Whether there are such macros with a 'this' parameter.
+  bool hasPlainReceiverMacrosAtInstantiation(Expr *Object,
+                                             const DeclarationNameInfo &Name);
+  /// The call with the arguments \p Args (none and no brackets with
+  /// \p Bracketless): the expansion of the macro that accepts \p Object and
+  /// them, an error, or none if no macro accepts them (the member access).
+  /// The implementation gets element tokens of \p Object and of \p Args.
+  std::optional<ExprResult> substitutePlainReceiverCall(
+      Expr *Object, bool IsArrow, const DeclarationNameInfo &Name,
+      ArrayRef<Expr *> Args, bool Bracketless, SourceRange Site);
+  ///@}
   /// The lookup of findPlainMacro into \p R: whether it found macros declared
   /// without '!' and nothing else.
   bool lookupPlainMacros(Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name,
@@ -1552,6 +1563,9 @@ private:
   /// The mark of the end of the definition of \p Pattern: of the outermost
   /// templated class that encloses it, else markAfter.
   uint64_t definitionMark(const Decl *Pattern) const;
+  /// The mark of the definition of the template that Sema's context
+  /// instantiates (the active lookup mark in template code read there).
+  uint64_t instantiatedDefinitionMark() const;
   bool isVisibleAtLookupMarkSlow(const NamedDecl *D) const;
 
   /// Calls the macro implementation found in \p R (named with \p CallSS) in

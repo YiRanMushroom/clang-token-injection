@@ -425,9 +425,6 @@ def err_ti_macro_decl_bad_impl : Error<
   "(std::meta::token_sequence, std::meta::token_sequence)'">;
 def err_ti_plain_macro_params : Error<
   "a macro declared without '!' takes the parameter list '(...)'">;
-def err_ti_plain_receiver_dependent : Error<
-  "a call of the macro %0 declared without '!' whose receiver depends on a "
-  "template parameter is not implemented yet">;
 def err_ti_plain_macro_late : Error<
   "%0 is a macro declared without '!'%select{ that is not visible where the "
   "template is defined|, and not a call in an expansion of itself}1">;
@@ -438,6 +435,9 @@ def err_ti_operator_macro_arrow : Error<
 def err_ti_macro_expr_use : Error<
   "%select{expression macro %0 is used without '!'|operator macro %0 cannot "
   "be used by name}2">;
+def err_ti_plain_receiver_dependent_type : Error<
+  "a type as an argument of a call of the macro %0 declared without '!' "
+  "whose receiver depends on a template parameter is not implemented yet">;
 def err_ti_macro_expr_other_form : Error<
   "'%0' is declared only for calls %select{with|without}1 a receiver">;
 def err_ti_macro_expr_no_match : Error<

@@ -1686,6 +1686,36 @@ bool TokenInjectionParser::spliceReceiverCall(ExprResult &LHS) {
 static void plainCallAsBangCall(Preprocessor &PP, const Token &Name,
                                 bool HasArgs, SmallVectorImpl<Token> &Out);
 
+bool TokenInjectionParser::diagnoseTypeArgument(const Token &Name,
+                                                unsigned NameIdx) {
+  if (P.GetLookAheadToken(NameIdx + 1).isNot(tok::l_paren))
+    return false;
+  SourceLocation TypeLoc;
+  {
+    Parser::RevertingTentativeParsingAction Look(P);
+    for (unsigned I = 0; I <= NameIdx; ++I)
+      P.ConsumeAnyToken();
+    P.ConsumeParen();
+    while (P.Tok.isNot(tok::r_paren) && P.Tok.isNot(tok::eof)) {
+      bool Ambiguous = false;
+      if (P.isCXXTypeId(TentativeCXXTypeIdContext::InParens, Ambiguous)) {
+        TypeLoc = P.Tok.getLocation();
+        break;
+      }
+      if (!P.SkipUntil(tok::comma, tok::r_paren,
+                       Parser::StopAtSemi | Parser::StopBeforeMatch))
+        break;
+      if (P.Tok.is(tok::comma))
+        P.ConsumeToken();
+    }
+  }
+  if (TypeLoc.isInvalid())
+    return false;
+  P.Diag(TypeLoc, diag::err_ti_plain_receiver_dependent_type)
+      << Name.getIdentifierInfo();
+  return true;
+}
+
 bool TokenInjectionParser::splicePlainReceiverCall(ExprResult &LHS,
                                                    PostfixStartScope &Scope,
                                                    unsigned NameIdx) {
@@ -1696,12 +1726,19 @@ bool TokenInjectionParser::splicePlainReceiverCall(ExprResult &LHS,
           LHS.get()))
     return false;
   // A receiver whose type depends on a template parameter makes the call
-  // wait for the instantiation (spec 3a.5), which is not implemented yet;
-  // the expression is read as the member access.
+  // wait for the instantiation (spec 3a.5): the member access is read, and
+  // the macros are tried before it there (TemplateInstantiator), with the
+  // arguments as expressions.
   if (LHS.get()->isTypeDependent()) {
-    P.Diag(Name, diag::err_ti_plain_receiver_dependent)
-        << Name.getIdentifierInfo();
-    return false;
+    if (!diagnoseTypeArgument(Name, NameIdx))
+      return false;
+    // The call, reported: up to its ')'.
+    for (unsigned I = 0; I <= NameIdx; ++I)
+      P.ConsumeAnyToken();
+    P.ConsumeParen();
+    P.SkipUntil(tok::r_paren, Parser::StopAtSemi);
+    LHS = ExprError();
+    return true;
   }
   // The tokens as written: '.' or '->', 'template', the name, and the
   // bracketed group after it.
