@@ -567,6 +567,14 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
     printDecl(X, P, /*DeclarationOnly=*/false);
   }
 
+  /// A class that is only declared, never defined (a tag type): its first
+  /// declaration is the one place it has, printed if it was generated. A
+  /// class defined somewhere is printed at its definition.
+  void printDeclarationOnly(const Decl *X, const CXXRecordDecl *Class) {
+    if (!Class->getDefinition() && X->isFirstDecl())
+      printOther(X);
+  }
+
   /// What the translation unit declared itself (nothing is loaded from a
   /// module file).
   void walk(const DeclContext *DC) {
@@ -578,8 +586,10 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         continue;
       }
       if (const auto *CTD = dyn_cast<ClassTemplateDecl>(X)) {
-        if (!CTD->isThisDeclarationADefinition())
+        if (!CTD->isThisDeclarationADefinition()) {
+          printDeclarationOnly(CTD, CTD->getTemplatedDecl());
           continue;
+        }
         const CXXRecordDecl *Pattern = CTD->getTemplatedDecl();
         if (D.ChangedSet.count(Pattern))
           printClass(Pattern);
@@ -594,8 +604,12 @@ struct TokenInjectionDump::View final : PrintingCallbacks {
         continue;
       }
       if (const auto *RD = dyn_cast<CXXRecordDecl>(X)) {
-        if (!RD->isThisDeclarationADefinition() || RD->isLambda())
+        if (RD->isLambda())
           continue;
+        if (!RD->isThisDeclarationADefinition()) {
+          printDeclarationOnly(RD, RD);
+          continue;
+        }
         if (std::optional<Origin> O = generated(RD->getLocation()))
           printClass(RD, describe(*O));
         else if (D.ChangedSet.count(RD))
