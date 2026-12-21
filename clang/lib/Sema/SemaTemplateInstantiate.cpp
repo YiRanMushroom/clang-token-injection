@@ -5032,27 +5032,48 @@ bool Sema::InstantiateClassTemplateSpecialization(
   return Err;
 }
 
-/// A member function that a decorator or a block added to the
-/// specialization: an explicit instantiation definition of the class defines
-/// it, as it defines a member of the template, and reads its body, so its
-/// errors are reported.
-static void defineAddedMemberFunction(Sema &S,
-                                      SourceLocation PointOfInstantiation,
-                                      FunctionDecl *Function) {
-  if (Function->isImplicit() || Function->getDescribedFunctionTemplate() ||
-      Function->isDeleted() || Function->isConsteval() ||
-      Function->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+/// A member that a decorator or a block added to the specialization (a
+/// member function, a static data member, a nested class and its members):
+/// an explicit instantiation definition of the class defines it, as it
+/// defines the members of the template, and reads the body of a member
+/// function, so its errors are reported.
+static void defineAddedMember(Sema &S, SourceLocation PointOfInstantiation,
+                              Decl *D) {
+  if (D->isImplicit() || D->isInvalidDecl())
     return;
-  S.TokenInjection().readInjectedBody(Function);
-  if (Function->isDefaulted())
-    S.MarkFunctionReferenced(PointOfInstantiation, Function);
-  if (!Function->isDefined())
+  auto Emit = [&](Decl *Def) {
+    // Emitted whether or not this translation unit uses it, as an
+    // explicitly instantiated member is.
+    if (!Def->hasAttr<UsedAttr>())
+      Def->addAttr(UsedAttr::CreateImplicit(S.Context));
+    S.Consumer.HandleTopLevelDecl(DeclGroupRef(Def));
+  };
+  if (auto *Function = dyn_cast<FunctionDecl>(D)) {
+    if (Function->getDescribedFunctionTemplate() || Function->isDeleted() ||
+        Function->isConsteval() ||
+        Function->getTemplateSpecializationKind() == TSK_ExplicitSpecialization)
+      return;
+    S.TokenInjection().readInjectedBody(Function);
+    if (Function->isDefaulted())
+      S.MarkFunctionReferenced(PointOfInstantiation, Function);
+    if (Function->isDefined())
+      Emit(Function);
     return;
-  // Emitted whether or not this translation unit uses it, as an explicitly
-  // instantiated member is.
-  if (!Function->hasAttr<UsedAttr>())
-    Function->addAttr(UsedAttr::CreateImplicit(S.Context));
-  S.Consumer.HandleTopLevelDecl(DeclGroupRef(Function));
+  }
+  if (auto *Var = dyn_cast<VarDecl>(D)) {
+    if (!Var->isStaticDataMember() || Var->getDescribedVarTemplate())
+      return;
+    if (VarDecl *Def = Var->getDefinition())
+      Emit(Def);
+    return;
+  }
+  if (auto *Record = dyn_cast<CXXRecordDecl>(D)) {
+    if (Record->isInjectedClassName() || Record->isLambda() ||
+        Record->getDescribedClassTemplate() || !Record->hasDefinition())
+      return;
+    for (Decl *Member : Record->getDefinition()->decls())
+      defineAddedMember(S, PointOfInstantiation, Member);
+  }
 }
 
 void
@@ -5119,7 +5140,7 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         }
       } else if (getLangOpts().TokenInjection &&
                  TSK == TSK_ExplicitInstantiationDefinition) {
-        defineAddedMemberFunction(*this, PointOfInstantiation, Function);
+        defineAddedMember(*this, PointOfInstantiation, Function);
       }
     } else if (auto *Var = dyn_cast<VarDecl>(D)) {
       if (isa<VarTemplateSpecializationDecl>(Var))
@@ -5130,11 +5151,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
           continue;
 
         MemberSpecializationInfo *MSInfo = Var->getMemberSpecializationInfo();
-        // A member injected while the specialization was instantiated is not
-        // an instantiation of a member of the template: an explicit
-        // instantiation does not name it.
-        if (!MSInfo && getLangOpts().TokenInjection)
+        // Added to the specialization: no member of the template.
+        if (!MSInfo && getLangOpts().TokenInjection) {
+          if (TSK == TSK_ExplicitInstantiationDefinition)
+            defineAddedMember(*this, PointOfInstantiation, Var);
           continue;
+        }
         assert(MSInfo && "No member specialization information?");
         if (MSInfo->getTemplateSpecializationKind()
                                                  == TSK_ExplicitSpecialization)
@@ -5178,9 +5200,12 @@ Sema::InstantiateClassMembers(SourceLocation PointOfInstantiation,
         continue;
 
       MemberSpecializationInfo *MSInfo = Record->getMemberSpecializationInfo();
-      // Injected while the specialization was instantiated (above).
-      if (!MSInfo && getLangOpts().TokenInjection)
+      // Added to the specialization: no member of the template.
+      if (!MSInfo && getLangOpts().TokenInjection) {
+        if (TSK == TSK_ExplicitInstantiationDefinition)
+          defineAddedMember(*this, PointOfInstantiation, Record);
         continue;
+      }
       assert(MSInfo && "No member specialization information?");
 
       if (MSInfo->getTemplateSpecializationKind()
