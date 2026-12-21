@@ -598,6 +598,8 @@ def err_ti_pack_in_specialization_members : Error<
 def err_ti_static_block_jump : Error<
   "'%0' cannot be used in a static block outside a function or lambda nested "
   "in it">;
+def note_ti_static_block_instantiation_here : Note<
+  "in instantiation of a static block of %q0 requested here">;
 def err_ti_static_block_return_value : Error<
   "a static block cannot return a value">;
 def err_ti_static_block_local_class : Error<
