@@ -1664,6 +1664,7 @@ private:
             P.A.Outputs.push_back(Stem + "." + P.V->Suffix.str() + ".pcm");
             ModuleFileOf[providedKey(TargetOf[I], *P.Provides)] =
                 P.A.Outputs.back();
+            ModuleFileOfAny.try_emplace(*P.Provides, P.A.Outputs.back());
           }
         }
         Plan.push_back(std::move(P));
@@ -1691,10 +1692,13 @@ private:
   }
 
   /// The module file of the required name \p R for a compile of target
-  /// \p T: a planned compile's of that target or an imported module's; empty
-  /// if neither has it.
+  /// \p T: a planned compile's of that target, else of the target that
+  /// compiles the module (a target importing another target's module), else
+  /// an imported module's; empty if none has it.
   std::string moduleFileOf(size_t T, const std::string &R) const {
     std::string MF = ModuleFileOf.lookup(providedKey(T, R));
+    if (MF.empty())
+      MF = ModuleFileOfAny.lookup(R);
     if (MF.empty())
       if (auto It = ImportIndex.find(R); It != ImportIndex.end())
         MF = Imports[It->second].Output;
@@ -2398,6 +2402,8 @@ private:
   /// needed compile provides, by providedKey.
   std::vector<PlannedCompile> Plan;
   llvm::StringMap<std::string> ModuleFileOf;
+  /// By module: the module file of the first target that compiles it.
+  llvm::StringMap<std::string> ModuleFileOfAny;
 
   std::vector<std::string> LibFile, LibLinkInput, CopyFile, CopyLinkInput;
   std::vector<std::vector<std::string>> LibObjects, CopyObjects;
