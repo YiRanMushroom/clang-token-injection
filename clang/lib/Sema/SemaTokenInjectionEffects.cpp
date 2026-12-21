@@ -430,7 +430,10 @@ private:
 
 bool EffectJournal::removeAnnotation(const Decl *Owner,
                                      CXX26AnnotationAttr *A) {
-  if (!S.TokenInjection().decorators().isDecorating(Owner))
+  // Any code may remove an annotation, as any code may add one; with
+  // -fexperimental-macro-support only a decorator of the entity may.
+  if (S.getLangOpts().ExperimentalMacroSupport &&
+      !S.TokenInjection().decorators().isDecorating(Owner))
     return false;
   if (A->isRemoved())
     return true;
