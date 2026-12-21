@@ -78,6 +78,22 @@ template <class T> struct D {
 };
 static_assert(D<int>().f() == 10);
 
+// A macro: it runs for each specialization, its result in front of the
+// parameter-declaration, which is read there with the decorators on it.
+consteval seq lead_impl(seq, seq) { return ^^{ int lead, }; }
+consteval lead!(...) = lead_impl;
+template <class T> struct MP {
+  constexpr int f(@lead! T v) { return lead + v; }
+  constexpr int g(@lead! @dflt T v) { return lead + v; }
+};
+static_assert(std::is_same_v<decltype(&MP<long>::f), int (MP<long>::*)(int, long)>);
+static_assert(MP<int>().f(1, 2) == 3);
+static_assert(MP<int>().g(1) == 6);
+template <class... Ts> struct MK {
+  void f(@lead! Ts... v); // expected-error {{a macro on a parameter of a function in a template is not supported yet}}
+};
+MK<int> mk; // expected-note {{in instantiation of template class 'MK<int>' requested here}}
+
 // A pack: the decorator receives the parameter-declaration's tokens once; kept,
 // it stands for the parameters of its expansion, discarded, for none.
 template <class... Ts> struct K {

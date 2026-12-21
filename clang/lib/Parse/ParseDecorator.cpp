@@ -148,11 +148,18 @@ bool TokenInjectionParser::parseDecorator(SmallVectorImpl<Expr *> &Out,
   Token &Tok = P.Tok;
   SourceLocation AtLoc = P.ConsumeToken(); // '@'
   // A macro of the name after '@' is looked for first; its call is
-  // expanded in front of the declaration and adds no decorator itself.
-  if (OnParameter && decoratorMacroAhead() &&
-      !canRewriteParameter(AtLoc, /*ByMacro=*/true)) {
-    skipDecoratorMacro();
-    return true;
+  // expanded in front of the declaration and adds no decorator itself. In a
+  // class template it runs for each specialization: not now.
+  if (OnParameter && decoratorMacroAhead()) {
+    if (!canRewriteParameter(AtLoc, /*ByMacro=*/true)) {
+      skipDecoratorMacro();
+      return true;
+    }
+    CurParameter->Macro = true;
+    if (CurParameter->Mode == ParameterRewrite::PerSpecialization) {
+      skipDecoratorMacro();
+      return true;
+    }
   }
   if (spliceDecoratorMacro())
     return true;
@@ -231,6 +238,14 @@ void TokenInjectionParser::parseParameterDecorators(
   while (P.Tok.is(tok::at))
     if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
       break;
+  // With a macro in a class template, the parameter-declaration as written
+  // is read for each specialization, its decorators with it.
+  if (Site.Macro && Site.Mode == ParameterRewrite::PerSpecialization) {
+    Out.Callables.clear();
+    Out.Tokens = TokenSequence::create(P.Actions.Context, Written);
+    appendWrittenParameter(Rewrites, Written);
+    return;
+  }
   // Those that take tokens run now, in the order written; the others run
   // on the parameter once the function is declared.
   SemaDecorator &SD = P.Actions.TokenInjection().decorators();
@@ -241,17 +256,11 @@ void TokenInjectionParser::parseParameterDecorators(
     Work.push_back(E);
     return true;
   });
+  if (Work.empty() && !Site.Macro)
+    return;
+  appendWrittenParameter(Rewrites, Written);
   if (Work.empty())
     return;
-  if (!Written.empty()) {
-    if (!Rewrites.Written.empty()) {
-      Token &Comma = Rewrites.Written.emplace_back();
-      Comma.startToken();
-      Comma.setKind(tok::comma);
-      Comma.setLocation(Written.front().getLocation());
-    }
-    Rewrites.Written.append(Written.begin(), Written.end());
-  }
   if (Site.Mode == ParameterRewrite::Now)
     rewriteParameter(Work, Out);
   else
@@ -289,7 +298,7 @@ bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
     // A member function of a class template, declared in the class or
     // defined outside it: rewritten for each specialization of the class, as
     // it is declared there.
-    if (!ByMacro && keepsWrittenParameters(CurParameter->Function) &&
+    if (keepsWrittenParameters(CurParameter->Function) &&
         (isa<CXXRecordDecl>(P.Actions.CurContext) ||
          CurParameter->Function.getCXXScopeSpec().isNotEmpty()))
       return true;
@@ -321,6 +330,19 @@ void TokenInjectionParser::checkParameterRewrites(
   if (!Rewrites.Written.empty())
     P.Actions.TokenInjection().decorators().noteWrittenParameters(
         Function, TokenSequence::create(P.Actions.Context, Rewrites.Written));
+}
+
+void TokenInjectionParser::appendWrittenParameter(ParameterRewrites &Rewrites,
+                                                  ArrayRef<Token> Written) {
+  if (Written.empty())
+    return;
+  if (!Rewrites.Written.empty()) {
+    Token &Comma = Rewrites.Written.emplace_back();
+    Comma.startToken();
+    Comma.setKind(tok::comma);
+    Comma.setLocation(Written.front().getLocation());
+  }
+  Rewrites.Written.append(Written.begin(), Written.end());
 }
 
 bool TokenInjectionParser::keepsWrittenParameters(const Declarator &Function) {
@@ -412,7 +434,7 @@ void TokenInjectionParser::keepWrittenBody(FunctionDecl *FD,
 
 void TokenInjectionParser::attachParameterDecorators(
     Decl *Param, const ParameterDecorators &D) {
-  if (!D.PerSpecialization.empty())
+  if (D.Tokens)
     Param->addAttr(TIParameterRewriteAttr::CreateImplicit(
         P.Actions.Context, const_cast<Expr **>(D.PerSpecialization.data()),
         D.PerSpecialization.size(), D.Tokens, SourceRange(D.AtLoc)));
