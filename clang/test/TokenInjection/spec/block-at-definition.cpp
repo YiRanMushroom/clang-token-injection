@@ -110,6 +110,25 @@ template <class T> constexpr int big() {
 static_assert(big<double>() == 1);
 static_assert(big<char>() == 0);
 
+// is_well_formed checks the tokens where they would go: template code that
+// may name the packs.
+template <class... Ts> constexpr int sum(Ts... ts) {
+  consteval {
+    if (is_well_formed(^^{ return (0 + ... + ts); }))
+      queue_injection(^^{ return (0 + ... + ts); });
+  }
+}
+static_assert(sum(1, 2) == 3 && sum() == 0);
+template <class... Ts> constexpr int count() {
+  consteval {
+    if (is_well_formed(^^{ return (0 + ... + Ts); }))
+      queue_injection(^^{ return -1; });
+    else
+      queue_injection(^^{ return int(sizeof...(Ts)); });
+  }
+}
+static_assert(count<int, char>() == 2);
+
 // The block cannot depend on a template parameter.
 template <class T> struct Bad {
   consteval {
