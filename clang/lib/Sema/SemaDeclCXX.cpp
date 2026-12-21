@@ -20514,7 +20514,9 @@ void Sema::ActOnCXXExitDeclInitializer(Scope *S, Decl *D) {
   if (S && D->isOutOfLine())
     ExitDeclaratorContext(S);
 
+  uint64_t NativeCalls = SemaNative::callsRun();
   PopExpressionEvaluationContext();
+  SemaNative::recheckConstantInitialization(*this, D, NativeCalls);
 }
 
 DeclResult Sema::ActOnCXXConditionDeclaration(Scope *S, Declarator &D) {
