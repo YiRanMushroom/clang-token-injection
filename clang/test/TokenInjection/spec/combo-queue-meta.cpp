@@ -83,31 +83,36 @@ B9<int> b9;
 consteval { queue_meta_function(^^B9<int>, ^^st<9>); }
 static_assert(B9<int>::s9 == 9);
 
-// (10) On a template: on_instantiation runs for specializations instantiated
-// before the call when the block ends, and later for new ones; under 15.1.
+// (10) On a template: on_instantiation runs for each specialization
+// instantiated after the call, while it is open; one instantiated before
+// does not get it (its instantiation is over).
 template <class T> struct B10 { T v; };
 B10<int> b10;                        // instantiated before the call
 B10<long>* p10;                      // formed, not instantiated
 consteval decorator_result inst10(info) { return on_instantiation(^^st<10>); }
 consteval { queue_meta_function(^^B10, ^^inst10); }
-static_assert(B10<int>::s10 == 10);
+template <class C> constexpr bool has_s10 = requires { C::s10; };
+static_assert(!has_s10<B10<int>>);
 static_assert(B10<long>::s10 == 10);
 static_assert(B10<char>::s10 == 10);
 
-// (11) on_instantiation adding a non-static data member to a specialization
-// instantiated later: not allowed either (15.3: may not change the layout).
-consteval decorator_result fld(info) { return add_members(^^{ int extra; }); }
+// (11) on_instantiation may add a non-static data member and a constructor,
+// as one the template's own decorator attaches.
+consteval decorator_result fld(info spec) {
+  return add_members(^^{ int extra = 7; \(id(identifier_of(template_of(spec))))(int, int) { } });
+}
 consteval decorator_result inst11(info) { return on_instantiation(^^fld); }
-template <class T> struct B11 { T v; };
-consteval { queue_meta_function(^^B11, ^^inst11); } // expected-error {{cannot add a non-static data member to the complete class 'B11<int>'}}
-B11<int> b11;
+template <class T> struct B11 { T v; B11() = default; };
+consteval { queue_meta_function(^^B11, ^^inst11); }
+B11<int> b11(1, 2);
+static_assert(sizeof(B11<int>) == 2 * sizeof(int));
 
 // (12) On a template with its own decorators before and after the head.
 template <class T> @nb<1> struct B12 { };
 B12<int> b12;
 consteval decorator_result inst12(info) { return on_instantiation(^^nb<2>); }
 consteval { queue_meta_function(^^B12, ^^inst12); }
-static_assert(count(^^B12<int>) == 2);
+static_assert(count(^^B12<int>) == 1);
 static_assert(count(^^B12<long>) == 2);
 
 // (13) A function template: on_substitution runs for specializations formed

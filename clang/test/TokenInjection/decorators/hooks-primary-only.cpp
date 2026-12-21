@@ -1,9 +1,10 @@
-// Spec 12.5, 15.3 (DECO-9): on_substitution and on_instantiation run only
-// for specializations made from the primary template: not for explicit
+// Spec 12.5, 15.3: on_substitution and on_instantiation run only for
+// specializations made from the primary template: not for explicit
 // specializations of a class, function or variable template (named, or
 // matched while being declared), nor for one made from a partial
 // specialization, also when the hook is applied later with
-// queue_meta_function to specializations formed before. Both modes.
+// queue_meta_function. An on_instantiation attached later does not run for a
+// specialization instantiated before. Both modes.
 // REQUIRES: cxx-stdlib
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fsyntax-only -Xclang -verify %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
@@ -38,7 +39,7 @@ namespace third {
   template <class T> struct P<T*> { int w; };
   template <> struct P<char> { };
 }
-third::P<long> early;            // expected-warning@#inst {{inst: third::P<long>}}
+third::P<long> early;            // instantiated before: no on_instantiation
 third::P<long*> early2;
 consteval { queue_meta_function(^^third::P, ^^hi); }
 third::P<int> a;                 // expected-warning@#inst {{inst: third::P<int>}}

@@ -538,7 +538,12 @@ def err_ti_decorator_no_entity : Error<
 def err_ti_on_substitution_misplaced : Error<
   "'on_substitution' applies to a template">;
 def err_ti_on_substitution_bad_return : Error<
-  "an 'on_substitution' function must return 'void', not %0">;
+  "an 'on_substitution' function must return 'void' or 'decorator_result', "
+  "not %0">;
+def err_ti_on_substitution_result_unsupported : Error<
+  "the result of an 'on_substitution' function %select{for an alias template "
+  "that does not name a class template specialization|waiting in an AST file "
+  "for its specialization's instantiation}0 is not implemented yet">;
 def note_ti_on_substitution_applied : Note<
   "the function is applied by 'on_substitution' here">;
 def err_ti_alias_specialization_result : Error<
