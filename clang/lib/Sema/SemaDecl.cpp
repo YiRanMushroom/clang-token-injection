@@ -15727,9 +15727,14 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
   // until they are odr-used. Non-inline variables that must be emitted,
   // including those with side-effecting initialization, must still be emitted
   // even if they have internal linkage. gcpp: the module scope first, so that
-  // outside a module the linkage of the class of a static block's member is
-  // not computed before a typedef names it (spec 16d).
-  if (!ModuleScopes.empty() && Context.DeclMustBeEmitted(var)) {
+  // the linkage of the class of a static block's member is not computed
+  // before a typedef names it (spec 16d); in a module, that member waits for
+  // the end of the translation unit.
+  if (!ModuleScopes.empty() &&
+      !(getLangOpts().TokenInjection &&
+        TokenInjection().deferStaticBlockRunnerInit(
+            var, ModuleScopes.back().Module)) &&
+      Context.DeclMustBeEmitted(var)) {
     GVALinkage Linkage = Context.GetGVALinkageForVariable(var);
     if (ModuleScopes.back().Module->isHeaderLikeModule() ||
         !isDiscardableGVALinkage(Linkage) ||
