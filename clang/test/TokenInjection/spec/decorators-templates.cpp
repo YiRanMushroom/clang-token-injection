@@ -222,17 +222,18 @@ consteval decorator_result wrong_var(info) { return replace(^^{ int other_name =
 template <class T> @wrong_var T vw = T();
 int vwi = vw<int>;                                   // expected-error@* {{same kind}}
 
-// 12.3: the function of on_substitution returns nothing; one that returns a
-// decorator_result is an error (review D9).
-consteval decorator_result sub_result(info) { return keep(); }
-consteval decorator_result bad_sub(info) { return on_substitution(^^sub_result); }
-@bad_sub template <class T> struct BadSub { }; // expected-error {{an 'on_substitution' function must return 'void', not 'decorator_result'}}
-BadSub<int> *bad_sub_p;
+// 12.3: the function of on_substitution returns nothing or a
+// decorator_result, applied when the specialization is instantiated.
+consteval decorator_result sub_result(info) { return add_members(^^{ static constexpr int from_sub = 1; }); }
+consteval decorator_result with_sub(info) { return on_substitution(^^sub_result); }
+@with_sub template <class T> struct WithSub { };
+WithSub<int> *with_sub_p;
+static_assert(WithSub<int>::from_sub == 1);
 // A function template: its return type is known where it is called (O20).
 template <class R = int> consteval R sub_tmpl(info) { return R{}; }
 consteval decorator_result bad_sub2(info) { return on_substitution(^^sub_tmpl); }
 @bad_sub2 template <class T> struct BadSub2 { };
-BadSub2<int> *bad_sub2_p; // expected-error {{an 'on_substitution' function must return 'void', not 'int'}}
+BadSub2<int> *bad_sub2_p; // expected-error {{an 'on_substitution' function must return 'void' or 'decorator_result', not 'int'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
