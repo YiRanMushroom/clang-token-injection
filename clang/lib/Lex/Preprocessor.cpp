@@ -1129,20 +1129,30 @@ bool Preprocessor::expandTIPlainMacro(Token &Tok) {
       LastLexedKind == tok::coloncolon || LastLexedKind == tok::caretcaret ||
       isNextPPTokenOneOf(tok::exclaim))
     return false;
-  // The name a macro declaration declares, consteval X(...) =
+  // The name a macro declaration declares, consteval X(parameters) =
   // impl;, is not a use of a visible macro X, as #define X does not expand X
-  // (the tokens after it are read to see the form, then put back).
+  // (the tokens after it are read to see the form, macros without '!' in
+  // them not called, then put back).
   if (LastLexedKind == tok::kw_consteval && isNextPPTokenOneOf(tok::l_paren)) {
-    SmallVector<Token, 4> Ahead;
-    for (tok::TokenKind K :
-         {tok::l_paren, tok::ellipsis, tok::r_paren, tok::equal}) {
+    SmallVector<Token, 8> Ahead;
+    bool Was = std::exchange(SuspendTIPlainMacros, true);
+    unsigned Depth = 0;
+    do {
       Token T;
       Lex(T);
       Ahead.push_back(T);
-      if (T.isNot(K))
-        break;
+      if (T.is(tok::l_paren))
+        ++Depth;
+      else if (T.is(tok::r_paren))
+        --Depth;
+    } while (Depth && Ahead.back().isNot(tok::eof));
+    if (Ahead.back().isNot(tok::eof)) {
+      Token T;
+      Lex(T);
+      Ahead.push_back(T);
     }
-    bool Declared = Ahead.size() == 4 && Ahead.back().is(tok::equal);
+    SuspendTIPlainMacros = Was;
+    bool Declared = Ahead.back().is(tok::equal);
     auto Copy = std::make_unique<Token[]>(Ahead.size());
     std::copy(Ahead.begin(), Ahead.end(), Copy.get());
     EnterTokenStream(std::move(Copy), Ahead.size(),
