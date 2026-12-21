@@ -1012,6 +1012,10 @@ public:
     BinaryOperator,    ///< ParseRHSOfBinaryExpression
     Name,              ///< spliceMacroCallsAtName()
   };
+  /// A macro call where the operand of '^^' starts, expanded as where a type
+  /// starts (trySpliceMacroCall): not a macro declared without '!', which is
+  /// no call there, qualified or not ('^^gl::X' reflects the macro).
+  bool trySpliceReflectOperandCall();
 
   /// A macro-call splice site (ParseMacroCall.cpp). The core parser calls this
   /// at every place where it chooses a production from the kind of the current

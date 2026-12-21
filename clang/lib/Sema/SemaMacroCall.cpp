@@ -371,11 +371,19 @@ std::optional<ExprResult>
 SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
                                      SourceRange Range,
                                      const LookupResult &Found) {
-  // A macro is reflected only through members_of: an operator
-  // macro or one declared without '!' found by the lookup of a name (name!
-  // is declared as "name!"); right after '^^' the latter is no call.
+  // An operator macro found by the lookup of a name is reflected only
+  // through members_of (name! is declared as "name!"). A macro declared
+  // without '!' is no call right after '^^': its name reflects the macro's
+  // declaration, as members_of does.
   if (!llvm::any_of(Found, isExpressionMacro))
     return std::nullopt;
+  if (Found.isSingleResult())
+    if (const TIMacroAttr *A = macroAttr(Found.getFoundDecl());
+        A && A->getMacroForm() == TIMacroAttr::NoBangForm)
+      return CXXReflectExpr::Create(
+          SemaRef.getASTContext(), CaretCaretLoc, Range,
+          ReflectionValue::makeMacro(
+              cast<FunctionDecl>(Found.getFoundDecl()->getUnderlyingDecl())));
   Diag(Found.getNameLoc(), diag::err_ti_macro_reflected)
       << Found.getLookupName() << Range;
   return ExprError();

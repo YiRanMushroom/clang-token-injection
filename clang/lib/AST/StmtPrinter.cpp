@@ -2804,6 +2804,8 @@ void StmtPrinter::VisitCXXReflectExpr(CXXReflectExpr *S) {
     ReflectionValue R = S->getReflection();
     if (R.isTemplate()) {
       R.castAsTemplate().print(OS, Policy);
+    } else if (R.isMacro()) { // gcpp: a macro declaration ('^^X')
+      R.castAsMacro()->printQualifiedName(OS, Policy);
     } else if (const auto *ND = dyn_cast<NamedDecl>(R.getDecl())) {
       // gcpp's generated view: an entity with no name to write (a local
       // entity, an unnamed one) is a comment holding its name.

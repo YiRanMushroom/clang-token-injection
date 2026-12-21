@@ -493,6 +493,8 @@ void ASTStmtWriter::VisitCXXReflectExpr(CXXReflectExpr *E) {
     ReflectionValue R = E->getReflection();
     if (R.isTemplate())
       Record.AddTemplateName(R.castAsTemplate());
+    else if (R.isMacro()) // gcpp: a macro declaration ('^^X')
+      Record.AddDeclRef(R.castAsMacro());
     else
       Record.AddDeclRef(R.getDecl());
     break;

@@ -146,9 +146,9 @@ ExprResult Parser::ParseCXXReflectExpression() {
   SourceLocation CaretCaretLoc = ConsumeToken();
   // Token injection: a macro call where the operand starts is expanded
   // first, as where a type starts ('^^typ!(x)' reflects the type it expands
-  // to; a waiting call in a type position is read so).
-  while (TokenInjection->trySpliceMacroCall(
-      TokenInjectionParser::MacroCallSite::DeclSpecifier))
+  // to; a waiting call in a type position is read so). A macro declared
+  // without '!' is no call here: '^^X' reflects it.
+  while (TokenInjection->trySpliceReflectOperandCall())
     ;
   SourceLocation OperandLoc = Tok.getLocation();
 
