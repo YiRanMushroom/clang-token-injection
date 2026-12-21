@@ -50,17 +50,18 @@ template <class T> int Y<T>::s = 0;
 @who template int Y<int>::s;                // expected-error {{an explicit instantiation cannot be decorated}}
 constexpr bool seen_vt = false, seen_s = false;   // nothing ran: the names are free
 
-// 11.5: an anonymous union cannot be discarded.
+// 11.5: a discarded anonymous union in a class is removed; outside a class
+// it is hidden with the names of its members.
 struct C {
-  @dis union { int a; float b; };   // expected-error {{'discard' cannot take away an anonymous union}}
+  @dis union { int a; float b; };
   int after;
 };
-static_assert(sizeof(C) == 2 * sizeof(int));
-int use(C c) { return c.a; }
-@dis static union { int na; };      // expected-error {{'discard' cannot take away an anonymous union}}
+static_assert(sizeof(C) == sizeof(int));
+int use(C c) { return c.a; }        // expected-error {{no member named 'a' in 'C'}}
+@dis static union { int na; };
 void blk_union() {
-  @dis union { int ba; };           // expected-error {{'discard' cannot take away an anonymous union}}
-  ba = 1;
+  @dis union { int ba; };
+  ba = 1;                           // expected-error {{use of undeclared identifier 'ba'}}
 }
 
 // 12.5: partial specializations of variable templates (allowed, review

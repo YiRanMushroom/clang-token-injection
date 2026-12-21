@@ -813,6 +813,24 @@ void SemaOpenEntity::removeFromClass(CXXRecordDecl *RD, OpenClass *OC,
   RD->removeDecl(D);
 }
 
+void SemaOpenEntity::declaredByAnonymousRecord(RecordDecl *Anon,
+                                               SmallVectorImpl<Decl *> &Out) {
+  // The object follows the anonymous struct or union, then the names of its
+  // members (BuildAnonymousStructOrUnion).
+  Decl *Object = Anon->getNextDeclInContext();
+  auto *VD = dyn_cast_or_null<ValueDecl>(Object);
+  if (!VD || VD->getType()->getAsRecordDecl() != Anon)
+    return;
+  Out.push_back(Object);
+  for (Decl *D = Object->getNextDeclInContext(); D;
+       D = D->getNextDeclInContext()) {
+    auto *IFD = dyn_cast<IndirectFieldDecl>(D);
+    if (!IFD || *IFD->chain_begin() != Object)
+      break;
+    Out.push_back(IFD);
+  }
+}
+
 void SemaOpenEntity::forgetMember(CXXRecordDecl *RD, OpenClass *OC, Decl *D) {
   Sema &S = SemaRef;
   if (auto *ND = dyn_cast<NamedDecl>(D)) {
@@ -882,6 +900,18 @@ void SemaOpenEntity::discardEntity(Decl *D, bool Replaced, SourceLocation Loc) {
       removeFromScopes(S, S.getCurScope(), EC);
       unlinkFriend(EC);
     }
+  // So are the members of an anonymous union outside a class.
+  if (auto *Anon = dyn_cast<RecordDecl>(D);
+      Anon && Anon->isAnonymousStructOrUnion() &&
+      !isa<CXXRecordDecl>(Anon->getDeclContext())) {
+    SmallVector<Decl *, 4> Declared;
+    declaredByAnonymousRecord(Anon, Declared);
+    for (Decl *X : Declared)
+      if (auto *IFD = dyn_cast<IndirectFieldDecl>(X)) {
+        removeFromScopes(S, S.getCurScope(), IFD);
+        unlinkFriend(IFD);
+      }
+  }
   // A class first declared by a friend declaration is hidden in its
   // namespace; the tokens that replace it declare a new one.
   if (isa<TagDecl>(D) && D->getFriendObjectKind() != Decl::FOK_None)

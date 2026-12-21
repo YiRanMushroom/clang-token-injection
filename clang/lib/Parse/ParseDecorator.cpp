@@ -2013,8 +2013,10 @@ void TokenInjectionParser::ClassBody::end(AccessSpecifier AS) {
     if (SD.isReplaced(TagDecl))
       return;
   }
-  if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl))
+  if (auto *RD = dyn_cast<CXXRecordDecl>(TagDecl)) {
     SD.runWorkQueue(RD, Ctx);
+    SD.removeDiscardedMembers(RD);
+  }
 }
 
 TokenInjectionParser::ClassBody::~ClassBody() {
