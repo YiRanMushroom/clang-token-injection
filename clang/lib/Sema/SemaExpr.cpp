@@ -19601,11 +19601,12 @@ bool sema::evaluateInitializerInvocations(Sema &S, VarDecl *Var) {
       Rec.ManglingContextDecl != Var ||
       Rec.ImmediateInvocationCandidates.empty())
     return false;
+  size_t FailedBefore = S.FailedImmediateInvocations.size();
   HandleImmediateInvocations(S, Rec);
   Rec.ImmediateInvocationCandidates.clear();
   Rec.ReferenceToConsteval.clear();
   Rec.ConstevalOnlyLeaves.clear();
-  return true;
+  return S.FailedImmediateInvocations.size() == FailedBefore;
 }
 
 void Sema::PopExpressionEvaluationContext() {

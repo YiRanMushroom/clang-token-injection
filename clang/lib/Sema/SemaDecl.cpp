@@ -15567,8 +15567,10 @@ void Sema::CheckCompleteVariableDeclaration(VarDecl *var) {
       // The check runs before the immediate invocations of the initializer
       // are evaluated, and only tried, it runs none of their native calls. Not
       // constant, the variable has them evaluated anyway: now, and checked
-      // again with their values (`const int n = count("abc");`).
-      if (!HasConstInit && Tried &&
+      // again with their values (`const int n = count("abc");`). Not when the
+      // check was constexpr-erroneous: it evaluated them and reported the
+      // error, which must not be reported again.
+      if (!HasConstInit && Tried && !isConstexprErroneous(Notes) &&
           sema::evaluateInitializerInvocations(*this, var)) {
         Notes.clear();
         HasConstInit = checkConstantInitialization(*this, var, Tried, Notes);
