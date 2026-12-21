@@ -800,6 +800,12 @@ void SemaTokenInjection::warnIfHiddenByAddedMember(const NamedDecl *Bound,
   if (!Spec)
     return;
   DeclContextLookupResult Own = Spec->lookup(Name);
+  // A using-declaration of the bound member adds no other member.
+  if (llvm::any_of(Own, [&](const NamedDecl *A) {
+        return A->getUnderlyingDecl()->getCanonicalDecl() ==
+               Bound->getCanonicalDecl();
+      }))
+    return;
   const NamedDecl *Added = Own.front();
   // A virtual function the added member overrides: the call dispatches to it.
   if (const auto *BoundMD = dyn_cast<CXXMethodDecl>(Bound);
