@@ -587,6 +587,8 @@ def err_ti_decorator_action_unsupported : Error<
 def err_ti_static_block_jump : Error<
   "'%0' cannot be used in a static block outside a function or lambda nested "
   "in it">;
+def err_ti_static_block_return_value : Error<
+  "a static block cannot return a value">;
 def err_ti_static_block_local_class : Error<
   "a static block is not allowed in %select{a local|an unnamed}0 class">;
 def err_ti_replace_function_specialization : Error<
