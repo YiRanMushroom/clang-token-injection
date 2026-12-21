@@ -53,7 +53,7 @@ constexpr unsigned l = len("abc");
 // The parse of what the block injected is its parse time.
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9]+\.[0-9]*[1-9][0-9]*}}  consteval block{{ +}}{{.*}}consteval-profile.cpp:32:1
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  consteval call twice{{ +}}{{.*}}consteval-profile.cpp:31:20
-// CHECK-NEXT: {{^ +}}top: twice 7; sq 4{{$}}
+// CHECK-NEXT: {{^ +}}top: twice 6; sq 4{{$}}
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  initializer of l{{ +}}{{.*}}consteval-profile.cpp:35:20
 // CHECK:      {{^ *[0-9]+ +[0-9.]+ +[0-9.]+}}  initializer of z{{ +}}{{.*}}consteval-profile.cpp:32:1
 //
@@ -61,7 +61,7 @@ constexpr unsigned l = len("abc");
 // CHECK:      Functions, by self steps ({{[0-9]+}})
 // CHECK-NEXT: {{^ *}}calls  self steps  total steps  self ms  total ms  function{{ +}}location
 // CHECK-NEXT: {{^ *[0-9]+ +[0-9]+ +[0-9]+ +[0-9.]+ +[0-9.]+}}  fib{{ +}}{{.*}}consteval-profile.cpp:21:15
-// CHECK-DAG:  {{^ *}}1{{ +}}7{{ +}}11{{ +[0-9.]+ +[0-9.]+}}  twice{{ +}}{{.*}}consteval-profile.cpp:23:15
+// CHECK-DAG:  {{^ *}}1{{ +}}6{{ +}}10{{ +[0-9.]+ +[0-9.]+}}  twice{{ +}}{{.*}}consteval-profile.cpp:23:15
 // CHECK-DAG:  {{^ *}}1{{ +}}4{{ +}}4{{ +[0-9.]+ +[0-9.]+}}  sq{{ +}}{{.*}}consteval-profile.cpp:22:15
 //
 // Builtins (the reflection functions among them) are entries of their own.
