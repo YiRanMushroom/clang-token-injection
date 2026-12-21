@@ -1,5 +1,5 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify=expected -Xclang -verify-ignore-unexpected=note %s
 
 // Spec 3.10: a macro declared without '!' is called by writing its name
 // alone, as a C preprocessor macro is.
@@ -105,7 +105,7 @@ static_assert(SEVEN == 7 && (consteval { queue_injection(inner4()); }) == 7);   
 #endif
 
 // Errors.
-consteval BAD(int) = count_impl; // expected-error {{a macro declared without '!' takes the parameter list '(...)'}}
+consteval BAD(int) = count_impl; // permissive-error {{a macro declared without '!' takes the parameter list '(...)'}}
 int dup;
 consteval dup(...) = count_impl; // expected-error {{redefinition of 'dup'}}
 // A macro with '!' of the same name, in either order (review M11).
@@ -115,4 +115,4 @@ consteval bang2(...) = count_impl;
 consteval bang2!(int) = count_impl; // expected-error {{redefinition of 'bang2'}}
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=expected,permissive -Xclang -verify-ignore-unexpected=note %s

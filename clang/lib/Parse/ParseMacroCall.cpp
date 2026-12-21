@@ -631,6 +631,17 @@ void TokenInjectionParser::MacroCallParser::parseArguments() {
                                                   : P.Tok.getLocation());
     return;
   }
+  // A call without '!' and without a '(' after the name, of macros that
+  // choose among their declarations, comes as name! followed by an empty
+  // group at the name's own place (expandPlainMacro): no arguments.
+  if (P.NextToken().is(tok::l_paren) &&
+      P.NextToken().getLocation() == NameLoc) {
+    P.ConsumeToken(); // '!'
+    P.ConsumeAnyToken();
+    Bracketless = true;
+    CallRange = SourceRange(NameLoc, NameLoc);
+    return;
+  }
   // name! without a bracket after it is name!(); the '!' is the last
   // token of the call.
   if (closerOf(P.NextToken().getKind()) == tok::unknown) {
@@ -2296,14 +2307,43 @@ unskippedInput(const TokenInjectionParser::InputSession &Input, unsigned Skip) {
   return Rest;
 }
 
+static Token makeRewriteToken(Preprocessor &PP, tok::TokenKind K,
+                              SourceLocation Loc);
+
+/// The call without '!' of macros that choose among their declarations, at
+/// \p Name, as the call with '!' that MacroCallParser reads (its arguments
+/// at typed positions are analyzed where they are written): '!' after the
+/// name and, unless \p HasArgs, an empty group at the name's own place,
+/// which stands for none. Into \p Out.
+static void plainCallAsBangCall(Preprocessor &PP, const Token &Name,
+                                bool HasArgs, SmallVectorImpl<Token> &Out) {
+  SourceLocation Loc = Name.getLocation();
+  Out.push_back(Name);
+  // A '!' follows it now.
+  Out.back().clearFlag(Token::NoCallSuffix);
+  Out.push_back(makeRewriteToken(PP, tok::exclaim, Loc));
+  if (HasArgs)
+    return;
+  Out.push_back(makeRewriteToken(PP, tok::l_paren, Loc));
+  Out.push_back(makeRewriteToken(PP, tok::r_paren, Loc));
+}
+
 bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
   if (CollectingPlainArgs)
     return false;
   CXXScopeSpec NoSS;
+  bool Choose = false;
   FunctionDecl *Macro = P.Actions.TokenInjection().findPlainMacro(
-      P.getCurScope(), NoSS, Name.getIdentifierInfo(), Name.getLocation());
+      P.getCurScope(), NoSS, Name.getIdentifierInfo(), Name.getLocation(),
+      &Choose);
   if (!Macro)
     return false;
+  if (Choose) {
+    SmallVector<Token, 4> Call;
+    plainCallAsBangCall(P.PP, Name, HasArgs, Call);
+    enterTokenStream(P.PP, Call);
+    return true;
+  }
   // The arguments: the bracketed group after the name, the brackets
   // included (preprocessor macros in it are replaced as it is read).
   SmallVector<Token, 16> Args;
@@ -2332,7 +2372,7 @@ bool TokenInjectionParser::expandPlainMacro(Token &Name, bool HasArgs) {
 /// Whether the identifier at \p I of \p Toks, outside token sequence
 /// literals, may be a use of a macro declared without '!': not after '.',
 /// '->', '::' or '^^', not before '!', and not the name a macro declaration
-/// declares (Preprocessor::expandTIPlainMacro).
+/// declares, consteval X(parameters) = (Preprocessor::expandTIPlainMacro).
 static bool mayUsePlainMacro(ArrayRef<Token> Toks, unsigned I) {
   const Token &T = Toks[I];
   if (T.isNot(tok::identifier) || T.isExpandDisabled() ||
@@ -2343,9 +2383,17 @@ static bool mayUsePlainMacro(ArrayRef<Token> Toks, unsigned I) {
     return false;
   if (I + 1 < Toks.size() && Toks[I + 1].is(tok::exclaim))
     return false;
-  return !(I && Toks[I - 1].is(tok::kw_consteval) && I + 4 < Toks.size() &&
-           Toks[I + 1].is(tok::l_paren) && Toks[I + 2].is(tok::ellipsis) &&
-           Toks[I + 3].is(tok::r_paren) && Toks[I + 4].is(tok::equal));
+  if (!I || Toks[I - 1].isNot(tok::kw_consteval) || I + 1 == Toks.size() ||
+      Toks[I + 1].isNot(tok::l_paren))
+    return true;
+  unsigned Depth = 0;
+  for (unsigned J = I + 1; J != Toks.size(); ++J) {
+    if (Toks[J].is(tok::l_paren))
+      ++Depth;
+    else if (Toks[J].is(tok::r_paren) && --Depth == 0)
+      return !(J + 1 < Toks.size() && Toks[J + 1].is(tok::equal));
+  }
+  return true;
 }
 
 /// The index after the call of a macro declared without '!' whose name is at
@@ -2379,10 +2427,12 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
   };
   for (unsigned I = 0; I < Toks.size();) {
     const Token &T = Toks[I];
+    bool Choose = false;
     FunctionDecl *Macro =
         !Literals.inLiteralTokens() && mayUsePlainMacro(Toks, I)
             ? P.Actions.TokenInjection().findPlainMacro(
-                  P.getCurScope(), NoSS, T.getIdentifierInfo(), T.getLocation())
+                  P.getCurScope(), NoSS, T.getIdentifierInfo(), T.getLocation(),
+                  &Choose)
             : nullptr;
     if (!Macro) {
       Note(T);
@@ -2390,6 +2440,15 @@ void TokenInjectionParser::expandPlainMacrosIn(SmallVectorImpl<Token> &Toks) {
       continue;
     }
     Token Name = T;
+    if (Choose) {
+      SmallVector<Token, 4> Call;
+      bool HasArgs = I + 1 < Toks.size() && Toks[I + 1].is(tok::l_paren);
+      plainCallAsBangCall(P.PP, Name, HasArgs, Call);
+      Toks.erase(Toks.begin() + I);
+      Toks.insert(Toks.begin() + I, Call.begin(), Call.end());
+      I += 2;
+      continue;
+    }
     std::optional<unsigned> E = plainCallEnd(Toks, I);
     if (!E) {
       P.Diag(Name, diag::err_ti_macro_unterminated);
@@ -2643,10 +2702,21 @@ bool TokenInjectionParser::splicePlainMacroCall(MacroCallSite Site) {
   Token Name = P.NextToken();
   if (Name.isNot(tok::identifier))
     return false;
+  bool Choose = false;
   FunctionDecl *Macro = P.Actions.TokenInjection().findPlainMacro(
-      P.getCurScope(), SS, Name.getIdentifierInfo(), Name.getLocation());
+      P.getCurScope(), SS, Name.getIdentifierInfo(), Name.getLocation(),
+      &Choose);
   if (!Macro)
     return false;
+  if (Choose) {
+    // Read as the qualified call with '!'.
+    SmallVector<Token, 6> Call{P.Tok};
+    P.ConsumeAnnotationToken();
+    P.ConsumeToken();
+    plainCallAsBangCall(P.PP, Name, P.Tok.is(tok::l_paren), Call);
+    enterTokensBeforeCurrent(Call);
+    return spliceRawMacroCall(Site);
+  }
   Preprocessor::CurrentTokenMark Begin = P.PP.markCurrentToken(P.Tok);
   P.ConsumeAnnotationToken();
   SourceLocation End = P.ConsumeToken();
@@ -3076,12 +3146,16 @@ struct TokenInjectionParser::MacroDeclarationRewriter {
     AddSemi = peek(Last + 1).isNot(tok::semi);
   }
 
-  /// A macro without '!' takes '(...)' only; a keyword name must be one
-  /// that may name a macro.
+  /// A macro without '!' takes the parameters of 3.4, but for the receiver
+  /// form, which is not implemented yet (with -fexperimental-macro-support:
+  /// '(...)' only); a keyword name must be one that may name a macro.
   void checkForm() {
-    if (NoBang &&
+    if (NoBang && P.getLangOpts().ExperimentalMacroSupport &&
         !(CloseIdx == OpenIdx + 2 && peek(OpenIdx + 1).is(tok::ellipsis))) {
       P.Diag(peek(OpenIdx), diag::err_ti_plain_macro_params);
+      Erroneous = true;
+    } else if (NoBang && peek(OpenIdx + 1).is(tok::kw_this)) {
+      P.Diag(peek(OpenIdx + 1), diag::err_ti_plain_macro_receiver);
       Erroneous = true;
     }
     if (BadKeywordName) {

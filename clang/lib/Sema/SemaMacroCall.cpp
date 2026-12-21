@@ -121,6 +121,22 @@ static const TIMacroAttr *macroAttr(const NamedDecl *D) {
 
 static bool isExpressionMacro(const NamedDecl *D) { return macroAttr(D); }
 
+/// Whether \p D is a macro declared without '!' (or a template of one).
+static bool isPlainMacro(const NamedDecl *D) {
+  const TIMacroAttr *A = macroAttr(D);
+  return A && A->getMacroForm() == TIMacroAttr::NoBangForm;
+}
+
+/// The form of the declarations a call chooses among: with a receiver, the
+/// receiver form; otherwise those called name!, or, when lookup found macros
+/// declared without '!', those.
+static unsigned callForm(const LookupResult &R, bool Receiver) {
+  if (Receiver)
+    return TIMacroAttr::ReceiverForm;
+  return llvm::any_of(R, isPlainMacro) ? TIMacroAttr::NoBangForm
+                                       : TIMacroAttr::PlainForm;
+}
+
 /// The token sequence of a token_sequence value (a class whose first member
 /// is a std::meta::info reflecting the sequence).
 static const TokenSequence *tokenSequenceOf(const APValue &V) {
@@ -230,9 +246,8 @@ void SemaTokenInjection::ActOnMacroDeclaration(FunctionDecl *FD, unsigned Form,
     Prev.suppressDiagnostics();
     SemaRef.LookupQualifiedName(Prev, FD->getDeclContext());
     for (NamedDecl *D : Prev) {
-      const auto *M = D->getUnderlyingDecl()->getAsFunction();
-      const auto *A = M ? M->getAttr<TIMacroAttr>() : nullptr;
-      if (OnlyPlain && !(A && A->getForm() == TIMacroAttr::NoBangForm))
+      // Declarations of one name declared without '!' overload each other.
+      if (OnlyPlain != isPlainMacro(D))
         continue;
       Diag(FD->getLocation(), diag::err_ti_plain_macro_conflict)
           << (OnlyPlain ? Name : FD->getDeclName());
@@ -377,9 +392,10 @@ SemaTokenInjection::reflectMacroName(SourceLocation CaretCaretLoc,
   // declaration, as members_of does.
   if (!llvm::any_of(Found, isExpressionMacro))
     return std::nullopt;
+  if (llvm::all_of(Found, isPlainMacro) && !Found.isSingleResult())
+    return std::nullopt;
   if (Found.isSingleResult())
-    if (const TIMacroAttr *A = macroAttr(Found.getFoundDecl());
-        A && A->getMacroForm() == TIMacroAttr::NoBangForm)
+    if (isPlainMacro(Found.getFoundDecl()))
       return CXXReflectExpr::Create(
           SemaRef.getASTContext(), CaretCaretLoc, Range,
           ReflectionValue::makeMacro(
@@ -710,7 +726,7 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     CallArgs.push_back(Obj);
   }
   CallArgs.append(Args.begin(), Args.end());
-  unsigned Want = Recv ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  unsigned Want = callForm(R, Recv);
   LookupResult F(S, R.getLookupNameInfo(), Sema::LookupOrdinaryName);
   F.suppressDiagnostics();
   bool OtherForm = false;
@@ -729,7 +745,7 @@ selectMacro(Sema &S, Scope *Sc, LookupResult &R, bool ADL,
     if (OtherForm)
       S.Diag(R.getNameLoc(), diag::err_ti_macro_expr_other_form)
           << R.getLookupName().getAsString()
-          << (Want == TIMacroAttr::PlainForm ? 0 : 1);
+          << (Want == TIMacroAttr::ReceiverForm ? 1 : 0);
     else
       S.Diag(R.getNameLoc(), diag::err_ti_macro_undeclared)
           << R.getLookupName();
@@ -779,12 +795,27 @@ SemaTokenInjection::MacroNameKind SemaTokenInjection::classifyMacroName(
 
 FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
                                                  IdentifierInfo *Name,
-                                                 SourceLocation NameLoc) {
+                                                 SourceLocation NameLoc,
+                                                 bool *Choose) {
+  LookupResult R(SemaRef, DeclarationNameInfo(Name, NameLoc),
+                 Sema::LookupOrdinaryName);
+  if (!lookupPlainMacros(Sc, SS, Name, NameLoc, R))
+    return nullptr;
+  auto *FD = R.getRepresentativeDecl()->getUnderlyingDecl()->getAsFunction();
+  if (Choose)
+    *Choose = !(R.isSingleResult() && !FD->getPrimaryTemplate() &&
+                !isa<FunctionTemplateDecl>(R.getFoundDecl()) &&
+                FD->getNumParams() == 0 && FD->isVariadic());
+  return FD;
+}
+
+bool SemaTokenInjection::lookupPlainMacros(Scope *Sc, CXXScopeSpec &SS,
+                                           IdentifierInfo *Name,
+                                           SourceLocation NameLoc,
+                                           LookupResult &R) {
   Sema &S = SemaRef;
   if (!Sc || SS.isInvalid())
-    return nullptr;
-  LookupResult R(S, DeclarationNameInfo(Name, NameLoc),
-                 Sema::LookupOrdinaryName);
+    return false;
   R.suppressDiagnostics();
   if (SS.isNotEmpty() && S.isDependentScopeSpecifier(SS) &&
       !S.computeDeclContext(SS, /*EnteringContext=*/false)) {
@@ -792,24 +823,21 @@ FunctionDecl *SemaTokenInjection::findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
     // part read at the instantiation; at the definition it finds nothing.
     CXXScopeSpec Known(SS);
     if (!substituteKnown(Known))
-      return nullptr;
+      return false;
     bool Found = false;
     withKnownArguments([&] {
       DeclContext *DC = S.computeDeclContext(Known);
       if (!DC || S.RequireCompleteDeclContext(Known, DC))
         return false;
-      Found = S.LookupQualifiedName(R, DC) && R.isSingleResult();
+      Found = S.LookupQualifiedName(R, DC);
       return true;
     });
     if (!Found)
-      return nullptr;
-  } else if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType()) ||
-             !R.isSingleResult()) {
-    return nullptr;
+      return false;
+  } else if (!S.LookupParsedName(R, Sc, &SS, /*ObjectType=*/QualType())) {
+    return false;
   }
-  auto *FD = dyn_cast<FunctionDecl>(R.getFoundDecl()->getUnderlyingDecl());
-  const TIMacroAttr *A = FD ? FD->getAttr<TIMacroAttr>() : nullptr;
-  return A && A->getMacroForm() == TIMacroAttr::NoBangForm ? FD : nullptr;
+  return !R.empty() && !R.isAmbiguous() && llvm::all_of(R, isPlainMacro);
 }
 
 /// A call at \p Loc chose the macro declaration \p Macro: whether it is
@@ -908,11 +936,10 @@ void SemaTokenInjection::lookupMacroInSpecialization(LookupResult &R, Scope *Sc,
       InSpecialization(DC);
 }
 
-SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
-    Scope *Sc, FunctionDecl *Plain, SourceLocation NameLoc,
-    ArrayRef<Token> Args, bool Bracketless, SourceRange Site) {
-  // name!(args) of a macro declared without '!' passes '( args )'.
-  SmallVector<Token, 16> Bracketed;
+/// \p Args between '(' at \p Open and ')' at \p Close, into \p Out.
+static void bracketArguments(ArrayRef<Token> Args, SourceLocation Open,
+                             SourceLocation Close,
+                             SmallVectorImpl<Token> &Out) {
   auto Paren = [&](tok::TokenKind K, SourceLocation Loc) {
     Token T;
     T.startToken();
@@ -921,11 +948,18 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
     T.setLength(1);
     return T;
   };
-  if (!Bracketless) {
-    Bracketed.push_back(Paren(tok::l_paren, NameLoc));
-    Bracketed.append(Args.begin(), Args.end());
-    Bracketed.push_back(Paren(tok::r_paren, Site.getEnd()));
-  }
+  Out.push_back(Paren(tok::l_paren, Open));
+  Out.append(Args.begin(), Args.end());
+  Out.push_back(Paren(tok::r_paren, Close));
+}
+
+SemaTokenInjection::MacroExpansion SemaTokenInjection::expandPlainMacroCall(
+    Scope *Sc, FunctionDecl *Plain, SourceLocation NameLoc,
+    ArrayRef<Token> Args, bool Bracketless, SourceRange Site) {
+  // name!(args) of a macro declared without '!' passes '( args )'.
+  SmallVector<Token, 16> Bracketed;
+  if (!Bracketless)
+    bracketArguments(Args, NameLoc, Site.getEnd(), Bracketed);
   const ConstevalBlockDecl *Block = nullptr;
   MacroExpansion Result{
       expandPlainMacro(Sc, Plain, NameLoc, Bracketed, Site, &Block)};
@@ -944,7 +978,7 @@ static void macroCandidates(Sema &S, LookupResult &R,
                             SourceLocation NameLoc,
                             SmallVectorImpl<const NamedDecl *> &Found,
                             unsigned &Limit, std::optional<unsigned> &Mixed) {
-  unsigned Want = Receiver ? TIMacroAttr::ReceiverForm : TIMacroAttr::PlainForm;
+  unsigned Want = callForm(R, Receiver);
   for (const NamedDecl *D : R)
     if (const TIMacroAttr *A = macroAttr(D); !A || A->getForm() == Want)
       Found.push_back(D);
@@ -1197,9 +1231,21 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
       !knownTemplateArguments(TemplateArgs, KnownTemplateArgs);
   if (!lookupMacroName(Sc, SS, R, MacroName, NameLoc))
     return {};
-  if (R.empty() && !Receiver && !TemplateArgs)
-    if (FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc))
+  // name!(args), or a call without '!', of macros declared without '!':
+  // one that takes '(...)' takes it; among others the arguments choose.
+  bool PlainCall = false;
+  if (R.empty() && !Receiver && !TemplateArgs) {
+    bool Choose = false;
+    FunctionDecl *Plain = findPlainMacro(Sc, SS, Name, NameLoc, &Choose);
+    if (Plain && !Choose)
       return expandPlainMacroCall(Sc, Plain, NameLoc, Args, Bracketless, Site);
+    if (Plain) {
+      R.setLookupName(Name);
+      lookupPlainMacros(Sc, SS, Name, NameLoc, R);
+      MacroName = Name;
+      PlainCall = true;
+    }
+  }
   // Only a receiver call may still be found by argument-dependent lookup.
   if (R.empty() && (SS.isNotEmpty() || !Receiver)) {
     Diag(NameLoc, diag::err_ti_macro_undeclared) << MacroName;
@@ -1240,8 +1286,19 @@ SemaTokenInjection::MacroExpansion SemaTokenInjection::ActOnMacroCall(
                   /*ChoiceDepends=*/nullptr, Analyzed);
   if (!Macro)
     return {};
-  return expandSelectedMacro(Sc, R, Macro, MacroName, NameLoc, Receiver,
-                             ArgExprs, PackArgs, Args, Site);
+  if (!PlainCall)
+    return expandSelectedMacro(Sc, R, Macro, MacroName, NameLoc, Receiver,
+                               ArgExprs, PackArgs, Args, Site);
+  // A macro declared without '!' receives the bracketed group, the brackets
+  // included, or nothing for a call without one (spec 3.10).
+  SmallVector<Token, 16> Bracketed;
+  if (!Bracketless)
+    bracketArguments(Args, NameLoc, Site.getEnd(), Bracketed);
+  MacroExpansion Result =
+      expandSelectedMacro(Sc, R, Macro, MacroName, NameLoc, Receiver, ArgExprs,
+                          /*PackArgs=*/false, Bracketed, Site);
+  Result.Plain = true;
+  return Result;
 }
 
 SemaTokenInjection::MacroExpansion SemaTokenInjection::expandSelectedMacro(
