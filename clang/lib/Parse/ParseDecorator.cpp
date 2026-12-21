@@ -233,7 +233,8 @@ void TokenInjectionParser::parseParameterDecorators(
   ParameterSite Site{*Function, Rewrites, parameterRewriteMode(*Function)};
   llvm::SaveAndRestore SiteRAII(CurParameter, &Site);
   SmallVector<Token, 16> Written;
-  if (keepsWrittenParameters(*Function))
+  if (keepsWrittenParameters(*Function) ||
+      Function->getContext() == DeclaratorContext::Block)
     readWrittenParameter(Written);
   while (P.Tok.is(tok::at))
     if (!parseDecorator(Out.Callables, /*OnParameter=*/true))
@@ -297,10 +298,13 @@ bool TokenInjectionParser::canRewriteParameter(SourceLocation At,
   case ParameterRewrite::PerSpecialization:
     // A member function of a class template, declared in the class or
     // defined outside it: rewritten for each specialization of the class, as
-    // it is declared there.
+    // it is declared there. A block-scope function declaration in template
+    // code: for each instantiation of the code around it.
     if (keepsWrittenParameters(CurParameter->Function) &&
         (isa<CXXRecordDecl>(P.Actions.CurContext) ||
          CurParameter->Function.getCXXScopeSpec().isNotEmpty()))
+      return true;
+    if (CurParameter->Function.getContext() == DeclaratorContext::Block)
       return true;
     P.Diag(At, diag::err_ti_decorator_on_parameter) << ByMacro;
     return false;
