@@ -1855,41 +1855,22 @@ void SemaDecorator::runInstantiatedParameterDecorators(
   if (!Pattern || FD->isInvalidDecl())
     return;
   llvm::SaveAndRestore InSpecialization(Ctx.Specialization, true);
-  // Those that take tokens first: they may give FD other parameters.
-  SmallVector<std::optional<unsigned>, 8> Places;
-  if (rewriteInstantiatedParameters(Pattern, FD, Args, Ctx, Places)) {
-    for (unsigned I = 0; I != Pattern->getNumParams(); ++I) {
-      const auto *A = Pattern->getParamDecl(I)->getAttr<TIDecoratorsAttr>();
-      if (!A || !Places[I])
-        continue;
-      ParmVarDecl *Param = FD->getParamDecl(*Places[I]);
-      SmallVector<Expr *, 4> Decorators;
-      if (markRun(Param) && substitute(A, Param, Args, Decorators))
-        runDecorators(Param, Param, Decorators, Ctx);
-    }
+  SmallVector<ParameterPlace, 8> Places;
+  if (!placeInstantiatedParameters(Pattern, FD, Args, Places))
     return;
-  }
-  // The parameters of FD in the order of those of Pattern; a pack stands
-  // for the parameters it expands to (as Sema::addInstantiatedParametersToScope
-  // reads them).
-  unsigned Index = 0;
-  for (const ParmVarDecl *PatternParam : Pattern->parameters()) {
-    unsigned Count = 1;
-    if (PatternParam->isParameterPack()) {
-      UnsignedOrNone N =
-          S.getNumArgumentsInExpansion(PatternParam->getType(), Args);
-      if (!N)
-        return;
-      Count = *N;
-    }
+  // Those that take tokens first: they may give FD other parameters.
+  if (!rewriteInstantiatedParameters(Pattern, FD, Args, Ctx, Places))
+    return;
+  for (auto [PatternParam, Place] : llvm::zip(Pattern->parameters(), Places)) {
     const auto *A = PatternParam->getAttr<TIDecoratorsAttr>();
-    for (unsigned I = 0; I != Count && Index < FD->getNumParams();
-         ++I, ++Index) {
-      ParmVarDecl *Param = FD->getParamDecl(Index);
-      if (!A || !markRun(Param))
+    if (!A)
+      continue;
+    for (unsigned I = 0; I != Place.Count; ++I) {
+      ParmVarDecl *Param = FD->getParamDecl(Place.First + I);
+      if (!markRun(Param))
         continue;
       std::optional<Sema::ArgPackSubstIndexRAII> PackIndex;
-      if (PatternParam->isParameterPack())
+      if (Place.Expansion)
         PackIndex.emplace(S, I);
       SmallVector<Expr *, 4> Decorators;
       if (substitute(A, Param, Args, Decorators))
@@ -1898,23 +1879,38 @@ void SemaDecorator::runInstantiatedParameterDecorators(
   }
 }
 
+bool SemaDecorator::placeInstantiatedParameters(
+    const FunctionDecl *Pattern, const FunctionDecl *FD,
+    const MultiLevelTemplateArgumentList &Args,
+    SmallVectorImpl<ParameterPlace> &Places) {
+  // A pack stands for the parameters it expands to (as
+  // Sema::addInstantiatedParametersToScope reads them).
+  unsigned Index = 0;
+  for (const ParmVarDecl *PatternParam : Pattern->parameters()) {
+    ParameterPlace &Place = Places.emplace_back();
+    Place.First = Index;
+    Place.Count = 1;
+    if (PatternParam->isParameterPack()) {
+      UnsignedOrNone N =
+          S.getNumArgumentsInExpansion(PatternParam->getType(), Args);
+      if (!N)
+        return false;
+      Place.Count = *N;
+      Place.Expansion = true;
+    }
+    Index += Place.Count;
+  }
+  return Index == FD->getNumParams();
+}
+
 bool SemaDecorator::rewriteInstantiatedParameters(
     const FunctionDecl *Pattern, FunctionDecl *FD,
     const MultiLevelTemplateArgumentList &Args, RunContext &Ctx,
-    SmallVectorImpl<std::optional<unsigned>> &Places) {
-  auto Rewrite = [](const ParmVarDecl *Param) {
-    return Param->getAttr<TIParameterRewriteAttr>();
-  };
-  const auto *First = llvm::find_if(Pattern->parameters(), Rewrite);
-  if (First == Pattern->param_end())
-    return false;
-  if (llvm::any_of(Pattern->parameters(), [](const ParmVarDecl *Param) {
-        return Param->isParameterPack();
-      })) {
-    S.Diag(Rewrite(*First)->getLocation(), diag::err_ti_decorator_on_parameter)
-        << /*macro=*/0;
-    return false;
-  }
+    SmallVectorImpl<ParameterPlace> &Places) {
+  if (llvm::none_of(Pattern->parameters(), [](const ParmVarDecl *Param) {
+        return Param->hasAttr<TIParameterRewriteAttr>();
+      }))
+    return true;
   // Each parameter of the pattern gives its own, rewritten or not.
   SmallVector<ParmVarDecl *, 8> Params;
   SmallVector<std::pair<ParmVarDecl *, SmallVector<Expr *, 2>>, 2> Then;
@@ -1922,10 +1918,19 @@ bool SemaDecorator::rewriteInstantiatedParameters(
   for (unsigned I = 0; I != Pattern->getNumParams(); ++I) {
     SmallVector<ParmVarDecl *, 2> New;
     SmallVector<Expr *, 2> Info;
-    if (!rewriteInstantiatedParameter(Pattern, FD, I, Args, New, Info, Changed))
+    bool Kept = false;
+    if (!rewriteInstantiatedParameter(Pattern, FD, I, Places[I], Args, New,
+                                      Info, Kept))
       return false;
-    Places.push_back(New.empty() ? std::nullopt
-                                 : std::optional<unsigned>(Params.size()));
+    Changed |= !Kept;
+    // Decorators that take a reflection run on the parameters it expands to
+    // if it is kept, else on the first one the rewrite gave.
+    ParameterPlace &Place = Places[I];
+    Place.First = Params.size();
+    if (!Kept) {
+      Place.Count = New.empty() ? 0 : 1;
+      Place.Expansion = false;
+    }
     if (!New.empty() && !Info.empty())
       Then.push_back({New.front(), Info});
     Params.append(New.begin(), New.end());
@@ -1948,9 +1953,7 @@ bool SemaDecorator::rewriteInstantiatedParameters(
   }
   for (auto &[Param, Info] : Then)
     runDecorators(Param, Param, Info, Ctx);
-  if (!Changed)
-    Places.clear();
-  return Changed;
+  return true;
 }
 
 bool SemaDecorator::giveWrittenBody(const FunctionDecl *Pattern,
@@ -2000,14 +2003,18 @@ void SemaDecorator::checkWrittenParameters(FunctionDecl *FD) {
 
 bool SemaDecorator::rewriteInstantiatedParameter(
     const FunctionDecl *Pattern, FunctionDecl *FD, unsigned I,
-    const MultiLevelTemplateArgumentList &Args,
+    const ParameterPlace &Place, const MultiLevelTemplateArgumentList &Args,
     SmallVectorImpl<ParmVarDecl *> &New, SmallVectorImpl<Expr *> &Info,
-    bool &Changed) {
-  const auto *A = Pattern->getParamDecl(I)->getAttr<TIParameterRewriteAttr>();
-  if (!A) {
-    New.push_back(FD->getParamDecl(I));
+    bool &Kept) {
+  auto Instantiated = [&] {
+    for (unsigned K = 0; K != Place.Count; ++K)
+      New.push_back(FD->getParamDecl(Place.First + K));
+    Kept = true;
     return true;
-  }
+  };
+  const auto *A = Pattern->getParamDecl(I)->getAttr<TIParameterRewriteAttr>();
+  if (!A)
+    return Instantiated();
   SmallVector<Expr *, 2> Work;
   if (!substitute(ArrayRef<Expr *>(A->decorators_begin(), A->decorators_size()),
                   A->getLocation(), FD, Args, Work))
@@ -2016,12 +2023,15 @@ bool SemaDecorator::rewriteInstantiatedParameter(
   bool Replaced = false, Discarded = false;
   runOnParameterTokens(Work, Toks, FD->getDeclContext(), Replaced, Discarded,
                        Info);
-  Changed |= Replaced || Discarded;
   if (Discarded)
     return true;
-  if (!Replaced) {
-    New.push_back(FD->getParamDecl(I));
-    return true;
+  if (!Replaced)
+    return Instantiated();
+  // A pack is not bound where the new tokens are read.
+  if (Place.Expansion) {
+    S.Diag(A->getLocation(), diag::err_ti_decorator_on_parameter)
+        << /*macro=*/0;
+    return false;
   }
   if (!parseSpecializationParameters(Toks, Pattern, FD, Args, A->getLocation(),
                                      New))
