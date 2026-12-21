@@ -5,12 +5,9 @@
 // from a module. Other entries run once per translation unit.
 // REQUIRES: cxx-stdlib-run
 // RUN: rm -rf %t && split-file %s %t && cd %t
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators --precompile m.cppm -o m.pcm
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators -fmodule-file=m=m.pcm m.pcm a.cpp b.cpp main.cpp -o prog
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators --precompile m.cppm -o m.pcm
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators -fmodule-file=m=m.pcm m.pcm a.cpp b.cpp main.cpp -o prog
 // RUN: ./prog | FileCheck %s
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-macro-support --precompile m.cppm -o mp.pcm
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fdecorators -fexperimental-macro-support -fmodule-file=m=mp.pcm mp.pcm a.cpp b.cpp main.cpp -o progp
-// RUN: ./progp | FileCheck %s
 // CHECK: box 2 block 2 fn 1 mbox 1 tu 3
 
 //--- reg.h

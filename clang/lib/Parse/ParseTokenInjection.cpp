@@ -180,7 +180,8 @@ void TokenInjectionParser::onAfterConstevalBlock(Decl *D) {
   // Template code parsed at an instantiation is in the context of the
   // pattern, but its names are bound: the block has run.
   if (DC->isDependentContext() &&
-      !(Paren && P.Actions.TokenInjection().isParsingTemplateCode())) {
+      !(Paren && P.Actions.TokenInjection().isParsingTemplateCode()) &&
+      !P.Actions.TokenInjection().ranAtDefinition(Block)) {
     waitForInstantiation(Block, Paren);
     return;
   }

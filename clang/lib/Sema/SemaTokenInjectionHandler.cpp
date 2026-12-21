@@ -1392,6 +1392,13 @@ public:
 };
 } // namespace
 
+bool SemaTokenInjection::ranAtDefinition(
+    const ConstevalBlockDecl *Block) const {
+  return !getLangOpts().ExperimentalMacroSupport &&
+         Block->getDeclContext()->isDependentContext() &&
+         !Block->getCallExpr()->isInstantiationDependent();
+}
+
 bool SemaTokenInjection::diagnoseDependentDefinitionBlock(const Expr *Call) {
   // The call of the block: its lambda is the object of the call, or the
   // callee names the call operator of a static lambda.

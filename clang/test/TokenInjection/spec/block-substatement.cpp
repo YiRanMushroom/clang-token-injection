@@ -1,9 +1,8 @@
-// Spec 2.1 (GAP-P-READ-BLOCK-SUBSTATEMENT; both modes): a consteval block
+// Spec 2.1 (with -fexperimental-macro-support): a consteval block
 // that is a substatement (of if, else, a loop) together with what it injects
 // in place is that substatement, as a compound statement; directly in a
 // compound statement, what it injects follows it there.
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %s
 // expected-no-diagnostics
 #include <meta>

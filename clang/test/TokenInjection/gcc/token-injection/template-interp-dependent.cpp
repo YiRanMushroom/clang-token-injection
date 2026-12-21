@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-interp-dependent.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // expected-no-diagnostics
 // P4380R1 §2 — inside a template, interpolated expressions take part in substitution; plain tokens do not
 // P4380R1 does not say when a dependent interpolated expression is evaluated

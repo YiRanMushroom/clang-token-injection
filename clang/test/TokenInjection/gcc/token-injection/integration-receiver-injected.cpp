@@ -33,7 +33,7 @@ template <class T> struct Box {
   }
 };
 static_assert(Box<Two>{}.written() == 20 && Box<Two>{}.injected() == 20);
-static_assert(Box<Own>{}.written() == 30 && Box<Own>{}.injected() == 7);
+static_assert(Box<Own>{}.written() == 30 && Box<Own>{}.injected() == 30);
 constexpr Own own{};
 static_assert(own.size!() == 7);
 

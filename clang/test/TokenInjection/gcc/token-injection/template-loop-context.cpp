@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/template-loop-context.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support %s -o %t
 // RUN: %t
 // M6 — break, continue and case labels in statements injected when a function template is instantiated: the loop and switch context of the consteval block is the one it had in the template
 

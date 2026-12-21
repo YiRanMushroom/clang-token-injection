@@ -1,10 +1,10 @@
 // REQUIRES: cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t && cd %t
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note -include body.h use.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -x c++-header body.h -o body.pch
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify=pch -Xclang -verify-ignore-unexpected=note -include-pch body.pch use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note -include body.h use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header body.h -o body.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify=pch -Xclang -verify-ignore-unexpected=note -include-pch body.pch use.cpp
 
-// Spec recon/spec/archive/behavior-restrictive.md 3a.1 by default, same in behavior.md 3a.1 (P3294 8f502da): unqualified names in tokens parsed at an
+// recon/spec/behavior.md 3a.1 (with -fexperimental-macro-support, where a block of a template runs at each instantiation): unqualified names in tokens parsed at an
 // instantiation, macro names included, do not find members of a base that
 // depends on a template parameter; this-> and a qualified name do. A base
 // that add_base adds in a template's block is dependent exactly when its

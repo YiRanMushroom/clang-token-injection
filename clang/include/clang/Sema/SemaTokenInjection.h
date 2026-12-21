@@ -1176,21 +1176,35 @@ public:
   /// instantiation: its lambda (and the lambdas in it) is not dependent,
   /// though template parameters are in scope, and the block's declaration
   /// stands outside of the template, so that no instantiation runs it again.
+  /// With \p InPlace (a plain 'consteval { }' block) the declaration stays
+  /// in the template, which keeps its class and access; an instantiation
+  /// does not run it again (ranAtDefinition).
   class DefinitionBlockScope {
   public:
-    DefinitionBlockScope(SemaTokenInjection &TI, bool Active)
-        : TI(TI), Saved(TI.DefinitionBlock) {
+    DefinitionBlockScope(SemaTokenInjection &TI, bool Active,
+                         bool InPlace = false)
+        : TI(TI), Saved(TI.DefinitionBlock),
+          SavedInPlace(TI.DefinitionBlockInPlace) {
       TI.DefinitionBlock = Active;
+      TI.DefinitionBlockInPlace = InPlace;
     }
-    ~DefinitionBlockScope() { TI.DefinitionBlock = Saved; }
+    ~DefinitionBlockScope() {
+      TI.DefinitionBlock = Saved;
+      TI.DefinitionBlockInPlace = SavedInPlace;
+    }
     DefinitionBlockScope(const DefinitionBlockScope &) = delete;
     DefinitionBlockScope &operator=(const DefinitionBlockScope &) = delete;
 
   private:
     SemaTokenInjection &TI;
-    bool Saved;
+    bool Saved, SavedInPlace;
   };
   bool isParsingDefinitionBlock() const { return DefinitionBlock; }
+  /// Whether the block of the DefinitionBlockScope stays in the template.
+  bool definitionBlockStaysInPlace() const { return DefinitionBlockInPlace; }
+  /// Whether \p Block, a plain block of a template, ran where the template is
+  /// defined: by default, when its call depends on no template parameter.
+  bool ranAtDefinition(const ConstevalBlockDecl *Block) const;
   /// The block of a DefinitionBlockScope has been parsed and is about to
   /// run: what its evaluation parses is not part of it. Returns whether the
   /// scope was active.
@@ -1477,6 +1491,7 @@ private:
   uint64_t LookupMarkStart = 0;
   /// DefinitionBlockScope.
   bool DefinitionBlock = false;
+  bool DefinitionBlockInPlace = false;
   /// OperatorDefinitionScope: the mark (0: none) and the level of
   /// instantiation it applies at.
   uint64_t OperatorDefinitionMark = 0;

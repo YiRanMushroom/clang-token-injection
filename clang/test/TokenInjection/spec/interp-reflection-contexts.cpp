@@ -1,13 +1,11 @@
 // REQUIRES: cxx-stdlib
 // RUN: rm -rf %t && split-file %s %t
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify %t/ctx.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -include %t/hdr.h %t/use.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -x c++-header %t/hdr.h -o %t/hdr.pch
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -include-pch %t/hdr.pch %t/use.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection --precompile %t/m.cppm -o %t/m.pcm
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -fmodule-file=am=%t/m.pcm %t/usemod.cpp
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header %t/hdr.h -o %t/hdr-opt.pch
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include-pch %t/hdr-opt.pch %t/use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify %t/ctx.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include %t/hdr.h %t/use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -x c++-header %t/hdr.h -o %t/hdr.pch
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -include-pch %t/hdr.pch %t/use.cpp
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support --precompile %t/m.cppm -o %t/m.pcm
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -fmodule-file=am=%t/m.pcm %t/usemod.cpp
 //
 // SWEEP-STUDY-BUGS (siblings of FIX-INTERP-REFL-TEMPLATE-ARG, spec 1.3): an
 // interpolated reflection means what [: r :] means where it stands, with no

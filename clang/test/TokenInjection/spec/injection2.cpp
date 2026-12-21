@@ -1,5 +1,4 @@
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 // RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // recon/spec/behavior.md chapter 2, the examples spec/injection.cpp leaves out.
@@ -85,8 +84,8 @@ template <class T> int adl() {
 int found_by_adl(Arg);
 int ra = adl<Arg>();           // argument-dependent lookup is not limited
 
-// Names in the tokens are looked up as if written in the template (archive
-// behavior-restrictive.md 3a.1 by default): an unqualified name does not
+// Names in the tokens are looked up as if written in the template (spec
+// 3a.1, with -fexperimental-macro-support): an unqualified name does not
 // find a member of a base that depends on a template parameter, this-> does;
 // a base add_base adds with an argument that does not depend on one is an
 // ordinary base (dependent-base-standard.cpp; macro names:

@@ -19319,13 +19319,16 @@ Decl *Sema::BuildConstevalBlockDeclaration(SourceLocation ConstevalLoc,
     return nullptr;
 
   Expr *E = FullExpr.get();
-  // A '(consteval { })' block of a template that
-  // is being defined runs now, once. Its declaration stands outside of the
-  // template: no instantiation runs it again.
+  // A block of a template that is being defined runs now, once. The
+  // declaration of a '(consteval { })' block stands outside of the template;
+  // that of a plain block stays in it, with its class and access. No
+  // instantiation runs either again.
+  bool InPlace = getLangOpts().TokenInjection &&
+                 TokenInjection().definitionBlockStaysInPlace();
   bool AtDefinition =
       getLangOpts().TokenInjection && TokenInjection().takeDefinitionBlock();
   DeclContext *Owner = CurContext;
-  if (AtDefinition)
+  if (AtDefinition && !InPlace)
     while (Owner->isDependentContext())
       Owner = Owner->getParent();
   auto *D = ConstevalBlockDecl::Create(Context, Owner, ConstevalLoc, Call);

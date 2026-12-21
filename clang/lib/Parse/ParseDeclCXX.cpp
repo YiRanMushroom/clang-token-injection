@@ -1111,6 +1111,16 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
 
   SourceLocation ConstevalLoc = ConsumeToken();
 
+  // Token injection: by default a block of a template runs where the parser
+  // reaches it, at the definition, once, as a '(consteval { })' block does.
+  std::optional<SemaTokenInjection::DefinitionBlockScope> AtDefinition;
+  if (getLangOpts().TokenInjection && !getLangOpts().ExperimentalMacroSupport &&
+      (TemplateParameterDepth > 0 ||
+       Actions.CurContext->isDependentContext()) &&
+      !Actions.TokenInjection().isParsingTemplateCode())
+    AtDefinition.emplace(Actions.TokenInjection(), /*Active=*/true,
+                         /*InPlace=*/true);
+
   // C++26 [dcl.pre]: For a consteval-block-declaration D, the expression E
   // corresponding to D is:
   //
@@ -1160,11 +1170,13 @@ Decl *Parser::ParseConstevalBlockDeclaration(SourceLocation &DeclEnd,
   Decl *D = Actions.ActOnConstevalBlockDeclaration(ConstevalLoc, Call.get(),
                                                    AS);
   // Token injection: what the evaluation queued is parsed after the block,
-  // outside its constant-evaluated context.
+  // outside its constant-evaluated context. A block that ran at the
+  // definition of a template is no statement of the function body, which
+  // would run it again at each instantiation.
   ConstantEvaluated.reset();
   if (getLangOpts().TokenInjection)
     TokenInjection->onAfterConstevalBlock(D);
-  return D;
+  return AtDefinition ? nullptr : D;
 }
 
 SourceLocation Parser::ParseDecltypeSpecifier(DeclSpec &DS) {

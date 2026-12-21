@@ -1,7 +1,7 @@
 // recon/spec/behavior.md 2.4, example 5: a block of a class template injects into a namespace when the specialization is instantiated.
 
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fdecorators \
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fdecorators \
 // RUN:   -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 // expected-no-diagnostics
