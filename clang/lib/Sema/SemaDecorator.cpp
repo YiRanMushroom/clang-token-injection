@@ -4638,7 +4638,8 @@ void SemaDecorator::addToSpecialization(ClassTemplateSpecializationDecl *Spec,
   if (!generatedDepthOk(Op.Tokens, Op.Site))
     return;
   const CXXRecordDecl *Pattern = Spec->getTemplateInstantiationPattern();
-  if (!Pattern)
+  if (!Pattern || S.TokenInjection().diagnosePackInSpecializationMembers(
+                      Pattern, Op.Tokens))
     return;
   llvm::SaveAndRestore DepthRAII(GenDepth, GenDepth + 1);
   MultiLevelTemplateArgumentList Args = S.getTemplateInstantiationArgs(Spec);

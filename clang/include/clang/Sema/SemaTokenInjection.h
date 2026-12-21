@@ -1214,6 +1214,12 @@ public:
   /// that depends on a template parameter, reports at the first of them that
   /// the parameter is not known where the block runs, and returns true.
   bool diagnoseDependentDefinitionBlock(const Expr *Call);
+  /// Members added to a specialization of \p Pattern are parsed with the
+  /// names of its template parameters bound to the arguments, which a pack
+  /// cannot be. If the tokens \p Seq name a template parameter pack of
+  /// \p Pattern, reports that this is not implemented yet and returns true.
+  bool diagnosePackInSpecializationMembers(const Decl *Pattern,
+                                           const TokenSequence *Seq);
   /// Reports at the first expression, variable or type in \p S that depends
   /// on a template parameter that the parameter is not known there, and
   /// returns true; false if there is none.

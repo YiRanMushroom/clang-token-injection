@@ -584,6 +584,9 @@ def err_ti_add_members_complete : Error<
   "cannot add members to the complete class %0 with 'add_members'">;
 def err_ti_decorator_action_unsupported : Error<
   "'%0' in a decorator result is not implemented yet">;
+def err_ti_pack_in_specialization_members : Error<
+  "naming the template parameter pack %0 in members added to a specialization "
+  "is not implemented yet">;
 def err_ti_static_block_jump : Error<
   "'%0' cannot be used in a static block outside a function or lambda nested "
   "in it">;
