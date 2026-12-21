@@ -3038,7 +3038,11 @@ TemplateParameterList *Sema::MatchTemplateParametersToScopeSpecifier(
         //   Members of an explicitly specialized class template are defined
         //   in the same manner as members of normal classes, and not using
         //   the template<> syntax.
-        if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization)
+        // Token injection: so are the members it added to an implicit
+        // instantiation, which are that specialization's alone.
+        if (Spec->getSpecializationKind() != TSK_ExplicitSpecialization &&
+            !(TypeIdx == NumTypes - 1 && getLangOpts().TokenInjection &&
+              TokenInjection().AddedMemberOwner == Spec))
           NeedEmptyTemplateHeader = true;
         else
           continue;

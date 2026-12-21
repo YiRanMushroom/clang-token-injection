@@ -8026,6 +8026,11 @@ NamedDecl *Sema::ActOnVariableDeclarator(
                             NonTrivialCUnionContext::AutoVar, NTCUK_Destruct);
   } else {
     bool Invalid = false;
+    llvm::SaveAndRestore AddedOwner(
+        TokenInjection().AddedMemberOwner,
+        getLangOpts().TokenInjection
+            ? TokenInjection().addedMemberOwner(D.getCXXScopeSpec(), Name)
+            : nullptr);
     // Match up the template parameter lists with the scope specifier, then
     // determine whether we have a template or a template specialization.
     TemplateParams = MatchTemplateParametersToScopeSpecifier(
@@ -10526,6 +10531,11 @@ Sema::ActOnFunctionDeclarator(Scope *S, Declarator &D, DeclContext *DC,
         D.getName().getKind() == UnqualifiedIdKind::IK_TemplateId
             ? D.getName().TemplateId
             : nullptr;
+    llvm::SaveAndRestore AddedOwner(
+        TokenInjection().AddedMemberOwner,
+        getLangOpts().TokenInjection
+            ? TokenInjection().addedMemberOwner(D.getCXXScopeSpec(), Name)
+            : nullptr);
     TemplateParameterList *TemplateParams =
         MatchTemplateParametersToScopeSpecifier(
             D.getDeclSpec().getBeginLoc(), D.getIdentifierLoc(),

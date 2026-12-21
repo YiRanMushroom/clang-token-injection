@@ -1111,6 +1111,17 @@ public:
   /// would leave the block or act on the enclosing function.
   bool isStaticBlockFunction(const FunctionDecl *FD) const;
 
+  /// The specialization whose member the declarator being matched with its
+  /// template headers declares, if token injection added that member to the
+  /// specialization, an implicit instantiation: the member is its alone, and
+  /// is defined as a member of an explicitly specialized class is, without
+  /// 'template<>' (Sema::MatchTemplateParametersToScopeSpecifier).
+  const ClassTemplateSpecializationDecl *AddedMemberOwner = nullptr;
+  /// The specialization \p SS names if \p Name is a member token injection
+  /// added to it and it is an implicit instantiation; else null.
+  const ClassTemplateSpecializationDecl *
+  addedMemberOwner(const CXXScopeSpec &SS, DeclarationName Name);
+
   /// Whether \p RD may have members that are not known yet: it has a
   /// dependent base.
   bool hasUnknownMembers(const CXXRecordDecl *RD) const {
