@@ -111,3 +111,22 @@ consteval decorator_result arr(info v) {
 template <class... Ts> @arr constexpr int V = 0;
 static_assert(sizeof(V<int, int>) == 3 * sizeof(int));
 static_assert(sizeof(V<>) == sizeof(int));
+
+// What a consteval block in a function template queues names the
+// template's parameters, a pack as written; a later block sees what an
+// earlier one declared.
+template <class... Ts> constexpr int queued() {
+  int r = 1;
+  consteval {
+    queue_injection(^^{ r = int(sizeof...(Ts)) + (int(sizeof(Ts)) + ... + 0); });
+  }
+  return r;
+}
+static_assert(queued<int, char>() == 7 && queued<long>() == 9 && queued<>() == 0);
+template <class... Ts> constexpr int two_blocks() {
+  int r = -1;
+  consteval { queue_injection(^^{ int s = (int(sizeof(Ts)) + ... + 0); }); }
+  consteval { queue_injection(^^{ s += int(sizeof...(Ts)); r = s; }); }
+  return r;
+}
+static_assert(two_blocks<int, char>() == 7 && two_blocks<>() == 0);
