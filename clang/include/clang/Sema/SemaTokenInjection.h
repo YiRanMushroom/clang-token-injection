@@ -1290,18 +1290,23 @@ public:
   CXXRecordDecl *givenMembersClass(const CXXRecordDecl *RD) const {
     return GivenMemberCopies.lookup(RD);
   }
-  /// The copies readMembersAsTemplateCode read members of the specialization
-  /// \p Spec into (where the patterns of its fields' initializers are).
-  ArrayRef<CXXRecordDecl *> givenMemberCopies(const CXXRecordDecl *Spec) const {
-    auto It = GivenCopiesOf.find(Spec);
-    return It == GivenCopiesOf.end() ? ArrayRef<CXXRecordDecl *>()
-                                     : ArrayRef(It->second);
+  /// The field of a copy (readMembersAsTemplateCode) that the field \p F of
+  /// a specialization was instantiated from (the pattern of its default
+  /// member initializer), or null. Kept in AST files.
+  FieldDecl *givenFieldPattern(const FieldDecl *F) const {
+    return GivenFieldPatterns.lookup(F);
+  }
+  void noteGivenFieldPattern(const FieldDecl *F, FieldDecl *Pattern) {
+    GivenFieldPatterns[F] = Pattern;
+  }
+  const llvm::DenseMap<const FieldDecl *, FieldDecl *> &
+  givenFieldPatterns() const {
+    return GivenFieldPatterns;
   }
 
 private:
   llvm::DenseMap<const CXXRecordDecl *, CXXRecordDecl *> GivenMemberCopies;
-  llvm::DenseMap<const CXXRecordDecl *, SmallVector<CXXRecordDecl *, 1>>
-      GivenCopiesOf;
+  llvm::DenseMap<const FieldDecl *, FieldDecl *> GivenFieldPatterns;
 
 public:
   /// Reports at the first expression, variable or type in \p S that depends

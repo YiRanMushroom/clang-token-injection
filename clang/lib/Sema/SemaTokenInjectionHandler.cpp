@@ -545,6 +545,12 @@ void SemaTokenInjection::InstantiationScope::inject(Decl *Target,
 
 void SemaTokenInjection::InstantiationScope::noteInstantiatedMember(
     Decl *Member, Decl *NewMember) {
+  // A field of a copy: where its default member initializer is
+  // instantiated from.
+  if (auto *Field = dyn_cast_or_null<FieldDecl>(NewMember);
+      Field &&
+      TI.givenMembersClass(cast<CXXRecordDecl>(Member->getDeclContext())))
+    TI.noteGivenFieldPattern(Field, cast<FieldDecl>(Member));
   if (auto *AS = dyn_cast<AccessSpecDecl>(Member)) {
     PatternAccess = AS->getAccess();
     InjectedAccess = AS_none;
@@ -2013,7 +2019,6 @@ CXXRecordDecl *SemaTokenInjection::readMembersAsTemplateCode(
   // find, so its members are template code.
   CXXRecordDecl *Copy = createClassMemberCopy(getASTContext(), P);
   GivenMemberCopies[Copy] = Instantiation;
-  GivenCopiesOf[Instantiation].push_back(Copy);
   InjectionSite Site =
       makeTemplateCodeSite(Pattern, P->getDeclContext(), At.getBegin());
   Site.LookupMark = definitionMark(Pattern);
