@@ -120,6 +120,12 @@ export namespace gen {
     out += is_joint(t) ? "j" : "-";
   return out;
 }
+// note_at(s) alone writes the sequence itself as the note.
+@impl int noted(token_sequence s) {
+  error_at(s, "noted here");
+  note_at(s);
+  return 0;
+}
 @impl int check_fields(token_sequence fields) {
   for (auto f : gtl::split_commas(fields))
     if (source_text_of(f) == "bad")
@@ -212,6 +218,7 @@ namespace gen {
 @nc consteval std::meta::token_sequence built();
 @nc consteval std::string entity(std::meta::token_sequence);
 @nc consteval int check_fields(std::meta::token_sequence);
+@nc consteval int noted(std::meta::token_sequence);
 @nc consteval std::string joints(std::meta::token_sequence);
 @nc consteval std::meta::token_sequence call_of(std::meta::info);
 @nc consteval bool call_entity(std::meta::info);
@@ -245,6 +252,7 @@ static_assert(gen::call_entity(^^Row));
 static_assert(gen::joints(^^{ a>>b > > c }) == "jj----");
 
 constexpr int checked = gen::check_fields(^^{ x, bad, y }); // expected-error {{no field named bad}}
+constexpr int noted = gen::noted(^^{ a + b }); // expected-error {{noted here}} expected-note {{a + b}}
 
 static_assert(gen::gtl_helpers(^^{ f(a, b), [c, d], e => g }) ==
               "3,14,0x10,16,a\n,floats,f16,accepted,a,does not fit");

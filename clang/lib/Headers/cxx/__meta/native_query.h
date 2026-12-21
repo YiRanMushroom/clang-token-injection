@@ -1012,12 +1012,10 @@ template <class _Tp>
 void note_at(const _Tp &__t, ::std::string_view __msg) {
   (void)__query("note_at", __t, __msg);
 }
-/// Meant as std::meta::note_at(__s): a note at the first token of __s whose
-/// text is pretty_string_of(__s). The compiler answers note_at only with a
-/// message, so this throws native::exception ("no matching function for
-/// call to 'std::meta::note_at'").
+/// A note at the first token of __s whose text is pretty_string_of(__s), as
+/// std::meta::note_at(__s): shows a sequence a macro made.
 template <class _Dp = void> void note_at(const token_sequence &__s) {
-  (void)__lazy_query<_Dp>("note_at", __s);
+  note_at(__s, pretty_string_of<_Dp>(__s));
 }
 
 // The result type and the decoding of the answer for each result kind of
