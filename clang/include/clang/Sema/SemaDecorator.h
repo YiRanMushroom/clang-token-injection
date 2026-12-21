@@ -400,6 +400,12 @@ public:
   void runWorkQueue(CXXRecordDecl *RD, RunContext &Ctx);
   ///@}
 
+  /// After the work queue of \p RD: the members of \p RD that discard()
+  /// takes away and that are part of its layout (non-static data members,
+  /// anonymous unions, virtual functions) are removed from it. The other
+  /// discarded members are hidden after their processing (runFinal).
+  void removeDiscardedMembers(CXXRecordDecl *RD);
+
   /// \name What waits for the final entity
   /// define_outside (also queue_injection(ts), queue_injection(ns, ts) in a
   /// decorator) and on_finalize run after the decorated declaration (for a
@@ -1232,6 +1238,10 @@ private:
   /// Whether discard() may take the entity \p Entity of \p D away;
   /// an error at \p Site otherwise.
   bool checkDiscard(Decl *D, Decl *Entity, SourceLocation Site);
+  /// The members that discard() takes away from each class being defined
+  /// (removeDiscardedMembers).
+  llvm::DenseMap<const CXXRecordDecl *, SmallVector<Decl *, 2>>
+      DiscardedMembers;
   /// Runs what waits for the final entity of \p F.D.
   void runFinal(const Final &F);
   /// The metafunctions still to run on a final entity, with where each was

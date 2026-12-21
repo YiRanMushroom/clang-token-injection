@@ -2348,6 +2348,7 @@ void SemaDecorator::runAtClassInstantiation(
   // Then its work queue (also the on_derived metafunctions of its bases),
   // before its completion.
   runWorkQueue(Inst, Ctx);
+  removeDiscardedMembers(Inst);
   // A default member initializer given or removed: the class properties are
   // computed from the new state at its completion; the initializer is parsed
   // where it is needed (initializeFieldSpecialization).
@@ -3571,6 +3572,9 @@ bool SemaDecorator::applyOpen(Decl *D, Decl *Entity, const Operation &Op,
     // first, then hidden (runFinal).
     if (M != Mode::Decorator || !checkDiscard(D, Entity, Op.Site))
       return false;
+    if (auto *Cls = dyn_cast<CXXRecordDecl>(Entity->getDeclContext());
+        Cls && Cls->isBeingDefined())
+      DiscardedMembers[Cls].push_back(Entity);
     Later.push_back(Op);
     return true;
   default:
@@ -4000,21 +4004,50 @@ void SemaDecorator::defineOutside(Decl *D, const Operation &Op) {
 }
 
 void SemaDecorator::discardAfterFinal(Decl *Entity, SourceLocation Site) {
-  if (Entity->isInvalidDecl())
+  // A member that is part of the layout was removed when the member list of
+  // its class ended (removeDiscardedMembers).
+  if (Entity->isInvalidDecl() || S.OpenEntity().isRemovedMember(Entity))
     return;
-  // A class is known to be an anonymous union only after its declaration,
-  // when its decorators have run (checkDiscard did not see it).
-  if (const auto *RD = dyn_cast<RecordDecl>(Entity);
-      RD && RD->isAnonymousStructOrUnion())
-    S.Diag(Site, diag::err_ti_discard_not_allowed) << 2;
-  else {
-    // It and an entity that takes its name later are two entities of the
-    // program.
-    SmallVector<Token, 32> Toks;
-    declarationTokens(Entity, Toks);
-    S.TokenInjection().tagDiscardedEntity(Entity, Toks);
-    S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+  // It and an entity that takes its name later are two entities of the
+  // program.
+  SmallVector<Token, 32> Toks;
+  declarationTokens(Entity, Toks);
+  S.TokenInjection().tagDiscardedEntity(Entity, Toks);
+  S.OpenEntity().discardEntity(Entity, /*Replaced=*/false, Site);
+}
+
+/// Whether the member \p D is part of the layout of its class: removing it
+/// changes the class's size, members or vtable.
+static bool isLayoutMember(const Decl *D) {
+  if (isa<FieldDecl>(D))
+    return true;
+  if (const auto *MD = dyn_cast<CXXMethodDecl>(D))
+    return MD->isVirtual();
+  const auto *RD = dyn_cast<RecordDecl>(D);
+  return RD && RD->isAnonymousStructOrUnion();
+}
+
+void SemaDecorator::removeDiscardedMembers(CXXRecordDecl *RD) {
+  auto It = DiscardedMembers.find(RD);
+  if (It == DiscardedMembers.end())
+    return;
+  SmallVector<Decl *, 2> Discarded = std::move(It->second);
+  DiscardedMembers.erase(It);
+  // A class template being defined has no layout; its specializations have.
+  sema::OpenClass *OC = S.OpenEntity().getOpenClass(RD);
+  if (!OC || RD->isDependentContext())
+    return;
+  SmallVector<Decl *, 4> Layout;
+  for (Decl *D : Discarded) {
+    if (D->isInvalidDecl() || !isLayoutMember(D))
+      continue;
+    // An anonymous union goes with its object and the names of its members.
+    if (auto *Anon = dyn_cast<RecordDecl>(D))
+      SemaOpenEntity::declaredByAnonymousRecord(Anon, Layout);
+    Layout.push_back(D);
   }
+  if (!Layout.empty())
+    S.OpenEntity().removeMembers(*OC, Layout);
 }
 
 void SemaDecorator::runFinal(const Final &F) {
@@ -4471,22 +4504,15 @@ void SemaDecorator::dropMemberFinals(const CXXRecordDecl *RD) {
 }
 
 bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
-  // What taking away would change the class or leave a hole.
+  // The entities discard() is not available for.
   int Why = -1;
   const Decl *Pattern = Entity;
   if (const auto *TD = dyn_cast<TemplateDecl>(Entity))
     Pattern = TD->getTemplatedDecl();
-  if (isa<FieldDecl>(Pattern))
+  if (isa<NamespaceDecl>(Pattern))
     Why = 0;
   else if (isa<ParmVarDecl>(Pattern))
-    Why = 5;
-  else if (const auto *MD = dyn_cast<CXXMethodDecl>(Pattern); MD && MD->isVirtual())
-    Why = 1;
-  else if (const auto *RD = dyn_cast<RecordDecl>(Pattern);
-           RD && RD->isAnonymousStructOrUnion())
     Why = 2;
-  else if (isa<NamespaceDecl>(Pattern))
-    Why = 3;
   else if (isa<ClassTemplateSpecializationDecl>(Pattern) ||
            (isa<FunctionDecl>(Pattern) &&
             cast<FunctionDecl>(Pattern)->getTemplateSpecializationKind() !=
@@ -4494,7 +4520,7 @@ bool SemaDecorator::checkDiscard(Decl *D, Decl *Entity, SourceLocation Site) {
            (isa<VarDecl>(Pattern) &&
             cast<VarDecl>(Pattern)->getTemplateSpecializationKind() !=
                 TSK_Undeclared))
-    Why = 4;
+    Why = 1;
   if (Why >= 0) {
     S.Diag(Site, diag::err_ti_discard_not_allowed) << Why;
     return false;

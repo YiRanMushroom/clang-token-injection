@@ -111,7 +111,7 @@ struct B : Old { };
 static_assert(B{}.v == 0);
 
 consteval decorator_result dis(info) { return discard(); }
-struct C { @dis int data; };                         // expected-error {{}}
+struct C { @dis int data; };                         // removed: C is empty
 @dis namespace ns { }                                // expected-error {{}}
 struct C2 { @dis static int s; @dis void g(); };
 int c2 = C2::s;                                      // expected-error {{no member named 's'}}

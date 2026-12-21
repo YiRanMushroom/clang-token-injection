@@ -616,8 +616,7 @@ def note_ti_replace_earlier : Note<"earlier declaration of %0">;
 def err_ti_replace_recursion : Error<
   "'replace' replaced %0 more than %1 times in a row">;
 def err_ti_discard_not_allowed : Error<
-  "'discard' cannot take away %select{a non-static data member|a virtual "
-  "function|an anonymous union|a namespace|a specialization|a function "
+  "'discard' cannot take away %select{a namespace|a specialization|a function "
   "parameter}0">;
 def err_ti_replace_parameter : Error<
   "'replace' cannot replace a function parameter">;

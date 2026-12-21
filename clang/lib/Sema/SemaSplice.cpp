@@ -39,6 +39,7 @@
 #include "clang/Sema/Lookup.h"
 #include "clang/Sema/MandatedEvaluation.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaOpenEntity.h"
 #include "clang/Sema/SemaReflection.h"
 #include "clang/Sema/SemaTokenInjection.h"
 
@@ -248,6 +249,19 @@ static ValueDecl *normalizeSplicedMember(ValueDecl *D) {
   return D;
 }
 
+/// A member removed from its class (a discarded data member or virtual
+/// function) is not a member any more: a reflection taken before cannot be
+/// spliced. An error at \p Loc if \p D is one.
+static bool isRemovedMember(Sema &S, const ValueDecl *D, SourceLocation Loc,
+                            SourceRange Range) {
+  const auto *Cls = dyn_cast<RecordDecl>(D->getDeclContext());
+  if (!Cls || !S.getLangOpts().TokenInjection ||
+      !S.OpenEntity().isRemovedMember(D))
+    return false;
+  S.Diag(Loc, diag::err_splice_removed_member) << D << Cls << Range;
+  return true;
+}
+
 /// A local variable may not be spliced across a lambda that does not see it
 /// ([expr.prim.splice]); unevaluated operands are fine.
 static bool checkSpliceVar(Sema &S, VarDecl *VD, SourceRange Range) {
@@ -423,6 +437,8 @@ static ExprResult spliceDeclaration(Sema &S, ValueDecl *D, SourceLocation Loc,
     S.Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
     return ExprError();
   }
+  if (isRemovedMember(S, D, Loc, Range))
+    return ExprError();
   // Such a member is not a member of a named class, nor a variable: it
   // cannot be spliced, also not as the operand of '&'.
   if (isAnonUnionMemberOutsideClass(D)) {
@@ -676,6 +692,8 @@ static bool designatedMember(Sema &S, ReflectionValue R,
       S.Diag(Loc, diag::err_splice_unnamed_bit_field) << Range;
       return false;
     }
+    if (isRemovedMember(S, D, Loc, Range))
+      return false;
     Member = normalizeSplicedMember(D);
     return true;
   }
