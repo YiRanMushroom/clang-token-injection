@@ -15,20 +15,17 @@ int a1 = Acc<int>().pub();
 // clang: Clang's wording of the access error.
 int a2 = Acc<int>().priv();	// expected-error {{is a private member of}}
 
-// In a class template, a template parameter pack is not visible by name in
-// injected tokens. In a variadic function template, code a block injects may
-// name the template's packs (fp).
+// Template parameter packs and function parameter packs are visible by name
+// in injected tokens: the block runs at the definition, where they are
+// template code.
 template <class... Ts> struct Pk {
-  // clang: Clang's wording; the initializer is then not a constant expression.
-  consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }	// expected-error {{'Ts' does not refer to the name of a parameter pack}} expected-error {{constexpr variable 'n' must be initialized by a constant expression}}
-  // expected-note@-1 {{in token sequence injected here}}
+  consteval { queue_injection(^^{ static constexpr int n = sizeof...(Ts); }); }
 };
-int pk = Pk<int, char>::n;	// expected-note {{in instantiation of template class 'Pk<int, char>' requested here}}
-
-template <class... Ts> int fp(Ts... ts) {
+static_assert(Pk<int, char>::n == 2);
+template <class... Ts> constexpr int fp(Ts... ts) {
   consteval { queue_injection(^^{ return (ts + ...); }); }
 }
-int fpv = fp(1, 2);
+static_assert(fp(1, 2) == 3);
 
 // A break outside a loop stays an error (inside one: template-loop-context.C).
 template <class T> int lp(T n) {
@@ -41,15 +38,16 @@ int lpv = lp(1);
 
 // Ill-formed tokens are a hard error of the instantiation.
 template <class T> struct Bad {
-  consteval { queue_injection(^^{ typename T::type m; }); }	// expected-error {{is not a class, namespace, or enumeration}}
+  consteval { queue_injection(^^{ typename T::type m; }); }	// expected-error {{type 'int' cannot be used prior to '::' because it has no members}}
   // expected-note@-1 {{in token sequence injected here}}
 };
 Bad<int> bad;
 struct HasType { using type = int; };
 Bad<HasType> good;
 
-// A template that is never instantiated queues nothing.
+// The block runs at the definition, also in a template that is never
+// instantiated.
 template <class U>
 struct Unused {
-  consteval { queue_injection(^^{ this is never parsed }); }
+  consteval { queue_injection(^^{ this is never parsed }); }	// expected-error {{expected member name or ';' after declaration specifiers}}
 };

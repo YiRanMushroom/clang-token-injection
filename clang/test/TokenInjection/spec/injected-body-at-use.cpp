@@ -39,5 +39,5 @@ inline int vcomplete = sizeof(V<int>);
 static_assert(D<int>{}.twice(4) == 8);
 int a = D<int>{}.deduced() + D<int>{}.fact(4) + D<int>{}.even(4);
 // A body is read at the site of the injection.
-int b = D<int>{}.used(); // expected-error@body.h:5 {{'T' (aka 'int') is not a class, namespace, or enumeration}}
-V<int> v;                // expected-error@body.h:19 {{'T' (aka 'int') is not a class, namespace, or enumeration}}
+int b = D<int>{}.used(); // expected-error@body.h:5 {{type 'int' cannot be used prior to '::' because it has no members}}
+V<int> v;                // expected-error@body.h:19 {{type 'int' cannot be used prior to '::' because it has no members}}

@@ -1,8 +1,8 @@
-// recon/spec/archive/behavior-restrictive.md 3a.1 by default, same in behavior.md 3a.1 (P3294 8f502da; formerly 2.4 example 3): unqualified names in injected tokens do not find
+// recon/spec/behavior.md 3a.1 (with -fexperimental-macro-support, where a block of a template runs at each instantiation): unqualified names in injected tokens do not find
 // members of a base that depends on a template parameter, as written by hand; this-> does.
 
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fsyntax-only -Xclang -verify -Xclang -verify-ignore-unexpected=note %s
 
 #include <meta>
 using namespace std::meta;

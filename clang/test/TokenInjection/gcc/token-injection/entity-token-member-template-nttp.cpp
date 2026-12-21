@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/entity-token-member-template-nttp.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support %s -o %t
 // RUN: %t
 // An entity token ^^\(r) for a member function template of a class
 // template specialization, used as an std::meta::info template argument in

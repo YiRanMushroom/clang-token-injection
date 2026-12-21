@@ -8,8 +8,8 @@
 // namespace-scope entity, is warned about when the specialization has a member
 // of that name that a decorator, an on_derived hook or a consteval block
 // added; not when the bound member is virtual and the added one overrides it.
-// With the option a member list with a block is read for each specialization,
-// the block first: s() is then T2's own s.
+// A block of the template runs before the code after it (at the definition,
+// or with the option for each specialization): s() is then T2's own s.
 // off-no-diagnostics
 #include <meta>
 using namespace std::meta;
@@ -30,7 +30,7 @@ template <class T> @addq struct T1 : Base {
 };
 template <class T> struct T2 : R {
   consteval { queue_injection(^^{ static int s() { return 2; } }); }
-  int f() { return r() + s(); } // expected-warning {{'r' refers to 'R::r', not to the member 'r' that an on_derived hook adds to 'T2<int>'}} def-warning {{'s' refers to 's', not to the member 's' that a consteval block adds to 'T2<int>'}}
+  int f() { return r() + s(); } // expected-warning {{'r' refers to 'R::r', not to the member 'r' that an on_derived hook adds to 'T2<int>'}}
 };
 int x = T1<int>{}.f()[0] + T1<int>{}.g()[0] + T1<int>{}.h() + T1<int>{}.w() + T2<int>{}.f();
 

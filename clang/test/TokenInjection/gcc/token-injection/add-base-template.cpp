@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/add-base-template.C by dg2lit.py
 // REQUIRES: cxx-stdlib-run
-// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection %s -o %t
+// RUN: %clangxx %{cxx-stdlib-run} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support %s -o %t
 // RUN: %t
 // add_base in a member consteval block of a class template: evaluated per specialization, so the base may depend on the template arguments and differ between specializations; members of the template name the added base through this-> (as for a dependent base); clang: so do members injected from the block (archive behavior-restrictive.md 3a.1 by default: the argument of add_base depends on a template parameter); initializers and virtual bases per specialization
 

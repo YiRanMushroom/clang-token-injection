@@ -6,7 +6,7 @@
 // reflect_constant(v).
 //
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fcxx-exceptions -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s
 
 #include <meta>
 #include <string_view>
@@ -77,5 +77,3 @@ void id_arguments() {
                                            // expected-note {{consteval block begins here}}
 }
 // The same with -fexperimental-macro-support:
-// RUN: mkdir -p %t.d && cd %t.d/../..
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -fcxx-exceptions -Xclang -fexperimental-new-constant-interpreter -fsyntax-only -Xclang -verify %s

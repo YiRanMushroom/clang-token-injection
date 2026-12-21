@@ -1,6 +1,6 @@
 // Converted from gcc/testsuite/g++.dg/token-injection/added-hash-template.C by dg2lit.py
 // REQUIRES: cxx-stdlib
-// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -O0 -S -o - %s | FileCheck %s --implicit-check-not=_ZNK3BoxIiE3big
+// RUN: %clang %{cxx-stdlib} -std=c++26 -freflection -ftoken-injection -fexperimental-macro-support -O0 -S -o - %s | FileCheck %s --implicit-check-not=_ZNK3BoxIiE3big
 // Symbol names of added members of a class template: a consteval block of
 // the template injects into each specialization as it is instantiated, and
 // the members are hashed from the tokens injected there (the same tokens
