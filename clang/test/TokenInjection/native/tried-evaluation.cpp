@@ -2,7 +2,9 @@
 // that C++ requires. The constant-initialization check of a local reference
 // (or const variable) that is not constexpr is an evaluation the compiler
 // only tries: the call does not run there, so the native code runs once,
-// when the consteval block runs.
+// when the consteval block runs. Outside an immediate function context the
+// call is an immediate invocation, which runs it once: the variable then has
+// constant initialization and is usable in constant expressions.
 
 // REQUIRES: cxx-stdlib, plugins
 // RUN: rm -rf %t && split-file %s %t && cd %t
@@ -61,6 +63,16 @@ static_assert(cnt::ticks()[0] == 2);
 // A const int that is not constexpr: the same.
 consteval { const int x = cnt::tick(); (void)x; }
 static_assert(cnt::tick() == 4);
+
+const int n = cnt::tick();
+int arr[n];
+static_assert(sizeof(arr) == 5 * sizeof(int));
+int local() {
+  const int l = cnt::tick();
+  static_assert(l == 6);
+  return l;
+}
+static_assert(cnt::tick() == 7);
 // The same with -fexperimental-macro-support:
 // RUN: mkdir -p %t.d && cd %t.d/../..
 // RUN: rm -rf %t && split-file %s %t && cd %t

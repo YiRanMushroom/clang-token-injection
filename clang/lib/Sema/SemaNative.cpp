@@ -37,6 +37,7 @@
 #include "clang/Sema/NativeLoad.h"
 #include "clang/Sema/NativeQuiet.h"
 #include "clang/Sema/Sema.h"
+#include "clang/Sema/SemaProxy.h"
 #include "clang/Sema/SemaTokenInjection.h"
 #include "clang/Sema/Template.h"
 #include "clang/Sema/TemplateDeduction.h"
@@ -91,6 +92,32 @@ void SemaNative::noteTemplateInitializer(Sema &S, VarDecl *Var,
     CE->SetResult(*V, S.Context);
   }
   CE->setNativeTemplateValue();
+}
+
+void SemaNative::recheckConstantInitialization(Sema &S, Decl *D,
+                                               uint64_t CallsBefore) {
+  auto *Var = dyn_cast<VarDecl>(D);
+  if (CallsRun == CallsBefore || !Var || Var->isInvalidDecl() ||
+      Var->isConstexpr() || Var->hasAttr<ConstInitAttr>() ||
+      !S.getLangOpts().CPlusPlus11)
+    return;
+  const Expr *Init = Var->getInit();
+  if (!Init || Init->isValueDependent() || Var->getType()->isDependentType())
+    return;
+  // Only a variable checked and found not constant. An evaluation of its
+  // value since then failed the same way, and kept no value: forgotten.
+  EvaluatedStmt *Eval = Var->getEvaluatedStmt();
+  if (!Eval || Eval->HasConstantInitialization || Eval->IsEvaluating ||
+      (Eval->WasEvaluated && Eval->Evaluated.hasValue()))
+    return;
+  Eval->WasEvaluated = false;
+  SmallVector<PartialDiagnosticAt, 8> Notes;
+  sema::EvalProxy SProxy(S);
+  SProxy.setTried();
+  if (Var->checkForConstantInitialization(Notes, SProxy)) {
+    SProxy.commitEffects();
+    noteTemplateInitializer(S, Var, CallsBefore);
+  }
 }
 
 /// The value of the enumerator \p EC (under the conversion to the
