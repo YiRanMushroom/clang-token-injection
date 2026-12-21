@@ -1243,6 +1243,13 @@ private:
 
   /// trySpliceReceiverCall() after its quick test.
   bool spliceReceiverCall(ExprResult &LHS);
+  /// obj.name(...), the current token being the '.' or '->' and the name at
+  /// lookahead \p NameIdx a macro declared without '!' (spec 3.10): tried as
+  /// obj.name!(...) among those macros before the member. If one accepts the
+  /// receiver and the arguments, as spliceReceiverCall(); otherwise the tokens
+  /// are put back as written, the name no call again, and the result is false.
+  bool splicePlainReceiverCall(ExprResult &LHS, PostfixStartScope &Scope,
+                               unsigned NameIdx);
 
   /// Saves and restores the parser state around a nested parse of injected
   /// tokens, rebuilds the Scope chain of the site and enters the tokens

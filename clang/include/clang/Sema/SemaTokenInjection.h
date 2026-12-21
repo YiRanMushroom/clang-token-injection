@@ -294,12 +294,20 @@ public:
     /// waits if it is type-dependent and not known).
     Expr *Object = nullptr;
     bool IsArrow = false;
+    /// obj.name(...) of macros declared without '!' (spec 3.10): the
+    /// candidates are those, and if none accepts the receiver and the
+    /// arguments, the expression is the member access
+    /// (MacroExpansion::NoneAccepted), not an error.
+    bool OrMember = false;
   };
 
   /// The expansion of a macro call.
   struct MacroExpansion {
     /// The tokens; null after a diagnostic.
     const TokenSequence *Tokens = nullptr;
+    /// No macro accepts a MacroReceiver::OrMember call: it is the member
+    /// access. Not diagnosed.
+    bool NoneAccepted = false;
     /// The consteval block the implementation ran in: what it queued
     /// comes before the tokens.
     const ConstevalBlockDecl *Block = nullptr;
@@ -378,6 +386,18 @@ public:
   FunctionDecl *findPlainMacro(Scope *Sc, CXXScopeSpec &SS,
                                IdentifierInfo *Name, SourceLocation NameLoc,
                                bool *Choose = nullptr);
+  /// Whether obj.name(...), \p Object being obj, has candidates among the
+  /// macros declared without '!' with a 'this' parameter: those ordinary
+  /// lookup of \p Name finds from \p Sc and those found through the
+  /// receiver's type (spec 3.10).
+  bool hasPlainReceiverMacros(Scope *Sc, IdentifierInfo *Name,
+                              SourceLocation NameLoc, Expr *Object);
+  /// At an instantiation, obj.name whose receiver depended on a template
+  /// parameter and has the type \p ObjectType now: whether a macro declared
+  /// without '!' with a 'this' parameter is found through that type, which
+  /// is diagnosed (the call does not wait yet).
+  bool diagnosePlainReceiverAtInstantiation(QualType ObjectType,
+                                            const DeclarationNameInfo &Name);
   /// The lookup of findPlainMacro into \p R: whether it found macros declared
   /// without '!' and nothing else.
   bool lookupPlainMacros(Scope *Sc, CXXScopeSpec &SS, IdentifierInfo *Name,

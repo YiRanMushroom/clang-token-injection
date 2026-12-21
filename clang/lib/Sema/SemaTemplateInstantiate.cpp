@@ -1800,6 +1800,8 @@ namespace {
     ExprResult TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
                                              bool IsAddressOfOperand);
     ExprResult TransformUnresolvedMemberExpr(UnresolvedMemberExpr *E);
+    ExprResult
+    TransformCXXDependentScopeMemberExpr(CXXDependentScopeMemberExpr *E);
     ExprResult TransformCXXDefaultArgExpr(CXXDefaultArgExpr *E);
 
     ExprResult TransformTemplateParmRefExpr(DeclRefExpr *E,
@@ -3009,6 +3011,27 @@ TemplateInstantiator::TransformUnresolvedLookupExpr(UnresolvedLookupExpr *E,
     SemaRef.TokenInjection().warnIfHiddenByAddedMember(*E->decls_begin(),
                                                        E->getNameLoc());
   return inherited::TransformUnresolvedLookupExpr(E, IsAddressOfOperand);
+}
+
+ExprResult TemplateInstantiator::TransformCXXDependentScopeMemberExpr(
+    CXXDependentScopeMemberExpr *E) {
+  ExprResult Result = inherited::TransformCXXDependentScopeMemberExpr(E);
+  // obj.name of a receiver that depended on a template parameter, for a
+  // macro declared without '!' that the known type brings (spec 3.10).
+  const IdentifierInfo *II = E->getMember().getAsIdentifierInfo();
+  if (!SemaRef.getLangOpts().TokenInjection || !Result.isUsable() || !II ||
+      !II->isTIPlainMacro() || E->getQualifier())
+    return Result;
+  Expr *Base = nullptr;
+  if (auto *ME = dyn_cast<MemberExpr>(Result.get()))
+    Base = ME->getBase();
+  else if (auto *UME = dyn_cast<UnresolvedMemberExpr>(Result.get());
+           UME && !UME->isImplicitAccess())
+    Base = UME->getBase();
+  if (Base && SemaRef.TokenInjection().diagnosePlainReceiverAtInstantiation(
+                  Base->getType(), E->getMemberNameInfo()))
+    return ExprError();
+  return Result;
 }
 
 ExprResult
